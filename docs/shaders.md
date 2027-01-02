@@ -102,6 +102,8 @@ On a loaded model set `model.material('Cloth').shader = 'stripes'`. Null gives t
 | `roughness`, `metallic`, `occlusion` | From 0 to 1. Values outside are clamped |
 | `emissive` | Linear radiance |
 | `baked` | Scales the bounce of [baked light](baked-light.md#switch-the-lights-off). It starts at 1. Other light ignores it |
+| `wetting` | How the surface [takes water](rain-and-snow.md#say-how-a-material-takes-water): `WETTING_AUTOMATIC`, `WETTING_SEALED`, `WETTING_POROUS`, `WETTING_FOLIAGE` or a mix by weight. It starts at `Material::wetting` |
+| `height` | Height within the material, from 0 to 1, for example from a height map. Water and thin snow fill the low parts first. It starts at 0.5 |
 
 `view` points from the surface to the camera. `lit` is linear light already multiplied by the exposure, before fog and tone mapping. A white unlit surface at an exposure of 2 arrives as 2.
 
@@ -205,7 +207,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 - **Photometric raster Pipeline only.** The forward `Device` draws the stock surface in its rest shape.
 - **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
-- **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` takes one of the 16.
+- **Names** take lowercase letters, digits and underscores, up to 32 characters. Each shader adds programs for every pass, so merge looks that differ only in a parameter.
 - **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). Stage it with `engine_stage_terrain_layers`.
 - **Lobes.** Without `LOBES`, or its line in TypeScript, your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, an [iris](eyes.md) keeps its own colour, and a [coat with its own roughness](surfaces.md#car-paint-and-lacquer) keeps its own smooth surface, whatever normal your shader sets. Such a shader cannot read `Quality::hostPictures`.
 - **Only the solid scene lies behind.** `behind` finds solid surfaces and the fire behind them, not glass, smoke in front or other blended surfaces. A blended surface and glass find a solid one that looks behind itself. Two solid ones do not find each other.
@@ -226,7 +228,6 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 | "The surface shaders were compiled for another version" | Run `npx raysynapse shaders` again after an update of the package |
 | "... asks for the surface shader ..., which this game does not have" | Correct the name in `material.shader`, or compile the new file |
 | A shader file is missing at startup | Add `engine_stage_material` with the same name and rebuild. For compact or hard shadow pages also list the filter and call `engine_stage_page_filters` |
-| "Use at most 16 host shaders" | Merge related looks and choose between them with a parameter |
 | "Material shader index is outside Quality::shaders" | Use -1 or an index into `Quality::shaders` |
 | "Material::displacement of ... must be from 0 to 10000 mesh units" | Declare the reach of `materialVertex` in mesh units, 0 or more |
 | "Material::displacement of ... is not finite in world space" | The reach times the draw's scale overflows. Use a smaller scale or reach |

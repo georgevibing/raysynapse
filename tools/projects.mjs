@@ -19,7 +19,7 @@ export function remember(host, folder) {
     mkdirSync(host.path.dirname(record(host)), { recursive: true });
     writeFileSync(record(host), JSON.stringify([...list], null, 2) + '\n');
   } catch {
-    // Not remembered. The menu asks again next time.
+    // Not stored, so the menu asks again next time.
   }
 }
 
@@ -36,7 +36,7 @@ export function projects(host) {
     try {
       const folder = p.join(parent, name);
       const { title, root } = json(p.join(folder, 'raysynapse.json'));
-      // Projects name this checkout in raysynapse.local.json. Earlier ones used "root".
+      // Projects name this checkout in raysynapse.local.json. Older ones use "root".
       const local = root ?? json(p.join(folder, 'raysynapse.local.json')).renderer;
       return typeof title === 'string' && typeof local === 'string' && p.resolve(folder, local) === p.resolve(host.root)
         ? [{ title, folder, name, trusted: trusted.has(folder), entry: root === undefined ? 'dev.mjs' : 'run.mjs' }] : [];

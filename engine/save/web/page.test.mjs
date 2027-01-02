@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Saves and loads in real browsers: after a reload, in two tabs, with damaged storage, and when the tab is closed.
+// Tests saving in real browsers: reloads, two tabs, damaged storage and closed tabs.
 //   emcmake cmake -S . -B out/save-web -DENGINE_BUILD_SAVE=ON -DBUILD_TESTING=ON && cmake --build out/save-web
 //   PLAYWRIGHT_PATH=<folder of playwright-core> ENGINE_SAVE_PAGE=out/save-web/engine/save node --test engine/save/web/page.test.mjs
 // ENGINE_SAVE_BROWSERS names others than chromium, such as chromium,firefox,webkit.
@@ -43,7 +43,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) desc
   const autosave = async (to, day) => { await call(to, 'put', day, 200000); return (await ask(to, 'autosave')).status; };
   const load = async (to, slot) => { const { status, more } = await ask(to, 'load', slot); return [status, more?.day]; };
   const list = async (to) => (await ask(to, 'list')).more;
-  // Changes what the browser has stored, behind the back of the game.
+  // Modifies the stored data directly.
   const damage = (to, slot, all) => to.evaluate(([slot, all]) => new Promise((ok, no) => {
     const request = indexedDB.open('raysynapse/Pier/Test');
     request.onerror = () => no(request.error);
@@ -134,7 +134,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) desc
 
   test('leaving the page saves first', async () => {
     assert.equal(await autosave(page, 1), 'good');
-    // Playwright's WebKit ends a page that it closes without telling it. The others return before the tab is gone.
+    // When Playwright closes a page, its WebKit sends no event, and the other browsers return before the tab is closed.
     for (const [day, leave] of [[6, () => page.goto('about:blank')], ...(name === 'webkit' ? [] : [[7, () => Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })])]])]) {
       await call(page, 'leaveWith', day);
       await leave();
@@ -278,7 +278,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) desc
     const other = await open();
     assert.equal(await call(other, 'setting', 'volume', -1), 5);
     await call(page, 'setting', 'volume', 6), await call(page, 'frame');
-    // A tab can read the old text for some tenths of a second after another one has written. Nobody changes tabs that fast.
+    // A tab can read the previous text for a short time after another tab has written.
     await other.waitForFunction(() => /"volume": 6/.test(localStorage.getItem('raysynapse/Pier/Test/settings')));
     await call(other, 'setting', 'fov', 90), await call(other, 'frame');
     page = await open();

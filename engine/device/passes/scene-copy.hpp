@@ -10,7 +10,7 @@
 
 namespace engine::gpu::passes::transparency {
 
-// The samples of the camera's images are part of the binding.
+// The sample count of the camera images is part of the binding.
 template<bool four>
 inline constexpr auto cameraTexel = four ? rhi::Texel::exact : rhi::Texel::filtered;
 template<bool four>
@@ -29,30 +29,30 @@ inline constexpr std::array<rhi::Slot, 2> levelSlots{{
     {.number = 2, .access = rhi::BindingAccess::uniform, .place = 1},
 }};
 
-// The solid scene as glass and background readers sample it, with Quality::lobes or a shader that looks behind its
-// surface. Draws between the solid surfaces of a view and those that need the copy. See shaders/lobes-mip.slang and
+// A copy of the solid scene for glass and for shaders that read the background, with Quality::lobes or a host shader of
+// that kind. Created between the solid surfaces of a view and the draws that read it. See shaders/lobes-mip.slang and
 // shaders/behind-depth.slang.
 template<rhi::EffectDevice Gpu>
 class SceneCopy {
   public:
     struct Picture {
-        typename Gpu::Image colour;   // Light, over the clear colour. Each level averages the one before it.
-        typename Gpu::Image distance; // Along the view, for background readers alone.
+        typename Gpu::Image colour;   // Light, over the clear colour. Each mip level averages the previous one.
+        typename Gpu::Image distance; // View-space depth, only for background readers.
         rhi::Extent size{};
         unsigned levels = 0;
         [[nodiscard]] explicit operator bool() const { return levels != 0; }
     };
-    // What the scene lends: its constants and the images of its camera pass.
+    // Borrowed from the scene: its constants and the images of its camera pass.
     struct Loans {
         typename Gpu::Source frame;
         typename Gpu::Lent colour, motion, depth;
-        // While glass reflects, the image that the next resolve writes keeps the motion of the copied surfaces until then.
+        // With reflections, the target of the next resolve holds the motion of the copied surfaces until then.
         std::optional<typename Gpu::Lent> travel{};
         typename Gpu::Target beside{}; // The same image.
     };
 
-    // The programs for a camera with this many samples. `pair` copies the motion together with the light, and `apart`
-    // alone, into an image of another size.
+    // Creates the programs for a camera with this sample count. `pair` copies the motion together with the light, and
+    // `apart` separately, into an image of another size.
     void add(Gpu& gpu, unsigned slots, unsigned samples, bool pair, bool apart, bool behind) {
         using enum rhi::Format;
         const bool four = samples > 1;
@@ -86,7 +86,7 @@ class SceneCopy {
     }
 
     [[nodiscard]] bool ready() const { return !views.empty(); }
-    // Whether the motion can go with the light.
+    // Whether the motion can be copied together with the light.
     [[nodiscard]] bool pairs() const { return paired; }
 
     [[nodiscard]] static Picture picture(Gpu& gpu, rhi::Extent size, bool behind) {
@@ -104,7 +104,7 @@ class SceneCopy {
                (behind ? std::uint64_t(size.width) * size.height * rhi::texelBytes(rhi::Format::rg16f) : 0);
     }
 
-    // Outside of the scene's pass. The chain is made for this picture.
+    // Call outside of the scene pass. The mip chain has to be allocated for this picture size.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned view, unsigned samples, const Picture& picture,
                 const Pyramid& chain, const Loans& lent, bool distance) {
         if (chain.paired && !lent.travel)
@@ -144,7 +144,7 @@ class SceneCopy {
         }
         recorder.end();
     }
-    void unbind() { // The picture is another one now.
+    void unbind() { // Call when the images are replaced.
         for (auto& tables : views)
             tables.unbind();
     }
@@ -154,17 +154,17 @@ class SceneCopy {
     }
 
   private:
-    using Limit = std::array<std::uint32_t, 4>; // The last texel that the level before holds, then padding.
+    using Limit = std::array<std::uint32_t, 4>; // The last texel that the previous level contains, then padding.
     static constexpr const char* label = "Opaque copy";
     static constexpr unsigned LEVELS = 17, DISTANCE = LEVELS, MOTION = LEVELS + 1, STEPS = LEVELS + 2;
     static constexpr std::array every{copySlots<true>[0], copySlots<true>[1], copySlots<true>[2], levelSlots[1]};
     struct Kind {
         typename Gpu::Kernel copy, pair, motion, distance;
     };
-    std::array<Kind, 2> kinds; // One sample, then four.
+    std::array<Kind, 2> kinds; // For one sample, then for four.
     typename Gpu::Kernel reduce;
     bool paired = false;
-    std::vector<rhi::LiveTables<Gpu>> views; // Made when a view first copies.
+    std::vector<rhi::LiveTables<Gpu>> views; // Created when a view first copies.
 };
 
 } // namespace engine::gpu::passes::transparency

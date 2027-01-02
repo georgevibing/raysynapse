@@ -16,19 +16,20 @@ constexpr uint32_t MAX_BYTES = 262144, GUARD = 4;
 constexpr uint32_t capacity(uint32_t size) {
     return size == 128 ? 256 : size == 256 ? 224 : size == 512 ? 56 : size == 1024 ? 14 : 0;
 }
-// Camera-fitted sun cascades. Fade the shadow out over this last share of sunDistance.
-// Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
+// Maximum number of sun cascades fitted to a view.
 constexpr uint32_t MAX_FITTED = 4;
 // One full density pool. Each 512 by 512 depth layer costs one MiB.
 constexpr uint32_t TILE_COUNT = 192, TILE_SIDE = 512;
 constexpr uint32_t SUN_POOL_MIB = TILE_COUNT * TILE_SIDE * TILE_SIDE * 4 / (1u << 20);
+// Share of sunDistance over which the shadow fades out, and the depth tolerance of fitted cascades in
+// their own root texels, added to Options::bias.
 constexpr float FADE = .1f, TEXEL_BIAS = .5f;
 // A point is shaded by the first cascade that holds it. Past this share of the half width it
 // blends with the next one. Matches pageVisibility in shadow-pages.slang.
 constexpr float OWN = .85f;
-// Options::sunReach takes this many maps. The last fades out past WIDE_FADE of its half width, as in the shader. Each
-// follows the camera in steps of a sixteenth of its width and stays while the camera is within three quarters of a
-// step. So WIDE times the reach is enough half width for the shadow to be whole out to the reach.
+// Number of maps for Options::sunReach. The last one fades out beyond WIDE_FADE of its half width, as in the shader. A
+// map moves in steps of 1/16 of its width and stays until the camera is 3/4 of a step away. A half width of WIDE times
+// the reach therefore keeps the shadow at full strength out to the reach.
 constexpr uint32_t WIDE_MAPS = 2;
 constexpr float WIDE_FADE = .9f, WIDE = 1.25f;
 
@@ -48,7 +49,7 @@ struct Options {
     bool directional = false, point = false; // Existing directional and legacy point light.
     uint32_t divisions = 2, cascades = 2;
     bool cache = true, allPages = false;
-    // Least receiver offset in metres. It is never less than a millionth of the camera's distance from the origin.
+    // Minimum receiver offset in metres. At least one millionth of the camera's distance from the origin is used.
     float bias = .0005f;
     float pointRadius = .01f; // Legacy point emitter radius for soft shadows only.
     // Finest to coarsest. Zero inherits divisions. This leaves local
@@ -66,10 +67,10 @@ struct Options {
     float sunDistance = 0;
     // Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
     float sunSplit = .75f;
-    // Two more maps beyond the cascades, for shadows out to this many metres around the camera. The first reaches as
-    // many times farther than sunDistance as the second reaches farther than the first. Each takes one more page and
-    // holds only what stands still: no dynamic draw and none with State::moves. Turning the camera never draws them
-    // again, moving it by an eighth of their reach does. Zero is none.
+    // Distance in metres around the camera up to which two additional sun maps beyond the cascades provide shadows. The
+    // ratio from sunDistance to the range of the first map is the same as from the first to the second. Each uses one
+    // page and contains static casters only: no dynamic draws and none with State::moves. A map is redrawn when the
+    // camera moves by about an eighth of its range, not when it turns. Zero disables them.
     float sunReach = 0;
     // Experimental. Move each view's fitted sun pages in groups of whole texels to reuse
     // more depths in motion. Only 512 and 1024 pages. The cascade blend moves in larger steps.
@@ -182,12 +183,12 @@ struct State {
     std::span<const MeshLevel> levels{};
     uint32_t levelShift = 0;
     float levelError = 0;
-    // Maps draw it with other triangles than Scene has: from clusters, or moved by a shader. Then a fitted sun map
-    // takes the depth of its whole box.
+    // The maps use triangles that are not in Scene, from clusters or a vertex shader. Fitted sun maps then use the
+    // depth range of the whole bounding box.
     bool otherTriangles = false;
 };
 
-// Why fitted cascades are drawing instead of a resident sun grid.
+// Reason for using fitted cascades instead of the resident sun grid.
 enum class SunFallback { none, disabled, capacity, movingSun, warming, movingCasters, precision, unsupported, memory };
 
 struct Stats {
@@ -197,35 +198,35 @@ struct Stats {
     bool sunTiles = false;    // The receiver reads world-fixed sun tiles in this frame.
     float sunBlend = 0;       // Tile weight while returning from the fitted cascades.
     SunFallback sunFallback = SunFallback::none;
-    uint32_t skipped{}; // Casters left out of redrawn sun cascades because no reader could see their shadow.
-    uint32_t kept{};    // Redrawn pages that kept the depth of what stands still. See Quality::movingShadows.
+    uint32_t skipped{}; // Casters omitted from redrawn sun cascades because no reader can see their shadow.
+    uint32_t kept{};    // Redrawn pages that reused the static depth. See Quality::movingShadows.
 };
 
-// Who reads the fitted sun cascades of one view. A narrower answer lets a cascade that is
-// redrawn often leave out casters whose shadow nobody can see. The picture stays the same.
+// Receivers of the fitted sun cascades of one view. A narrower set allows more casters to be culled from cascades that
+// are redrawn often. The result is identical.
 enum class Readers {
-    anywhere, // Any point, in the view or not. Draws every caster in the cascade.
-    view,     // Points the camera can see out to sunDistance, on surfaces or in the air (fog).
-    surfaces, // Only the visible draws of the scene that the camera can see.
+    anywhere, // Any point, visible or not. No casters are culled.
+    view,     // Visible points up to sunDistance, on surfaces or in the air (fog).
+    surfaces, // Visible draws of the scene only.
 };
 
-// What a page does with the second layer that holds the depth of what stands still.
+// Use of the second layer of a page, which caches the depth of static casters.
 enum class Still {
-    none, // Clear, then draw `draws`. The second layer is not used.
+    none, // Clear and draw `draws`. The second layer is not used.
     draw, // Clear, draw `draws`, copy the page to the second layer, then draw `movers`.
-    save, // The page holds only what stands still. Copy it to the second layer, then draw `movers`.
+    save, // The page holds static casters only. Copy it to the second layer, then draw `movers`.
     load, // Copy the second layer to the page, then draw `movers`.
 };
 struct Update {
     uint32_t slot{};
     glm::mat4 matrix{1};
-    std::vector<unsigned> draws; // With Still::none and Still::draw. Clear depth to zero, even when empty.
-    Still still = Still::none;   // Only a Set(true) asks for more.
+    std::vector<unsigned> draws; // For Still::none and Still::draw. Clear the depth to zero even if empty.
+    Still still = Still::none;   // Other values only with Set(true).
     std::vector<unsigned> movers{};
     // The triangles of this page's draws, by draw ID. Only the entries of `draws` and `movers` are set.
     // Empty without State::levels or range trimming. Valid until the next build or reset.
     std::span<const Draw> ranges{};
-    uint64_t key{}; // Which page of which light this is. A slot that is given to another page gets another one.
+    uint64_t key{}; // Identifies the page and its light. Changes when the slot is reassigned to another page.
     [[nodiscard]] bool clears() const { return still == Still::none || still == Still::draw; }
     [[nodiscard]] bool saves() const { return still == Still::draw || still == Still::save; }
 };
@@ -278,40 +279,42 @@ inline void validate(uint32_t slots, uint32_t size, const Options& options) {
 }
 
 namespace detail {
-// A source header holds kind, face count, guard band and centroid selection. For the sun
-// words 4 to 11 hold how many maps are fitted to the view beyond the cascades, plus one, the fade start and end view depths, the bias in root
-// texels and the view-depth plane. They stay zero for the nested cascades and local lights.
+// A source header holds kind, face count, guard band and centroid selection. For the sun, words 4 to 11 hold the number
+// of wide maps plus one, the start and end view depth of the fade, the bias in root texels and the view-depth plane.
+// They are zero for nested cascades and local lights.
 constexpr uint32_t HEADER = 8, SOURCE = 12, FACE = 20, SUN = lights::MAX_LIGHTS, POINT = SUN + 1;
 constexpr uint32_t SPOT = 1, CUBE = 2, DIRECTIONAL = 3;
-// Positions keep 24 bits, so a pixel far from the origin is no longer where its map has it, and the plane that the
-// filter takes from neighbouring pixels tilts. Eight to sixteen steps of rounding cover both: 3 cm at 32 km.
+// Minimum receiver offset per metre between the camera and the origin. Positions have a 24-bit significand, so far from
+// the origin the receiver position and the surface plane reconstructed from neighbouring pixels are inexact. An offset
+// of 8 to 16 rounding steps covers both: 3 cm at a distance of 32 km.
 constexpr float ROUNDING = 0x1p-20f;
-// A fitted sun map takes only the piece of a large box in its column, while no triangle is longer than this along an
-// axis of its draw, in metres. Land in pieces of this size stayed clean as far as 100 km from the origin. One quad of
-// 400 km got stripes under a sun at 10 degrees and less, so a draw with a longer triangle counts with its whole box.
+// Maximum triangle extent in metres, along an axis of the draw, for clipping a large bounding box to the column of a
+// fitted sun map. An empirical limit: with the shorter depth range, terrain in triangles of this size has no stripes up
+// to 100 km from the origin, but a single quad of 400 km has them at sun elevations of 10 degrees and less. Draws with
+// longer triangles use the whole box.
 constexpr float LONGEST = 6250;
 
 struct Projection {
     glm::mat4 matrix;
     float width; // Width at unit clip w.
-    glm::vec3 center{}; // Of a wide sun map, in metres.
+    glm::vec3 center{}; // Centre of a wide sun map, metres.
 };
 
-// What the shadow of an object depends on. Compared for every object in every frame.
+// All inputs that affect the shadow of an object. Compared per object and frame.
 struct Stamp {
     glm::mat4 world;
     float alpha, cutoff;
     uint32_t material, firstIndex, indexCount;
     int albedo;
     bool doubleSided;
-    bool clear; // Glass that casts no shadow, see lobes::shadowStrength.
+    bool clear; // Transmissive surface without a shadow. See lobes::shadowStrength.
     uint64_t revision;
     int shader;
-    // A host shader can cut coverage from anything it reads. Nothing looks at these for the stock surface.
+    // A host shader may use any of these for its coverage. Not compared for the stock surface.
     struct Host {
         glm::vec4 parameters, base, emissive, surface, detail;
         int normal, orm;
-        bool operator==(const Host&) const = default; // Nobody has checked them, and NaN equals nothing.
+        bool operator==(const Host&) const = default; // Values are not validated. NaN compares as changed.
     } host;
     uint32_t chosenIndex, chosenCount;
     const MeshLevel* levels;
@@ -323,8 +326,8 @@ struct Stamp {
                (shader < 0 || host == other.host) && levels == other.levels && levelCount == other.levelCount &&
                levelShift == other.levelShift && levelError == other.levelError && sameTriangles(other);
     }
-    // By their bits, two numbers at a time. The schedule has refused a transform that is not finite, and 0 beside -0 only
-    // draws a page once more.
+    // Bitwise comparison. Transforms are finite at this point, and a difference between 0 and -0 only causes a
+    // redundant redraw.
     [[nodiscard]] bool samePlace(const Stamp& other) const {
         using Bits = std::array<uint64_t, sizeof(world) / sizeof(uint64_t)>;
         const auto a = std::bit_cast<Bits>(world), b = std::bit_cast<Bits>(other.world);
@@ -342,17 +345,17 @@ struct Object {
     Stamp stamp;
     Bounds bounds;
     bool receiver, caster, dynamic, moves;
-    bool shown, rests; // Visible to some camera, and neither dynamic nor marked as moving.
+    bool shown, rests; // State::visible, and static: neither dynamic nor marked with State::moves.
     float stretch; // Of its world transform. Zero without levels.
-    bool other;    // A map may draw triangles that Scene does not hold.
-    // Along each axis of the draw the longest side of a triangle, in its own units, so that a move changes nothing.
-    // Negative until a map asks.
+    bool other;    // Maps may draw triangles that are not in Scene.
+    // Longest triangle extent per local axis, in mesh units, so that it is independent of the transform. Negative until
+    // it is needed.
     glm::vec3 longest{-1};
     std::vector<Bounds> pieces{}; // World bounds of static index ranges, only with trimSunCasters.
     uint64_t detailKey{}; // Cluster mesh and allowed error of the caster in the tile cache.
 };
-// The simplest version whose error stays below the caster's limit in texels of this page. It depends on
-// the page and the caster alone, so a page that both leave as they are never has to draw again.
+// The simplest version with an error below the caster's limit in texels of this page. It depends on the page and the
+// caster only, so unchanged pages stay valid.
 inline Draw version(Draw draw, const Object& object, const ErrorScale& texels) {
     const auto& stamp = object.stamp;
     if (!stamp.levelCount) {
@@ -431,7 +434,7 @@ inline void partition(const Scene& scene, Draw draw, Object& object) {
         pieces.push_back(box);
     }
 }
-// Infinite for triangles that the scene does not hold.
+// Infinite for triangles that are not in Scene.
 inline glm::vec3 longest(const Scene& scene, const Draw& draw) {
     constexpr glm::vec3 unknown(std::numeric_limits<float>::infinity());
     const auto count = scene.indices.size();
@@ -446,7 +449,7 @@ inline glm::vec3 longest(const Scene& scene, const Draw& draw) {
     }
     return sides;
 }
-// Whether a triangle may be longer than LONGEST. It reads the triangles of a large draw once.
+// Whether a triangle may exceed LONGEST. Reads the triangles of a large draw once.
 inline bool coarse(const Scene& scene, const Draw& draw, Object& object) {
     const auto& half = object.bounds.half;
     if (2 * std::max({half.x, half.y, half.z}) <= LONGEST)
@@ -461,7 +464,7 @@ inline bool coarse(const Scene& scene, const Draw& draw, Object& object) {
         object.longest = longest(scene, drawn);
     }
     for (int axis = 0; axis < 3; ++axis)
-        if (!(object.longest[axis] * glm::length(glm::vec3(object.stamp.world[axis])) <= LONGEST * 1.0001f)) // Rounding of a turn.
+        if (!(object.longest[axis] * glm::length(glm::vec3(object.stamp.world[axis])) <= LONGEST * 1.0001f)) // Rounding tolerance for rotations.
             return true;
     return false;
 }
@@ -539,9 +542,9 @@ struct SunBound {
     uint8_t flags;
 };
 
-// The part of the world where a shadow can be seen, as half spaces that all hold inside it.
+// Region in which a shadow is visible, as an intersection of half spaces.
 struct Sight {
-    std::array<glm::vec4, 7> planes{}; // Unit normals pointing in.
+    std::array<glm::vec4, 7> planes{}; // Unit normals, pointing inward.
     std::array<glm::vec3, 7> absNormal{};
     std::array<float, 7> gain{};
     uint32_t count{};
@@ -557,7 +560,7 @@ struct Sight {
         gain[count] = -glm::dot(normal, toSun);
         planes[count++] = glm::vec4(normal, -glm::dot(normal, point));
     }
-    // Slide the box away from the sun. True if it may enter the region on the way.
+    // Extrudes the box away from the sun. True if it may intersect the region.
     [[nodiscard]] bool reached(const Bounds& box, float margin) const {
         float enter = 0, leave = std::numeric_limits<float>::infinity();
         for (uint32_t i = 0; i < count; ++i) {
@@ -574,8 +577,8 @@ struct Sight {
         return enter <= leave;
     }
 };
-// Decides which casters a fitted cascade needs. `keep` is a little wider than `need`, so a
-// page drawn with the first stays complete while the camera moves slowly.
+// Selects the casters that a fitted cascade needs. `keep` is slightly larger than `need`, so a page drawn with it stays
+// complete during slow camera movement.
 struct Selection {
     bool active = false;
     Sight need, keep;
@@ -618,20 +621,20 @@ struct Demand {
 struct Slot {
     uint64_t key{};
     glm::mat4 matrix{1};
-    uint64_t used{}; // When a build last asked for this page.
-    // One bit for each caster in a page drawn without the ones nobody needs. Empty: it has them all.
+    uint64_t used{}; // Clock value of the last build that requested the page.
+    // One bit per caster, for a page drawn without the irrelevant casters. Empty: all casters are drawn.
     std::vector<uint64_t> drawn{};
     uint32_t history{}; // Newest use in bit 0. Set where the page was redrawn.
-    // Where the depth of what stands still is, for this key and matrix.
+    // Location of the static depth for this key and matrix.
     enum class Layer {
-        nowhere, // The page was drawn with everything that casts into it.
-        page,    // In the page itself: nothing in it moves.
+        nowhere, // Not separate: the page was drawn with all casters.
+        page,    // The page itself, without moving casters.
         second,
     } still = Layer::nowhere;
-    bool stale = false; // Something moved in it while no view asked for the page.
+    bool stale = false; // A caster moved in it while no view requested the page.
     bool again = false; // See Set::redraw.
     bool tile = false;  // World-fixed sun tile, including one kept for another view.
-    bool wide = false;  // A map of Options::sunReach: no caster that moves is in it.
+    bool wide = false;  // A map of Options::sunReach, without moving casters.
     glm::vec3 center{}; // Of that map.
     std::vector<Draw> ranges{}; // See Update::ranges.
     std::vector<Bounds> omitted{}; // Partial static draws to reconsider if readers move.
@@ -700,8 +703,8 @@ class Set {
     std::vector<detail::Page> pending;
     std::vector<detail::Change> edits;
     std::vector<detail::Demand> demand;
-    // The window and the render targets each compare with what they saw last themselves. This is the
-    // side that is not drawing now, so that neither pays for casters or lights that the other changes.
+    // State of the inactive target type. The window and the render targets are each compared with their own previous
+    // state, so changes of one do not invalidate the other.
     std::vector<detail::Object> otherObjects;
     std::vector<detail::Demand> otherDemand;
     std::vector<detail::Active> activeMovers;
@@ -724,7 +727,7 @@ class Set {
     bool apart = false;
     bool trimSunCasters = false;
     bool detailed = false; // Some caster has State::levels.
-    uint32_t wideFace = UINT32_MAX; // The first of the sun's faces that Options::sunReach asks for.
+    uint32_t wideFace = UINT32_MAX; // First sun face that belongs to Options::sunReach.
 
     void gather(const Scene& scene, std::span<const Instance> instances, std::span<const State> states,
                 const FrameView& view);
@@ -743,9 +746,9 @@ class Set {
     void header(uint32_t divisions, float bias, size_t sources);
 
   public:
-    // `keepStill` asks for a second layer for each page, and for the steps of Still. A page in which only
-    // moving draws changed then keeps the depth of the others. It never draws more than without. The bounds
-    // of a dynamic draw have to follow its pose, as for fitted sun cascades.
+    // `keepStill` allocates a second layer per page and enables all values of Still. If only moving draws changed, a
+    // page reuses the depth of the static ones. This never increases the number of draws. The bounds of a dynamic draw
+    // must follow its pose, as for fitted sun cascades.
     explicit Set(bool keepStill = false) : apart(keepStill) {}
     [[nodiscard]] std::span<const uint32_t> words() const { return table; }
     [[nodiscard]] std::span<const Update> updates() const { return changes; }
@@ -771,9 +774,9 @@ class Set {
         owner = nullptr;
     }
 
-    // Whether a view has a page in this slot, or had one that is still there.
+    // Whether the slot contains a page, including one kept from an earlier view.
     [[nodiscard]] bool holds(uint32_t slot) const { return slot < slots.size() && slots[slot].key; }
-    // Draw this page again when a view next asks for it, though nothing in it changed.
+    // Forces a redraw when a view next requests this page.
     void redraw(uint32_t slot) {
         if (slot < slots.size())
             slots[slot].again = true;
@@ -782,20 +785,18 @@ class Set {
     // Consume every update on one ordered queue. Call reset() after a failed
     // submission, device loss, texture replacement or external atlas write.
     // With Options::sunDistance the camera is required. It is the unjittered lens of view.
-    // Each `viewId` keeps its own fitted cascades in the pool, so views that take turns
-    // reuse their pages while their cameras and casters hold still. View 0 is the window. The
-    // others are render targets: they share pages among themselves and take none that the window
-    // still shows, unless the pool is too small for both.
-    // `readers` says who looks the sun up in this view's fitted cascades before the next build.
-    // The default is always safe. See Readers.
+    // Each `viewId` keeps its own fitted cascades in the pool, so alternating views reuse their pages while cameras and
+    // casters are static. View 0 is the window. The others are render targets, which share pages among themselves and
+    // do not evict pages that the window still uses unless the pool is too small for both.
+    // `readers` declares which receivers sample the fitted cascades of this view before the next build. The default is
+    // always safe. See Readers.
     void build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
                std::span<const Instance> instances, std::span<const State> states,
                std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point, glm::vec3 focus,
                float extent, const FrameView& view, const Perspective* camera = nullptr, uint32_t viewId = 0,
                Readers readers = Readers::anywhere);
-    // In place of build() for a view that shows no shadow: a table without any source and nothing to draw. It
-    // does not look at the casters. What changed meanwhile is found by the next build(), which compares with
-    // the last one, and pages that are still right are not drawn again.
+    // Replaces build() for a view without shadows: writes an empty table and schedules no draws. Casters are not
+    // examined. The next build() compares with the last one, so unchanged pages stay valid.
     void rest(uint32_t count, uint32_t pageSize, std::span<const lights::Light> sources);
 };
 namespace detail {
@@ -986,8 +987,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
         const bool levelled = !state.levels.empty();
         const auto& m = scene.materials[d.material];
         const auto found = worldBounds(d.minimum, d.maximum, inst.world);
-        // Number by number, here and in the edits below. A box that is copied as a whole is read in larger pieces than it was
-        // just written, and the processor waits for that at every object.
+        // Copied per component, here and in the edits below. A wide load that spans several recent narrow stores cannot
+        // be forwarded from the store buffer and would stall at every object.
         Bounds box{{found.center.x, found.center.y, found.center.z}, found.half + state.padding};
         if (!detail::finite(box.center) || !detail::finite(box.half))
             throw std::invalid_argument("Non-finite shadow bounds");
@@ -1322,9 +1323,9 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
     for (const auto& page : pending)
         if (page.old != UINT32_MAX)
             retained[page.old] = true;
-    // Without `keep` every page this view does not ask for is freed. With it, pages of other
-    // views stay until a caster changes inside them or their slot is needed. What the window holds
-    // is not for a render target to free, nor the other way round: `edits` says nothing about it.
+    // Without `keep`, all pages that this view does not request are freed. With it, pages of other views stay until a
+    // caster changes inside them or their slot is needed. Pages of the window are not freed here for a render target,
+    // nor the reverse, because `edits` covers only the active one.
     bool shared = keep;
     for (size_t slot = 0; slot < slots.size(); ++slot)
         if (!retained[slot] && slots[slot].key) {
@@ -1358,7 +1359,7 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         uint32_t index = page.old;
         if (index == UINT32_MAX) {
             if (shared) {
-                // An empty slot first, then the one another view used longest ago.
+                // An empty slot first, then the least recently used one of another view.
                 for (uint32_t slot = 0; slot < slots.size(); ++slot)
                     if (!retained[slot] && (index == UINT32_MAX || !slots[slot].key ||
                                             (slots[index].key && slots[slot].used < slots[index].used)))
@@ -1377,12 +1378,12 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         slots[index].used = ++clock;
         auto& slot = slots[index];
         table[page.address] = index + 1;
-        const bool fitted = !page.tile && (page.key & ~detail::OFFSCREEN) >> 48 != 0; // A sun cascade that follows the camera.
+        const bool fitted = !page.tile && (page.key & ~detail::OFFSCREEN) >> 48 != 0; // A sun cascade that is fitted to the view.
         const bool padded = fitted || apart;
         const auto cascade = uint32_t(page.key >> 24) & 0xff;
         const bool wide = fitted && cascade >= wideFace;
         const bool resident = slot.key == page.key, same = cache && resident && slot.matrix == page.matrix;
-        // Whether what stands still in the page changed, and whether something that moves did.
+        // Whether static casters in the page changed, and whether moving casters did.
         bool changed = !same || slot.again, moved = same && slot.stale;
         bool volumeReady = false;
         detail::PageFrustum volume;
@@ -1402,13 +1403,13 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
                     break;
             }
         const bool current = !changed && !moved;
-        // A caster that was left out may be needed now that the camera or the caster has moved.
+        // An omitted caster can become relevant after a movement of the camera or the caster.
         if (!changed && !slot.drawn.empty())
             for (size_t w = 0; w < casterBits.size() && !changed; ++w) {
                 const auto held = w < slot.drawn.size() ? slot.drawn[w] : 0;
                 auto missing = casterBits[w] & ~held;
                 if (moved)
-                    missing &= ~moverBits[w]; // The movers already have to draw.
+                    missing &= ~moverBits[w]; // Moving casters are redrawn anyway.
                 for (; missing && !changed; missing &= missing - 1) {
                     const auto& object = objects[w * 64 + std::countr_zero(missing)];
                     if ((object.rests || !wide) && detail::reaches(getVolume(), object.bounds, object.dynamic, padded) &&
@@ -1435,8 +1436,8 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         if (slot.key)
             ++info.invalidations;
         ++info.updates;
-        // Leave casters out only of a page that keeps being redrawn. A page drawn now and then
-        // gets all of them, so that a slow camera can go on using it.
+        // Omit casters only from pages that are redrawn continuously. A page that is drawn occasionally contains all
+        // casters, so that it stays valid during slow camera movement.
         const bool partial = fitted && !wide && !all && selection.active && resident && !current && (slot.history & 15);
         slot.history = current ? 0 : resident ? slot.history << 1 | 1 : 1;
         slot.key = page.key;
@@ -1446,14 +1447,14 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         slot.center = page.center;
         slot.stale = slot.again = false;
         auto& update = changes.emplace_back(Update{.slot = index, .matrix = page.matrix, .key = page.key});
-        // Only movers changed: draw them again over the depth of the rest, once that is apart.
+        // If only moving casters changed, redraw them over the cached static depth.
         using Layer = detail::Slot::Layer;
         const bool split = apart && !changed;
         const bool still = !split || slot.still == Layer::nowhere;
         if (still)
             slot.drawn.assign(partial ? objects.size() / 64 + 1 : 0, 0);
         else if (partial && slot.drawn.empty())
-            slot.drawn.assign(objects.size() / 64 + 1, ~uint64_t(0)); // All that stands still is there.
+            slot.drawn.assign(objects.size() / 64 + 1, ~uint64_t(0)); // All static casters are present.
         else if (!slot.drawn.empty())
             slot.drawn.resize(objects.size() / 64 + 1, 0);
         bool movers = false;
@@ -1674,7 +1675,8 @@ inline void Set::prepare(uint32_t count, uint32_t pageSize, const Options& optio
                 // square leaves the cascade by depth.
                 float top = radius, low = radius;
                 for (const auto& s : sunBounds) {
-                    // A wide map asks for what rests, seen or not, so that turning or a body changes nothing.
+                    // A wide map uses all static objects, inside the view or not, so that view rotation and moving
+                    // objects do not change it.
                     const bool caster = (s.flags & ACTIVE_CASTER) && ((s.flags & ACTIVE_RESTS) || !wide);
                     const bool receiver =
                         wide ? ((s.flags & (ACTIVE_SHOWN | ACTIVE_RESTS)) == (ACTIVE_SHOWN | ACTIVE_RESTS))
@@ -1691,8 +1693,9 @@ inline void Set::prepare(uint32_t count, uint32_t pageSize, const Options& optio
                          std::abs(s.at.y - middle.y) + s.half.y > column) &&
                         !coarse(scene, scene.draws[s.id], objects[s.id])) {
                         const auto& obj = objects[s.id];
-                        // Land goes on for kilometres outside the column. Each pair of faces of a box ends every
-                        // line along the sun, so the nearest end over the column holds for what is in it.
+                        // Large terrain extends far beyond the column. Each pair of opposite box faces limits every
+                        // line along the sun direction, so the smallest of these limits over the column bounds its
+                        // content.
                         const auto from = obj.bounds.center - foot, reach = obj.bounds.half + spread;
                         for (int axis = 0; axis < 3; ++axis)
                             if (az[axis] > 1.e-6f) {
@@ -1729,7 +1732,7 @@ inline void Set::prepare(uint32_t count, uint32_t pageSize, const Options& optio
                                  (uint64_t(SUN + 1) << 32) | (uint64_t(faces) << 24);
                 const auto last = std::ranges::find_if(slots, [&](const Slot& slot) { return slot.key == key && slot.wide; });
                 const float reach = map ? options.sunReach : std::sqrt(options.sunDistance * options.sunReach), radius = reach * WIDE;
-                // Whole texels, so that a caster keeps its edge from one place of the map to the next.
+                // Snap to whole texels, so that caster edges do not change when the map moves.
                 const float step = 2 * radius / float(table[3]) * float(std::max(1u, table[3] / 16));
                 glm::vec3 center(0);
                 for (const auto& axis : {x, y, toSun}) {

@@ -9,7 +9,7 @@
 #include <string>
 
 namespace engine::render {
-// Tell `images`, which have only their last levels, where the others are. Throws std::runtime_error.
+// Attaches the location of the missing mip levels to `images`. Throws std::runtime_error.
 inline void readMips(std::span<const std::byte> chunk, std::span<Texture> images, const std::shared_ptr<clusters::Source>& source) {
     const auto need = [](bool ok, const char* what) {
         if (!ok)

@@ -22,7 +22,7 @@ function finder(address, given) {
   };
 }
 
-/** A quick look at the text of the file. A wrong no only costs time: importFile sees it and starts again. */
+/** Inspect the text of the file. A false negative only costs time: importFile detects it and restarts. */
 function wantsTangents(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 20 || view.getUint32(0) !== 0x676c5446) return true; // Not a .glb, so its maps show later.

@@ -3,7 +3,8 @@
 
 #include "../passes/scene-programs.hpp"
 
-// What a browser has of the programs in passes/scene-programs.hpp. It names nothing of the API, so a test lists the same ones.
+// Capabilities of the WebGPU backend for the programs in passes/scene-programs.hpp. Independent of
+// the API headers, so that tests can list the same programs.
 namespace engine::webgpu {
 inline constexpr gpu::passes::programs::Traits sceneTraits{.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true, .thinScaled = true};
 } // namespace engine::webgpu

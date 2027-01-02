@@ -35,10 +35,10 @@ While it plays its clips, its limbs are bodies too. A ray finds the arm that it 
 
 ```cpp
 if (const auto hit = world.ray(from, way); hit && doll.part(hit->body) >= 0)
-    doll.hit(hit->body, glm::normalize(way) * 40.f, hit->at);
+    doll.hit(hit->body, glm::normalize(way) * 8.f, hit->at);
 ```
 
-That limb and what hangs with it give way and find back within half a second. The legs go on walking.
+The limb takes the whole impulse, and the joints pass it on. A rifle bullet has about 8 newton seconds, a punch about 30. The limb and what hangs with it give way and find back within half a second. The legs go on walking.
 
 ### Get up again
 
@@ -76,7 +76,7 @@ Fifty that fall at once take about 1.2 ms a step on one core, and 1.4 ms in a br
 ## When it fails
 
 - **A ragdoll needs an animated model and its limbs.** The model has no joints, or `limbs` came from another model.
-- **A ragdoll has one scale for all axes.** The object is stretched or mirrored. Scale it evenly.
+- **The transform of a ragdoll needs the same scale on all axes.** The object is stretched or mirrored. Scale it evenly.
 - **It explodes when it lets go.** Its limbs start inside a wall or the ground. Lift it a little, or check the size of the parts with `world.draw`.
 - **A joint bends too far.** Its clips do so, or its name says nothing. Set `swing`, `aside` and `twist` of that part.
 - **The feet lag behind.** `doll.update` runs before `world.update`. Keep the order above.

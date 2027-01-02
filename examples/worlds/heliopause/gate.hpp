@@ -177,7 +177,7 @@ public:
   static float rhythm(const Lamp &lamp, float t) {
     const float pick = glm::fract(lamp.tone * 37.7f);
     if (!lamp.hub && pick > .84f)
-      return 0; // Dead.
+      return 0; // A broken lamp.
     return !lamp.hub && pick < .12f && glm::fract(t * 18 / loop + lamp.tone * 9) < .5f ? 0.f : 1.f;
   }
 

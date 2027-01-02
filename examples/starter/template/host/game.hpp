@@ -1,5 +1,5 @@
 #pragma once
-// What your game and the platform files agree on.
+// Interface between the game and the platform files.
 
 #include <engine/device/pipeline.hpp>
 #include <engine/input/input.hpp>
@@ -15,22 +15,21 @@
 #include <vector>
 
 namespace host {
-// Physical positions on a US keyboard. input.hpp gives most of them a button of a gamepad too. For controls of
-// your own, use actions as main.cpp does.
+// Physical key positions on a US keyboard. input.hpp maps most of them to gamepad buttons too. Custom controls
+// use actions, as in main.cpp.
 enum class Key : unsigned {
     w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4,
     digit5, digit6, c
 };
 
-// How much the game asks of the computer. The web page picks one from what the browser
-// reports about the device. Windows uses local memory headroom, --quality or F5 through F8.
-// raster.hpp says what each one means for the renderer.
+// Quality preset. The web page picks one from what the browser reports about the device. Windows uses local
+// memory headroom, --quality or F5 through F8. raster.hpp maps each preset to renderer settings.
 enum class Preset : unsigned { low, medium, high };
 // The quality in use. The platform file sets it before createGame and before Game::choose.
 inline Preset preset = Preset::high;
 // Pinned locale for deterministic automated captures (default "en-US").
 inline std::string locale = "en-US";
-// True in automated runs, which make no noise. The platform file sets it before createGame.
+// True in automated runs, which are silent. The platform file sets it before createGame.
 inline bool quiet = false;
 // Keyboard, mouse, gamepads and touch. The platform file opens them before createGame and polls them before
 // every Game::update. Make your engine::input::Actions from them.
@@ -40,7 +39,7 @@ inline const engine::input::Actions* keys = nullptr; // The actions behind Input
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.
     glm::vec2 look{0};                 // Radians turned since the last frame. Right and up are positive.
-    glm::vec2 stick{0};                // The left stick of a gamepad, or the one on a touchscreen.
+    glm::vec2 stick{0};                // Left stick of a gamepad or the touchscreen stick.
 
     [[nodiscard]] bool down(Key key) const { return held >> unsigned(key) & 1; }
     [[nodiscard]] bool pressed(Key key) const { return edges >> unsigned(key) & 1; } // This frame only.
@@ -54,20 +53,21 @@ struct Input {
     }
 };
 
-// What ./dev saw saved while the game runs.
+// Kind of change that ./dev detected while the game runs.
 enum class Saved {
     values,  // Only numbers and words in game.json.
     models,  // A model, or the list of models in game.json.
-    shaders, // A surface shader, and perhaps the rest too.
+    shaders, // A surface shader, possibly together with models and values.
     sounds,  // A file in sounds/.
 };
 
-// What the player chose, from one start to the next: controls, volume, language. Written soon after each change.
-// Scripted runs find nothing and keep nothing, so a test never depends on who runs it. The same holds for saves.
+// Player settings that persist between runs: controls, volume, language. Written shortly after each change.
+// Scripted runs neither load nor store settings or saves, so tests are reproducible.
 [[nodiscard]] engine::save::Settings& settings();
-// For the saved games of your game: engine::save::Store saves{host::saveOptions()};
+// Options for the saved games: engine::save::Store saves{host::saveOptions()};
 [[nodiscard]] engine::save::Store::Options saveOptions();
-// What the player sees, small, for a list of saves. Call it at the end of Game::draw. Empty in scripted runs.
+// Small copy of what the player sees, cropped to this size, for a list of saves. Call it at the end of
+// Game::draw. Empty in scripted runs.
 [[nodiscard]] engine::save::Picture picture(unsigned width = 320, unsigned height = 180);
 
 inline Input scripted(unsigned frame);
@@ -157,25 +157,24 @@ class Game {
     virtual void update(const Input& input, float seconds) = 0;
     virtual void draw(unsigned width, unsigned height) = 0;
     virtual engine::gpu::Pipeline& renderer() = 0;
-    // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
-    // Override it to play your own game the same way every time, for a test.
+    // Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser. Override it to replay a
+    // game deterministically in a test.
     virtual Input script(unsigned frame);
     // The active host::preset changed. Select prepared settings for this level.
     // A game that does not override this keeps the quality it started with.
     virtual void choose() {}
-    // Escape or the start button of a gamepad went down. Return true when the game used it, for
-    // example to close a panel or open a menu. Otherwise Escape closes the window on Windows. A page
-    // cannot close itself. Asked once a press, before the update of that frame. Alt+F4 and the close
-    // button always close.
+    // Escape or the start button of a gamepad was pressed. Return true when the game handled it, for example by
+    // closing a panel or opening a menu. Otherwise Escape closes the window on Windows; a web page cannot close
+    // itself. Called once per press, before the update of that frame. Alt+F4 and the close button always close.
     virtual bool escape() { return false; }
 
-    // The player closes the game or turns to another tab, and may never come back. Save here.
+    // The player closes the game or switches to another tab. The game may not resume, so save here.
     virtual void leave() {}
 
     // Used by ./dev while the game runs. A packaged game never calls these.
     // A model, a shader, a sound or game.json was saved.
     virtual void reload(Saved saved) { (void)saved; }
-    // What to keep when a C++ edit restarts the game, and how to take it back.
+    // State that survives the restart after a C++ edit.
     [[nodiscard]] virtual std::vector<float> save() const { return {}; }
     virtual void restore(std::span<const float> saved) { (void)saved; }
     // On-demand state snapshot hooks for ./dev check, ./dev shot and window.game.snapshot().
@@ -192,12 +191,11 @@ class Game {
     virtual void inspect(StateSnapshot& out) const { (void)out; }
     // Override to add game-specific fields (for example score or health). Default adds nothing.
     virtual void state(StateWriter& out) const { (void)out; }
-    std::string problem; // Why the last save could not be used. Show it until ./dev clears it.
+    std::string problem; // Reason why the last save was rejected. Display it until ./dev clears it.
 };
 
-// For ./dev shot with "record", after the draw of a picture. The first one after a cut has no earlier
-// ones to build on and would look rough. Hold its moment in frames of no length until it is as clean
-// as the others.
+// For ./dev shot with "record", after drawing a picture. The first picture after a cut has no temporal history.
+// Repeats that picture with a zero time step until the history is complete, for at most 16 frames.
 inline void settle(Game& game, const Input& input, unsigned width, unsigned height) {
     for (unsigned held = 0; held < 16 && game.renderer().temporalState().historyFrames == held; ++held) {
         game.update({.held = input.held}, 0);

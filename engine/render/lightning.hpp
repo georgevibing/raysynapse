@@ -1,10 +1,12 @@
 #pragma once
-// Lightning as numbers: when and where a storm flashes, how bright the flash is at any time, the path of a bolt, the light
-// it gives to clouds and ground, and the thunder that follows. Needs GLM alone and no graphics device. See docs/open-sky.md.
+// Lightning model: flash times and positions of a storm, brightness over time, channel geometry, the light on clouds
+// and ground, and thunder. Requires only GLM and no graphics device. See docs/open-sky.md.
 //
-// Everything is a pure function of the storm and the time in seconds, so a replay, a seek and a network game agree without
-// any saved state. By default each flash is one rise and one fall, and at least a second lies between two of them: quick
-// flicker can harm people who are sensitive to light.
+// Every result is a pure function of the storm and the time in seconds, so replays, seeking and network sessions agree
+// without stored state. By default a flash is a single rise and decay. Flashes do not overlap and start at least one
+// second apart at every rate, also while the rates change, which limits flicker for photosensitive viewers. Change the
+// rates smoothly, over several seconds: a flash that burns during a change can appear late, end early or pass to another
+// storm, and each of these is one more change of the brightness.
 #include "open-sky.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -16,27 +18,27 @@
 #include <vector>
 
 namespace engine::render {
-// A thunderstorm. Positions are world X and Z in metres. The default never flashes.
+// A thunderstorm. Positions are world X and Z in metres. By default it produces no flashes.
 struct Storm {
-    float flashRate = 0;        // Flashes a minute. Above 30 it stays at 30. Common storms have 2 to 10. [0, 60].
-    glm::dvec2 centre{0};       // Where the storm stands now. Move it with the clouds: everything goes with it.
-    float radius = 8000;        // Metres around it where it flashes. [0, 100000].
-    float base = 1200;          // World Y of the underside of its cloud. [-100000, 100000].
-    float top = 9000;           // World Y of its top, above the base.
-    float ground = 0;           // World Y that bolts strike.
-    float anvil = 0;            // World Y of the top of its anvil. Crawlers run along the underside. 0: along its base.
-    glm::vec2 anvilReach{0};    // Metres from the middle of its top to the far end of the anvil.
-    glm::vec2 lean{0};          // Metres from the centre to the middle of its top, which stands aside in the wind.
+    float flashRate = 0;        // Flashes per minute. Typical storms have 2 to 10. [0, mostFlashes].
+    glm::dvec2 centre{0};       // Current position. Advect it with the clouds. Flashes are placed relative to it.
+    float radius = 8000;        // Horizontal extent of the flashes, metres. [0, 100000].
+    float base = 1200;          // World Y of the cloud base. [-100000, 100000].
+    float top = 9000;           // World Y of the cloud top, above the base.
+    float ground = 0;           // World Y of the ground that bolts strike.
+    float anvil = 0;            // World Y of the anvil top. Crawlers follow its underside. 0: along the base.
+    glm::vec2 anvilReach{0};    // Offset from the centre of the cloud top to the far end of the anvil, metres.
+    glm::vec2 lean{0};          // Offset from `centre` to the centre of the cloud top under wind shear, metres.
     std::uint32_t seed = 0;
     LightningLook look{};
-    // Several storms at once take turns, so that no two of them flash within a second. Number those that flash from 0 and
-    // give each their count. All of them together then flash at most 30 times a minute.
-    std::uint32_t index = 0, count = 1;
+    // Concurrent storms share one sequence of flashes, so no two overlap. `total`: sum of the flashRate of all of them,
+    // at most mostFlashes. 0 for a single storm. `before`: sum over the storms listed before this one.
+    float before = 0, total = 0;
     bool operator==(const Storm&) const = default;
 };
 
-// The lightning of OpenSky::clouds.storms[number], as gpu::Pipeline draws it: at OpenSky::time in seconds. Give it to
-// thunder() for the sound, or to flashes() to know when it strikes. A flashRate of 0: that storm does not flash.
+// The lightning of OpenSky::clouds.storms[number] as gpu::Pipeline draws it at OpenSky::time in seconds. Input for
+// thunder() and flashes(). The flashRate is 0 when that storm does not flash.
 [[nodiscard]] inline Storm skyStorm(const OpenSky& sky, std::size_t number) {
     Storm s;
     s.flashRate = 0;
@@ -53,7 +55,7 @@ struct Storm {
     s.top = std::max(s.base + 1000, s.ground + sky.clouds.ceiling);
     s.seed = sky.clouds.seed * 4 + std::uint32_t(number);
     s.look = sky.lightning;
-    if (storm.age > .3f && storm.age < .95f && storm.anvil > 2 * storm.radius) { // It takes hours to spread.
+    if (storm.age > .3f && storm.age < .95f && storm.anvil > 2 * storm.radius) { // Only a mature storm has an anvil.
         s.anvil = s.ground + sky.clouds.ceiling;
         const float wind = glm::length(sky.clouds.wind), age = std::clamp((storm.age - .25f) / .5f, 0.f, 1.f);
         if (wind > 0) {
@@ -61,36 +63,43 @@ struct Storm {
             s.lean = sky.clouds.wind * (sky.clouds.shear * std::max(0.f, s.anvil - s.base) / wind);
         }
     }
-    s.count = std::uint32_t(std::ranges::count_if(storms, flashing));
-    s.index = std::uint32_t(std::count_if(storms.begin(), storms.begin() + std::ptrdiff_t(number), flashing));
+    for (std::size_t i = 0; i < storms.size(); ++i)
+        if (flashing(storms[i])) {
+            if (i == number)
+                s.before = s.total;
+            s.total += storms[i].flashes;
+        }
     return s;
 }
 
 enum class FlashKind : std::uint8_t {
-    inside,  // It stays in the cloud, which shines. Its channels are not drawn.
-    bolt,    // It strikes the ground.
-    crawler, // It runs along the underside of the cloud in long arms.
+    inside,  // Intracloud. Illuminates the cloud, its channels are not drawn.
+    bolt,    // Cloud to ground.
+    crawler, // Long horizontal arms along the underside of the cloud.
 };
-// One flash.
+// A single lightning flash.
 struct Flash {
-    double start = 0;         // Seconds.
-    glm::dvec2 place{0};      // World X and Z, moving with the storm.
-    float height = 0;         // World Y of its brightest part in the cloud.
-    float strength = 1;       // 1 is common, .3 faint, 2 rare.
+    double start = 0;         // Start time, s.
+    glm::dvec2 place{0};      // World X and Z at the current storm position.
+    float height = 0;         // World Y of the brightest part inside the cloud.
+    float strength = 1;       // Relative intensity: 1 typical, .3 faint, 2 rare.
     FlashKind kind = FlashKind::inside;
-    std::uint32_t seed = 0;   // Of its path.
+    std::uint32_t seed = 0;   // Seed of the channel geometry.
 };
 
 namespace detail {
-inline constexpr double flashCell = 2, flashLong = 1; // Seconds: at most one flash begins in the first half of each cell.
-[[nodiscard]] constexpr std::uint32_t flashMix(std::uint32_t a) noexcept { // As weather::detail::scramble.
+// Time is divided into cells, and a flash can start at two places in each: at its start and flashLong later. The places
+// do not depend on the rates, so a change of the rates adds or removes flashes but never moves them. A flash is dark
+// after flashLong, when the next one can start.
+inline constexpr double flashCell = 2, flashLong = 1; // Seconds.
+[[nodiscard]] constexpr std::uint32_t flashMix(std::uint32_t a) noexcept { // Same as weather::detail::scramble.
     a ^= a >> 16;
     a *= 0x7feb352du;
     a ^= a >> 15;
     a *= 0x846ca68bu;
     return a ^ (a >> 16);
 }
-// Numbers in [0, 1), one after the other.
+// Sequence of pseudorandom numbers in [0, 1).
 struct FlashDice {
     std::uint32_t state;
     double operator()() noexcept {
@@ -99,12 +108,12 @@ struct FlashDice {
     }
 };
 [[nodiscard]] inline bool crawlsAbove(const Storm& s) { return s.anvil > s.base && glm::length(s.anvilReach) > 0; }
-// World Y just below the cloud. An anvil is deep where the storm feeds it, and thinner toward its rim and far out, as
+// World Y just below the cloud. The anvil is thickest above the updraft and thins toward its rim and its far end, as
 // stormAnvil() in open-sky-cloud-bodies.slang draws it.
 [[nodiscard]] inline float crawlHeight(const Storm& s, glm::dvec2 at) {
     if (!crawlsAbove(s))
         return s.base - 60;
-    // Kilometres, with the numbers called ANVIL_ in open-sky-cloud-shape.slang.
+    // In kilometres. The constants match ANVIL_ in open-sky-cloud-shape.slang.
     const glm::dvec2 reach = glm::dvec2(s.anvilReach) / 1000., way = glm::normalize(reach), d = (at - s.centre - glm::dvec2(s.lean)) / 1000.;
     const double r = std::max(.1f, s.radius) / 1000., end = glm::length(reach), core = std::clamp(.24e-3 * (s.anvil - s.base), .46 * r, .9 * r);
     const double root = .92 * r + 2 * (core - .46 * r), ahead = 1.25 * r * r / std::max(2., (end - 3.2 * r) / 3.1);
@@ -119,10 +128,10 @@ struct FlashDice {
 
 inline void validateStorm(const Storm& s) {
     const auto check = [](double v, double low, double high, const char* text) {
-        if (!(v >= low && v <= high)) // NaN compares false and is refused.
+        if (!(v >= low && v <= high)) // Also rejects NaN.
             throw std::invalid_argument(text);
     };
-    check(s.flashRate, 0, 60, "Storm::flashRate must be in [0, 60] a minute");
+    check(s.flashRate, 0, mostFlashes, "Storm::flashRate must be in [0, 60] a minute, one a second");
     check(std::abs(s.centre.x) + std::abs(s.centre.y), 0, 1e9, "Storm::centre must be finite metres within 1000000000");
     check(s.radius, 0, 100000, "Storm::radius must be in [0, 100000] metres");
     check(s.base, -100000, 100000, "Storm::base must be metres within 100000");
@@ -130,53 +139,67 @@ inline void validateStorm(const Storm& s) {
     check(s.ground, -100000, s.base, "Storm::ground must be below Storm::base");
     check(s.anvil, -100000, 200000, "Storm::anvil must be metres within 200000");
     check(std::abs(s.lean.x) + std::abs(s.lean.y), 0, 200000, "Storm::lean must be metres within 200000");
-    check(s.count, 1, 64, "Storm::count must be in [1, 64]");
-    check(s.index, 0, double(s.count) - 1, "Storm::index must be below Storm::count");
+    // The factor allows for rounding of the sums.
+    check(s.total, 0, mostFlashes * 1.00001, "Storm::total must be in [0, 60] a minute, one a second");
+    check(s.before, 0, s.total > 0 ? s.total * 1.00001 - s.flashRate : 0, "Storm::before and Storm::flashRate must lie within Storm::total");
     validateLightningLook(s.look);
 }
 
-// The flashes that begin in [from, to), the oldest first. At most the last 512.
+// All flashes that start in [from, to), in ascending order. The cost is proportional to the length of the range, which
+// is at most one day. Both times must be within 1e12 seconds of zero.
 [[nodiscard]] inline std::vector<Flash> flashes(const Storm& s, double from, double to) {
     validateStorm(s);
+    if (!(std::abs(from) <= 1e12) || !(std::abs(to) <= 1e12)) // Also rejects NaN.
+        throw std::invalid_argument("flashes needs times within 1000000000000 seconds of zero");
+    if (to - from > 86400)
+        throw std::invalid_argument("flashes needs a range of at most 86400 seconds, one day. After a jump in time begin at the new time");
     std::vector<Flash> found;
-    if (!(s.flashRate > 0) || !(to > from) || !std::isfinite(from) || !std::isfinite(to))
+    if (!(s.flashRate > 0) || !(to > from))
         return found;
     using namespace detail;
-    const double chance = std::min(1., s.flashRate * flashCell * s.count / 60);
-    auto last = std::int64_t(std::floor(to / flashCell)), first = std::max(std::int64_t(std::floor(from / flashCell)), last - 511);
-    for (auto cell = first; cell <= last; ++cell) {
+    const bool shared = s.total > s.flashRate;
+    const double total = shared ? s.total : s.flashRate;
+    const auto last = std::int64_t(std::floor(to / flashCell));
+    for (auto cell = std::int64_t(std::floor(from / flashCell)); cell <= last; ++cell) {
         const auto n = std::uint64_t(cell);
-        // Each storm has one cell of every `count`, in an order that changes. The same for all, so without the seed.
-        const auto m = std::int64_t(s.count), place = (cell % m + m) % m, round = (cell - place) / m;
-        if (m > 1 && (std::uint32_t(place) + flashMix(std::uint32_t(round)) % s.count) % s.count != s.index)
-            continue;
-        FlashDice dice{flashMix(std::uint32_t(n) ^ flashMix(std::uint32_t(n >> 32) + s.seed * 0x85ebca6bu))};
-        const double here = dice(), when = (double(cell) + dice() * (flashCell - flashLong) / flashCell) * flashCell;
-        if (here >= chance || when < from || when >= to)
-            continue;
-        Flash f;
-        f.start = when;
-        const double around = 2 * std::numbers::pi * dice(), out = s.radius * std::sqrt(dice());
-        f.place = s.centre + glm::dvec2(std::cos(around), std::sin(around)) * out;
-        f.strength = float(.35 * std::pow(6., dice()));
-        const double which = dice(), tall = s.top - s.base, up = dice();
-        f.kind = which < s.look.bolts ? FlashKind::bolt : which < s.look.bolts + (1 - s.look.bolts) * s.look.crawlers ? FlashKind::crawler : FlashKind::inside;
-        if (f.kind == FlashKind::inside) // The towers stand in the middle of a storm. Beside them it would be seen in clear air.
-            f.place = s.centre + .3 * (f.place - s.centre);
-        // Most of the charge lies low in the cloud and some of it high up.
-        f.height = float(s.base + tall * (f.kind == FlashKind::bolt ? .1 + .12 * up : up < .65 ? .08 + .35 * up : .45 + .3 * up));
-        if (f.kind == FlashKind::crawler && detail::crawlsAbove(s)) // Where the storm feeds its anvil.
-            f.place = s.centre + glm::dvec2(s.lean) + glm::normalize(glm::dvec2(s.anvilReach)) * (1.2 * s.radius) + .5 * (f.place - s.centre);
-        if (f.kind == FlashKind::crawler)
-            f.height = detail::crawlHeight(s, f.place);
-        f.seed = dice.state;
-        found.push_back(f);
+        const auto seeded = [n](std::uint32_t seed) { return FlashDice{flashMix(std::uint32_t(n) ^ flashMix(std::uint32_t(n >> 32) + seed))}; };
+        // Storms of one sequence draw the same numbers here, independent of their seeds. A single storm draws its own,
+        // so its flashes change once when a second storm begins to flash.
+        auto common = seeded(shared ? 0x6c8e9cf5u : s.seed * 0x85ebca6bu);
+        const unsigned first = common() < .5 ? 0 : 1; // Rates of up to 30 use only this place.
+        for (unsigned place = 0; place < 2; ++place) {
+            const double when = double(cell) * flashCell + place * flashLong;
+            const double above = 30 * ((place == first ? 0 : 1) + common()); // The place is in use above this total rate.
+            // Each storm owns a share of the places in proportion to its rate. Storms that grow or fade together keep
+            // their shares, so none of their flashes passes to another storm.
+            const double turn = total * common() - s.before;
+            if (above >= total || turn < 0 || turn >= s.flashRate || when < from || when >= to)
+                continue;
+            auto dice = seeded(s.seed * 0x85ebca6bu + place + 1);
+            Flash f;
+            f.start = when;
+            const double around = 2 * std::numbers::pi * dice(), out = s.radius * std::sqrt(dice());
+            f.place = s.centre + glm::dvec2(std::cos(around), std::sin(around)) * out;
+            f.strength = float(.35 * std::pow(6., dice()));
+            const double which = dice(), tall = s.top - s.base, up = dice();
+            f.kind = which < s.look.bolts ? FlashKind::bolt : which < s.look.bolts + (1 - s.look.bolts) * s.look.crawlers ? FlashKind::crawler : FlashKind::inside;
+            if (f.kind == FlashKind::inside) // Keep intracloud flashes within the towers near the storm centre.
+                f.place = s.centre + .3 * (f.place - s.centre);
+            // Most of the charge is in the lower cloud, a smaller part in the upper.
+            f.height = float(s.base + tall * (f.kind == FlashKind::bolt ? .1 + .12 * up : up < .65 ? .08 + .35 * up : .45 + .3 * up));
+            if (f.kind == FlashKind::crawler && detail::crawlsAbove(s)) // Start at the updraft side of the anvil.
+                f.place = s.centre + glm::dvec2(s.lean) + glm::normalize(glm::dvec2(s.anvilReach)) * (1.2 * s.radius) + .5 * (f.place - s.centre);
+            if (f.kind == FlashKind::crawler)
+                f.height = detail::crawlHeight(s, f.place);
+            f.seed = dice.state;
+            found.push_back(f);
+        }
     }
     return found;
 }
 
-// How bright a flash is `after` seconds from its start, 0 to 1. It rises for a twentieth of a second, a crawler for a
-// quarter of one, fades within half a second and is gone after one.
+// Brightness of a flash `after` seconds from its start, in [0, 1]. Rises within 0.05 s, or 0.25 s for a crawler, decays
+// within about half a second and is zero after one second.
 [[nodiscard]] inline float flashGlow(const Flash& f, double after, const LightningLook& look = {}) {
     if (!(after > 0) || after >= detail::flashLong)
         return 0;
@@ -186,14 +209,14 @@ inline void validateStorm(const Storm& s) {
         const double x = std::min(1., t / rise);
         return x * x * (3 - 2 * x) * std::exp(-std::max(0., t - rise) / fall);
     };
-    const double end = std::min(1., (detail::flashLong - after) / .3); // Down to nothing, not cut.
+    const double end = std::min(1., (detail::flashLong - after) / .3); // Fades to zero at flashLong.
     const double rise = f.kind == FlashKind::crawler ? .25 : .05, fall = .22, t = after / look.duration;
     if (!look.flicker || f.kind == FlashKind::crawler)
         return float(stroke(t, rise, fall) * end);
     detail::FlashDice dice{f.seed ^ 0x51ed270bu};
     double most = 0, at = 0;
     const int strokes = 2 + int(dice() * 4);
-    for (int i = 0; i < strokes; ++i) { // They come no quicker in a short flash.
+    for (int i = 0; i < strokes; ++i) { // The stroke interval does not scale with `duration`.
         most = std::max(most, (i ? .4 + .5 * dice() : 1) * stroke(after - at, .008, .05));
         at += .1 + .06 * dice();
     }
@@ -201,37 +224,40 @@ inline void validateStorm(const Storm& s) {
 }
 
 // ---------------------------------------------------------------------------
-// The channels
+// Channels
 
-// A straight piece of a channel, world metres.
+// A straight segment of a channel, in world metres.
 struct BoltPiece {
     glm::vec3 from{0}, to{0};
-    float bright = 1;  // Beside the mean of the main channel.
-    float after = 0;   // Seconds from the start of the flash until it shines.
-    bool main = false; // Part of a channel that carries the flash. The others are branches, which end in the air.
+    float bright = 1;  // Brightness relative to the mean of the main channel.
+    float after = 0;   // Delay from the start of the flash, s.
+    bool main = false; // True for channels that carry the current, false for branches that end in the air.
 };
-// The channels of a flash, at most 2048 pieces.
+// Most segments of one BoltPath, and most separate channels with main = true in it: a bolt has one in the cloud, one to the
+// ground and up to three forks, a crawler up to four arms. They limit the storage and the drawing cost of a flash.
+inline constexpr std::size_t boltSegments = 2048, boltChannels = 5;
 struct BoltPath {
     std::vector<BoltPiece> pieces;
-    std::array<glm::vec3, 4> inside{}; // Its three main stretches in the cloud, or along the underside.
-    glm::vec3 base{0}, foot{0};        // Where a bolt leaves the cloud and where it strikes. Equal for the others.
+    bool cut = false; // Segments beyond the limit are missing. Lower LightningLook::branches or reach.
+    std::array<glm::vec3, 4> inside{}; // End points of the three main segments in the cloud, or along its underside.
+    glm::vec3 base{0}, foot{0};        // Where a bolt leaves the cloud and where it strikes. Equal for other kinds.
 };
-// The path of a flash. It wanders on a large scale and bends sharply on a small one, sends a few long branches and many
-// twigs, which fade toward their ends, and stays the same while it shines.
-//   A bolt comes out of the cloud and down to the ground, and in some flashes to several places of it.
-//   A crawler runs along the underside in two to four arms, with branches that hardly turn away from them.
-//   A flash inside goes through the cloud on the level.
+// Channel geometry of a flash by midpoint displacement, constant for its lifetime. Branches and their twigs fade toward
+// their ends.
+//   bolt: from the cloud to the ground, with optional forks to further strike points.
+//   crawler: two to four arms along the underside of the cloud, with branches at small angles.
+//   inside: a mostly horizontal channel through the cloud.
 [[nodiscard]] inline BoltPath boltPath(const Storm& s, const Flash& f) {
-    constexpr std::size_t most = 2048;
-    constexpr float speed = 25000; // Metres a second of arms that grow, slow enough to be seen.
+    constexpr std::size_t most = boltSegments;
+    constexpr float speed = 25000; // Propagation speed of crawler arms, m/s.
     BoltPath path;
     auto& pieces = path.pieces;
     detail::FlashDice dice{f.seed};
     const auto& look = s.look;
-    // Each channel has numbers of its own, so it stays where it is when a game asks for more branches.
+    // Each channel has its own random sequence, so the number of branches does not change the others.
     const auto begin = [&dice, &f](std::uint32_t which) { dice.state = detail::flashMix(f.seed ^ which * 0x9e3779b9u); };
-    // One draw in each expression: C++ does not say which of two comes first, and compilers differ. A bolt then has the
-    // same path on every platform.
+    // One draw per expression: the evaluation order of operands is unspecified, and the path must be the same on every
+    // compiler.
     const auto between = [&dice](double a, double b) { return float(a + (b - a) * dice()); };
     const auto side = [&dice](float up) {
         const double x = dice() + dice() - 1, y = dice() + dice() - 1, z = dice() + dice() - 1;
@@ -242,8 +268,8 @@ struct BoltPath {
         return int(look.branches * each + dice());
     };
     using Line = std::vector<glm::vec3>;
-    // A line that is broken in the middle again and again, by the same share of its length, and by more at first. `up`:
-    // how far it may wander in height.
+    // Midpoint displacement in proportion to the segment length, with a larger offset in the first subdivisions. `up`
+    // scales the vertical offset.
     const auto broken = [&](glm::vec3 a, glm::vec3 b, float smallest, float wander, float up) {
         Line line{a, b};
         for (float size = glm::distance(a, b); size > smallest && line.size() < 512; size *= .5f) {
@@ -259,10 +285,15 @@ struct BoltPath {
         }
         return line;
     };
-    // Some lengths of a channel shine more than others. Gives back when it has reached its end.
+    // Appends a main channel with brightness variation along its length, and propagation delay when `quick` is
+    // positive.
     const auto channel = [&](const Line& line, float bright, float after, float quick) {
         double shine = 1, next = 1;
-        for (std::size_t i = 0; i + 1 < line.size() && pieces.size() < most; ++i) {
+        for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+            if (pieces.size() >= most) {
+                path.cut = true;
+                break;
+            }
             if (i % 6 == 0)
                 shine = next, next = .55 * std::pow(3., dice());
             pieces.push_back({line[i], line[i + 1], bright * float(glm::mix(shine, next, double(i % 6) / 6)), after, true});
@@ -270,27 +301,36 @@ struct BoltPath {
                 after += glm::distance(line[i], line[i + 1]) / quick;
         }
     };
-    // A branch from a place of a line, and its twigs. It loses all of its light on the way. `spread`: how far it turns away.
+    // Recursively adds a branch and its twigs. Brightness falls to zero at the tip. `spread`: range of the tangent of
+    // the branching angle.
     const auto grow = [&](auto&& self, const Line& from, double at, float length, float bright, glm::vec2 spread, float flat, float after, float quick, int order) -> void {
         const auto root = std::min(from.size() - 2, std::size_t(at * double(from.size() - 1)));
         const glm::vec3 a = from[root], ahead = glm::normalize(from[std::min(from.size() - 1, root + 8)] - a);
         const auto turn = float(2 * std::numbers::pi * dice());
         const glm::vec3 other = glm::normalize(glm::cross(ahead, std::abs(ahead.y) < .9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0)));
         glm::vec3 way = ahead + between(spread.x, spread.y) * (std::cos(turn) * other + flat * std::sin(turn) * glm::cross(ahead, other));
-        if (flat == 1) // They fall, and none climbs back to the cloud.
+        if (flat == 1) // Branches of a bolt always point downward.
             way.y = std::min(way.y - .25f, -.05f);
         way = glm::normalize(way);
         if (way.y < 0)
             length = std::min(length, .9f * std::max(1.f, a.y - s.ground) / -way.y);
-        if (length < 20 || pieces.size() + 8 > most)
+        if (length < 20)
             return;
+        if (pieces.size() + 8 > most) {
+            path.cut = true;
+            return;
+        }
         if (quick > 0)
             for (std::size_t i = 0; i < root; ++i)
                 after += glm::distance(from[i], from[i + 1]) / quick;
-        const auto branch = broken(a, a + way * length, std::min(quick > 0 ? 60.f : 24.f, length / 5), .18f, flat == 1 ? .5f : .12f); // At least 8 pieces, to fade over.
+        const auto branch = broken(a, a + way * length, std::min(quick > 0 ? 60.f : 24.f, length / 5), .18f, flat == 1 ? .5f : .12f); // At least 8 segments to fade.
         const auto count = float(branch.size() - 1);
         float later = after;
-        for (std::size_t i = 0; i + 1 < branch.size() && pieces.size() < most; ++i) {
+        for (std::size_t i = 0; i + 1 < branch.size(); ++i) {
+            if (pieces.size() >= most) {
+                path.cut = true;
+                break;
+            }
             pieces.push_back({branch[i], branch[i + 1], bright * std::pow(1 - (float(i) + .5f) / count, 1.7f), later, false});
             if (quick > 0)
                 later += glm::distance(branch[i], branch[i + 1]) / quick;
@@ -305,8 +345,8 @@ struct BoltPath {
         }
     };
     const glm::vec2 place(f.place);
-    // Toward the middle of the storm more than away from it, or the channel leaves the cloud.
-    // A crawler goes out along the anvil instead.
+    // Bias the direction toward the storm centre, so that the channel stays inside the cloud, or along the anvil for a
+    // crawler above.
     const bool above = f.kind == FlashKind::crawler && detail::crawlsAbove(s);
     const glm::vec2 centre = above ? s.anvilReach : glm::vec2(glm::dvec2(s.centre) - f.place);
     const float away = glm::length(centre);
@@ -320,7 +360,7 @@ struct BoltPath {
     };
 
     if (f.kind == FlashKind::crawler) {
-        // Two long arms that go apart, and one or two shorter ones between them.
+        // Two long diverging arms, and up to two shorter ones in between.
         const float longest = std::max(1500.f, std::min(9000.f, 1.6f * s.radius)) * between(.6, 1);
         const int arms = 2 + int(dice() * 2.4);
         Line whole;
@@ -344,7 +384,7 @@ struct BoltPath {
         quarters(whole);
         return path;
     }
-    // On the level through the cloud. A bolt leaves it from its end.
+    // Horizontal channel through the cloud. A bolt continues from its end.
     const bool bolt = f.kind == FlashKind::bolt;
     const float half = std::max(300.f, std::min(bolt ? 1800.f : 2600.f, (bolt ? .8f : .4f) * s.radius)) * between(.5, 1);
     if (!bolt) {
@@ -373,7 +413,7 @@ struct BoltPath {
         }
     };
     branched(down, 1, 0, 5, 11);
-    // Other places that the same flash strikes.
+    // Further strike points of the same flash.
     begin(1);
     if (dice() < look.forks)
         for (int more = 1 + int(dice() * 2.3); more > 0; --more) {
@@ -392,19 +432,19 @@ struct BoltPath {
 // ---------------------------------------------------------------------------
 // Light
 
-// The light that a flash casts at a moment, for clouds, rain, haze and ground: from three stretches of its channel in the
-// cloud and, of a bolt, from the one below.
+// Light emitted by a flash at a given time, for clouds, rain, haze and ground: three segments inside the cloud and, for
+// a bolt, one below it.
 struct FlashLights {
     std::array<glm::vec3, 4> inside{}; // World metres. See BoltPath.
     glm::vec3 base{0}, foot{0};
-    float within = 0, below = 0;       // Shares of the light that come from in the cloud and from below it. Both 0: no flash.
-    float intensity = 0;               // Candela of all of it. From far away a face turned to it gets intensity / metres^2
-                                       // lux, in the colour flashColor * LightningLook::color.
+    float within = 0, below = 0;       // Fractions of the light emitted inside and below the cloud. Both 0: no flash.
+    float intensity = 0;               // Total luminous intensity, cd. The far-field illuminance on a facing surface is
+                                       // intensity / metres^2 lux, in the colour flashColor * LightningLook::color.
 };
-// Candela of a common flash at its brightest. Over the quarter of a second that flashGlow takes it gives 120 million lumen
-// seconds, as much light as four or five first strokes.
+// Peak intensity of a typical flash in candela. Integrated over flashGlow (about 0.25 s) it emits 120 million lumen
+// seconds, about four to five first return strokes.
 inline constexpr float flashCandela = 4e7f;
-inline constexpr glm::vec3 flashColor{.872f, .995f, 1.429f}; // As 10000 kelvin. A few kilometres of air leave a trace of blue.
+inline constexpr glm::vec3 flashColor{.872f, .995f, 1.429f}; // Blackbody colour at 10000 K, linear sRGB.
 [[nodiscard]] inline FlashLights flashLights(const Storm& s, double seconds) {
     FlashLights lights;
     for (const auto& f : flashes(s, seconds - detail::flashLong, seconds)) {
@@ -418,7 +458,7 @@ inline constexpr glm::vec3 flashColor{.872f, .995f, 1.429f}; // As 10000 kelvin.
     return lights;
 }
 namespace detail {
-// Lux that the flashes of a sky bring to a place at its time, near enough to tell whether they change the light there.
+// Approximate illuminance in lux from all flashes of a sky at a position, used to detect a change of the lighting.
 [[nodiscard]] inline double flashLux(const OpenSky& sky, glm::dvec3 at) {
     double lux = 0;
     for (std::size_t i = 0; i < sky.clouds.storms.size() && sky.tier != SkyTier::off; ++i)
@@ -434,17 +474,18 @@ namespace detail {
 // ---------------------------------------------------------------------------
 // Thunder
 
-// A clap for the sound of a game.
+// A thunder event for audio playback.
 struct Thunder {
-    double at = 0;          // Seconds when it begins to be heard.
-    float distance = 0;     // Metres to the nearest part of the flash.
-    float rumble = 0;       // Seconds between the sound of its nearest and of its farthest part. Close ones crack, far ones roll.
-    float loudness = 0;     // 0 to 1. 1 within 300 m, half at 1.5 km, nothing beyond 25 km.
-    glm::vec3 position{0};  // World metres of that nearest part.
+    double at = 0;          // Arrival time of the first sound, s.
+    float distance = 0;     // Distance to the nearest part of the flash, metres.
+    float rumble = 0;       // Arrival time difference between its nearest and farthest part, s. Short for close flashes.
+    float loudness = 0;     // [0, 1]. 1 within 300 m, about half at 1.5 km, 0 beyond 25 km.
+    glm::vec3 position{0};  // World position of the nearest part, metres.
     Flash flash{};
 };
-// The thunder that begins to be heard at `listener` in [from, to) seconds, the earliest first. Call it once a frame with the
-// time of the last and of this frame. Sound takes 2.9 seconds for a kilometre.
+// Thunder that arrives at `listener` in [from, to) seconds, in ascending order. Call it once per frame with the
+// previous and the current time. After a jump in time pass the new time as both, or the result holds all thunder in
+// between, and a range of about a day or more is refused. The speed of sound is 343 m/s.
 [[nodiscard]] inline std::vector<Thunder> thunder(const Storm& s, glm::vec3 listener, double from, double to) {
     constexpr double speed = 343, farthest = 25000;
     std::vector<Thunder> claps;

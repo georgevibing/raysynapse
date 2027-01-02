@@ -17,6 +17,7 @@ export const GAME_RULES = Object.freeze({
   roughness: { min: 0, max: 1 },
   metallic: { min: 0, max: 1 },
   glow: { min: 0, max: 65504 },
+  wetting: ['automatic', 'sealed', 'porous', 'foliage'], // In the order of engine::render::Wetting.
   textAt: { min: 0, max: 10000 },
   textSize: { min: 4, max: 400, default: 20 },
   textWhen: ['always', 'wide', 'narrow'],
@@ -26,7 +27,7 @@ export const GAME_RULES = Object.freeze({
   sceneKeys: ['sky', 'sun', 'objects'],
   sunKeys: ['toward', 'light'],
   objectKeys: ['model', 'at', 'turn', 'size'],
-  materialKeys: ['colour', 'roughness', 'metallic', 'glow'],
+  materialKeys: ['colour', 'roughness', 'metallic', 'glow', 'wetting'],
   textKeys: ['words', 'at', 'size', 'when'],
 });
 
@@ -194,6 +195,11 @@ export function buildGameSchema() {
                     description: 'Metallic factor from 0 (dielectric) to 1 (metal).',
                   },
                   glow: vec3(R.glow.min, R.glow.max, 'Emissive RGB radiance from 0 to 65504.'),
+                  wetting: {
+                    type: 'string',
+                    enum: R.wetting,
+                    description: 'How rain changes it: by its roughness ("automatic"), takes no water in ("sealed"), takes water in ("porous") or leaves and grass ("foliage").',
+                  },
                 },
               },
             },

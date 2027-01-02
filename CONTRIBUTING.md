@@ -4,13 +4,13 @@ You can help without a GPU. Try a [first build](docs/build.md#run-the-portable-n
 
 ## What makes a good renderer change?
 
-Read the [architecture contract](ARCHITECTURE.md) and the owning module guide first. In your change, identify the caller and affected ARC rules, the existing extension point, configurations tested, failure and recovery cases, and how to roll back. Ask an independent reviewer to check any boundary change. Run `node --test tools/architecture.test.mjs tools/boundary.test.mjs` before the full checks.
+The [architecture contract](ARCHITECTURE.md) has a [table of tasks](ARCHITECTURE.md#find-the-place-for-a-change) that leads to the place for each change. In your change, identify the caller and affected ARC rules, the existing extension point, configurations tested, failure and recovery cases, and how to roll back. Ask an independent reviewer to check any boundary change. Run `node --test tools/architecture.test.mjs tools/boundary.test.mjs` before the full checks.
 
 Start with the game action that should look better or become easier. A useful report might show a character losing a shadow when a camera cuts, or a model that loads in the viewer and fails in a game. Include the input, the smallest replay, the expected result and the first frame where it goes wrong.
 
-For an API change, show the call in a game loop, name the owner of the data and demonstrate what happens after a failed edit. Prefer one simple path with an explicit way to take control of cost. The [API guide](docs/game-api.md) lists the available paths. Check the [current priorities](docs/roadmap.md#work-order) before starting a large change and use the [review checklist](AGENTS.md#keep-one-way-to-start).
+For an API change, show the smallest program that uses the call: its includes, CMake targets and shaders, data of its own and a visible result. Name the owner of the data and demonstrate what happens after a failed edit. Prefer one simple path with an explicit way to take control of cost. The [API guide](docs/game-api.md) lists the available paths. Check the [current priorities](docs/roadmap.md#work-order) before starting a large change, and follow the [coding conventions](docs/engineering/conventions.md). The [project decisions](docs/engineering/decisions.md) say what is settled.
 
-Develop each renderer feature for [all three backends](AGENTS.md#develop-on-all-three-backends) in the same change. Include the implementation, tests and guide for Windows D3D12, browser WebGPU and native Vulkan. Keep one public setting and explain which technique draws when a capability is missing.
+Develop each renderer feature for [all three backends](docs/engineering/decisions.md#develop-on-all-three-backends) in the same change. Include the implementation, tests and guide for Windows D3D12, browser WebGPU and native Vulkan. Keep one public setting and explain which technique draws when a capability is missing.
 
 ## Get help or share an idea
 
@@ -23,7 +23,7 @@ Develop each renderer feature for [all three backends](AGENTS.md#develop-on-all-
 
 Fork the repository, create a branch from `main` and keep the change focused. A small documentation fix can go straight to a pull request.
 
-1. For a behavior change, update the affected guide, runnable example and test together. Explain how to try it, what to expect, limits and how to undo it.
+1. For a behavior change, update the affected [guide](docs/engineering/documentation.md#guides), runnable example and test together. Explain how to try it, what to expect, limits and how to undo it. Add a line under **Unreleased** in the [changelog](CHANGELOG.md) for what somebody who updates would notice: a new feature, a repaired fault, or a changed call, default, file format or picture. Name the replacement for anything that breaks. Work on the inside, tests and tools needs no line.
 2. Keep `engine/` usable on its own with GLM as the only dependency of `engine::render`. Keep optional modules off by default. Put application logic in the host or example.
 3. Keep builds under `out/`. Remove credentials and private data from logs and captures. Share only material you can publish. Pin new dependencies by hash and record third-party dependencies and assets in [NOTICES.md](NOTICES.md).
 4. Open the pull request against `main`. Link any related issue, describe the result and list checks you ran or could not run. Contributions use the [MIT license](LICENSE).
@@ -42,13 +42,15 @@ The command checks JavaScript syntax and local Markdown file links. Then it runs
 
 When the architecture test fails, start with its first failed test. Each line has the number of a [rule](ARCHITECTURE.md), the file, what to remove and, for an include, the file that brings it in. Repair that one. Some later tests change the same sources on purpose, so they fail along with it.
 
+While you work, build and run one test alone. [A test](ARCHITECTURE.md#a-test) has the commands and the place for a new one.
+
 | Change | What to check |
 | --- | --- |
 | Code or examples | Run `make check` for the CPU core, first frame and viewer tests. Look for `Opaque draws: 1`. |
-| Assets, animation or materials | Also run `make portable` for the optional CPU modules. |
-| Guides | Run `pnpm lint`. Preview the page with [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) and this checkout. |
+| An optional module: text, input, sound, saves, navigation, physics, assets, animation or materials | Run `make portable`. It builds all of them and runs their tests without a graphics card. `make check` leaves these tests out. |
+| Guides or the README | See [what goes where](docs/engineering/documentation.md). Run `pnpm lint`. Preview the page with [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) and this checkout. |
 | The site | Its landing page and look have [their own repository](https://github.com/georgevibing/raysynapse.com). |
-| Rendering | Test all applicable backends. Check D3D12 and hardware WebGPU with the [viewer](examples/model-viewer/README.md) or an example that exercises your change. [Compare the pictures](#compare-pictures-between-the-apis) of all three. For a custom flight shader, run `make games` and open [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) with this checkout. |
+| Rendering | A change to shared code or a shader needs D3D12, Vulkan and hardware WebGPU before it is merged. If you cannot run one of them, say so in the pull request, and a reviewer runs it before the merge. It stays open in the [test log](docs/progress.md) only if nobody here has the hardware. For any other change run the smallest test that decides it. Use the [viewer](examples/model-viewer/README.md) or an example that exercises your change, and [compare the pictures](#compare-pictures-between-the-apis) with those of the other APIs. For a custom flight shader, run `make games` and open [the site](https://github.com/georgevibing/raysynapse.com#what-is-where) with this checkout. |
 
 ### Update the generated files
 
@@ -101,4 +103,6 @@ node tests/vulkan-run.mjs out/vk/device out/faults --faults --d3d12 out/dx/devic
 
 Expect one line for each program and API. A failure names its log. To build every program that needs a card, name the target `engine-hardware-tests`.
 
-For visual changes, compare the same view in motion before and after the change. Use actual captures and identify custom shaders. For each backend, include the GPU, settings, active technique and [fallback](AGENTS.md#build-once-run-everywhere-scale-up). If you lack the hardware, list the untested cases and the commands another contributor can run.
+For visual changes, compare the same view in motion before and after the change. Use actual captures and identify custom shaders. For each backend, include the GPU, settings, active technique and [fallback](ARCHITECTURE.md#arc-05--portable-operations-and-exceptions). List what you could not run, with the commands for the reviewer.
+
+Measure one thing at a time on a graphics card, because another program on it changes the times. Give an interactive test scene a free camera: the backtick key starts it and returns to the view from before.

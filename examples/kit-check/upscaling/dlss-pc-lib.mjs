@@ -1215,7 +1215,7 @@ export function evaluateDlssPcResults({
     }
   }
 
-  // Evaluate the 3 negative controls (each MUST fail the image-quality gate).
+  // Evaluate the 3 negative controls (each must fail the image-quality gate).
   for (const ctrl of controls) {
     totalDebugMessages += ctrl.debugMessages ?? 0;
     if (ctrl.debugMessages > 0)

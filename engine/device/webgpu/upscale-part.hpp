@@ -17,7 +17,8 @@ class UpscalePart {
     // constants and history; the handle survives target replacement.
     struct Programs {
         virtual ~Programs() = default;
-        // After a failure, forgets a download that failed too, so that the next set starts again. False for a usable set.
+        // After a failure, clears the failed download so that the next set starts again. Returns false for a
+        // usable set.
         [[nodiscard]] virtual bool retire() const = 0;
     };
     using SharedPrograms = std::shared_ptr<Programs>;
@@ -33,14 +34,15 @@ class UpscalePart {
         bool groupReady = false; // Optional shader group unpacked; camera prewarming may read it.
     };
     virtual ~UpscalePart() = default;
-    // The shaders come from `shaderDirectory` once their group is there. The context has to load them from it too.
+    // The shaders are loaded from `shaderDirectory` once their group is available. The context must load them from
+    // the same directory.
     virtual void create(const Device&, EffectContext&, gpu::UpscaleFormatTier, bool photometric,
                         const std::filesystem::path& shaderDirectory, SharedPrograms = {}) = 0;
     [[nodiscard]] virtual SharedPrograms sharedPrograms() const = 0;
     // Setup/edit boundary. Prepares the allocation-independent spatial filter even
     // when an FSR allocation was refused. Poll status; never wait on the browser.
     virtual void prepareSpatial(const Inputs&) = 0;
-    // Asks for a size, which draws once progress() has found everything for it.
+    // Requests a size. It is used once progress() has prepared all resources.
     // Failure releases the images and histories; spatial stays.
     virtual void prepare(Extent render, Extent output, bool compositeSnapshot) = 0;
     // Sole setup-progress point: call after computing this view's current budget,
@@ -48,11 +50,11 @@ class UpscalePart {
     // prepareSpatial/prepare record edits; status is a read-only snapshot.
     virtual void progress(std::uint64_t budgetBytes) = 0;
     [[nodiscard]] virtual Status status() = 0;
-    // The steps of passes/upscale.hpp around the scene, in the order of bridge::Masks. `frame` holds the constants of the
-    // scene. The first one clears the masks, which only blended camera pipelines attach.
+    // The steps of passes/upscale.hpp around the scene, in the order of bridge::Masks. `frame` holds the scene
+    // constants. The first step clears the masks, which only blended camera pipelines attach.
     virtual void beginMasks(const wgpu::CommandEncoder&) = 0;
     virtual void reflections(const wgpu::CommandEncoder&, const Source& frame) = 0;
-    // After the sky has encoded its maps. False if this view has no place for its high clouds.
+    // Call after the sky has encoded its maps. Returns false when this view has no target for its high clouds.
     [[nodiscard]] virtual bool take(const CloudInputs&) = 0;
     virtual void clouds(const wgpu::CommandEncoder&, bool cut) = 0;
     virtual void snapshot(const wgpu::CommandEncoder&, const Source& frame) = 0;

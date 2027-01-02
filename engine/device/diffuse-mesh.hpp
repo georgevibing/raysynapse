@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Which triangles of a draw live light traces: the simplest version of its mesh that stays close enough. See
-// docs/indirect-light.md.
+// Selects the triangles that live indirect light traces for a draw: the coarsest level of detail within an error bound.
+// See docs/indirect-light.md.
 #include "../render/error-scale.hpp"
 #include "../render/renderer.hpp"
 
@@ -12,20 +12,20 @@
 #include <vector>
 
 namespace engine::gpu::detail {
-// The simpler versions that DrawStyle names for one draw.
+// Levels of detail that DrawStyle provides for one draw.
 struct DiffuseDetail {
     std::span<const render::MeshLevel> levels{};
     std::uint32_t shift = 0, clusters = render::clusters::NONE;
-    bool glows = false; // It gives light, now or whenever its material has its way.
+    bool glows = false; // Emissive now, or emissive in its material.
 };
 
 struct DiffuseSource {
-    std::span<const std::uint32_t> indices;       // Of Scene::vertices, three to a triangle. Empty with clusters.
+    std::span<const std::uint32_t> indices;       // Into Scene::vertices, three per triangle. Empty with clusters.
     const render::clusters::Data* clusters = nullptr;
-    float error = 0; // How far the triangles may stray from the mesh, in its units.
+    float error = 0; // Maximum geometric error in mesh units.
     bool valid = true;
     std::uint64_t first = 0;
-    bool apart = false; // In Scene::levelIndices rather than Scene::indices.
+    bool apart = false; // The range is in Scene::levelIndices instead of Scene::indices.
 };
 
 // A compact hierarchy is valid only for this exact choice of rigid meshes.
@@ -68,11 +68,11 @@ inline bool packProbeIndices(const render::Scene& scene, std::span<const ProbeRa
     return true;
 }
 
-// Metres between two probes of the finest level, and how far a simpler version may stray from its mesh.
+// Probe spacing of the finest level in metres, and the error bound of a simplified mesh.
 inline constexpr float DIFFUSE_SPACING = .75f, DIFFUSE_ERROR = DIFFUSE_SPACING / 8;
 
-// How far a simpler version may stray from the mesh, in units of the mesh. A thin wall keeps both of its sides, and
-// a lamp keeps the area that gives its light.
+// Error bound of a simplified mesh in mesh units. Limited by the thinnest side, so that a thin wall keeps both faces,
+// and more strictly for emissive draws, so that they keep their area.
 inline float diffuseTolerance(const render::Draw& draw, const glm::mat4& world, float metres, bool glows) {
     if (!(metres > 0))
         return 0;
@@ -84,8 +84,8 @@ inline float diffuseTolerance(const render::Draw& draw, const glm::mat4& world, 
     return stretch > 0 && std::isfinite(stretch) ? metres / stretch : 0.f;
 }
 
-// The smallest error, and at least this one, whose cut needs no page that its Source still has. The coarsest version is
-// always here. Visits what is coarser than the answer.
+// Smallest error, at least `error`, whose cut needs no page that is still streaming. The coarsest level is always
+// resident. Visits only records coarser than the result.
 inline float diffuseHere(const render::clusters::Data& mesh, float error) {
     if (mesh.away.empty())
         return error;
@@ -104,14 +104,14 @@ inline float diffuseHere(const render::clusters::Data& mesh, float error) {
     return error;
 }
 
-// The levels of a DrawStyle, then those of the scene, then a cut of its clusters, then the mesh itself.
+// Order of preference: levels of the DrawStyle, levels of the scene, a cut of the clusters, the full mesh.
 inline DiffuseSource diffuseSource(const render::Scene& scene, unsigned id, const DiffuseDetail& detail, float tolerance) {
     const auto take = [&scene](std::span<const std::uint32_t> all, std::uint64_t first, std::uint64_t count) {
         const bool fits = count && count % 3 == 0 && first <= all.size() && count <= all.size() - first;
         return DiffuseSource{fits ? all.subspan(std::size_t(first), std::size_t(count)) : all.first(0),
                              nullptr, 0, fits, first, all.data() != scene.indices.data()};
     };
-    // Finest first, and the error never falls.
+    // Ordered from fine to coarse with nondecreasing error.
     const auto simplest = [&](std::span<const std::uint32_t> all, const auto& levels, std::uint64_t shift) {
         DiffuseSource best{.valid = false};
         for (const auto& level : levels) {
@@ -131,7 +131,7 @@ inline DiffuseSource diffuseSource(const render::Scene& scene, unsigned id, cons
         const auto& set = scene.clusters;
         const auto mesh = detail.clusters != render::clusters::NONE ? detail.clusters
                           : id < set.draws.size() ? set.draws[id] : render::clusters::NONE;
-        // Copies of about one size share a cut.
+        // The tolerance is rounded down to a power of two, so instances of similar size share a cut.
         if (mesh < set.meshes.size() && set.meshes[mesh])
             return {{}, set.meshes[mesh].get(), diffuseHere(*set.meshes[mesh], std::exp2(std::floor(std::log2(tolerance)))), true};
     }
@@ -150,8 +150,8 @@ inline std::size_t diffuseTriangles(const DiffuseSource& source, const DiffuseCu
     return count;
 }
 
-// Three corners of every triangle, counterclockwise seen from outside in the space of the mesh. The indices of a
-// mirrored draw are the other way round and its clusters are not. Empty when an index has no vertex.
+// Triangle corners in mesh space, counterclockwise seen from outside. The indices of a mirrored draw have reversed
+// winding, its clusters do not. Empty when an index is out of range.
 inline std::vector<glm::vec3> diffuseCorners(const render::Scene& scene, const DiffuseSource& source, const DiffuseCut& cut,
                                              bool mirrored) {
     std::vector<glm::vec3> out;
@@ -178,10 +178,11 @@ inline std::vector<glm::vec3> diffuseCorners(const render::Scene& scene, const D
     return out;
 }
 
-// What the tree of a mesh was made from, to tell after an edit whether it still holds.
+// Source ranges of a mesh tree, used to detect whether an edit invalidates it.
 struct DiffuseUse {
-    std::uint32_t firstVertex = UINT32_MAX, lastVertex = 0; // Of Scene::vertices. Both count.
-    // Of Scene::indices: the triangles of the tree, and the whole mesh of its draw, which says how round it is.
+    std::uint32_t firstVertex = UINT32_MAX, lastVertex = 0; // Inclusive range in Scene::vertices.
+    // Ranges in Scene::indices: the triangles of the tree, and the full mesh of the draw, which determines its
+    // roundness.
     render::SceneEdit::Range list{}, whole{};
     bool apart = false; // The triangles are in Scene::levelIndices.
 };
@@ -192,7 +193,7 @@ inline DiffuseUse diffuseUse(const render::Scene& scene, const DiffuseSource& so
         for (const auto v : some)
             use.firstVertex = std::min(use.firstVertex, v), use.lastVertex = std::max(use.lastVertex, v);
     };
-    see(source.indices); // Clusters have none. They bring their own positions.
+    see(source.indices); // Empty for clusters, which store their own positions.
     if (!source.indices.empty()) {
         const auto at = std::uintptr_t(source.indices.data()), begin = std::uintptr_t(all.data());
         use.apart = at < begin || at >= begin + all.size_bytes();
@@ -205,7 +206,7 @@ inline DiffuseUse diffuseUse(const render::Scene& scene, const DiffuseSource& so
     }
     return use;
 }
-// `levels` says that Scene::levelIndices may hold something else now. No list of an edit names them.
+// `levels` is true when Scene::levelIndices may have changed, because edits do not list its ranges.
 inline bool diffuseKept(const DiffuseUse& use, const render::SceneEdit& change, bool levels) {
     const auto touched = [](std::span<const render::SceneEdit::Range> ranges, std::uint64_t first, std::uint64_t end) {
         return std::ranges::any_of(ranges, [&](const auto& r) { return r.count && r.first < end && std::uint64_t(r.first) + r.count > first; });

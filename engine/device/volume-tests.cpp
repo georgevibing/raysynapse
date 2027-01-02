@@ -1,5 +1,5 @@
-// CPU contracts for live fire and smoke: the cells of a box, the caller's data, the steps a frame takes, the part of
-// the picture a box covers and the order in which volumes and blended surfaces draw.
+// CPU contracts for simulated fire and smoke: the cells of a box, the caller's data, the steps of a frame, the
+// region of the image that a box covers and the order in which volumes and blended surfaces draw.
 #include "volume.hpp"
 #include "../render/lights.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -151,7 +151,7 @@ void steps() {
     expect(frame(2).first.size() == 4, "a hitch takes no more than four steps");
     expect(frame(0).first.empty(), "and owes nothing afterwards");
 
-    // The box moves by whole cells and keeps its gas. Its noise stays where it was.
+    // The box moves by whole cells and keeps its gas. Its noise stays fixed in the world.
     const float h = detail::volumeCells(list[0], 1u << 15).spacing;
     const auto before = frame(1. / 60).second.view.anchor;
     list[0].lower.x += 2 * h, list[0].upper.x += 2 * h;
@@ -166,7 +166,7 @@ void steps() {
     expect(frame(0).first[0].control.w == 1, "reset starts again");
     list[0].reset = false;
 
-    // Solids and their pattern are worked out when they change.
+    // Solids and their pattern are recomputed when they change.
     const std::array wood{VolumeSolid{.a = {-.1f, .3f, 0}, .b = {.1f, .3f, 0}, .burn = 1}};
     list[0].solids = wood;
     expect(frame(1. / 60).second.voxels && !frame(1. / 60).second.voxels, "a solid is worked out once");
@@ -181,7 +181,7 @@ void steps() {
     plan.set(list, 1. / 60, 0);
     expect(draw(plan, near).jobs[0].steps.size() == 2, "steps that no frame drew are still to do");
     plan.recorded();
-    // A failed frame leaves nothing to trust.
+    // A failed frame invalidates the state.
     plan.lost();
     const auto retry = draw(plan, near).jobs.at(0);
     expect(retry.cells.x > 0 && retry.steps.size() == 1 && retry.steps.front().control.w == 1 && retry.renew && retry.voxels,
@@ -208,7 +208,7 @@ void places() {
     std::array<unsigned, 3> slots{};
     for (const auto& j : f.jobs)
         slots[std::size_t(-std::lround(j.view.origin.z + .4f))] = j.slot;
-    // The middle one goes out. The others keep their gas, whatever their place in the list.
+    // The middle one is removed. The others keep their gas, regardless of their index in the list.
     list.erase(list.begin() + 1);
     std::swap(list[0], list[1]);
     plan.set(list, 1. / 60, 0);
@@ -245,7 +245,8 @@ void distance() {
 }
 
 void rays() {
-    // What the shaders make of the frame: a pixel and an axial depth give the point back, and depth gives the axis.
+    // The constants of the frame as the shaders use them: a pixel and an axial depth reconstruct the point, and
+    // depth gives the axis.
     VolumePlan plan;
     plan.reserve(1, 1u << 15, false);
     const std::array one{Volume{}};
@@ -279,7 +280,7 @@ void rays() {
             expect(worst < 2e-3f, "a ray meets the point it was made for, " + std::to_string(worst));
             expect(axis < 4e-3f, "depth gives the axial distance, " + std::to_string(axis));
         }
-    // The part of the picture a box covers.
+    // The region of the image that a box covers.
     const auto rect = [&](vec3 from, vec3 to) {
         plan.set(one, 1. / 60, 0);
         const auto f = draw(plan, view(from, to));
@@ -303,8 +304,8 @@ void lamps() {
     std::vector<Lamp> all(8, Lamp{.range = 20, .intensity = vec3(1)});
     for (std::size_t i = 0; i < all.size(); ++i)
         all[i].position = {float(i) + 1, .8f, 0};
-    all[7].intensity = vec3(1000);    // Far but strong.
-    all[1].range = .2f;               // Next to it, but does not reach.
+    all[7].intensity = vec3(1000);    // Distant but intense.
+    all[1].range = .2f;               // Adjacent, but out of range.
     plan.set(list, 0, all.size());
     const auto f = draw(plan, view({0, 1, 5}, {0, .8f, 0}), all);
     const auto& v = f.jobs.at(0).view;
@@ -344,13 +345,45 @@ void fallback() {
     expect(plan.reduced() && !plan.state(2, 0).reason.empty(), "a choice is reported too");
 }
 
-// A view that averages its frames while nothing moves has to know whether the smoke does.
+void movers() {
+    VolumePlan plan;
+    plan.reserve(1, 1u << 15, false);
+    std::vector<VolumeMover> all(40);
+    for (std::size_t i = 0; i < all.size(); ++i) { // Small and slow ones first.
+        all[i].a = all[i].b = {0, .5f, 0};
+        all[i].radius = .01f;
+        all[i].velocity = {0, 0, float(i) * 1e-3f};
+    }
+    for (unsigned i = 30; i < 34; ++i) // A body behind them in the list.
+        all[i].radius = .2f, all[i].velocity = {3, 0, 0};
+    all[39].a = all[39].b = glm::vec3(500); // Out of reach.
+    std::vector<Volume> list(1);
+    const auto step = [&](std::size_t count) {
+        list[0].movers = std::span(all).first(count);
+        plan.set(list, 1. / 60, 0);
+        return draw(plan, view({0, 1, 3}, {0, .8f, 0})).jobs.at(0).steps[0];
+    };
+    const auto few = step(16);
+    expect(few.counts.z == 16 && few.mover[2].z == 0 && plan.state(1, 0).moversSkipped == 0, "sixteen movers all count, in the order of the list");
+    const auto most = step(all.size());
+    expect(most.counts.z == 16 && plan.state(1, 0).moversSkipped == 23, "the state counts the movers beyond sixteen");
+    unsigned fast = 0;
+    for (unsigned i = 0; i < 16; ++i)
+        fast += most.mover[3 * i + 2].x > 1;
+    expect(fast == 4, "a large fast body counts wherever it stands in the list");
+    expect(most.mover[2].z < most.mover[5].z, "the chosen movers keep the order of the list");
+    all.resize(5000);
+    (void)step(all.size());
+    expect(plan.state(1, 0).moversSkipped == 4999 - 16, "the list has no limit of its own");
+}
+
+// A view that accumulates static frames must detect whether the smoke changes.
 void rest() {
     VolumePlan plan;
     const auto near = view({0, 1, 3}, {0, .8f, 0});
     std::uint64_t seen = 0;
     std::vector<Volume> list;
-    const auto rests = [&](double seconds) { // What a view finds before it draws the list.
+    const auto rests = [&](double seconds) { // Result for a view before it draws the list.
         plan.set(list, seconds, 1);
         const bool same = plan.rests(seen);
         seen = plan.version();
@@ -472,6 +505,7 @@ int main() {
     rays();
     lamps();
     fallback();
+    movers();
     rest();
     order();
     repeats();

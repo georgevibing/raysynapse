@@ -8,7 +8,7 @@
 // as square roots, which keep dark values fine, 12 the shape of the light, fieldShape: how narrow it
 // and the open sky are in 11 bits each and the emitters' share in 10.
 static const uint pointStride=13u;
-static const float pointReach=.03; // Metres off a point's plane that make another surface.
+static const float pointReach=.03; // Metres off a point's plane beyond which a surface is another one.
 
 uint encodeNormal(float3 n) {
     float2 o=n.xy/(abs(n.x)+abs(n.y)+abs(n.z));
@@ -24,7 +24,7 @@ float3 decodeNormal(uint bits) {
 }
 
 #ifdef POINT_PLACE
-// Where a point stands, from its first two words. After horizon.slang.
+// Position of a point, from its first two words. After horizon.slang.
 struct Place {
     int2 pixel;
     float3 p,n; // From the eye.
@@ -42,7 +42,7 @@ bool placeFrom(uint2 words,int2 block,out Place place) {
 float3 toEye(float3 p) { return parallelView()?-occlusion.forward.xyz:-normalize(p); }
 // Weights 1 2 2 2 1 on each axis give every cell of the 4 x 4 noise pattern the same total.
 static const float pointTaps[5]={1.,2.,2.,2.,1.};
-// What a point counts for another one, two blocks away at most. Zero off its plane.
+// Weight of a point for another one, two blocks away at most. Zero off its plane.
 float pointBeside(Place place,Place near,int2 d) {
     float w=pointTaps[d.x+2]*pointTaps[d.y+2]*saturate(1.-abs(dot(near.p-place.p,place.n))/(.1*occlusion.right.w));
     float facing=saturate(dot(place.n,near.n));
@@ -53,9 +53,9 @@ float pointBeside(Place place,Place near,int2 d) {
 #endif
 
 #ifdef POINT_READ
-// A pixel as its points are compared with it. Key: as in a point. A plane makes it linear on the
-// screen, and slope is its change per pixel. Face: the plane of the surface, toward the viewer.
-// Off: the metres off that plane for each metre of depth.
+// Pixel data for the comparison with its points. Key: as in a point. On a plane it is linear on the screen, and slope
+// is its change per pixel. Face: the plane of the surface, toward the viewer. Off: the metres off that plane for each
+// metre of depth.
 struct PointView {
     float2 pixel;
     float key;
@@ -71,7 +71,7 @@ float pointWeight(PointView view,uint start,int2 blocks,uint k,out uint at,out f
                   , bool backing=false
 #endif
 ) {
-    // A point stands at (1.5, 1.5) of its block, unless that pixel shows no surface or another one.
+    // A point lies at (1.5, 1.5) of its block, unless that pixel shows no surface or another one.
     int2 block=clamp(int2(floor((view.pixel-1.5)*.25))+int2(int(k&1u),int((k>>1u)&1u)),int2(0),blocks-1);
     at=start+pointStride*uint((int(k>>2u)*blocks.y+block.y)*blocks.x+block.x);
     near=0.;
@@ -84,7 +84,7 @@ float pointWeight(PointView view,uint start,int2 blocks,uint k,out uint at,out f
     float facing=saturate(dot(decodeNormal(bits),view.face));
     float2 beside=saturate(1.-abs(place-view.pixel)*.25);
     near=1./(1.+gap/pointReach);
-    // The last term lets the best of several poor points decide where none is good.
+    // The last term selects the best of several poor points where none is good.
 #ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
     // At a grazing angle a distant wall can have a tiny perpendicular gap.
     // Compare axial depth at the sample's own pixel. Allow a millimetre of

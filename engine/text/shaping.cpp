@@ -20,7 +20,7 @@
 #endif
 
 #if defined(__EMSCRIPTEN__)
-// Writes the starts of words in UTF-16 units and returns how many there are.
+// Writes the starts of words as UTF-16 offsets and returns their number.
 EM_JS(int, engine_text_words, (const char16_t* text, int count, unsigned* starts), {
     const Segmenter = globalThis['Intl'] && globalThis['Intl']['Segmenter'];
     if (!Segmenter) return 0;
@@ -51,11 +51,11 @@ bool cursive(hb_script_t script) {
     constexpr std::array all{HB_SCRIPT_ARABIC, HB_SCRIPT_SYRIAC,  HB_SCRIPT_NKO,     HB_SCRIPT_MONGOLIAN, HB_SCRIPT_MANDAIC,
                              HB_SCRIPT_ADLAM,  HB_SCRIPT_PHAGS_PA, HB_SCRIPT_HANIFI_ROHINGYA, HB_SCRIPT_SOGDIAN,
                              HB_SCRIPT_MANICHAEAN, HB_SCRIPT_PSALTER_PAHLAVI, HB_SCRIPT_CHORASMIAN, HB_SCRIPT_OLD_UYGHUR,
-                             // A bar joins the letters of these.
+                             // Scripts with letters joined by a headline.
                              HB_SCRIPT_DEVANAGARI, HB_SCRIPT_BENGALI, HB_SCRIPT_GURMUKHI};
     return std::ranges::find(all, script) != all.end();
 }
-// Ends a paragraph for the rules of direction. Fonts::layout has cut the text into lines before.
+// Paragraph separators of the bidirectional algorithm. Fonts::layout has split the text into lines before.
 bool separator(char32_t c) {
     return c == '\r' || (c >= 0x1C && c <= 0x1E) || c == 0x85 || c == 0x2029 || c == '\n';
 }
@@ -65,7 +65,7 @@ bool blank(char32_t c) {
 
 void platformWords(std::u32string_view text, std::vector<unsigned>& starts) {
     std::u16string wide;
-    std::vector<unsigned> back; // From a UTF-16 unit to its character.
+    std::vector<unsigned> back; // Maps a UTF-16 offset to its character.
     for (unsigned i = 0; i < text.size(); ++i) {
         const auto c = text[i];
         if (c > 0xFFFF) {
@@ -81,7 +81,7 @@ void platformWords(std::u32string_view text, std::vector<unsigned>& starts) {
     for (int i = 0; i < count; ++i)
         starts.push_back(back[found[std::size_t(i)]]);
 #elif defined(_WIN32)
-    // Windows 10 brings the same dictionaries that browsers use.
+    // The ICU library of Windows 10.
     struct Icu {
         using Open = void* (*)(int, const char*, const char16_t*, std::int32_t, int*);
         using Set = void (*)(void*, const char16_t*, std::int32_t, int*);
@@ -99,7 +99,7 @@ void platformWords(std::u32string_view text, std::vector<unsigned>& starts) {
                 set = reinterpret_cast<Set>(find("ubrk_setText"));
                 next = reinterpret_cast<Next>(find("ubrk_next"));
                 int error = 0;
-                if (open && set && next && (words = open(1, "th", nullptr, 0, &error)) && error <= 0) // 1 asks for words.
+                if (open && set && next && (words = open(1, "th", nullptr, 0, &error)) && error <= 0) // 1 is UBRK_WORD.
                     return;
                 words = nullptr;
             }
@@ -138,14 +138,14 @@ class Harfbuzz final : public Shaper {
     explicit Harfbuzz(Shaping wishes) : options(std::move(wishes)) {
         if (!options.words)
             options.words = platformWords;
-        // Each accent stays with its letter, so a line never starts with one.
+        // Marks stay with their base letter, so that a line never starts with one.
         hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
     }
     void open(std::span<const std::byte> file, unsigned index) override {
         Font f;
         f.blob.reset(hb_blob_create(reinterpret_cast<const char*>(file.data()), unsigned(file.size()), HB_MEMORY_MODE_READONLY, nullptr, nullptr));
         f.face.reset(hb_face_create(f.blob.get(), index));
-        f.font.reset(hb_font_create(f.face.get())); // Its scale is the units of the font.
+        f.font.reset(hb_font_create(f.face.get())); // Uses the units of the font as scale.
         fonts.push_back(std::move(f));
     }
     bool examine(std::span<Character> text, Direction direction) override {
@@ -167,12 +167,13 @@ class Harfbuzz final : public Shaper {
         const auto* levels = SBParagraphGetLevelsPtr(paragraph.get());
         for (std::size_t i = 0; i < count; ++i)
             text[i].level = i < SBParagraphGetLength(paragraph.get()) ? levels[i] : base;
-        bool before = false; // A tab and the spaces before it follow the paragraph.
+        bool before = false; // Tabs and the spaces before them have the level of the paragraph.
         for (std::size_t i = count; i-- > 0;)
             if (before = text[i].code == '\t' || (before && blank(text[i].code)); before)
                 text[i].level = base;
 
-        // Scripts. Spaces, digits, signs and accents take the one before them, or the first that comes.
+        // Scripts. Common characters such as spaces, digits, punctuation and marks take the script before them, or the
+        // first one that follows.
         auto current = HB_SCRIPT_COMMON;
         for (std::size_t i = 0; i < count && current == HB_SCRIPT_COMMON; ++i)
             if (const auto s = hb_unicode_script(unicode, codes[i]); named(s))
@@ -185,10 +186,10 @@ class Harfbuzz final : public Shaper {
             const auto kind = hb_unicode_general_category(unicode, codes[i]);
             text[i].inside = i && (kind == HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK || kind == HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK ||
                                    kind == HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK || codes[i] == 0x200C || codes[i] == 0x200D);
-            text[i].word = i && (codes[i - 1] == 0x0F0B || codes[i - 1] == 0x1361); // Tibetan and Ethiopic mark the ends of words.
+            text[i].word = i && (codes[i - 1] == 0x0F0B || codes[i - 1] == 0x1361); // Tibetan and Ethiopic word separators.
         }
 
-        // Words without spaces.
+        // Scripts that do not separate words.
         for (std::size_t i = 0; i < count;) {
             const auto first = i;
             while (i < count && spaceless(hb_script_t(text[i].script)))
@@ -214,7 +215,7 @@ class Harfbuzz final : public Shaper {
             codes[i] = std::uint32_t(text[i].code);
         auto* b = buffer.get();
         hb_buffer_clear_contents(b);
-        // The text around it tells whether a letter at an end joins.
+        // The surrounding text determines whether the letters at both ends join.
         hb_buffer_add_codepoints(b, codes.data(), int(codes.size()), first, int(count));
         const bool backwards = text[first].level & 1;
         hb_buffer_set_direction(b, backwards ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
@@ -232,7 +233,7 @@ class Harfbuzz final : public Shaper {
             rest.remove_prefix(std::min(comma + 1, rest.size()));
             hb_feature_t feature;
             if (!hb_feature_from_string(name.data(), int(name.size()), &feature))
-                throw std::invalid_argument("Unknown font feature \"" + std::string(name) + "\". Write tags such as tnum or -liga");
+                throw std::invalid_argument("Style::features has the unknown feature \"" + std::string(name) + "\". Use OpenType tags such as tnum or -liga");
             features.push_back(feature);
         }
         hb_shape(fonts[font].font.get(), b, features.data(), unsigned(features.size()));

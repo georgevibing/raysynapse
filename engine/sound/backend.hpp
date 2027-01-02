@@ -1,6 +1,6 @@
 #pragma once
-// Where a Mixer sends its work: to the speakers of this computer, to the browser, or into a buffer.
-// Games do not need this header. It is for hosts that bring their own output, and for tests.
+// Interface between a Mixer and its output: the speakers, the browser or a buffer. Games do not need this header. It is
+// for hosts that bring their own output, and for tests.
 
 #include "core.hpp"
 
@@ -13,14 +13,14 @@
 #include <vector>
 
 namespace engine::sound {
-// Why sound comes out of the speakers, or does not.
+// State of the output.
 enum class Status {
     playing,
-    starting, // The browser or the driver is still opening. Sounds asked for now are caught up.
-    blocked,  // The browser waits for the first click, tap or key press. It opens by itself then.
-    paused,   // The page is hidden, or the phone took the sound away for a call.
-    silent,   // No device to play on. The mix goes on, and a new device is used when it appears.
-    failed,   // Sound cannot work here. State::reason says why.
+    starting, // The browser or the driver is still opening. Sounds played now keep time and are heard once it is open.
+    blocked,  // The browser requires a click, tap or key press. Sound starts by itself then.
+    paused,   // The page is hidden, or the system interrupted the sound, for example for a call.
+    silent,   // No output device. The mix advances, and a new device is used when it appears.
+    failed,   // Sound is not available. State::reason says why.
     offline   // Mixed into a buffer by the host.
 };
 inline const char* statusName(Status s) noexcept {
@@ -30,12 +30,12 @@ inline const char* statusName(Status s) noexcept {
 
 struct OutputState {
     Status status = Status::starting;
-    std::string reason{}; // A sentence for the player or the developer. Empty while playing.
-    std::string device{}; // Name of the speakers where the system tells it.
-    float latency = 0;  // Seconds from the mixer to the ear, as far as the system knows.
-    std::uint32_t gaps = 0; // Times the mix came too late for the speakers.
-    std::uint32_t channels = 2; // Speakers that are fed: 2, 6 for 5.1 or 8 for 7.1.
-    bool headphones = false;    // The system says that these are headphones. Browsers never tell.
+    std::string reason{}; // Message for the player or the developer. Empty while playing.
+    std::string device{}; // Name of the output device, where the system provides it.
+    float latency = 0;  // Seconds from the mixer to the ear, as reported by the system.
+    std::uint32_t gaps = 0; // Buffer underruns of the output.
+    std::uint32_t channels = 2; // Speakers of the output: 2, 6 for 5.1 or 8 for 7.1.
+    bool headphones = false;    // The system reports headphones. Browsers do not.
 };
 
 // A sound to read: a file, or its bytes when path is empty.
@@ -43,8 +43,9 @@ struct Source {
     std::filesystem::path path;
     std::vector<std::byte> bytes;
     float whole = 20; // Seconds. A longer file is read while it plays.
+    std::uint64_t most = UINT64_MAX; // Bytes of samples. A file that needs more is refused before it is decoded.
 };
-// The whole file, or what is wrong.
+// Reads the whole file. Returns an empty string or the error, also when the file does not fit in memory.
 std::string readFile(const std::filesystem::path& path, std::vector<std::byte>& out);
 
 // A file that was read, or could not be.
@@ -59,7 +60,7 @@ struct Loaded {
 };
 
 // Mouth shapes of a part of a file, from step `first` on. A step is Mouth::STEP seconds and has Mouth::SHAPES bytes,
-// of which 255 is fully in that shape. The parts of a file come in order.
+// where 255 is the full weight. The parts of a file arrive in order.
 struct Spoken {
     std::uint32_t sound = 0, version = 0, first = 0;
     std::vector<std::uint8_t> shapes{};
@@ -68,29 +69,34 @@ struct Spoken {
 class Backend {
   public:
     virtual ~Backend() = default;
-    // Read a file in the background. The answer comes from poll().
+    // Read a file in the background. poll() returns the result.
     virtual void load(std::uint32_t sound, std::uint32_t version, Source file) = 0;
-    // Find the mouth shapes in a file that was read, in the background. A backend may leave this out, and mouths stay shut.
+    // Find the mouth shapes of a loaded file in the background. Optional: without it Mixer::mouth returns silence.
     virtual void hear(std::uint32_t /*sound*/, std::uint32_t /*version*/) {}
-    virtual void spoken(std::vector<Spoken>& /*parts*/) {} // What it found since the last call.
+    virtual void spoken(std::vector<Spoken>& /*parts*/) {} // Results since the last call.
     virtual void send(std::vector<std::uint32_t>& words) = 0; // Commands of core.hpp. Leaves what did not fit.
-    // Not zero while a mixer runs, and another number for each new one. A new one knows nothing: the Mixer sends
-    // it everything that plays. While it is zero only drops are sent.
+    // Session of the running mixer, or zero. A new mixer has a new number and no state, so the Mixer sends its full
+    // state. While it is zero only drops are sent.
     [[nodiscard]] virtual std::uint32_t live() const = 0;
-    virtual void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) = 0;
+    // Called with the sizes of each Op::grow before it is sent. An output whose audio callback takes the commands
+    // allocates core::Core::Tables here, adds their address and frees them after What::grown. Otherwise the mixer
+    // allocates them when it takes the command.
+    virtual core::Grow prepare(core::Grow size) { return size; }
+    virtual void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Report& report) = 0;
     [[nodiscard]] virtual OutputState state() const = 0;
-    virtual void restart() {} // Open the speakers again.
+    virtual void restart() {} // Open the output again.
 };
 
-// Speakers of this computer or this page. Every platform has one definition.
+// The output of this computer or this page. Each platform has one definition.
 std::shared_ptr<Backend> speakers(const core::Limits& limits);
 
-// Mixes when asked and reads files at once, so the same calls give the same samples. Use it for tests, for
-// a trailer or to feed a sound device that the host owns.
+// Mixes on request and reads files synchronously, so the same calls give the same samples. For tests, for rendering to
+// a file or for an audio device owned by the host.
 class Offline : public Backend {
   public:
     // Interleaved for each speaker at 48 kHz.
     virtual void mix(std::span<float> out) = 0;
 };
+// The limits need at least the voices and the streams of the Config that it is given to.
 std::shared_ptr<Offline> offline(const core::Limits& limits = {}, unsigned channels = 2);
 } // namespace engine::sound

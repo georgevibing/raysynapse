@@ -1,12 +1,12 @@
 #pragma once
-// Everything a player can press, move or touch, and how it is bound to an action.
+// Identifiers of keys, buttons, sticks and touch gestures, and their bindings to actions.
 //
-//     Key::space                                  // A key, by its place.
+//     Key::space                                  // A key, by its physical position.
 //     Mouse::left, Pad::south, Pad::leftStick     // Buttons, sticks and triggers.
-//     cross(Key::w, Key::a, Key::s, Key::d)       // Four keys that act as a stick: up, left, down, right.
-//     chord(Key::leftControl, Key::s)             // The last one goes down while the others are held.
+//     cross(Key::w, Key::a, Key::s, Key::d)       // Four keys as a stick: up, left, down, right.
+//     chord(Key::leftControl, Key::s)             // The last control is pressed while the others are held.
 //
-// The buttons of a gamepad are named by their place, because makers print different letters on them.
+// Gamepad buttons are named by position, because the printed labels differ between manufacturers.
 
 #include "keys.hpp"
 
@@ -19,38 +19,38 @@
 namespace engine::input {
 enum class Mouse : std::uint8_t {
     none, left, right, middle, back, forward, button6, button7, button8,
-    wheelUp, wheelDown, wheelLeft, wheelRight, // One press for each notch.
-    move,  // How far it moved while the game holds it. See Devices::capture.
-    drag,  // How far it moved with a button down while the game does not hold it.
-    wheel, // How far it turned, in notches. Up and right are positive.
+    wheelUp, wheelDown, wheelLeft, wheelRight, // One press per notch.
+    move,  // Relative motion while captured. See Devices::capture.
+    drag,  // Relative motion with a button down while not captured.
+    wheel, // Rotation in notches. Up and right are positive.
 };
 enum class Pad : std::uint8_t {
     none,
-    south, east, west, north, // The four on the right: bottom, right, left and top.
-    up, down, left, right,    // The four on the left.
+    south, east, west, north, // Face buttons: bottom, right, left and top.
+    up, down, left, right,    // Directional pad.
     leftBumper, rightBumper, leftTrigger, rightTrigger,
     leftStickPress, rightStickPress,
     start, select, guide, share, touchpad, paddle1, paddle2, paddle3, paddle4,
-    leftStickUp, leftStickDown, leftStickLeft, leftStickRight, // A stick used as four buttons.
+    leftStickUp, leftStickDown, leftStickLeft, leftStickRight, // A stick as four buttons.
     rightStickUp, rightStickDown, rightStickLeft, rightStickRight,
     leftStick, rightStick,
 };
 enum class Touch : std::uint8_t {
     none,
     tap, // A short touch of the picture.
-    button1, button2, button3, button4, button5, button6, button7, button8, // Drawn by the game or the page.
-    stick, // A stick on the screen.
-    look,  // A finger that drags the picture.
+    button1, button2, button3, button4, button5, button6, button7, button8, // Virtual buttons of the application or the page.
+    stick, // Virtual stick.
+    look,  // A finger dragged over the picture.
 };
 
 enum class Kind : std::uint8_t { none, key, mouse, pad, touch, joystick };
 enum class Shape : std::uint8_t {
     none,
     button,  // 0 or 1.
-    trigger, // From 0 to 1. Counts as a button too.
-    axis,    // From -1 to 1.
-    stick,   // Two axes, up and right positive.
-    amount,  // Two distances since the last event, up and right positive.
+    trigger, // 0 to 1. Also usable as a button.
+    axis,    // -1 to 1.
+    stick,   // Two axes, up and right are positive.
+    amount,  // Distance in two axes since the last event, up and right are positive.
 };
 
 struct Control {
@@ -66,8 +66,9 @@ struct Control {
     bool operator==(const Control&) const = default;
     constexpr explicit operator bool() const { return kind != Kind::none && (code || kind == Kind::joystick); }
 };
-// Steering wheels, flight sticks, pedals and other devices that are no gamepad. Their parts have numbers only,
-// and what each one means is the player's choice. Up to 128 buttons and 32 axes.
+// Steering wheels, flight sticks, pedals and other devices without a standard layout. Their controls are numbered: up
+// to 128 buttons and 32 axes. In browsers up to 120 buttons, and the buttons 124 to 127 are the directions of a hat
+// switch: up, down, left and right.
 constexpr Control joystickButton(unsigned number) { return {Kind::joystick, std::uint8_t(number < 128 ? number : 127)}; }
 constexpr Control joystickAxis(unsigned number) { return {Kind::joystick, std::uint8_t(128 + (number < 32 ? number : 31))}; }
 
@@ -87,19 +88,19 @@ constexpr Control joystickAxis(unsigned number) { return {Kind::joystick, std::u
     default: return Shape::none;
     }
 }
-// Whether it can be pressed, as a button or a trigger.
+// True for buttons and triggers.
 [[nodiscard]] constexpr bool presses(Control control) {
     return shape(control) == Shape::button || shape(control) == Shape::trigger;
 }
 
-// The name in saved controls, such as "KeyW", "Mouse.left", "Pad.south" or "Joystick.axis2".
+// Identifier in saved controls, such as "KeyW", "Mouse.left", "Pad.south" or "Joystick.axis2".
 [[nodiscard]] std::string name(Control control);
 [[nodiscard]] std::optional<Control> controlFromName(std::string_view name);
 
-// One way to use an action. Copy it, compare it and keep it in your own data.
+// One binding of an action. A value type.
 struct Binding {
     enum class Form : std::uint8_t {
-        single, // parts[0], while all of `with` are held.
+        single, // parts[0], while all controls in `with` are held.
         pair,   // parts[0] is -1 and parts[1] is 1.
         cross,  // Up, left, down, right.
     };
@@ -143,7 +144,7 @@ inline constexpr Binding wasd = cross(Key::w, Key::a, Key::s, Key::d);
 inline constexpr Binding arrows = cross(Key::up, Key::left, Key::down, Key::right);
 inline constexpr Binding dpad = cross(Pad::up, Pad::left, Pad::down, Pad::right);
 
-// As text: "Space", "ControlLeft+KeyS", "KeyQ/KeyE" or "KeyW/KeyA/KeyS/KeyD".
+// Serialized form: "Space", "ControlLeft+KeyS", "KeyQ/KeyE" or "KeyW/KeyA/KeyS/KeyD".
 [[nodiscard]] std::string name(const Binding& binding);
 [[nodiscard]] std::optional<Binding> bindingFromName(std::string_view name);
 } // namespace engine::input

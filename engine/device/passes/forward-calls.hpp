@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// The public calls of gpu::Device. The file of each adapter includes this once, after it names its own part ForwardAdapter.
+// The public functions of gpu::Device. Each backend includes this once, after it defines ForwardAdapter.
 #include "forward-device.hpp"
 
 namespace engine::gpu {
@@ -11,7 +11,7 @@ struct Device::Impl : passes::forward::Frames<ForwardAdapter> {
 };
 
 Device::Device(render::Scene& scene, const Config& config) {
-    initMaps(scene, config.materialMaps); // Refuses a scene before anything opens a window or adds to its textures.
+    initMaps(scene, config.materialMaps); // Validates a scene before a window is opened or its textures change.
     impl_ = std::make_unique<Impl>(scene, config);
 }
 Device::~Device() = default;

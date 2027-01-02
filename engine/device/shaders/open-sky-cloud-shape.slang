@@ -1,20 +1,20 @@
 // The shapes of the clouds of Quality::openSky. Lengths are kilometres, times are seconds.
 //
-// A cloud is a group of puffs of rising air that share one flat base. Each puff rises, stands and dissolves, and so
-// does the cloud. Sheets are a layer with cells or rolls. All of it follows from the state, a seed and the time: the
-// CPU gets the same answer from the same whole numbers.
+// A cloud is a group of puffs with a common flat base. Puffs and clouds grow, persist and dissolve. Sheets are a layer
+// of cells or rolls. All shapes are a function of state, seed and time and use integer hashes, so CPU and GPU agree.
 //
-// Four maps hold the large shapes, so a march pays the same for any weather. The first three rest in the moving air:
+// Four maps hold the large shapes, so the cost of a march does not depend on the weather. The first three are fixed to
+// the moving air:
 //   cloudNear  up to three boxes around the camera, each with wider voxels. It holds the distance to the surface, .5
 //              on it. A layer has four heights in xyzw and shares the last with the next layer, so one lookup is enough.
 //   cloudFar   two squares around the camera, by columns. x: base. y: top, outside that of the nearest cloud.
 //              z: distance to the outline. Inside, below zero, how level the top is. w: how far it has dissolved.
 //   cloudHigh  the widest square. y: 0 a layer, 1 a heap, between them a layer that is still single clouds. z: kilometres
-//              without any cloud. w: falling water, millimetres an hour. It does not know storms.
+//              without any cloud. w: falling water, millimetres an hour. Storms are not included.
 //   cloudBodies  a set of layers for each storm, only as many as there are: the distance to its body as a byte, see
 //              stormPacked, and in the last layer its anvil, see cloudAnvilAt.
-// The billows and wisps that a march adds come from cloudNoise. x: round bumps. y: strands. Two bytes for each texel:
-// reads that miss the cache cost most of a march, and they cost by the byte.
+// cloudNoise holds the billows and wisps that a march adds. x: round bumps. y: strands. Two bytes per texel, because
+// texture cache misses dominate the cost of a march.
 //
 // New weather comes as a second set of all maps. Every pass reads one of them.
 //
@@ -62,26 +62,26 @@ struct CloudFrame {
 [[vk::binding(8,0)]] Texture2D<float4> cloudMap : register(t4);
 [[vk::binding(22,0)]] Texture2DArray<float4> cloudBodies : register(t5);
 
-static const float CLOUD_ANVIL=4.6;  // The most that an anvil and its pouches are thick, kilometres.
+static const float CLOUD_ANVIL=4.6;  // Largest thickness of an anvil with its mammatus, kilometres.
 static const float CLOUD_UNIT=24.;   // All that repeats in the air frame repeats after half this many kilometres.
-static const float CLOUD_BILLOW=.15; // The large billows move the surface by this much at most.
-static const float CLOUD_DETAIL=.06; // The detail that a march adds, at most.
-// Heads push the skin of a storm out of its volume by so much at most: those of 400 m and those of 150 m.
+static const float CLOUD_BILLOW=.15; // Largest displacement of the surface by the large billows, kilometres.
+static const float CLOUD_DETAIL=.06; // Largest displacement by the detail that a march adds, kilometres.
+// Largest outward displacement of a storm surface, kilometres: by heads of 400 m and by heads of 150 m.
 static const float STORM_HEADS=.24, STORM_SMALL=.08, STORM_PUSH=STORM_HEADS+STORM_SMALL, STORM_OUT=.4;
 static const float STORM_BACK=2.4; // Mirrors cloudStormBack.
-// The proportions of a storm, in one place. They follow from how much air a severe storm lifts, 290 000 tonnes a second,
-// and how long it lives, see the record. Mirrored by StormForm of the CPU.
-static const float STORM_STEM=.24;    // Radius of the core over the height of the storm, at least. A tower is about as wide as it is deep.
-static const float ANVIL_ROOT=.92;    // Radius of the tower where its anvil begins, in radii of the storm. More if the core is stout, see cloudStormRoot.
-static const float ANVIL_SOURCE=1.25; // Kilometres that the ice of a storm of 1 km gets ahead of the tower against a wind of 1 m/s.
-static const float ANVIL_HOURS=3.1;   // Kilometres of anvil for each m/s of that wind,
-static const float ANVIL_STILL=3.2;   // and radii of the storm that it reaches without any.
-static const float ANVIL_LIP=.9, ANVIL_CLIMB=.5; // Kilometres: at its rim, and how much more for each one inside, up to the next.
+// Proportions of a storm, derived from the updraft of a severe storm, 2.9e8 kg/s, and its lifetime. Mirrored by
+// StormForm of the CPU.
+static const float STORM_STEM=.24;    // Smallest ratio of core radius to storm height.
+static const float ANVIL_ROOT=.92;    // Radius of the tower where its anvil begins, in radii of the storm. Larger for a wide core, see cloudStormRoot.
+static const float ANVIL_SOURCE=1.25; // Upwind spread of the ice for a storm radius of 1 km and a wind of 1 m/s, kilometres.
+static const float ANVIL_HOURS=3.1;   // Length of the anvil for each m/s of that wind, kilometres.
+static const float ANVIL_STILL=3.2;   // Length of the anvil without wind, in radii of the storm.
+static const float ANVIL_LIP=.9, ANVIL_CLIMB=.5; // Thickness at the rim, kilometres, and its increase for each kilometre inward.
 static const float ANVIL_DEEP=2.8, ANVIL_THINS=1.8, ANVIL_FUNNEL=1.2; // Kilometres: beside the tower, less behind it, more over the core.
-static const float ANVIL_VEIL=.25;    // Kilometres: at the far end, where it is a veil of fibres.
-static const float CLOUD_FRINGE=.1;  // Nothing is added farther than this from the surface that the maps hold.
+static const float ANVIL_VEIL=.25;    // Thickness at the far end, kilometres.
+static const float CLOUD_FRINGE=.1;  // Detail is added only within this distance of the mapped surface, kilometres.
 
-// Whole numbers in, whole numbers out: the same on every graphics card and on the CPU.
+// Integer hash: the same result on every GPU and on the CPU.
 uint3 cloudDice(int2 cell,uint salt) {
     uint3 v=uint3(asuint(cell.x),asuint(cell.y),salt*747796405u+asuint(cloud.unit.w));
     v=v*1664525u+1013904223u;
@@ -93,7 +93,8 @@ uint3 cloudDice(int2 cell,uint salt) {
 float3 cloudRand(uint3 v) { return float3(v>>8u)/16777216.; }
 
 // ---- What a march reads -------------------------------------------------------------------------------------------
-// Places are kilometres: x and z of the scene, y the height above the sea, with the curve of the earth taken out.
+// Positions are in kilometres: x and z of the scene, y the height above the sea, corrected for the curvature of the
+// earth.
 // Lowest base and highest top of all clouds now, kilometres above the sea.
 float2 cloudLevels() { return cloud.reach.xy; }
 // How far the air has moved since the last frame, kilometres. The clouds of all heights travel together.
@@ -116,7 +117,7 @@ float cloudColumn(float y,float4 f);
 float cloudNearAt(float3 air,int box) {
     float4 m=cloud.near[box];
     float gap=cloudHeld((air.xz+m.xy)/m.z,air.y,box,m.w);
-    // Scraps and shelves below a storm hang lower than the boxes. The columns of the far map know their ends.
+    // Scud and shelf clouds below a storm extend below the boxes. The columns of the far map hold their limits.
     [branch] if(cloud.reach.w>0. && air.y<cloud.nearRise.x) gap=min(cloudColumn(air.y,cloudFarAt(air.xz)),max(abs(gap),.1));
     return gap;
 }
@@ -126,23 +127,23 @@ float3 cloudStormPlace(int i) {
     float2 lean=cloud.wind.xy*cloud.habit.w*max(0.,cloud.storms[2*i+1].x-cloud.heaps.y);
     return float3(a.xy+.5*lean,5.2*a.z+length(lean));
 }
-// Storms that a look can meet, a bit each. A march leaves out what its ray never comes near.
+// Bit mask of the storms that a sample can meet. A march clears the bits of storms that its ray does not approach.
 static uint cloudStorms=15u;
 static uint cloudIces=15u; // The same for their anvils.
-// Kilometres to the body of a storm, never too many. Towers and scraps stay within a cone around the axis, which leans with
-// the wind: 2.1 of its radii wide at the base and 1.1 at the top for every size, age and wind, and a little more here.
+// Conservative distance to the body of a storm, kilometres. Towers and scud stay within a cone around the axis, which
+// leans with the wind: 2.1 radii wide at the base and 1.1 at the top for every size, age and wind, plus a margin.
 float cloudStormAway(int i,float3 air) {
     float4 a=cloud.storms[2*i]; float high=cloud.storms[2*i+1].x-cloud.heaps.y, up=max(0.,air.y-cloud.heaps.y), top=cloudStormTop(a.z,high);
     float slim=abs(2.4*a.z-top)/high, lean=slim+cloud.habit.w, wide=max(2.4*a.z-slim*up,top)+.15;
-    return (length(air.xz-a.xy-cloud.wind.xy*cloud.habit.w*up)-wide)/sqrt(1.+lean*lean); // Its side is not upright.
+    return (length(air.xz-a.xy-cloud.wind.xy*cloud.habit.w*up)-wide)/sqrt(1.+lean*lean); // Normal to the slope.
 }
 // Radius of the bubbles of the core, for a storm of that radius and height.
 float cloudStormCore(float r,float high) { return max(.46*r,min(STORM_STEM*high,.9*r)); }
-// Radius of the tower where its anvil begins. A stout core has a wide head, and the anvil starts from the width of that.
+// Radius of the tower where its anvil begins. Follows the head of a wide core.
 float cloudStormRoot(float r,float high) { return ANVIL_ROOT*r+2.*(cloudStormCore(r,high)-.46*r); }
 // How far its towers reach from the axis at the top.
 float cloudStormTop(float r,float high) { return 1.2*r+1.4*(cloudStormCore(r,high)-.46*r); }
-// The volume of a storm leans with it and gets narrower toward its top. Its middle and its width at a height.
+// The volume of a storm leans with it and narrows toward its top. Returns its centre and width at a height.
 float3 cloudStormBox(int i,float y) {
     float4 a=cloud.storms[2*i]; float up=y-cloud.heaps.y, tall=max(.1,cloud.storms[2*i+1].x-cloud.heaps.y);
     return float3(a.xy+cloud.wind.xy*cloud.habit.w*up,lerp(4.8*a.z,max(3.4*a.z,2.12*cloudStormTop(a.z,tall)),saturate(up/tall)));
@@ -151,12 +152,12 @@ float3 cloudStormBox(int i,float y) {
 static const float CLOUD_HELD=.3, CLOUD_KNOWN=2.;
 float stormPacked(float d) { return .5-.5*clamp(d*(1.+CLOUD_HELD/CLOUD_KNOWN)/(abs(d)+CLOUD_HELD),-1.,1.); }
 float stormUnpacked(float v) { float s=(1.-2.*v)/(1.+CLOUD_HELD/CLOUD_KNOWN); return CLOUD_HELD*s/(1.-abs(s)); }
-// The heights that the volume of a storm holds, evenly: from below its shelf and its scraps to above its anvil.
+// Heights sampled by the volume of a storm, evenly spaced from below its shelf and scud to above its anvil.
 float2 cloudStormRise(int i) { return float2(cloud.heaps.y-.8,cloud.storms[2*i+1].x+.5); }
-// How much of the body of a storm is there: less of it at both ends of its life. Mirrors cloudStormThere of the CPU.
+// Fraction of the body of a storm that exists, lower at both ends of its life. Mirrors cloudStormThere of the CPU.
 float cloudStormThere(float age) { return smoothstep(0.,.06,age)*(1.-smoothstep(.76,1.,age)); }
-// Distance to the storms without the heads on their skin, below zero inside. `away`: to the cones around them, which hold
-// their scraps too.
+// Distance to the storms without the heads on their surface, below zero inside. `away`: to the cones around them, which
+// include their scud.
 float cloudStormGap(float3 air,out float away) {
     float gap=1e3; away=1e3; uint left=cloud.reach.w>0. ? cloudStorms : 0u;
     [loop] for(int n=0;n<4;++n) {
@@ -184,8 +185,8 @@ float3 cloudAnvilPlace(int i) {
     float4 a=cloud.storms[2*i], b=cloud.storms[2*i+1];
     return float3(a.xy+cloud.wind.xy*(cloud.habit.w*(b.x-cloud.heaps.y)+.57*b.y-a.z),max(.57*b.y+a.z,.42*b.y+1.5*a.z)+2.);
 }
-// Thickness of the anvils over a place, below zero a distance that is never more than that to them. A layer holds the first kilometre of it in x, up to
-// three more in y and the distance in z.
+// Thickness of the anvils over a place. Negative values are a conservative distance to them. A layer holds the first
+// kilometre of thickness in x, up to three more in y and the distance in z.
 float cloudAnvilAt(float2 air) {
     float most=-1e3;
     [loop] for(int i=0;i<4;++i) {
@@ -218,7 +219,7 @@ int cloudBox(float2 air,out float next) {
     if(cloud.place.w<=0.) return 3;
     [loop] for(int i=0;i<3;++i) {
         if(i>=int(cloud.eye.w)) break;
-        float half=.5*cloud.near[i].z; // The last sixteenth may still hold what was there before.
+        float half=.5*cloud.near[i].z; // The outer sixteenth may hold outdated texels.
         if(away<half*.86) { next=max(smoothstep(.72,.86,away/half),1.-cloud.place.w); return i; }
     }
     return 3;
@@ -231,26 +232,26 @@ float4 cloudFarAt(float2 air) {
 }
 float4 cloudHighAt(float2 air) { return cloudHigh.SampleLevel(wrap,float3((air+cloud.highPlace.xy)/cloud.highPlace.z,cloud.maps.x),0); }
 
-// Billows travel up with the air, so a top rolls out instead of passing through a noise that stands still.
+// The billow noise rises with the air, so tops do not move through a fixed noise field.
 float cloudRisen(float y) { return y-cloud.drift.z; }
-// Creases between billows are shallow. Where three of them meet they would be pores.
+// Limits the depth of creases between billows, which would form pores where three of them meet.
 float cloudCrease(float v,float flat=3.) { return v<0. ? v/(1.-flat*v) : v; }
-// The large billows, 400, 200 and 100 m across. They grow with the height above the base.
-// The level of the noise with texels of about `width`, for finest texels of `texel` kilometres. A whole level, not a mix of
-// two: these reads miss the cache of the card, and they were most of the cost of a march.
+// The level of the noise with texels of about `width`, for finest texels of `texel` kilometres. An integer level,
+// because blending two levels adds texture cache misses.
 float cloudLevel(float width,float texel) { return floor(max(0.,log2(width/texel))+.5); }
 float2 cloudNoiseAt(float3 at,float level) { return cloudNoise.SampleLevel(wrap,at,max(0.,level-cloud.drift.w)); }
+// The large billows, 400, 200 and 100 m across. They grow with the height above the base.
 float2 cloudBillows(float3 air,float width) { return cloudNoiseAt(float3(air.xz,cloudRisen(air.y))/1.6,cloudLevel(width,.0125)); }
-// Tall clouds are rougher toward their tops. The maps are too coarse for that, so the place where they are read moves by
-// up to half this many kilometres.
+// Tall clouds are rougher toward their tops than the maps can resolve, so the lookup position moves by up to half this
+// many kilometres.
 float cloudPushes(float y) { return .1*cloud.matter.w*smoothstep(.3,3.5,y-cloud.heaps.y); }
-// Where to: waves of 800 and 400 m that repeat after CLOUD_UNIT. Steeper ones would fold the surface into pits.
+// Offset of that position: waves of 800 and 400 m that repeat after CLOUD_UNIT. Steeper waves would fold the surface.
 float3 cloudWaves(float3 air) {
     float3 p=6.2831853/CLOUD_UNIT*float3(air.x,cloudRisen(air.y),air.z);
     float3 a=sin(float3(27.*p.x+11.*p.y-9.*p.z,25.*p.y+13.*p.z+7.*p.x,29.*p.z-10.*p.x+8.*p.y));
     return .35*a*float3(1.,.6,1.)+.1*sin(float3(55.*p.y-19.*p.x,53.*p.z+21.*p.y,57.*p.x-17.*p.z)+a.yzx);
 }
-// A base is flat: the air condenses at one height. Billows begin above it.
+// Bases are flat at the condensation level. Billows begin above it.
 // `inner`: 0 at the rim of a cloud, which is as rough at its base as above, and 1 under its body. `least`: what is
 // left of the billows there.
 float cloudUneven(float up,float inner,float least) { return lerp(1.,least,inner*(1.-smoothstep(.02,.14,up))); }
@@ -260,12 +261,12 @@ float cloudColumn(float y,float4 f) {
     if(f.z>0.) return length(float2(f.z,max(0.,max(y-f.y,f.x-y))));
     return max((y-f.y)*clamp(sqrt(-6.*f.z),.2,1.),f.x-y);
 }
-// Distance to the anvil of a storm. Pouches hang from its underside.
+// Distance to the anvil of a storm, with mammatus on its underside.
 float cloudAnvil(float3 air,float thick) {
     if(cloud.reach.w<=0.) return 1e3;
     if(thick<=0.) return length(float2(thick,max(0.,air.y-cloud.reach.w)));
     float bottom=cloud.reach.w-thick;
-    if(abs(air.y-bottom)<.6) { // Pouches below, in lines along the wind.
+    if(abs(air.y-bottom)<.6) { // Mammatus, in rows along the wind.
         float2 along=float2(dot(air.xz,cloud.wind.xy)/8.4,dot(air.xz,float2(-cloud.wind.y,cloud.wind.x))/3.6);
         bottom-=.6*saturate(thick-.3)*cloudNoiseAt(float3(along,air.y/3.2),1.).r;
     }
@@ -283,8 +284,8 @@ float cloudGap(float3 air) {
     return min(gap,cloudStormGap(air));
 }
 
-// The body of a storm, by its place alone. x: 1 there, 0 away from it. y: 1 on the side where the wind goes. There it
-// dissolves, while new towers grow on the other one. At the end of its life all of it does.
+// Weights of a storm by position alone. x: 1 in the body, 0 away from it. y: dissolution, 1 on the downwind side and,
+// at the end of its life, everywhere. New towers grow on the upwind side.
 float2 cloudStormy(float3 air) {
     float2 o=0;
     if(cloud.reach.w<=0.) return o;
@@ -297,29 +298,29 @@ float2 cloudStormy(float3 air) {
     }
     return o;
 }
-// Farther than this from the storm that its volume holds, nothing is added to it. `much`: how strong its heads are. They
-// shrink with the distance, so less than the sum of both reaches.
+// Largest distance from the stored surface of a storm at which detail is added. `much`: strength of its heads. They
+// shrink with the distance, so this is less than the sum of both reaches.
 float cloudStormEdge(float much) { return (CLOUD_FRINGE+STORM_PUSH*much)/(1.+STORM_PUSH*much/STORM_OUT); }
-// How far a head stands out at a place of the noise, 0 to 1: a steep side between a round top and a level border. The
-// border is as high where three heads meet, or no sun would reach down there and the skin would have dark pits.
+// Displacement by a head at a value of the noise, 0 to 1: steep sides between a round top and a level border. The
+// border keeps its height where three heads meet, which avoids deep unlit pits.
 float stormHead(float v) { v=(v-.55)/.2; return .5+.5*v/(1.+(v<0. ? 3. : 1.)*abs(v)); }
-// Patches of some kilometres where a storm is calm, 0, or boils, 1.
+// Turbulence of the surface of a storm in patches of some kilometres, 0 to 1.
 float cloudBoils(float3 air) {
     float3 p=6.2831853/CLOUD_UNIT*float3(air.x,cloudRisen(air.y),air.z);
     return smoothstep(-.5,.6,sin(8.*p.x+5.*p.y-6.*p.z+1.5*sin(7.*p.z-4.*p.x+6.*p.y)));
 }
-// Where a ray can meet clouds, worked out once for all of its looks. Lengths are kilometres along it.
+// Where a ray can meet clouds, computed once for all of its samples. Lengths are kilometres along it.
 struct CloudWay {
     float2 low; // Between the lowest base and the top of the tallest heap or sheet.
     float2 ice; // Where anvils hang.
 };
-// What one look at the maps says about a place `s` kilometres along such a ray.
+// Map values at a place `s` kilometres along such a ray.
 struct CloudNearby {
     float gap;   // To the surface with its largest lobes, below zero inside. As cloudGap, with the push of tall clouds.
     float reach; // Kilometres around the place that surely hold no cloud. Counts all detail. 0 where the gap says more.
     float push;  // cloudPushes there.
 };
-// `free`: ask for the reach too. It comes from wider maps, so only where the finest one says that nothing is near.
+// `free`: also compute the reach. It comes from wider maps, so only where the finest one finds nothing nearby.
 CloudNearby cloudNearby(float3 air,float s,CloudWay way,float ice,bool free) {
     CloudNearby o; float next; int box=cloudBox(air.xz,next);
     bool low=s>=way.low.x && s<way.low.y; float3 still=air;
@@ -341,8 +342,8 @@ CloudNearby cloudNearby(float3 air,float s,CloudWay way,float ice,bool free) {
     } else {
         float4 f=cloudFarAt(air.xz);
         o.gap=cloudColumn(air.y,f);
-        // Above a base only the way to the next outline is sure: a tower may stand beside it. A heap beside a sheet has
-        // the lower base.
+        // Above a base only the distance to the next outline is conservative, since a tower may stand beside it. A heap
+        // beside a sheet has the lower base.
         float base=cloud.heaps.x>0. ? min(f.x,cloud.heaps.y-.04) : f.x;
         if(low) way_=length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,.9*(base-air.y))));
     }
@@ -354,7 +355,7 @@ CloudNearby cloudNearby(float3 air,float s,CloudWay way,float ice,bool free) {
         float4 high=cloudHighAt(air.xz);
         o.reach=way_-CLOUD_FRINGE-o.push-(cloud.sheet.x>0. ? .03 : 0.);
         if(s<way.low.x) o.reach=min(o.reach,way.low.x-s);
-        o.reach=max(o.reach,min(high.z,aside)); // The map does not know storms.
+        o.reach=max(o.reach,min(high.z,aside)); // The map does not include storms.
         if(s<way.ice.x) o.reach=min(o.reach,way.ice.x-s); else if(s<way.ice.y) o.reach=min(o.reach,-ice-.8);
         if(o.gap<.3 && box>2 || box<3 && o.reach<.8*o.gap) o.reach=0.; // Close to a cloud the gap is better.
     }
@@ -373,24 +374,24 @@ struct CloudSeen {
 // finer than that is left out without changing the size of the cloud.
 CloudSeen cloudDetailed(float3 air,float gap,float push,float width) {
     CloudSeen o; o.loss=0.; o.gap=gap; o.fold=.5;
-    float2 stormy=0; [branch] if(cloudStorms!=0u) stormy=cloudStormy(air); // A storm is a hundred times as large as a heap, so its skin has another scale.
+    float2 stormy=0; [branch] if(cloudStorms!=0u) stormy=cloudStormy(air); // The surface of a storm uses a larger detail scale than a heap.
     float vast=saturate(2.*stormy.x-1.), slight=saturate(1.-2.*stormy.x), form=0., crest=1.;
     float much=vast*cloud.matter.w;
     if(gap>cloudStormEdge(much)) { o.gap-=STORM_PUSH*much*saturate(1.-gap/STORM_OUT); return o; }
     float4 column=cloudFarAt(air.xz); float kind=cloudHighAt(air.xz).y;
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, inner=smoothstep(0.,.05,-column.z), uneven=cloudUneven(up,inner,lerp(.35,.1,kind))*cloud.matter.w; // A layer has lumps below.
-    // How close the eye is, for looks into a cloud and not for the way to it, and how far the body that the maps hold.
+    // Proximity of the eye, for samples inside a cloud only, and distance to the body that the maps hold.
     float close=slight*(1.-smoothstep(.006,.012,width))*(1.-smoothstep(.5,1.2,length(air-float3(cloud.eye.x,sky.eye.w,cloud.eye.y)))), bare=max(0.,gap-.005);
-    // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
-    // away from the body, or bits would float beside it.
+    // Small billows are strongest on the large ones and weak in the creases between them. All fade away from the body,
+    // which avoids detached fragments.
     float2 rough=cloudBillows(air,width);
     float large=cloudCrease(rough.r-.5), curl=rough.g;
-    [branch] if(vast>0.) { // Heads push the skin of a storm outward. Between them it stays where it is.
+    [branch] if(vast>0.) { // Heads displace the surface of a storm outward. The surface between them is unchanged.
         float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
         float small=cloudNoiseAt(q/.6,cloudLevel(width,.0047)).r;
         float calm=cloudBoils(air)*(1.-.8*smoothstep(cloud.reach.w-5.5,cloud.reach.w-1.,air.y)*(1.-smoothstep(cloud.reach.w-.1,cloud.reach.w+.3,air.y)));
-        // Round on top, and between them a line that is no deeper where three of them meet, or the skin would have pores.
-        // The small ones stand on half of the large ones only. The others are smooth.
+        // Round tops with creases of equal depth, also where three of them meet. Small heads cover only half of the
+        // large ones.
         float head=stormHead(rough.r), knob=stormHead(small)*cloudBoils(3.7*air.zxy);
         form=.4*(head-.6); crest=1.-vast;
         gap-=vast*cloud.matter.w*smoothstep(0.,.25,up)*lerp(.35,1.,calm)*saturate(1.-gap/STORM_OUT)*(STORM_HEADS*head+STORM_SMALL*knob*head);
@@ -400,7 +401,7 @@ CloudSeen cloudDetailed(float3 air,float gap,float push,float width) {
     gap-=(2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,kind))*cloud.matter.w+1.2*push)*crest*saturate(1.-gap/CLOUD_FRINGE)*large;
     o.gap=gap; o.fold=saturate(.5+2.*form+.8*large*crest);
     [branch] if(gap<CLOUD_DETAIL && vast<=0.) {
-        // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
+        // Rotated against the maps and against each other, with the period of CLOUD_UNIT.
         float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
         float2 n=cloudNoiseAt(q/(4.8/13.),cloudLevel(width,.0029));
         float lump=cloudCrease(n.r-.5), crowd=saturate(1.+2.2*large);
@@ -414,26 +415,26 @@ CloudSeen cloudDetailed(float3 air,float gap,float push,float width) {
         o.gap-=2.*CLOUD_DETAIL*uneven*(cloud.reach.w>0. ? slight : 1.)*saturate(1.-gap/.05)*crowd*lump;
         o.fold=saturate(o.fold+crowd*lump);
     }
-    // Where a cloud grows, at its top, the edge is a surface. Its sides thin out in strands over some tens of metres.
-    // Where it dissolves, and a little at its base, wisps reach far in, and each of them has an edge of its own.
+    // Growing tops have a sharp edge. The sides fade in strands over some tens of metres. Where a cloud dissolves, and
+    // slightly at its base, wisps reach far inside, each with an edge of its own.
     soft=lerp(soft,.6*stormy.y,vast);
     float torn=saturate(1.3*soft+.35*(1.-smoothstep(0.,.08,up))*inner);
     float grows=lerp(smoothstep(.45,.8,up/max(.1,column.y-column.x))*(1.-smoothstep(.1,.5,soft)),1.-stormy.y,vast), thins=.08*(1.-grows)*smoothstep(0.,.06,air.y-column.x);
     float shed=soft*kind; // Layers shed no shreds.
     float strands=.14*(1.+2.*vast), reaches=strands*(lerp(.25,.5,shed)-curl*lerp(.95,1.35,shed)); // How far outside wisps begin.
-    // From a few hundred metres wisps that fade over 40 m are a smooth veil, and a bit of cloud that a billow lifts off the
-    // body stands on a cone of it. So close up they are finer, have sharper edges and hold to the body.
+    // At close range wisps are finer, have sharper edges and stay attached to the body. A fade over 40 m looks like a
+    // smooth veil from a few hundred metres.
     float thin=saturate((reaches-3.5*close*bare-gap)/(strands*lerp(.3,.12,close)));
     o.gap-=thins*(.3-curl); // Mostly inward, so a cloud keeps its size.
     float dense=saturate(-o.gap/(cloud.matter.z+width+thins));
-    o.gap=lerp(o.gap,min(o.gap,gap-reaches),torn); // The march goes by it, so it is the way to the first thin cloud.
+    o.gap=lerp(o.gap,min(o.gap,gap-reaches),torn); // Distance to the first thin cloud, for the step length.
     o.loss=cloudDense(up,soft)*lerp(dense,thin,torn);
     return o;
 }
-// The ice of an anvil, over what is known of a place already.
+// Adds the ice of an anvil to the values of a place.
 void cloudIce(float3 air,float width,float thick,inout CloudSeen o) {
     float anvil=cloudAnvil(air,thick);
-    o.gap=min(o.gap,anvil); // A ray outside must know of it, or it jumps across the thin end.
+    o.gap=min(o.gap,anvil); // Limits the step of a ray outside, which could skip the thin end.
     [branch] if(anvil<0.) { // Thin, smooth, drawn out along the wind.
         float2 along=float2(dot(air.xz,cloud.wind.xy)/9.+.35*(air.y-cloud.reach.w),dot(air.xz,float2(-cloud.wind.y,cloud.wind.x))/1.6);
         float fibre=cloudNoiseAt(float3(along,air.y/2.4),cloudLevel(width,.0125)).g;
@@ -442,9 +443,9 @@ void cloudIce(float3 air,float width,float thick,inout CloudSeen o) {
 }
 
 // Extinction without detail, for the maps of light and shadow. The mean is that of cloudAt with a width of 100 m.
-// `clear`: kilometres around the place without any, for callers who can leave out looks.
-// A beam finds gaps between billows that the mean closes, so in the map of shade a heap ends farther inside. Then as much
-// of the light of the sun reaches the land as along rays through all detail. A layer keeps its whole thickness.
+// `clear`: kilometres around the place without any, for callers that skip samples. Averaging closes gaps between
+// billows that a beam passes, so the map of shade moves the surface of a heap inward. It then transmits as much
+// sunlight to the ground as rays through full detail. A layer keeps its full thickness.
 #ifdef SHADOW
 float cloudEdge() { return lerp(.069,.014,cloud.rain.w); }
 #else

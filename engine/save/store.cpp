@@ -1,5 +1,5 @@
-// The order in which saves are packed, written, read and listed. A thread works on them natively. In a browser
-// update() does a little of it in every frame, because pages rarely have threads.
+// Schedules the serialization, writing, reading and listing of saves. Native builds use a thread. In a browser update()
+// does a part of the work in every frame, because threads are usually not available.
 #include "pack.hpp"
 #include "storage.hpp"
 
@@ -57,7 +57,7 @@ std::optional<Bytes> Part::bytes() const {
     return out;
 }
 bool goodName(std::string_view name) {
-    constexpr std::array taken{"con", "prn", "aux", "nul"}; // Windows keeps these for itself, and com1 and lpt1 too.
+    constexpr std::array taken{"con", "prn", "aux", "nul"}; // Reserved device names on Windows, in addition to com1 and lpt1.
     return !name.empty() && name.size() <= 64 && std::ranges::find(taken, name) == taken.end() &&
            !(name.size() == 4 && (name.starts_with("com") || name.starts_with("lpt"))) &&
            name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") == name.npos;
@@ -73,7 +73,7 @@ void Parts::packed(std::string_view name, Bytes bytes) {
     const auto at = all.begin() + place(all, name);
     const auto sum = fingerprint(bytes);
     if (at != all.end() && (*at)->name == name && (*at)->size == bytes.size() && (*at)->sum == sum)
-        return; // The same again, so what was compressed stays good.
+        return; // Unchanged, so the compressed blocks stay valid.
     auto part = std::make_shared<Part>();
     part->name = name, part->size = bytes.size(), part->sum = sum, part->raw = std::move(bytes);
     if (at != all.end() && (*at)->name == name)
@@ -103,10 +103,10 @@ std::vector<std::string> Parts::names() const {
     return out;
 }
 
-// ---- The head of a file ----
+// ---- File header ----
 namespace detail {
 constexpr std::string_view magic = "RSSAVE1\n";
-struct Look { // How the picture is stored.
+struct Look { // Encoding of the thumbnail.
     Picture picture;
 };
 void fields(Fields& f, Head::Stored& s) {
@@ -191,17 +191,17 @@ struct Job {
     std::vector<std::shared_ptr<Part>> parts;
     Head head;
     bool automatic = false, force = false, silent = false;
-    Loaded loaded; // Also carries the result of every other job.
+    Loaded loaded; // Also holds the result of the other types of job.
     std::vector<Entry> entries;
     Bytes file;
     std::function<void(Job&)> done;
 
-    // Where the work is.
+    // Progress.
     unsigned stage = 0, tries = 0;
     std::size_t part = 0;
     Bytes start;
     std::vector<Bytes> sealed;
-    std::vector<std::pair<Head, Copy>> copies; // The newest first.
+    std::vector<std::pair<Head, Copy>> copies; // Newest first.
 };
 using Clock = std::chrono::steady_clock;
 std::string size(std::uint64_t bytes) {
@@ -216,7 +216,7 @@ struct Core {
     std::unique_ptr<Storage> storage;
     std::mutex lock;
     std::condition_variable changed;
-    std::deque<std::shared_ptr<Job>> waiting; // The first one is being worked on when `working`.
+    std::deque<std::shared_ptr<Job>> waiting; // The first one is in progress when `working` is set.
     std::vector<std::shared_ptr<Job>> finished;
     bool working = false, closing = false, now = false;
     Clock::time_point lastSave = Clock::now();
@@ -225,15 +225,15 @@ struct Core {
     std::thread worker;
 #endif
 
-    // Only who works on the queue uses these.
+    // Accessed only by the thread that processes the queue.
     struct Known {
         std::uint64_t turn = 0;
         std::int64_t at = 0;
         bool damaged = false;
     };
-    std::map<std::string, std::uint64_t, std::less<>> seen; // What the game knows of a slot.
-    std::map<std::string, Known, std::less<>> autos;        // What is in the slots of autosave.
-    std::set<std::string, std::less<>> broken;              // Their current copy did not load.
+    std::map<std::string, std::uint64_t, std::less<>> seen; // The last turn of each slot known to the game.
+    std::map<std::string, Known, std::less<>> autos;        // The contents of the autosave slots.
+    std::set<std::string, std::less<>> broken;              // Slots whose current copy is damaged.
     bool scanned = false;
 
     // ---- Work ----
@@ -241,7 +241,7 @@ struct Core {
         job.loaded.status = status, job.loaded.message = std::move(message);
     }
     static std::vector<std::shared_ptr<Part>> all(const Parts& parts) { return parts.all; }
-    void choose(Job& job) const { // The oldest autosave. One that is being written counts as the newest.
+    void choose(Job& job) const { // Selects the oldest autosave. A pending one counts as the newest.
         auto oldest = INT64_MAX;
         for (unsigned i = 1; i <= std::max(options.autosaves, 1u); ++i) {
             auto slot = autoName + std::to_string(i);
@@ -252,7 +252,7 @@ struct Core {
                 oldest = age, job.slot = std::move(slot);
         }
     }
-    // Sorts what was found into saves, and says how each one is.
+    // Groups the copies by save and determines the status of each.
     std::map<std::string, std::vector<std::pair<Head, Copy>>> sorted(const std::vector<Found>& found, std::set<std::string>* slots) const {
         std::map<std::string, std::vector<std::pair<Head, Copy>>> out;
         for (const auto& one : found) {
@@ -282,7 +282,7 @@ struct Core {
                 autos[slot] = {copies[0].first.turn, copies[0].first.entry.at, false};
         for (const auto& slot : slots)
             if (slot.starts_with(autoName))
-                autos.try_emplace(slot, Known{0, 0, true}); // A damaged one is the first to go.
+                autos.try_emplace(slot, Known{0, 0, true}); // Damaged autosaves are overwritten first.
         scanned = true;
     }
     bool verify(Job& job, Head head, const Bytes& file) const {
@@ -316,7 +316,7 @@ struct Core {
         return true;
     }
 
-    // Goes on with a job until it is done, has to wait, or the time is over. True when it is done.
+    // Continues a job until it is done, waits for the storage, or the time is over. Returns true when it is done.
     bool step(Job& job, Clock::time_point until) {
         switch (job.what) {
         case Job::What::list:
@@ -334,7 +334,7 @@ struct Core {
                     seen.clear(), broken.clear(), autos.clear();
                 else {
                     seen.erase(job.slot), broken.erase(job.slot), autos.erase(job.slot);
-                    scanned = scanned && job.what == Job::What::remove; // What came back may be an autosave.
+                    scanned = scanned && job.what == Job::What::remove; // A restored save can be an autosave.
                 }
             }
             return true;
@@ -347,7 +347,7 @@ struct Core {
                 const auto head = readHead(job.file, job.file.size());
                 if (!head || !verify(job, *head, job.file)) {
                     if (job.loaded.status == Status::good)
-                        fail(job, Status::damaged, "This file is damaged, or it is no save");
+                        fail(job, Status::damaged, "The file is damaged or is not a save");
                     return true;
                 }
                 if (head->entry.version > options.version) {
@@ -364,8 +364,8 @@ struct Core {
         return true;
     }
     bool asked = false;
-    bool leaving = false; // The game has said what to save before it goes away.
-    // Sends a question once. True when the answer is there.
+    bool leaving = false; // Options::leaving was called.
+    // Sends a request once. Returns true when the answer is available.
     bool ask(Job& job, const Ask& question, Answer* out = nullptr) {
         if (!std::exchange(asked, true))
             storage->ask(question);
@@ -392,7 +392,7 @@ struct Core {
             job.entries.push_back(std::move(copies[0].first.entry));
             slots.erase(slot);
         }
-        for (const auto& slot : slots) { // Nothing of these can be read.
+        for (const auto& slot : slots) { // No copy of these slots is readable.
             Entry entry;
             entry.slot = slot, entry.status = Status::damaged;
             job.entries.push_back(std::move(entry));
@@ -428,7 +428,7 @@ struct Core {
             const auto status = head.entry.status;
             if (there && verify(job, std::move(head), answer.bytes)) {
                 if (copy == Copy::before || status == Status::recovered) {
-                    fail(job, Status::recovered, "The newest copy of \"" + job.slot + "\" is damaged. This is the one before");
+                    fail(job, Status::recovered, "The newest copy of \"" + job.slot + "\" is damaged, so the previous copy was loaded");
                     job.loaded.entry.status = Status::recovered;
                 }
                 if (job.what == Job::What::take)
@@ -459,7 +459,7 @@ struct Core {
         Answer answer;
         if (!ask(job, question, &answer))
             return false;
-        if (answer.status == Status::changed && job.automatic && ++job.tries < 4) { // Somebody else took this one.
+        if (answer.status == Status::changed && job.automatic && ++job.tries < 4) { // Another instance used this autosave slot. Tries the next one.
             scanned = false;
             job.loaded.status = Status::good, job.loaded.message.clear();
             job.slot.clear(), job.start.clear();
@@ -492,7 +492,8 @@ struct Core {
                 out.pieces.emplace_back(options.seal ? job.sealed[i++] : block.bytes);
         return out;
     }
-    // The slot and the head, once the parts are in blocks. `before` is the turn of another write that comes first.
+    // Assigns the slot and creates the header after all blocks are done. `before` is the turn of an earlier pending
+    // write.
     bool arrange(Job& job, std::uint64_t before = 0) {
         if (!job.start.empty())
             return true;
@@ -528,7 +529,7 @@ struct Core {
         return true;
     }
 
-    // ---- The two ways to work ----
+    // ---- Browser and native scheduling ----
 #ifdef __EMSCRIPTEN__
     void work(Clock::time_point until) {
         while (!waiting.empty()) {
@@ -544,7 +545,7 @@ struct Core {
         }
     }
     void start() {}
-    void finish() { // The page may be gone in a moment. One write is on its way, and small copies of all are kept.
+    void finish() { // The page may be closing. Starts one write and stores small copies of all pending saves.
         now = true;
         work(Clock::time_point::max());
         std::map<std::string, std::uint64_t> before;
@@ -601,7 +602,7 @@ struct Core {
     void add(std::shared_ptr<Job> job) {
         const bool writes = job->what == Job::What::save;
         if (!goodName(job->slot) && !(job->slot.empty() && (job->automatic || job->what == Job::What::list || job->what == Job::What::removeAll))) {
-            fail(*job, Status::unavailable, "\"" + job->slot.substr(0, 80) + "\" is no name for a slot. Use up to 64 small letters, digits, - and _");
+            fail(*job, Status::unavailable, "\"" + job->slot.substr(0, 80) + "\" is not a valid slot name. Use 1 to 64 lowercase letters, digits, - and _, and no Windows device name such as con");
             const std::scoped_lock hold(lock);
             finished.push_back(std::move(job));
             return;
@@ -610,7 +611,7 @@ struct Core {
             const std::scoped_lock hold(lock);
             for (std::size_t i = working ? 1 : 0; writes && i < waiting.size();)
                 if (auto& other = *waiting[i]; other.what == Job::What::save && other.slot == job->slot && other.automatic == job->automatic) {
-                    fail(other, Status::replaced, "A newer save for the same slot came first");
+                    fail(other, Status::replaced, "A newer save for the same slot replaced this one");
                     finished.push_back(waiting[i]);
                     waiting.erase(waiting.begin() + std::ptrdiff_t(i));
                 } else
@@ -619,7 +620,7 @@ struct Core {
         }
         changed.notify_all();
     }
-    void tell(const std::string& message) { // Once each, for a game that does not look at the result.
+    void tell(const std::string& message) { // Logs each message once, in case the application ignores the result.
         if (std::ranges::find(told, message) != told.end() || told.size() >= 100)
             return;
         told.push_back(message);
@@ -645,7 +646,7 @@ Store::Store(Options options) : core(std::make_unique<Core>()) {
 #endif
         },
         [this] { leave(); });
-    auto job = std::make_shared<Job>(); // To know the autosaves before the first one is written.
+    auto job = std::make_shared<Job>(); // Determines the existing autosaves before the first one is written.
     job->silent = true;
     core->add(std::move(job));
     core->start();
@@ -752,7 +753,7 @@ void Store::finish() {
 void Store::leave() {
     if (!core->leaving && core->options.leaving)
         core->options.leaving();
-    core->leaving = true; // A browser can stop the rest in the middle and call this again.
+    core->leaving = true; // A browser can interrupt this call and make it again.
     finish();
     core->leaving = false;
 }

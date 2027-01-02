@@ -77,7 +77,7 @@ def dentition(middle, front, seed=5):
         places = np.sort(np.concatenate([at_, (at_[1:] + at_[:-1]) / 2, [-reach, reach]]))
         # Out from the front of the teeth, and up from where the neck ends.
         shape = ((-.2, .2, 0), (.75, 1.3, 0), (1.25, 4.5, 0), (.3, 9.5, 0), (-.6, .9, 1), (.4, 6.0, 1))
-        if lower:  # Short, or it comes through the chin when the jaw opens wide.
+        if lower:  # Limited depth, so that it does not intersect the chin when the jaw opens wide.
             shape = ((-.2, .2, 0), (.5, 1.2, 0), (.3, 3.0, 0), (-2.6, 5.0, 0), (-.6, .9, 1), (.4, 6.0, 1))
         order = (3, 2, 1, 0, 4, 5)
         points, uv = np.zeros((len(order), len(places), 3)), np.zeros((len(order), len(places), 2))

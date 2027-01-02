@@ -4,8 +4,8 @@
 bool parallelProjection() {return all(float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w)==0);}
 float3 cameraZ() {return float3(frame.vp.x.z,frame.vp.y.z,frame.vp.z.z);}
 float rowScale(float3 r) {return max(max(abs(r.x),abs(r.y)),max(abs(r.z),1e-30));}
-// How much of a surface at `p` the holes of Effects::cutaways take, from 0 to 1. The depth-first program
-// of the browser repeats this in WGSL. See scene-pass in webgpu/transport.cpp.
+// The share of a surface at `p` that the holes of Effects::cutaways remove, from 0 to 1. The depth-first program of the
+// browser repeats this in WGSL. See scene-pass in webgpu/transport.cpp.
 float cutawayAt(Instance a,float3 p) {
     float gone=0;
     [branch] if(holds(PART_CUTAWAYS) && cutsAway(a)) {
@@ -23,7 +23,8 @@ float cutawayAt(Instance a,float3 p) {
                 float3 ray=p-frame.eyeTime.xyz;
                 float at=dot(ray,sight)/reach;
                 gap=reach-at;
-                // The hole is a cone with its tip at the eye, so it looks as wide on whatever it opens.
+                // The hole is a cone with its apex at the eye, so its size on the screen does not depend on the depth
+                // of the surface.
                 off=length(ray-sight*(at/reach))*reach/max(at,1e-3);
             }
             gone=max(gone,cutawayShare(gap,off,place.w,shape.x,shape.y,shape.z));
@@ -31,8 +32,8 @@ float cutawayAt(Instance a,float3 p) {
     }
     return gone;
 }
-// Whether this pixel is one of the gone ones. A program that shades behind its own depth passes a small
-// `lenience`: it must never cut a pixel whose depth is there already, or nothing would fill it.
+// Whether the hole removes this pixel. A program that shades behind its own depth passes a small `lenience`: it must
+// never remove a pixel whose depth is written already, because nothing would fill it.
 bool cutawayHole(Instance a,float3 p,float2 pixel,float lenience) {
     float gone=cutawayAt(a,p);
     return gone>0 && gone>cutawayGrain(floor(pixel.x),floor(pixel.y),frame.cutaways[1].w)+lenience;
@@ -108,7 +109,7 @@ Varying vsScene(Input v,uint object:TEXCOORD6,uint vertexIndex:SV_VertexID
     Varying o=vertexOf(v,object,frame.vp);
     o.leadingVertex=vertexIndex;
 #else
-// The host streams the number of each object, so that Quality::occlusionCulling can leave out some copies.
+// The host streams the index of each object, so that Quality::occlusionCulling can omit some instances.
 Varying vsScene(Input v,uint object:TEXCOORD6
 #ifdef BAKED_LIGHT
                 ,uint bounce:TEXCOORD3,float4 lamps:TEXCOORD4,float skyShare:TEXCOORD5
@@ -117,7 +118,7 @@ Varying vsScene(Input v,uint object:TEXCOORD6
     Varying o=vertexOf(v,object,frame.vp);
 #endif
 #if defined(BAKED_LIGHT) && defined(CLUSTERS)
-    // Draws with other values than these keep their triangles. See BakedDraws.
+    // Draws with values other than these are drawn from triangles. See BakedDraws.
     o.baked=float4(0,0,0,1);
     o.lamps=1.;
 #elif defined(BAKED_LIGHT)

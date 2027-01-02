@@ -139,7 +139,7 @@ ctest --test-dir out/draw-tools -C Release -R engine-draw-tools-tests --output-o
 ## Limits
 
 - **Lines show through the scene**, because the HUD has no depth test. They have no antialiasing or temporal jitter. For thick world-space lines hidden by objects, use [line geometry](paths.md).
-- **Capacity.** One list holds up to 65,536 lines. The Hud holds 65,536 rectangles, shared with your interface. A scene holds up to 65,536 draws.
+- **Capacity.** One list holds up to 65,536 lines. The Hud holds 65,536 rectangles, shared with your interface. `MeshBuilder` and `splitDraw` make up to 65,536 draws in a scene. An imported scene can have more, and `splitDraw` refuses that one.
 - **Split defaults.** At most 4,096 triangles and 4,096 draws.
 - **Sort defaults.** `TriangleOrder` compares up to 4,096 triangles and 1,048,576 pairs per view, across all single-triangle blended draws, including those of different meshes.
 - **Mixed groups are approximate.** Blended draws with more than one triangle keep their slots in the list, and sorted triangles can move past them. Split every interacting surface for pairwise ordering.

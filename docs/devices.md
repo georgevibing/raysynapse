@@ -24,7 +24,7 @@ Touch was tried with emulated fingers only. [How it works](engineering/how-it-wo
 
 ### What the page does on any device
 
-- **It checks before it downloads.** The page asks the browser for WebGPU, a graphics adapter and a device. If one is missing it says which and what to do, and downloads nothing large. The renderer asks only for the limits every WebGPU device has and no optional feature, so a device that starts has what the starter needs.
+- **It checks before it downloads.** The page asks the browser for WebGPU, a graphics adapter and a device. If one is missing it says which and what to do, and downloads nothing large. The renderer needs only the limits every WebGPU device has and no optional feature, so a device that starts has what the starter needs.
 - **It guesses a quality.** The address takes priority over a setting saved by the player. Otherwise [Auto](reach.md#how-the-start-is-chosen) uses adapter limits and device information. It can reuse a lower automatic result saved for this game.
 - **It measures the guess.** If more than one frame in twenty comes too late for 60 frames a second, it goes one step lower, tells the player and measures again. It keeps watching during play. It never goes up by itself, so it cannot go back and forth. A quality from the address or from the player is never changed.
 - **The player decides.** Choose Auto, High, Medium or Low at the top right. Auto clears both the saved choice and any earlier measurement.

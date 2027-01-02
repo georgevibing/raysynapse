@@ -1,6 +1,7 @@
 #pragma once
-// What the reflections of the D3D12 Pipeline keep for one view (Quality::screenReflections). Exists only when
-// reserved. ../passes/reflection-trace.hpp traces them. The scene pass reads the result. See docs/reflections.md.
+// Resources of the D3D12 Pipeline for the reflections of one view (Quality::screenReflections). Created only when
+// reserved. ../passes/reflection-trace.hpp traces the reflections and the scene pass reads the result. See
+// docs/reflections.md.
 
 #include "../passes/reflection-trace.hpp"
 #include "../transport.hpp"
@@ -14,21 +15,20 @@ using ReflectionPass = passes::reflection::TracePass<EffectContext>;
 
 struct ReflectionView {
     ReflectionPass::View trace;
-    EffectContext::Block surfaces, mirrored; // What the scene reads for the front surfaces and for the mirrored camera.
-    // The scene draws a mirrored camera with its regular clipped programs. Without one these are empty.
+    EffectContext::Block surfaces, mirrored; // Scene constants for the front surfaces and for the mirrored camera.
+    // Targets of the mirrored camera, which uses the regular clipped programs. Empty without one.
     Resource radiance, motion, depth;
+    UINT64 mirrorBytes = 0; // Allocated size of these and of the mirrored images in `trace`.
     Descriptors rtvs, dsv;
-    float farthest = 1; // What a clear writes into the depth.
+    float farthest = 1; // Clear value of `depth`.
 
     ReflectionView() = default;
     ReflectionView(EffectContext& gpu, const ReflectionPass& pass, UINT width, UINT height)
         : trace(pass.view(gpu, {width, height})), surfaces(gpu.block({sizeof(detail::Constants), "Reflection surfaces"})) {}
 
-    // What its images and buffers take on the card.
+    // Allocated size of its images and buffers without a mirrored camera.
     [[nodiscard]] UINT64 bytes(const CardSizes& sizes) const {
-        const auto of = [&](const auto&... made) { return (sizes.of(made.resource) + ...); };
-        return sizes.of(radiance) + sizes.of(motion) + sizes.of(depth) + of(trace.result, trace.tiles, trace.counts, trace.before.color,
-               trace.before.bounds, trace.history[0], trace.history[1], trace.mirrored.color, trace.mirrored.bounds);
+        return sum(sizes, trace.result, trace.tiles, trace.counts, trace.before.color, trace.before.bounds);
     }
 
     // With NewMemory::unknown the caller submits clearMirror() before any other use of the images.
@@ -49,8 +49,11 @@ struct ReflectionView {
         gpu.CreateRenderTargetView(radiance.Get(), nullptr, rtvs.cpu(0));
         gpu.CreateRenderTargetView(motion.Get(), nullptr, rtvs.cpu(1));
         gpu.CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
+        const CardSizes sizes(gpu);
+        mirrorBytes = sizes.of(radiance) + sizes.of(motion) + sizes.of(depth) +
+                      sum(sizes, trace.history[0], trace.history[1], trace.mirrored.color, trace.mirrored.bounds);
     }
-    // Fills the images of a new mirrored camera. Does nothing without one.
+    // Clears the images of a new mirrored camera. Does nothing without one.
     void clearMirror(List& list) const {
         if (!radiance)
             return;
@@ -61,10 +64,13 @@ struct ReflectionView {
         list.ClearRenderTargetView(rtvs.cpu(1), none.data(), 0, nullptr);
         list.ClearDepthStencilView(dsv.cpu(0), D3D12_CLEAR_FLAG_DEPTH, farthest, 0, 0, nullptr);
     }
-    // For the steps of the scene. The motion rests as a target until the trace.
+    // For the scene steps. The motion image stays in RENDER_TARGET until the trace.
     [[nodiscard]] ScenePlace place(GpuAddress constants, rhi::Extent size, float empty) const {
         return {constants, {{{rtvs.cpu(0), radiance.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}, {rtvs.cpu(1)}}}, 2, dsv.cpu(0), size, empty};
     }
+
+  private:
+    [[nodiscard]] static UINT64 sum(const CardSizes& sizes, const auto&... made) { return (sizes.of(made.resource) + ...); }
 };
 
 } // namespace engine::gpu::d3d12

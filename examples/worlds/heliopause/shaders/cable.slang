@@ -83,7 +83,7 @@ void grainVertex(MaterialVertexInput i, inout MaterialVertex v) {
     // Most are as thin as a pixel can show. One that passes close to the camera is left out.
     float2 limits = length(to) * (frac(i.color.a) > .1 ? float2(.0005, .0011) : float2(.0010, .0020));
     float wide = clamp(size, limits.x, limits.y) * now.w * smoothstep(7, 14, length(to));
-    float long_ = length(way) < .25 ? length(way) : 0; // A long step is the start of a new life.
+    float long_ = length(way) < .25 ? length(way) : 0; // A long step means that the particle restarted.
     float3 along = long_ > .004 ? way / max(length(way), 1e-4) : float3(0, 1, 0), side = normalize(cross(along, to));
     // A thin rhombus: its ends run out to points.
     v.position = now.xyz + side * (i.uv.x - i.uv.y) * .75 * wide + along * (i.uv.x + i.uv.y - 1) * (.75 * wide + .7 * long_ * step(.01, now.w));

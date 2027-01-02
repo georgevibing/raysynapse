@@ -1,5 +1,5 @@
 #pragma once
-// Inside the module: values one after the other, written or read by the same code, with a sum that finds damage.
+// Internal: binary serialization. The same code reads and writes, and a checksum detects damaged data.
 #include "tile.hpp"
 
 #include <cstring>
@@ -55,7 +55,7 @@ class Notes {
         for (auto& one : all)
             (*this)(one);
     }
-    // The number of things that follow, each of at least `least` bytes.
+    // Number of elements that follow, each of at least `least` bytes.
     std::uint32_t count(std::size_t size, std::size_t least) {
         auto value = std::uint32_t(size);
         (*this)(value);

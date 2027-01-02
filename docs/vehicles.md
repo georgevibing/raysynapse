@@ -35,13 +35,13 @@ for (unsigned i = 0; i < vehicle.wheels(); ++i)
 | Setting | Default | What it does |
 |---|---|---|
 | `drive` of a wheel | 0 | Its part of the engine. Set it on all wheels for four-wheel drive |
-| `grip` of a wheel | 1 | Less in the back makes it slide |
+| `grip` of a wheel | 1 | Less in the back makes it slide. It multiplies the `friction` of the [material](physics.md#say-what-touches-what) below |
 | `spring`, `damping`, `travel` of a wheel | 1.7, 0.5, 0.25 m | Soft and long for a buggy, hard and short for a race car |
 | `torque` | fits the weight | More is faster. 0 to 100 km/h takes about 8 seconds without it |
 | `gears`, `axleRatio`, `shift` | a road car | The gearbox. It shifts by itself until you call `gear(2)` |
 | `drag`, `down` | 0.4, 0 | The air. The first sets the top speed, the second presses it onto the road |
 | `sway` | 1 | 0 leans more in curves |
-| `help` | on | Turns less at speed, and no wheel spins or locks |
+| `help` | on | Turns less at speed and on slippery ground, and no wheel spins or locks |
 | `roads` | all layers | What the wheels stand on. Leave out the layer of your [ragdolls](ragdolls.md), or a car that runs somebody over takes off |
 | `centre` | low, between the wheels | Of the weight. Higher tips over sooner |
 
@@ -74,7 +74,7 @@ About 0.01 ms a step for each car on one core, and 0.02 ms in a browser. Nothing
 
 ## When it fails
 
-- **A vehicle needs a body with Motion::moving.** The body stands, is driven, or was removed.
+- **A vehicle needs a body of this world with Motion::moving.** The body stands, is driven, or was removed.
 - **A vehicle has 1 to 64 wheels.** Add them with `axle` before you make it.
 - **Tracks need wheels on both sides.** All have an x of the same sign.
 - **It drives backwards.** The model looks along -z. Turn it in Blender, or turn the shape.

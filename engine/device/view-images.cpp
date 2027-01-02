@@ -20,14 +20,17 @@ std::uint64_t sum(const Sizes& sizes, const auto& list) {
         bytes += sizes.of(item);
     return bytes;
 }
-// Zero without a mirrored camera, or when it would be too large for one view.
+// Size of the mirrored view's images. Zero without a mirrored camera, or when they exceed the fixed budget of a device that
+// does not report free memory.
 std::uint64_t mirrorBytes(rhi::Extent size, const Room& room, const Sizes& sizes) {
-    if (!room.reflections || !room.mirrors || !detail::canMirror(size.width, size.height, room.samples, room.blends))
+    if (!room.reflections || !room.mirrors || !size.width || !size.height ||
+        (!room.card && detail::mirrorBytes(size.width, size.height, room.samples, room.blends) > detail::mirrorBudget))
         return 0;
     const auto own = mirrorOf(size);
     return sum(sizes, mirrored(own, room.samples)) + sum(sizes, reflection::mirrorImages(own, room.samples, room.blends));
 }
-// What it takes to draw the front surfaces below the mirrored view, or zero to keep images of their own.
+// Additional memory for drawing the front surfaces into the images below the mirrored view, or zero to
+// keep separate images.
 std::uint64_t joinBytes(rhi::Extent size, const Room& room, std::uint64_t left) {
     const auto own = mirrorOf(size);
     const rhi::Extent both{size.width, size.height + frontRow(own)};
@@ -36,7 +39,52 @@ std::uint64_t joinBytes(rhi::Extent size, const Room& room, std::uint64_t left) 
     const Sizes texels;
     const auto more = sum(texels, mirrored(both, room.samples)) - sum(texels, mirrored(own, room.samples));
     const auto whole = detail::mirrorBytes(size.width, size.height, room.samples, room.blends) + more;
-    return more <= left && whole <= detail::mirrorLimit ? more : 0;
+    return more <= left && (room.card || whole <= detail::mirrorBudget) ? more : 0;
+}
+// Views that share their memory. `histories` and `mirrors` can be the same number. `larger` is the limit of all histories
+// together, which the small ones may exceed.
+void serve(std::span<const RenderTarget> views, std::span<Share> shares, const Room& room, const Sizes& sizes,
+           std::uint64_t& histories, std::uint64_t& mirrors, std::uint64_t larger) {
+    std::vector<RenderTarget> ask(views.begin(), views.end());
+    for (std::size_t i = 0; i < ask.size(); ++i)
+        if (shares[i].bare)
+            ask[i] = {};
+    std::vector<std::uint64_t> each(views.size());
+    if (room.finer)
+        each = temporal::shareTargets(ask, histories, TemporalHistory::output, room.limit, room.unit);
+    const auto size = [&](std::size_t i) { return rhi::Extent{views[i].width, views[i].height}; };
+    for (std::size_t i = 0; i < shares.size(); ++i)
+        if (const auto bytes = shares[i].mirrored ? 0 : mirrorBytes(size(i), room, sizes); temporal::take(mirrors, bytes))
+            shares[i].mirror = bytes;
+    if (room.finer)
+        temporal::enlarge(ask, each, histories, room.history, room.limit, room.unit, larger);
+    for (std::size_t i = 0; i < shares.size(); ++i) {
+        shares[i].history = each[i];
+        if (shares[i].mirror)
+            mirrors -= shares[i].joined = joinBytes(size(i), room, mirrors);
+    }
+}
+std::uint64_t required(std::span<const Share> shares) {
+    std::uint64_t bytes = 0;
+    for (const auto& share : shares)
+        bytes += share.pictures;
+    return bytes;
+}
+// `windows`: how many views at the start are windows, which have budgets of their own where the driver reports nothing.
+void divideAll(std::span<const RenderTarget> views, std::span<Share> shares, const Room& room, const Sizes& sizes, std::size_t windows) {
+    if (auto card = room.card) {
+        card->promised += required(shares);
+        auto spare = card->spare(), finer = card->finer();
+        if (room.again)
+            spare = spare / 5 * 4, finer = finer / 5 * 4;
+        return serve(views, shares, room, sizes, spare, spare, finer);
+    }
+    auto history = temporal::windowBudget;
+    std::uint64_t mirror = UINT64_MAX; // mirrorBytes applies the budget of each view.
+    serve(views.first(windows), shares.first(windows), room, sizes, history, mirror, UINT64_MAX);
+    const auto targets = shares.subspan(windows);
+    auto left = temporal::targetBudget - std::min(required(targets), temporal::targetBudget);
+    serve(views.subspan(windows), targets, room, sizes, left, left, UINT64_MAX);
 }
 } // namespace
 
@@ -67,16 +115,14 @@ std::uint64_t Sizes::of(const rhi::BufferDesc& buffer) const {
     return buffer.bytes;
 }
 
-std::vector<Share> charge(std::span<const RenderTarget> views, const Room& room, const Sizes& sizes) {
+std::vector<Share> charge(std::span<const RenderTarget> views, const Room& room, const Sizes& sizes, std::uint64_t held) {
     std::vector<Share> shares(views.size());
-    auto left = temporal::targetBudget;
+    std::uint64_t all = 0;
     for (std::size_t i = 0; i < views.size(); ++i) {
         const auto add = [&](const auto& list) {
             for (const auto& item : list) {
                 const auto bytes = sizes.of(item);
-                if (bytes > left)
-                    throw std::length_error("HDR render targets exceed 768 MiB. Reduce their size, count or samples");
-                left -= bytes;
+                all = bytes > UINT64_MAX - all ? UINT64_MAX : all + bytes; // The driver reports UINT64_MAX for an impossible image.
                 shares[i].pictures += bytes;
             }
         };
@@ -85,38 +131,27 @@ std::vector<Share> charge(std::span<const RenderTarget> views, const Room& room,
         if (room.reflections)
             add(reflection::images(size)), add(reflection::buffers(size));
     }
+    detail::requireTargets(all, room.card ? std::optional(room.card->free()) : std::nullopt, held);
     return shares;
 }
 
 void divide(std::span<const RenderTarget> views, std::span<Share> shares, const Room& room, const Sizes& sizes) {
-    auto left = temporal::targetBudget;
-    for (const auto& share : shares)
-        left -= std::min(share.pictures, left);
-    left = std::min(left, room.free.value_or(left));
-    if (room.finer) {
-        std::vector<RenderTarget> ask(views.begin(), views.end());
-        for (std::size_t i = 0; i < ask.size(); ++i)
-            if (shares[i].bare)
-                ask[i] = {};
-        const auto each = temporal::shareTargets(ask, left, room.history, room.limit, room.unit);
-        for (std::size_t i = 0; i < each.size(); ++i)
-            shares[i].history = each[i];
-    }
-    const auto size = [&](std::size_t i) { return rhi::Extent{views[i].width, views[i].height}; };
-    for (std::size_t i = 0; i < shares.size(); ++i)
-        if (const auto bytes = mirrorBytes(size(i), room, sizes); temporal::take(left, bytes))
-            shares[i].mirror = bytes;
-    for (std::size_t i = 0; i < shares.size(); ++i)
-        if (shares[i].mirror)
-            left -= shares[i].joined = joinBytes(size(i), room, left);
+    divideAll(views, shares, room, sizes, 0);
+}
+Share divide(rhi::Extent window, const Share& own, std::span<const RenderTarget> targets, std::span<Share> shares,
+             const Room& room, const Sizes& sizes) {
+    std::vector<RenderTarget> views{RenderTarget{window.width, window.height}};
+    views.insert(views.end(), targets.begin(), targets.end());
+    std::vector<Share> all{own};
+    all.insert(all.end(), shares.begin(), shares.end());
+    divideAll(views, all, room, sizes, 1);
+    std::ranges::copy(all.begin() + 1, all.end(), shares.begin());
+    return all.front();
+}
+Share windowShare(rhi::Extent window, const Room& room, const Sizes& sizes, const Share& own) {
+    return divide(window, own, {}, {}, room, sizes);
 }
 
-std::uint64_t windowHistory(rhi::Extent size, const Room& room) {
-    if (!room.finer)
-        return 0;
-    const auto left = std::min(temporal::windowBudget, room.free.value_or(temporal::windowBudget));
-    return detail::temporalBytes(room.history, size.width, size.height, room.limit, left - left % (2 * room.unit));
-}
 static std::uint64_t compact(rhi::Extent size) { return 8ull * size.width * size.height; }
 std::uint64_t HistoryWait::fits(std::uint64_t planned, rhi::Extent size) const {
     if (!larger || planned <= compact(size))
@@ -124,7 +159,12 @@ std::uint64_t HistoryWait::fits(std::uint64_t planned, rhi::Extent size) const {
     return planned < larger ? 0 : compact(size);
 }
 std::uint64_t HistoryWait::next(std::uint64_t planned, rhi::Extent size) {
-    if (!planned || wait.next())
+    if (!planned) {
+        failed = true;
+        wait.refuse();
+        return 0;
+    }
+    if (wait.next())
         return 0;
     return larger && planned >= larger ? compact(size) : planned;
 }
@@ -135,14 +175,6 @@ std::uint64_t HistoryWait::refuse(std::uint64_t bytes, rhi::Extent size) {
     failed = true;
     wait.refuse();
     return 0;
-}
-Share windowMirror(rhi::Extent size, const Room& room, const Sizes& sizes) {
-    Share share{};
-    if (const auto bytes = mirrorBytes(size, room, sizes); bytes <= room.free.value_or(bytes))
-        share.mirror = bytes;
-    if (share.mirror)
-        share.joined = joinBytes(size, room, UINT64_MAX);
-    return share;
 }
 
 } // namespace engine::gpu::passes::view

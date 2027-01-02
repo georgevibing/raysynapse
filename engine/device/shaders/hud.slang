@@ -19,7 +19,7 @@ struct HudQuad {
 struct HudFrame {
     float2 inverseSize;
     uint base;    // The first quad of the draw on Direct3D 12. Elsewhere it is the first instance, and this is zero.
-    float white;  // Of an scRGB window that takes linear light. Otherwise zero.
+    float white;  // Paper white of an scRGB window, which takes linear light. Otherwise zero.
     uint mode;    // As the bits of a quad, for all quads with this source.
     uint spare0, spare1, spare2;
 };
@@ -53,7 +53,7 @@ HudVarying vsHud(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
     o.uv = q.uv.xy + t * q.uv.zw;
     o.local = float2(0, 0);
     if ((q.info.x & shapedQuad) != 0u) {
-        // One more pixel on each side leaves room for the smooth edge.
+        // One more pixel on each side for the antialiased edge.
         o.local = (t - .5) * (q.rect.zw + 2);
         o.uv = q.uv.xy + (o.local / q.rect.zw + .5) * q.uv.zw;
         float s = sin(q.turn), c = cos(q.turn);
@@ -69,12 +69,12 @@ HudVarying vsHud(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
     return o;
 }
 
-// How much of a pixel a shaped quad covers.
+// Coverage of a pixel by a shaped quad.
 float hudShape(float2 p, float4 shape, float4 bounds, float2 pixel) {
     if (any(pixel < bounds.xy) || any(pixel >= bounds.zw))
         return 0;
-    // The overlap with the box along each side. A needle thinner than a pixel fades and does not break up.
-    // Written from 1 down, because an alpha a hair under 1 lets an HDR scene through.
+    // The overlap with the box along each side. A shape thinner than a pixel fades and does not break up. Computed as a
+    // difference from 1, because an alpha slightly below 1 would show an HDR scene.
     float2 a = abs(p);
     float2 side = saturate(1 - max(a + .5 - shape.xy, float2(0, 0)) - max(.5 - shape.xy - a, float2(0, 0)));
     float radius = min(shape.z, min(shape.x, shape.y));
@@ -82,7 +82,7 @@ float hudShape(float2 p, float4 shape, float4 bounds, float2 pixel) {
     float outside = length(max(q, float2(0, 0))) + min(max(q.x, q.y), 0.0) - radius;
     float covered = min(side.x * side.y, saturate(.5 - outside));
     if (shape.w < 1) {
-        // Turns from the top, 0 to 1, and from there the way along the circle to the nearer end.
+        // Angle from the top in turns, 0 to 1, and from there the distance along the circle to the nearer end.
         float away = length(p);
         float along = away > 0 ? atan2(p.x, -p.y) / 6.28318530718 : 0;
         along = along < 0 ? along + 1 : along;
@@ -114,8 +114,8 @@ float4 psHud(HudVarying i) : SV_Target0 {
         texel = float4(1, 1, 1, 1);
     float4 shown = saturate(i.color * texel);
 #if !defined(WEB) || defined(ENGINE_EXPERIMENTAL_VULKAN)
-    // An scRGB window takes linear light. Paper white is the scale's value. The branch is uniform
-    // and an SDR window never takes it, so its pixels are those of before.
+    // An scRGB window takes linear light. Paper white is the scale's value. The branch is uniform and an SDR window
+    // never takes it.
     if (hud.white != 0)
         shown.rgb = float3(srgbDecode(shown.r), srgbDecode(shown.g), srgbDecode(shown.b)) * hud.white;
 #endif

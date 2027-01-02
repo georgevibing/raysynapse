@@ -1,4 +1,4 @@
-# A game that finds ways with an installed SDK. packaging/test.cmake builds and runs it.
+# A program that uses engine::navigation from an installed SDK. packaging/test.cmake builds and runs it.
 cmake_minimum_required(VERSION 3.28)
 project(NavigationConsumer LANGUAGES CXX)
 find_package(RaySynapse CONFIG REQUIRED COMPONENTS navigation)

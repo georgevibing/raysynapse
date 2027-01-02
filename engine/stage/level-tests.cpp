@@ -234,7 +234,7 @@ void file(std::span<const std::byte> pack) {
     refused(level(pack, {.chunkFlags = 1, .chunk = true}), "requires unsupported extension 'NEXT' v1", "required chunk");
     refused(level(pack, {.chunkFlags = 2, .chunk = true}), "unsupported extension flags", "chunk flags");
     refused(level(pack, {.parentOfFirst = 3}), "parent that does not come before it", "parent order");
-    refused(level(pack, {.inner = .5f, .outer = .3f}), "the light Spot has a colour, intensity, range or cone", "spot cone");
+    refused(level(pack, {.inner = .5f, .outer = .3f}), "the light Spot has an invalid colour, intensity, range or cone", "spot cone");
     refused(level(pack, {.trailing = true}), "bytes after its last section", "trailing bytes");
     auto notLevel = bytes;
     notLevel[0] = std::byte('X');
@@ -271,6 +271,88 @@ void file(std::span<const std::byte> pack) {
         } catch (const std::runtime_error&) {
         }
     }
+}
+
+// A level with every kind of record, and the offset of each count and length in it.
+struct Counted {
+    std::vector<std::byte> bytes;
+    std::vector<std::size_t> at;
+};
+struct Sizes {
+    std::uint32_t name = 1, text = 1, cameras = 1, properties = 2, numbers = 1, shots = 1, chunks = 1;
+};
+Counted counted(const Sizes& of) {
+    Bytes b;
+    std::vector<std::size_t> places;
+    const auto count = [&](std::uint32_t n) {
+        places.push_back(b.out.size());
+        b.put(n);
+    };
+    const auto text = [&](const std::string& s) {
+        places.push_back(b.out.size());
+        b.text(s);
+    };
+    const std::string name(of.name, 'n');
+    for (const char c : std::string_view("LEVEL001"))
+        b.out.push_back(std::byte(c));
+    b.put(std::uint32_t(1)).put(stage::LevelFeature::sharedTextures).put(std::uint32_t(0));
+    text("raysynapse test");
+    text(name);
+    count(1), text(name), count(4), b.put(std::uint32_t(7));                                          // A model of four bytes.
+    count(1), text(name);                                                                              // A texture of one texel.
+    b.put(std::uint32_t(1)).put(std::uint32_t(1)).put(std::uint32_t(1)).put(std::uint32_t(render::Format::rgba8));
+    count(4), b.put(std::uint32_t(0));
+    count(1), b.put(std::uint32_t(0));                                                                 // The model uses it.
+    count(1), text(name), b.put(std::uint32_t(0)).put(1.f).put(1.f).put(1.f).put(3.f).put(0.f).put(0.f).put(0.f);
+    count(of.cameras);
+    for (std::uint32_t i = 0; i < of.cameras; ++i)
+        text(name), b.put(std::uint32_t(0)).put(.8f).put(0.f).put(.1f).put(50.f).put(0.f).put(0.f);
+    count(1), text(name), b.put(std::int32_t(-1)).matrix(at(0)).matrix(at(0)).put(std::int32_t(-1)).put(std::int32_t(-1)).put(std::int32_t(0));
+    count(of.properties);
+    text(name), b.put(std::uint32_t(2)), text(std::string(of.text, 't'));
+    for (std::uint32_t i = 1; i < of.properties; ++i) {
+        text(name), b.put(std::uint32_t(3)), count(of.numbers);
+        for (std::uint32_t k = 0; k < of.numbers; ++k)
+            b.put(double(k));
+    }
+    count(of.chunks);
+    for (std::uint32_t i = 0; i < of.chunks; ++i) {
+        for (const char c : std::string_view(i ? "NEXT" : "SHOT"))
+            b.out.push_back(std::byte(c));
+        b.put(std::uint32_t(1)).put(std::uint32_t(0));
+        count(0);
+        const auto start = b.out.size();
+        if (!i) {
+            count(of.shots);
+            for (std::uint32_t k = 0; k < of.shots; ++k) {
+                text(name), b.put(std::uint32_t(0)).put(1.f).put(0.f).put(0.f), count(1);
+                for (const float x : {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 1.f, 0.f})
+                    b.put(x);
+            }
+            const auto length = std::uint32_t(b.out.size() - start);
+            std::memcpy(b.out.data() + start - 4, &length, 4);
+        }
+    }
+    return {std::move(b.out), std::move(places)};
+}
+
+void counts() {
+    // No record has a fixed limit.
+    const auto large = stage::readLevel(
+        counted({.name = 300, .text = 5000, .cameras = 4097, .properties = 300, .numbers = 20, .shots = 4097, .chunks = 65}).bytes, "yard.level");
+    check(large.name.size() == 300 && large.cameras.size() == 4097 && large.shots.size() == 4097 && large.info.skippedOptionalExtensions == 64,
+          "Many cameras, film shots and chunks");
+    const auto& properties = large.nodes.at(0).properties;
+    check(properties.size() == 300 && properties[0].text.size() == 5000 && properties[299].numbers.size() == 20, "Many and long properties");
+    // The bytes that are left bound every count and every length.
+    const auto small = counted({});
+    check(stage::readLevel(small.bytes, "yard.level").shots.size() == 1, "The small level is valid");
+    for (const auto place : small.at)
+        for (const std::uint32_t value : {0xffffffffu, 0x7fffffffu, std::uint32_t(small.bytes.size())}) {
+            auto damaged = small.bytes;
+            std::memcpy(damaged.data() + place, &value, 4);
+            refused(damaged, "truncated", ("the count at " + std::to_string(place)).c_str());
+        }
 }
 
 void onStage(std::span<const std::byte> pack) {
@@ -399,6 +481,7 @@ int main(int argc, char** argv) {
         const auto pack = readFile(argv[1]);
         units();
         file(pack);
+        counts();
         onStage(pack);
     } catch (const std::exception& error) {
         std::cerr << "level tests failed: " << error.what() << '\n';

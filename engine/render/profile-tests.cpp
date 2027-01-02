@@ -261,8 +261,8 @@ void memory() {
         const std::vector passes{clock.pass("p", 0, 1)};
         profiler.addPasses(profiler.ticket(), passes);
         profiler.addPasses(1, passes);                    // Of no recording.
-        profiler.addPasses(profiler.ticket() - 9, passes); // Long gone.
-        profiler.addPasses(profiler.ticket() + 5, passes); // Not yet.
+        profiler.addPasses(profiler.ticket() - 9, passes); // Evicted.
+        profiler.addPasses(profiler.ticket() + 5, passes); // In the future.
     }
     require(profiler.kept() == 8 && profiler.summary().frames == 8, "old frames make room");
     require(profiler.rows(ProfileTrack::game, 0).size() == 1 && !profiler.csv().empty(), "with the zones that are left");
@@ -275,7 +275,13 @@ void memory() {
     for (int i = 0; i < 40; ++i)
         profiler.count(profiler.name("n" + std::to_string(i)), i);
     clock.frame(5);
-    require(profiler.counters(1).size() == Profiler::maxCounts, "32 counters a frame");
+    const auto counters = profiler.counters(1);
+    require(counters.size() == 40 && counters[39].name == "n39" && counters[39].value == 39,
+            "every counter of a frame is kept");
+    for (int i = 0; i < 20; ++i)
+        profiler.count("later", 2), clock.frame(5);
+    const auto later = profiler.counters(1);
+    require(later.size() == 1 && later[0].name == "later" && later[0].value == 2, "counters of old frames make room");
     require(profiler.name("n3").c_str() == profiler.name("n3").c_str(), "a kept name stays the same");
     rejects([] { Profiler wrong({.spans = 1}); }, "too few spans");
     rejects([] { Profiler wrong({.target = 0}); }, "no target");
@@ -303,7 +309,7 @@ void threads() {
                 const Zone outer("job");
                 Zone inner("part");
                 inner.end();
-                inner.end(); // Once is enough.
+                inner.end(); // Repeated calls have no effect.
                 std::this_thread::sleep_for(std::chrono::microseconds(20));
             }
         });

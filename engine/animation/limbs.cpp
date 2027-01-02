@@ -69,7 +69,7 @@ Fit wrap(std::span<const glm::vec3> one, std::span<const glm::vec3> two = {}) {
 std::vector<Limb> fitLimbs(const Rig& rig, std::span<const std::uint32_t> triangles, unsigned most) {
     Player rest;
     if (most < 1 || most > render::shade::MAX_PARTS)
-        throw std::invalid_argument("Fit 1 to 16 capsules to a rig");
+        throw std::invalid_argument("fitLimbs was asked for " + std::to_string(most) + " capsules. It can fit 1 to " + std::to_string(render::shade::MAX_PARTS));
     if (rig.vertices.empty() || rig.influences.size() != rig.vertices.size() || !rest.bindPose(rig))
         throw std::invalid_argument("Fitting capsules needs a valid rig with skinned vertices");
     if (triangles.empty() || triangles.size() % 3 ||
@@ -87,8 +87,8 @@ std::vector<Limb> fitLimbs(const Rig& rig, std::span<const std::uint32_t> triang
         low = glm::min(low, p), high = glm::max(high, p);
         moved.push_back({binding.bone, p});
     }
-    // Points spread evenly over the surface, so a finely modelled button weighs no more than
-    // plain cloth and a coarse mesh gives the same limbs. Each follows the nearest corner.
+    // Points spread evenly over the surface, so that the result does not depend on how finely each part is modelled. Each
+    // follows the nearest corner.
     const float cell = std::max(glm::distance(low, high) / 100, 1.e-5f);
     std::vector<std::vector<glm::vec3>> points(rig.bones.size());
     std::set<std::tuple<std::uint32_t, int, int, int>> seen;
@@ -221,7 +221,7 @@ std::vector<Limb> fitLimbs(const Rig& rig, std::span<const std::uint32_t> triang
         settle(a);
         --left;
     };
-    // Specks first, such as the joints of a face: each into the group beside it.
+    // Small groups first, such as the joints of a face: each into the group beside it.
     while (left > most) {
         std::size_t least = groups.size();
         for (std::size_t i = 0; i < groups.size(); ++i)
@@ -257,7 +257,7 @@ std::vector<Limb> fitLimbs(const Rig& rig, std::span<const std::uint32_t> triang
                     continue;
                 auto [entry, fresh] = loss.try_emplace({i, other});
                 if (fresh)
-                    // A centimetre matters more on a foot than on a trunk.
+                    // Relative to the radius, since the same error is more visible on a thin limb.
                     entry->second = (wrap(groups[i].points, groups[other].points).miss - groups[i].fit.miss - groups[other].fit.miss +
                                      bend(groups[i], groups[other])) /
                                     std::min(groups[i].fit.radius, groups[other].fit.radius);

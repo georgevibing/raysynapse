@@ -33,9 +33,9 @@ struct Pose {
   glm::vec3 eye{0, 1.7f, 0}, target{0, 1.7f, -1};
   float fov = 50; // Vertical, in degrees.
   float speed = 4;
-  // A film camera with a lens of its own. It then says all of the above but the speed.
+  // The camera of a film, with its own lens. It sets all of the above except the speed.
   std::optional<engine::camera::State> film;
-  std::uint64_t shot = 0; // Of a film. Another number is a cut.
+  std::uint64_t shot = 0; // Shot number of a film. A change marks a cut.
 };
 // The camera of a film t seconds after its start, on something that moves in the world.
 inline Pose filmed(engine::camera::Film &film, double t, const glm::mat4 &place) {
@@ -51,7 +51,7 @@ struct View {
   double time = 0;       // Seconds in the loop, from 0 up to 18.
   float seconds = 0;     // Since the last frame. Zero while the picture stands still.
   unsigned width = 0, height = 0;
-  bool cut = false;      // The last frame shows another place or time. Forget its history.
+  bool cut = false;      // The last frame shows another place or time. Reset the temporal history.
   bool still = false;    // The time stands still and frames may gather detail.
   bool film = false;     // A film plays, not the route or a free flight.
   Tier tier = Tier::high;
@@ -88,7 +88,7 @@ public:
   // Called once for every new device and again when the tier changes. Return false when this
   // device cannot draw the tier. The player then makes a new one with quality(tier).
   virtual bool select(engine::gpu::Pipeline &pipeline, Tier tier) = 0;
-  // Move everything to view.time, then draw one frame.
+  // Advance everything to view.time, then draw one frame.
   virtual void draw(engine::gpu::Pipeline &pipeline, const View &view) = 0;
   // The guided route, and other cameras for the film. An unknown name throws.
   [[nodiscard]] virtual Pose camera(double t, float aspect) const = 0;

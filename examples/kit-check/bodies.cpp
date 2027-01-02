@@ -43,7 +43,7 @@ struct Look {
     bool gpu = true, moves = false, temporal = true, close = false, low = false;
     bool away = false, steps = false; // The camera turns away and back. The detail changes on the way.
     int bodies = 1;
-    int more = 0; // So many come in frame 8, of a model that nobody had.
+    int more = 0; // Number of bodies added in frame 8, of a model that is new to the stage.
     unsigned most = 256; // Quality::virtualGeometry.
     Trick trick = Trick::none;
     // So few bodies come from simpler versions, unless `few` is false. After `few` ends or begins, the picture is of

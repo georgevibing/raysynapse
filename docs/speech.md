@@ -43,7 +43,7 @@ renderer.start(() => hero.face.mouth(sounds.mouth(line)));
 - **Processor.** A file is listened to once, beside the game and never on the audio thread. Then a call costs less than a microsecond.
 - **Memory.** 750 bytes for each second of speech.
 - **Download.** 40 kB in the browser, and nothing in a game that never calls `mouth`.
-- **Sixteen can speak at once.** More voices play, but their mouths stay shut. The newest keep theirs.
+- **Every voice can move a mouth.** A crowd needs no setting.
 
 ## Limits
 

@@ -1,4 +1,4 @@
-// The place: a clearing with a path, trees, stones and lanterns. Replace it with yours.
+// The scene: a clearing with a path, trees, stones and lanterns. Replace it with your own.
 import type { Light, Model, Renderer, SceneObject } from 'raysynapse';
 import { Build, bumps, hex, mix, random, scatter, type Three } from './build';
 import { dress, ground, stone, wood } from './textures';
@@ -35,10 +35,10 @@ export async function buildScene(renderer: Renderer): Promise<Scene> {
       const a = next() * Math.PI * 2, tall = 0.1 + next() * 0.16 + Math.max(0, thick) * 0.05, wide = 0.008 + next() * 0.008, y = height(x, z), [c, s] = [Math.cos(a) * wide, Math.sin(a) * wide], lean = [(next() - 0.5) * tall, (next() - 0.5) * tall] as const, low = mix(grass, [0, 0, 0], 0.45), high = mix(grass, dry, next() * 0.9);
       blades.card([[x - c, y, z - s], [x + c, y, z + s], [x + lean[0] + c * 0.3, y + tall, z + lean[1] + s * 0.3], [x + lean[0], y + tall, z + lean[1]]], [0, 1, 0], [low, low, high, high]);
     }
-    renderer.spawn(blades.model(renderer, `grass ${square}`, { roughness: 0.7 }), { pickable: false });
+    renderer.spawn(blades.model(renderer, `grass ${square}`, { roughness: 0.7, wetting: 'foliage' }), { pickable: false });
   }
 
-  // Two kinds of trees. Each is a trunk that stops the hero and a crown that does not.
+  // Two kinds of trees. Each has a solid trunk and a crown without collision.
   const bark = wood(256, 14);
   for (const kind of [0, 1]) {
     const bend: Three[] = [[0, -0.3, 0], [0.05, 0.9, 0.04], [kind ? 0.3 : -0.12, 2.3, 0.1], [kind ? 0.42 : -0.1, 3.9, -0.1], [kind ? 0.3 : 0.1, 5.2, 0]], crown = new Build(), trunk = new Build(1).tube(bend, [0.24, 0.16, 0.13, 0.09, 0.03], hex('#7a6552'), 10);
@@ -46,7 +46,7 @@ export async function buildScene(renderer: Renderer): Promise<Scene> {
       trunk.tube([bend[2]!, [x * 0.55, y - 0.5, z * 0.55], [x, y, z]], [0.07, 0.045, 0.015], hex('#7a6552'), 6);
       crown.at({ at: [x, y, z] }, () => crown.leaves([r, r * 0.8, r], 950, 0.21, (_, high) => mix(hex('#2f4a1c'), kind ? hex('#98913a') : hex('#6c8838'), (high - 3) / 3.4), i + kind * 10));
     }
-    const wooden = await dress(trunk.model(renderer, `trunk ${kind}`), bark), leafy = crown.model(renderer, `crown ${kind}`, { roughness: 0.65 });
+    const wooden = await dress(trunk.model(renderer, `trunk ${kind}`), bark), leafy = crown.model(renderer, `crown ${kind}`, { roughness: 0.65, wetting: 'foliage' });
     for (const { x, z, yaw, size } of scatter({ count: 34, radius: 48, gap: 3.6, seed: 3 + kind, keep: (x, z) => Math.hypot(x, z) > 9 && path(x, z) > 2.6 })) {
       solid.push(put(wooden, x, z, yaw, size));
       put(leafy, x, z, yaw, size).pickable = false;

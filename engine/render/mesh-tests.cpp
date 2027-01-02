@@ -7,6 +7,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 using namespace engine::render;
@@ -151,6 +152,14 @@ void malformed() {
     check(scene.vertices.empty() && scene.indices.empty() && scene.nodes.empty() &&
               scene.textures.size() == 1,
           "atomic assembly");
+}
+
+// A texture of more than 512 MiB. Only its size, format and mip levels say how many bytes it needs.
+void largeTexture() {
+    Texture image{"large", 16384, 8208, 1, Format::rgba8, {}};
+    image.bytes.resize(std::size_t(16384) * 8208 * 4);
+    MeshBuilder b;
+    check(b.texture(std::move(image)).index() == 0, "large texture");
 }
 
 void picks() {
@@ -307,6 +316,7 @@ int main() {
     frames();
     build();
     malformed();
+    largeTexture();
     picks();
     picksAmongMany();
     missesBesideFlatWalls();

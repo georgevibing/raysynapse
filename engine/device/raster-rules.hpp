@@ -85,7 +85,7 @@ struct RasterOptions {
         request[operation] = true;
         request.check();
     }
-    // Whether no active option conflicts with a call, as far as call() asks for that.
+    // Whether every active option is compatible with a call, as far as call() checks it.
     [[nodiscard]] bool takes(Option operation) const {
         return std::ranges::none_of(conflicts, [&](const Conflict& pair) {
             return (pair.a == operation && active[unsigned(pair.b)]) || (pair.b == operation && active[unsigned(pair.a)]);

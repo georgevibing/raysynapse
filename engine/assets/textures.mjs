@@ -150,9 +150,8 @@ export function compressMipsToUastc(basisEncoder, map, srgb, { flags = 2, stream
   };
 }
 
-// Area-average in linear light. Include fractional footprints on odd-sized
-// mips, notably the album, ink and lace masters. Only colour images use
-// premultiplied alpha. Linear data images have four independent channels.
+// Area average in linear light, with fractional footprints for odd mip sizes. Only colour images use premultiplied
+// alpha. Linear data images have four independent channels.
 export function reduce(src, width, height) {
   const w = Math.max(1, width >> 1),
     h = Math.max(1, height >> 1);

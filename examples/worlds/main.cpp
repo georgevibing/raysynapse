@@ -59,7 +59,7 @@ class Player {
   std::string id;
   gpu::Config config;
   std::unique_ptr<worlds::World> world;
-  std::unique_ptr<gpu::Pipeline> pipeline; // Goes before the world it draws.
+  std::unique_ptr<gpu::Pipeline> pipeline; // Declared after the world that it draws, so it is destroyed first.
   Tier level;
   double shown = -1;
   Pose last;
@@ -100,7 +100,7 @@ public:
     level = tier;
     if (!world->select(*pipeline, level))
       open();
-    shown = -1; // Another level is another picture.
+    shown = -1; // Another tier gives a different picture.
   }
   // Without a pose the camera follows the route.
   void frame(double t, float seconds, unsigned w, unsigned h, const std::optional<Pose> &pose, std::string_view variant = {}) {
@@ -123,7 +123,7 @@ public:
     if (at.film) {
       view.camera = at.film->view(aspect, .08f, 900.f);
       view.blur = at.film->blur(float(h), aspect, view.seconds);
-      // A film says where its cuts are. Only a jump in time adds one.
+      // A film reports its cuts. Apart from those only a jump in time counts as one.
       view.cut = shown < 0 || step > .3 || !last.film || at.shot != last.shot;
     }
     if (w != width || h != height)
@@ -343,7 +343,7 @@ gpu::Config configure(const Options &o, void *window) {
   return config;
 }
 
-// Draws up to a moment, so what gathers over frames is there.
+// Draws up to a given time, for effects that accumulate over frames.
 void settle(Player &player, const Options &o, double t) {
   for (unsigned i = o.settle; i-- > 0;)
     player.frame(o.still ? t : t - i / 60., o.still ? 0 : 1.f / 60, o.width, o.height, o.pose, o.variant);
@@ -416,7 +416,7 @@ LRESULT CALLBACK events(HWND handle, UINT message, WPARAM key, LPARAM data) {
     return DefWindowProcW(handle, message, key, data);
   const POINT at{GET_X_LPARAM(data), GET_Y_LPARAM(data)};
   switch (message) {
-  case WM_CLOSE: // Only raise a flag. The device must go before its window.
+  case WM_CLOSE: // Only set a flag. The device has to be destroyed before its window.
     w->closing = true;
     return 0;
   case WM_KEYDOWN:
@@ -467,7 +467,7 @@ int show(const Options &o) {
   if (!window.handle)
     throw std::runtime_error("Cannot create the window");
   SetWindowLongPtrW(window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&window));
-  struct Guard { // Declared before the player, so the device goes first.
+  struct Guard { // Declared before the player, so the device is destroyed first.
     HWND handle;
     ~Guard() {
       SetWindowLongPtrW(handle, GWLP_USERDATA, 0);

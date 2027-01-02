@@ -13,7 +13,7 @@
 
 namespace engine::gpu::passes::deform {
 
-// What one bend dispatches, and where its result goes in a vertex buffer of `destination` bytes.
+// The dispatch of one bend, and its destination in a vertex buffer of `destination` bytes.
 struct Bend {
     static constexpr std::uint64_t VERTEX = sizeof(render::Vertex);
     unsigned groups;
@@ -33,17 +33,17 @@ inline constexpr std::array<rhi::Slot, 3> bendSlots{{
 }};
 
 struct BendOptions {
-    unsigned slots = 1; // Each keeps the constants of one range for every frame in flight.
-    std::uint64_t binding = UINT64_MAX; // What a program can see of a buffer, in bytes.
-    std::uint64_t groups = UINT16_MAX;  // Of one dispatch.
+    unsigned slots = 1; // Each slot has the constants of one range for every frame in flight.
+    std::uint64_t binding = UINT64_MAX; // Largest buffer range that a program can bind, in bytes.
+    std::uint64_t groups = UINT16_MAX;  // Largest number of groups in one dispatch.
 };
 
-// Bends ranges of a fixed pose about a collar and copies them into a vertex buffer, for Quality::computeBend and for the
-// BendPass of a host. Program: shaders/bend.slang.
+// Bends ranges of a fixed pose about a collar and copies them into a vertex buffer. Used by Quality::computeBend and by a
+// host's BendPass. Program: shaders/bend.slang.
 template<rhi::EffectDevice Gpu>
 class BendPass {
   public:
-    // A range has at most `most` vertices.
+    // `most`: largest number of vertices of a range.
     void create(Gpu& gpu, std::span<const render::Vertex> pose, std::size_t most, const BendOptions& options) {
         if (vertices || !most || pose.empty() || pose.size() > UINT32_MAX || !options.slots)
             throw std::invalid_argument("Invalid bend allocation");
@@ -57,14 +57,14 @@ class BendPass {
         tables.create(gpu, options.slots, 1, bendSlots, sizeof(render::BendProfile));
         vertices = pose.size(), capacity = most;
     }
-    // Checks a range before anything records it. It goes to `offset` of a vertex buffer with `size` bytes.
+    // Validates a range before recording. Its destination is `offset` in a vertex buffer of `size` bytes.
     void prepare(Gpu& gpu, unsigned slot, const render::BendProfile& job, std::uint64_t offset, std::uint64_t size) {
         work.reset();
         const Bend next(job, vertices, capacity, offset, size);
         table = tables.bind(gpu, slot, 0, *kernel, std::as_bytes(std::span(&job, 1)), std::array{gpu.source(source), gpu.source(result)});
         work = next;
     }
-    // `to` is that vertex buffer. Its owner orders what reads it. `again` follows another range in the same list.
+    // `to` is that vertex buffer. Its owner synchronizes the readers. `again`: follows another range in the same list.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const typename Gpu::Lent& to, bool again = false) {
         if (!work)
             throw std::logic_error("Stale or unordered bend recording");
@@ -88,7 +88,7 @@ class BendPass {
     typename Gpu::Buffer source, result;
     rhi::LiveTables<Gpu> tables;
     std::size_t vertices = 0, capacity = 0;
-    std::optional<Bend> work; // Up to its recording.
+    std::optional<Bend> work; // Set until it is recorded.
     unsigned table = 0;
 };
 

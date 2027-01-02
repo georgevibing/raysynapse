@@ -1,13 +1,13 @@
 #pragma once
-// What a player chose, kept from one start to the next: volume, language, controls.
+// Persistent user settings such as volume, language and controls.
 //
 //     Settings settings({.game = "Night Harbour", .studio = "Pier Nine"});
-//     float volume = settings.get("volume", .8f);  // .8 until the player chooses.
+//     float volume = settings.get("volume", .8f);  // 0.8 until it is set.
 //     settings.set("volume", .5f);
-//     settings.update();                           // Once a frame. Writes soon after a change.
+//     settings.update();                           // Once per frame. Writes shortly after a change.
 //
-// Everything is read at the start, so get never waits. The file is JSON that a person can read and repair. One
-// wrong entry costs only itself.
+// All settings are loaded in the constructor, so get() does not block. The file is readable JSON. An invalid entry does
+// not affect the others.
 
 #include "fields.hpp"
 
@@ -18,39 +18,39 @@ namespace engine::save {
 class Settings {
   public:
     struct Options {
-        std::string game = {};             // They are found by it, so never change it.
-        std::string studio = {};           // The folder around the one of the game. Do not change it either.
-        std::string name = "settings";     // Another name has other settings. Small letters, digits, - and _.
-        bool device = false;               // For this computer only, such as the resolution. A cloud service leaves them here.
-        std::filesystem::path folder = {}; // Windows: in place of the usual one.
-        bool memory = false;               // Reads and writes nothing, for a test.
+        std::string game = {};             // Determines the location of the file. Do not change it after a release.
+        std::string studio = {};           // Parent folder of `game`. Do not change it after a release.
+        std::string name = "settings";     // Separate settings have separate names. Lowercase letters, digits, - and _.
+        bool device = false;               // Specific to this computer, such as the resolution. Stored where cloud services do not synchronize it.
+        std::filesystem::path folder = {}; // Windows: overrides the default folder.
+        bool memory = false;               // Does not access any storage. For tests.
     };
-    explicit Settings(Options options); // Throws without a name of the game.
-    ~Settings();                        // Writes what is new.
+    explicit Settings(Options options); // Throws when `game` is empty.
+    ~Settings();                        // Writes pending changes.
     Settings(const Settings&) = delete;
     Settings& operator=(const Settings&) = delete;
 
-    // Any type that can be saved. `otherwise` when the player chose nothing, or when it is no T.
+    // Any serializable type. Returns `otherwise` when there is no value or it has another type.
     template <class T> [[nodiscard]] T get(std::string_view name, T otherwise) const {
         const auto* value = find(name);
         return value ? value->template get<T>(std::move(otherwise)) : otherwise;
     }
     [[nodiscard]] std::string get(std::string_view name, const char* otherwise) const { return get(name, std::string(otherwise)); }
-    // The same, moved between the two.
+    // The same, clamped to a range.
     template <class T> [[nodiscard]] T get(std::string_view name, T otherwise, T low, T high) const {
         const T value = get(name, otherwise);
         return value >= low && value <= high ? value : value > high ? high : value < low ? low : otherwise;
     }
     template <class T> void set(std::string_view name, const T& value) { put(name, Value(value)); }
     [[nodiscard]] bool has(std::string_view name) const { return find(name) != nullptr; }
-    bool remove(std::string_view name); // Back to what the game starts with.
+    bool remove(std::string_view name); // Removes a value, so that the default applies again.
     void clear();
     [[nodiscard]] std::vector<std::string> names() const;
 
-    void update();                   // Once a frame.
-    bool write();                    // Now. False when the disk or the browser refuses.
+    void update();                   // Once per frame.
+    bool write();                    // Writes now. Returns false when the disk or the browser refuses.
     [[nodiscard]] std::string json() const;
-    bool json(std::string_view text); // Takes over all of them. False for anything else, and then nothing changes.
+    bool json(std::string_view text); // Replaces all settings. Returns false, without any change, for anything but a JSON object.
     [[nodiscard]] const Problems& problems() const;
 
   private:

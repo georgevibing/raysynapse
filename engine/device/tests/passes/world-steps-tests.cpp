@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The steps that bring the world to a frame, on a stand-in card. The air and what falls through it are the real effects.
+// The steps that update the world for a frame, on the recording device. The air and precipitation are the real effects.
 #include "../../passes/world-steps.hpp"
 #include "../../../materials/sky.hpp"
 #include "draw-lists.hpp"

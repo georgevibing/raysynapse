@@ -398,7 +398,7 @@ def treat(low, high, h, w, dot, freckles):
     relief = -cells(h, w, max(3, round(s(9))), .9, s(1.5)) * .9 - cells(h, w, max(2, round(s(6))), .9, max(s(1.0), .6)) * .4 - .18 * np.clip(1.2 - creases, 0, 1)
     painted = blur(grey, s(1.2)) - blur(grey, s(9))  # Lips, lids and folds are in the photograph.
     relief = relief * patches + painted * 13
-    colour = resize(large, h // 2, w // 2)  # Three skins together lose their freckles and blush, so bring some of that back.
+    colour = resize(large, h // 2, w // 2)  # Averaging three skins removes freckles and blush. Restore part of them.
     s = lambda x: x / dot / 2
     colour = colour + .6 * (colour - blur(colour, s(90))) + .02 * resize(patches - .75, h // 2, w // 2)[..., None] * np.array([1, -.35, -.3])
     colour = colour * (1 + .05 * resize(relief / np.abs(relief).max(), h // 2, w // 2)[..., None])
@@ -508,7 +508,7 @@ def strands():
             tone = np.array([.36, .235, .15]) * random.uniform(.62, 1.32) * (1 + .4 * v[:, None] ** 2 * [1, .85, .6])
             if card == 1:
                 thick = thick * np.clip(.5 + (v - start) / .10 * .5, .5, 1)
-            if card:  # Hair is fine and light where it begins. Drawn dark, its ends would look like stubble.
+            if card:  # Hair is fine and light at the root. Dark roots would read as stubble.
                 light = np.clip(1 - (v - .02) / .075, 0, 1) if card < 3 else np.clip(1.15 - v, 0, 1)
                 tone = tone + (np.array([.60, .435, .335]) * random.uniform(.88, 1.1) - tone) * light[:, None] * .85
             for o in range(-2, 3):
@@ -689,7 +689,7 @@ for layer, (count, lift, kind) in enumerate(((76, .0012, 1), (76, .0028, 1), (70
             a = hairline(b) * ((.93, .97, 1)[layer] if ring == 0 else random.uniform(.45, .8)) + random.normal(0, (.03, .04, .045)[layer])
             path, across, facing = comb(root_at(b, a), lift * random.uniform(.8, 1.25), random.normal(0, .02), random.uniform(0, .06))
             card(path, across, facing, random.uniform(.020, .029) * (1.25 if ring else .85), kind if ring or from_front(b) > 80 else 2, 2 if layer > 1 else 1)
-for k in range(270):  # The last 105 are not drawn. They keep the random numbers, and with them the tail, as they were.  Fine short hair in front of the hairline and under the nape, so that neither ends in an edge.
+for k in range(270):  # Fine short hair in front of the hairline and under the nape, so that neither ends in a hard edge. The last 105 are not drawn; they only advance the random generator, which keeps the tail unchanged.
     b = (-90 + (random.uniform(-104, 104) if k < 120 else 180 + random.uniform(-62, 62))) * math.pi / 180
     a, length = hairline(b) + math.radians(random.triangular(-5, -1, 2.6)), random.uniform(.016, .034)
     path, across, facing = comb(root_at(b, a), .0003, random.normal(0, .03), -.13)
@@ -703,7 +703,7 @@ for k in range(270):  # The last 105 are not drawn. They keep the random numbers
     wide = random.uniform(.010, .018)
     if k < 165:
         card(*map(list, zip(*line_)), wide, 3, tip=.8)
-for k in range(52):  # A few hairs that left the others and break the outline. Again the last 12 are not drawn.
+for k in range(52):  # Single stray hairs that break the outline. The last 12 only advance the random generator.
     b = random.uniform(0, 2 * math.pi)
     path, across, facing = comb(root_at(b, hairline(b) * random.uniform(.3, .95)), random.uniform(.0052, .0072), random.normal(0, .03))
     wide = random.uniform(.007, .012)
@@ -883,7 +883,7 @@ write("cloth-albedo", resize(wool, 1024, 1024), True)
 knit_shade = resize(.55 + .45 * np.clip(stitches, 0, 1), 1024, 1024)
 
 
-# ---- Shade that a screen cannot see ----------------------------------------------------------
+# ---- Ambient occlusion ----------------------------------------------------------------------
 # Baked with the mouth open, so that the lips do not leave a dark line on each other.
 def solid(name, part, pose=None):
     p = part["P"].copy()
@@ -950,7 +950,7 @@ grown = np.clip(grown + .30 * fine / fine.std() * grown * (1 - grown), 0, 1)[...
 below = place_of[..., 2] < crown.z - .05  # Under the ends at the nape the shade of the hair is soft.
 
 
-# What no one sees is one plain colour, so it costs nothing to download: outside the parts and under the hair.
+# A plain colour outside the parts and under the hair, where the texture is never visible. It compresses well.
 def plain(pixels, seen, colour):
     h, w = pixels.shape[:2]
     keep_ = np.clip(resize(blur(seen.astype(np.float32), 3), h, w) * 2.4, 0, 1)[..., None]

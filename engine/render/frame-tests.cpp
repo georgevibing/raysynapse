@@ -126,6 +126,12 @@ void checkStaticDraws() {
     check(refused(), "There are seven outlines");
     style.outline = OUTLINES;
     check(!refused() && unchanged(), "An outline leaves the surface as it was");
+    auto& material = scene.materials[scene.draws[1].material];
+    for (const auto wetting : {Wetting::sealed, Wetting::porous, Wetting::foliage, Wetting::automatic}) {
+        material.wetting = wetting;
+        check(!unchanged() && unchanged(), "How a material takes water invalidates a hold");
+        check(detail::packedWetting(renderer.output().instances[1].emissive.w) == wetting, "The instance says how its material takes water");
+    }
     scene.nodes[2].world = at(13, 3);
     check(!unchanged() && unchanged(), "Offscreen movement invalidates a hold");
     scene.nodes[2].visible = false;

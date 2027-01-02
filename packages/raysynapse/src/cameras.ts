@@ -15,6 +15,8 @@ const time = (seconds: number): number => (typeof seconds === 'number' && second
 export class OrbitCamera {
   /** Change any of them at any time. */
   readonly settings: Orbit;
+  /** Radius in metres around the subject that must be visible while `others` are framed. Take it from the bounds of the drawn object. */
+  radius = 1;
   readonly #native: Native;
   readonly #id: number;
   #teleports = 0;
@@ -24,15 +26,18 @@ export class OrbitCamera {
     const id = this.#id = native.run('makeOrbit');
     this.settings = assign(makeView(native, 'Orbit', () => native.run('orbitAt', id), 'orbit'), settings);
   }
-  /** Once a frame, after the subject has moved. `turn` is the look input of this frame in radians, to the right and up.
-   * `others` belong in the picture too: the camera makes room for them. */
+  /**
+   * Call once per frame, after the subject has moved. `turn` is the look input of this frame in radians, to the right
+   * and up. `others` are further subjects to keep in the picture: the camera makes room for them.
+   */
   update(subject: Vec3, turn: Vec2, seconds: number, others: readonly Input<Body>[] = []): CameraState {
     const native = this.#native, bodies = others.length ? native.run('bodiesAt', others.length) : 0, size = native.layout.get('Body')!.size;
     others.forEach((body, i) => replace(makeView(native, 'Body', () => bodies + i * size, `others[${i}]`), body));
     const [right, up] = components(turn, 2, 'turn') as [number, number];
-    return snapshot(native, 'CameraState', native.run('updateOrbit', this.#id, this.#teleports, others.length, ...point(subject, 'subject'), right, up, time(seconds)));
+    if (!(this.radius >= 0 && Number.isFinite(this.radius))) fail('option', `radius of an orbit camera takes metres from 0, not ${String(this.radius)}`);
+    return snapshot(native, 'CameraState', native.run('updateOrbit', this.#id, this.#teleports, others.length, ...point(subject, 'subject'), this.radius, right, up, time(seconds)));
   }
-  /** The subject is somewhere else at once. The next update jumps there and the picture cuts. */
+  /** The subject changed its position discontinuously. The next update jumps there and the picture cuts. */
   teleport(): void { ++this.#teleports; }
 }
 
@@ -65,13 +70,13 @@ export class Film {
   get playing(): boolean { return this.#native.run('filmPlays', this.#id); }
   /** Start, or go to another moment. */
   play(seconds = 0): void { this.#native.run('playFilm', this.#id, time(seconds)); }
-  /** Skip the rest. The camera of the game takes over. */
+  /** Stop the film. The camera of the game takes over. */
   stop(): void { this.#native.run('stopFilm', this.#id); }
-  /** Once a frame, also while nothing plays. */
+  /** Call once per frame, also while no film plays. */
   update(seconds: number): void { this.#native.run('updateFilm', this.#id, time(seconds)); }
-  /** True in the one frame that reaches this moment. Start a line of speech or a door with it. */
+  /** True in the one frame that reaches this moment, to trigger an event such as a line of speech. */
   passed(seconds: number): boolean { return this.#native.run('filmPassed', this.#id, seconds); }
-  /** The camera of this moment. Offer it while the film plays. */
+  /** The camera at the current time. Offer it while the film plays. */
   get state(): CameraState { return snapshot(this.#native, 'CameraState', this.#native.run('filmState', this.#id)); }
 }
 
@@ -95,16 +100,16 @@ export class Rail {
   nearest(place: Vec3): number { return round(this.#native.run('railNearest', this.#id, ...point(place, 'nearest'))); }
 }
 
-/** How far a ray gets until something blocks the view: the distance to the hit, or `reach` when the way is free. */
+/** Camera collision: the distance along a ray to the first obstacle, or `reach` when there is none. */
 export type Walls = (origin: Vector3Tuple, direction: Vector3Tuple, reach: number) => number;
 
-/** One owner of the view. Each frame offer the cameras that want the picture, then call `step` once. The highest priority wins. */
+/** Selects the active camera. Each frame offer the cameras that want the view, then call `step` once. The highest priority wins. */
 export class Cameras {
-  /** How much the picture may shake and blur, from 0 to 1. Put these in the settings of your game. */
+  /** Strength of shake and blur, from 0 to 1. Expose these in the settings of the game. */
   readonly comfort: Comfort;
-  /** What keeps a camera out: every object but those in `ignore`, or a function of your own, for example of a physics engine. */
+  /** What blocks a camera: every object except those in `ignore`, or a custom function, for example of a physics engine. */
   walls: 'scene' | Walls | null = null;
-  /** Objects that `walls = 'scene'` leaves out. Add the player and what it carries. */
+  /** Objects that `walls = 'scene'` ignores. Add the player and what it carries. */
   readonly ignore = new Set<SceneObject>();
   readonly #inside: CameraHost;
   readonly #names = new Map<string, number>();
@@ -165,7 +170,7 @@ export class Cameras {
     const broke = this.#broke;
     this.#broke = null;
     if (broke) throw broke;
-    if (!at) return; // Nothing was offered yet.
+    if (!at) return; // No camera was offered yet.
     const { HEAPF32, HEAPF64, HEAPU32 } = native.memory;
     camera._show(HEAPF32.subarray((at >> 2) + 2, (at >> 2) + 14), HEAPF64[at >> 3]!);
     if (HEAPU32[(at >> 2) + 14]) touch();
@@ -174,13 +179,13 @@ export class Cameras {
     try {
       const far = (this.walls as Walls)([x, y, z], [dx, dy, dz], reach);
       return far >= 0 ? Math.min(far, reach) : fail('option', `cameras.walls returns metres from 0, not ${String(far)}`);
-    } catch (error) { // It would end the WebAssembly call halfway. step throws it afterwards.
+    } catch (error) { // An exception must not unwind through the WebAssembly call. step() rethrows it afterwards.
       this.#broke ??= error;
       return reach;
     }
   };
 
-  /** Shake the picture. 1 is an explosion beside the camera and 0.3 a heavy step. It dies away within a second. */
+  /** Shake the picture. 1 corresponds to an explosion beside the camera and 0.3 to a heavy step. It decays within a second. */
   shake(strength: number): void { this.#inside.native.run('shakeCamera', strength); }
   /** Forget the last picture. The next step cuts. */
   cut(): void { this.#inside.native.run('cutCameras'); }
@@ -188,15 +193,15 @@ export class Cameras {
   get shown(): CameraState { return snapshot(this.#inside.native, 'CameraState', this.#inside.native.run('shownCamera')); }
   /** True while this camera has the picture. */
   live(name: string): boolean { const id = this.#names.get(name); return id !== undefined && this.#inside.native.run('cameraLives', id); }
-  /** From 0 at the start of a blend to 1 when the camera has the view for itself. */
+  /** Blend progress: 0 at the start of a blend and 1 when the camera is fully active. */
   get progress(): number { return round(this.#inside.native.run('cameraProgress')); }
   /** What the last step did to the picture. */
   get changed(): 'none' | 'first' | 'cut' | 'jump' | 'guess' | 'blend' { return (['none', 'first', 'cut', 'jump', 'guess', 'blend'] as const)[this.#inside.native.run('cameraChange')]!; }
-  /** Metres that a wall has moved the camera towards its subject. */
+  /** Metres that camera collision has moved the camera towards its subject. */
   get pulled(): number { return round(this.#inside.native.run('cameraPulled')); }
-  /** Metres between the camera and its subject. Fade the subject when little is left. */
+  /** Distance between the camera and its subject in metres. Use it to fade the subject at close range. */
   get room(): number { return round(this.#inside.native.run('cameraDistance')); }
-  /** One line about who has the picture and why. */
+  /** One line about which camera is active and why. */
   get why(): string { return this.#inside.native.run('whyCamera'); }
 
   /** Metres to keep from a wall. @defaultValue 0.15 */
@@ -214,5 +219,5 @@ export class Cameras {
   }
 }
 
-/** @internal What the cameras need of their renderer. */
+/** @internal What the cameras need from their renderer. */
 export interface CameraHost { readonly native: Native; readonly camera: Camera; readonly size: () => [number, number]; readonly touch: () => void; readonly flush: () => void }

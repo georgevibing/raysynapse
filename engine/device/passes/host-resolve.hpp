@@ -5,15 +5,15 @@
 #include "field-simulation.hpp"
 #include "resolve.hpp"
 
-// The resolve of a host that wrote its program: with pictures of its own, or for the records of its field. output::resolve
-// chooses it and output::resolveFrame makes its constants. Only the window has one.
+// A resolve with a host program, which reads images of its own or the records of its field. output::resolve selects it, and
+// output::resolveFrame computes its constants. Only the window has one.
 namespace engine::gpu::passes::resolve {
-// How much the device binds to one program.
+// Binding limits of the device for one program.
 struct Room {
     unsigned images = ~0u, samplers = ~0u;
 };
-// What such a program reads after the camera: the pictures and samplers in the order of the host, or the inputs and the state
-// of a field where `program` is null. See shaders/custom-resolve.slang and field-resolve.slang.
+// Bindings of such a program after the camera: the images and samplers in the order of the host, or the inputs and the
+// state of a field if `program` is null. See shaders/custom-resolve.slang and field-resolve.slang.
 [[nodiscard]] inline std::vector<rhi::Slot> slots(const ResolveProgram* program, unsigned samples) {
     using enum rhi::BindingAccess;
     constexpr unsigned firstPicture = 5, firstSampler = 20;
@@ -43,13 +43,13 @@ class HostResolve {
   public:
     using Source = typename Gpu::Source;
     using Field = field::Simulation<Gpu>;
-    static constexpr unsigned histories = 2, states = 2; // Each of them takes turns.
-    static constexpr std::size_t frameBytes = 1024;      // Of detail::Constants. A pass does not include the pipeline.
+    static constexpr unsigned histories = 2, states = 2; // Each pair alternates.
+    static constexpr std::size_t frameBytes = 1024;      // Size of detail::Constants. A pass does not include the pipeline.
     struct Inputs {
-        Source scene, motion, picture; // Of the camera, and the history of the frame before.
+        Source scene, motion, picture; // Of the camera. `picture` is the history of the previous frame.
     };
 
-    // Copies the pictures of the program, whose memory the host can then free.
+    // Copies the images of the program. The host can free its memory afterwards.
     HostResolve(Gpu& gpu, const ResolveProgram* program, unsigned samples, const Room& room = {}) {
         if (program && (3 + program->textures.size() > room.images || 1 + program->samplers.size() > room.samplers))
             throw std::invalid_argument("Custom resolve exceeds the image or sampler limits of this device");
@@ -65,10 +65,11 @@ class HostResolve {
         constants = gpu.block({frameBytes, "Frame of a resolve"});
         tables.create(gpu, 1, histories * states, held, 0);
     }
-    // As ResolvePass does. Its only view is the window.
+    // As in ResolvePass. The window is its only view.
     void release(unsigned slot) { tables.release(slot); }
 
-    // `turn` is the history that this frame writes, beside the display. A field has recorded its steps.
+    // `turn`: index of the history that this frame writes, beside the display. The steps of a field must already be
+    // recorded.
     template<class Frame>
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned turn, const Frame& frame, const Inputs& in,
                 const Field* field, const typename Gpu::Target& target, rhi::Extent size) {
@@ -91,7 +92,7 @@ class HostResolve {
     }
 
   private:
-    // Pipeline has checked that the layers are alike and hold all their texels, in one of three formats.
+    // Pipeline has checked that the layers match, hold all their texels and use one of three formats.
     [[nodiscard]] static typename Gpu::Image upload(Gpu& gpu, const ResolveTexture& from) {
         constexpr auto label = "Picture of a resolve";
         std::vector<std::span<const std::byte>> texels;

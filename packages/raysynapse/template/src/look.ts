@@ -1,17 +1,17 @@
-// The light, the air and the colour of the picture. Choose the look that is nearest to your scene, then change its numbers.
+// Light, atmosphere and colour grading of the picture. Start from the nearest look and adjust its values.
 import type { Renderer, RendererOptions, SkyPixels } from 'raysynapse';
 import { hex, type Three } from './build';
 import { paintSky } from './sky';
 
 export interface Look {
-  /** Towards the sun or the moon, and its light. */
+  /** Direction towards the sun or the moon, and its light. */
   readonly sun: Three; readonly light: Three;
   readonly sky: { readonly top: Three; readonly horizon: Three; readonly ground: Three };
-  /** The share of light that the air takes on each metre, and more of it near the ground. */
+  /** Fraction of light that the air removes per metre, and how much more it removes near the ground. */
   readonly air: number; readonly mist?: number;
-  /** From 0, a clear sky, to 1, no blue left. */
+  /** Cloud cover from 0, a clear sky, to 1, fully covered. */
   readonly clouds?: number;
-  /** Steps of brightness, like the exposure dial of a camera: 1.8 is a clear day, 0 a dark night. */
+  /** Exposure in stops: 1.8 for a clear day, 0 for a dark night. */
   readonly exposure: number;
   readonly bloom?: number; readonly contrast?: number; readonly saturation?: number;
 }
@@ -27,7 +27,7 @@ export const looks = {
   noon: { sun: [0.35, 1, 0.3], light: [5, 4.6, 4.1], sky: { top: hex('#2a66c2'), horizon: hex('#d8d6cc'), ground: hex('#a08a6a') }, clouds: 0.25, air: 0.002, exposure: 1.8, saturation: 1.05, contrast: 1.12 },
 } as const satisfies Record<string, Look>;
 
-/** What createRenderer takes for a look. */
+/** The options of createRenderer for a look. */
 export const settings = (look: Look): Omit<RendererOptions, 'canvas' | 'sky'> & { sky: SkyPixels } => ({
   sky: paintSky(look),
   lighting: { direction: look.sun, radiance: look.light },

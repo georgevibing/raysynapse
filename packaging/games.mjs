@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Puts the built browser games, worlds and viewers into out/games as they are hosted under one address, one folder each.
-// raysynapse.com shows them from there. Each folder holds only what a player loads and the licences of what is built into it.
+// Collects the built browser games, worlds and viewers in out/games, one folder each, in the layout that raysynapse.com
+// hosts. A folder contains only the files that a player loads and the licences of the code built into it.
 //   make games                     builds them all first
 //   node packaging/games.mjs       collects what is built already
 import {createHash} from "node:crypto";
@@ -16,8 +16,8 @@ const worlds = ["choir", "heliopause", "meridian", "flats"];
 const output = "out/games";
 rmSync(output, {recursive:true, force:true});
 mkdirSync(output+"/viewer", {recursive:true});
-// Only ship player files. Never copy a build tree, a review or a local cache.
-// Preserve the verified release under /viewer/. Studio follows the current source.
+// Copy only player files, never a build tree or a local cache. /viewer/ is the verified release, and /studio/ is built
+// from the current source.
 for (const [name,route,modules] of [["viewer","studio",["camera.mjs","glb-camera.mjs","import-report.mjs","model-report.mjs","pack-glb.mjs",
                                                       "lobes.mjs","tool-revision.mjs","quality.mjs","upscaling.mjs","studio.mjs","styles.css","viewer-ui.mjs"]],
                                   ["game","night-shift",["game.mjs","input.mjs","station.mjs"]],
@@ -46,7 +46,7 @@ for (const [file,source] of [
   if (hasDecoder) copyFileSync(source,dest);
   else rmSync(dest, {force:true});
 }
-// The starter exactly as ./dev new copies it, hosted under a path like any shared game.
+// The starter template without changes, as ./dev new copies it.
 mkdirSync(output+"/starter",{recursive:true});
 for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
   copyFileSync("out/starter-web/player/"+file,output+"/starter/"+file);
@@ -64,7 +64,7 @@ for (const game of ["district","sound-walk","physics-yard","toy-town","first-wor
     `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
 }
-// These pages carry the licences of what is built into them, as a packaged game does.
+// Write the licences of the code and fonts built into each page, as for a packaged game.
 // District, Sound Walk, Physics Yard, Toy Town and First Words copy their font from the starter.
 for (const [game,title,project,build=game] of [["starter","the RaySynapse starter","examples/starter/template"],
                                     ["district","District","examples/starter/template"],
@@ -104,7 +104,7 @@ for(const file of ["player.mjs","index.html"]) {
     .replaceAll('url("https://raysynapse.com/media/last-coal.webp")','url("../media/last-coal.webp")')
     .replaceAll("https://raysynapse.com/media/last-coal.mp4","../media/last-coal.mp4"));
 }
-if (viewer.version !== version) throw new Error("The viewer pin must match package.json");
+if (viewer.version !== version) throw new Error(`packaging/viewer.json is for version ${viewer.version}, but package.json has ${version}. Both must be equal`);
 const filename = `raysynapse-${version}-web.zip`;
 const archive = "out/"+filename;
 async function download() {
@@ -118,10 +118,11 @@ if (createHash("sha256").update(data).digest("hex") !== viewer.sha256) {
   throw new Error(`Checksum mismatch for ${archive}. Verify the archive against the official release.`);
 }
 if (!existsSync(archive)) writeFileSync(archive,data);
-// Windows ships a tar that reads ZIP files. Name it, because a POSIX shell such as the one make uses puts another tar first.
+// The tar of Windows reads ZIP files. Use its full path, because a POSIX shell, as make uses, has a different tar first
+// in PATH.
 if (process.platform === "win32") execFileSync((process.env.SystemRoot ?? "C:\\Windows")+"\\System32\\tar.exe",["-xf",archive,"-C",output+"/viewer"]);
 else execFileSync("unzip",["-qo",archive,"-d",output+"/viewer"]);
-// Which commit the games are from. A site shows the guides of the same commit beside them.
+// Record the commit of the games, so that the site can publish the guides of the same commit.
 const built = process.env.GITHUB_SHA ?? execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim();
 writeFileSync(output+"/games.json",JSON.stringify({version,commit:built})+"\n");
 console.log("Collected the games of "+built.slice(0,8)+" in "+output);

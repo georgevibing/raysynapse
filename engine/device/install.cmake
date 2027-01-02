@@ -94,8 +94,9 @@ _engine_camera_variants(WEATHER engine-install-weather-cameras STOCK ${WEATHER_c
 get_target_property(variants engine-install-weather-cameras FILES)
 install(FILES ${variants} DESTINATION "${WEATHER_folder}")
 list(APPEND variant_groups engine-install-weather-cameras)
-# The biased cameras of an upscaler, for the programs that know the air. In a browser they lie beside
-# those in a folder of their own. On native backends the names of the air programs already have a prefix.
+# The biased cameras of an upscaler, for the programs with aerial perspective. In a browser they lie
+# beside those in a folder of their own. On native backends the names of these programs already have a
+# prefix.
 set(air_groups engine-install-weather-cameras)
 if(NOT EMSCRIPTEN)
     list(APPEND air_groups engine-install-sky-cameras)

@@ -32,7 +32,7 @@ class Sounds {
     Address info(Text name) { return keep(mixer.info(mixer.load(name))); }
     bool ready() const { return mixer.ready(); }
 
-    // Options are copied, because the game may start another sound while it answers what is in the way.
+    // Options are copied, because the occlusion callback can start another sound.
     Voice play(Text name) { return mixer.play(name, Play(given<Play>())); }
     Voice drive(float value) { return mixer.drive(Driven(given<Driven>()), value, Play(given<Play>())); }
     bool follow(Voice voice, float value, float seconds) { return mixer.drive(voice, value, seconds); }

@@ -2,26 +2,31 @@
 import type { Input, Quat, Vec2, Vec3, Vec4, Vector2Tuple, Vector3Tuple, Vector4Tuple } from './types.js';
 
 /**
- * How `Finish.bloom` spreads light. local: the original 5x5 glow above a soft knee. pyramid: a
+ * How `Finish.bloom` spreads light. local: a compact 5x5 filter above a soft knee. pyramid: a
  * linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving
  * source steady.
  */
 export type BloomFilter = 'local' | 'pyramid';
-/** How the camera leaves out objects. */
+/** How objects are culled for the camera. */
 export type CullingTechnique = 'view' | 'occlusion';
-/** What happens to the part of a shape that something in the scene hides. */
+/** How the part of a shape behind scene geometry is drawn. */
 export type DebugDepth = 'faded' | 'tested' | 'always';
-/** Scene-derived diffuse lighting, independent of the legacy full ray camera. */
+/**
+ * Scene-derived diffuse lighting, independent of the legacy full ray camera. automatic stays on
+ * the shared path. enhanced opts into experimental inline queries. probes lights the scene and its
+ * characters from a world-space probe field around the camera, including sky visibility, traced in
+ * compute.
+ */
 export type DiffuseLight = 'off' | 'low' | 'shared' | 'automatic' | 'enhanced' | 'probes';
 export type ExposureMode = 'manual' | 'automatic';
 export type FogShape = 'box' | 'sphere';
 /** Values 5..10 are 4x4 16-byte block formats. */
 export type TextureFormat = 'rgba8' | 'srgb8' | 'rgba16f' | 'bc7' | 'bc7srgb' | 'astc4x4' | 'astc4x4srgb' | 'etc2' | 'etc2srgb' | 'uastc' | 'uastcsrgb';
-/** What draws the models that have clusters. */
+/** How models with clusters draw. */
 export type GeometryTechnique = 'off' | 'levels' | 'clusters';
 export type Hdr = 'off' | 'available' | 'always';
 /**
- * Where a view works out light that changes slowly over a surface: `DiffuseLight.probes` and
+ * Where a view evaluates low-frequency lighting: `DiffuseLight.probes` and
  * `Effects.ambientOcclusion`.
  */
 export type LightPoints = 'automatic' | 'everyPixel';
@@ -34,12 +39,12 @@ export type LightMethod = 'exhaustive' | 'tiled' | 'clustered';
 /**
  * Directions and steps on each side: low 4 x 9, medium 6 x 10, high 8 x 20 per light point, or low
  * 2 x 4, medium 3 x 6, high 4 x 10 per pixel where a view has no light points. It needs
- * `DiffuseLight.probes`.
+ * `DiffuseLight.probes` and falls back to high without them.
  */
 export type OcclusionQuality = 'low' | 'medium' | 'high' | 'traced';
-/** Edge filter for shadow pages, from best looking to cheapest. */
+/** Edge filter for shadow pages, from highest quality to lowest cost. */
 export type PageFilter = 'soft' | 'compact' | 'hard';
-/** What a camera shows instead of the finished picture, to find out why it looks as it does. */
+/** Diagnostic output that a camera shows instead of the finished image. */
 export type PictureLayer = 'finished' | 'brightness' | 'motion' | 'depth' | 'history' | 'headroom' | 'normals' | 'textureDetail' | 'overdraw' | 'baseColor' | 'roughness' | 'metalness' | 'occlusion' | 'emission' | 'triangles' | 'facing' | 'objects' | 'textureSpace' | 'sunMaps' | 'clusters' | 'light' | 'faults';
 /** The probe field and its update schedule are shared. */
 export type ProbeTracing = 'software' | 'preferHardware';
@@ -48,14 +53,9 @@ export type ReflectionQuality = 'low' | 'medium' | 'high';
 /** One request. */
 export type ReflectionTechnique = 'automatic' | 'screen' | 'off' | 'planar';
 export type Sampling = 'single' | 'temporal' | 'progressive';
-/**
- * How much work the sky may take. Every tier shows the same sky and lights the scene with it. low
- * clouds are worked out for each view, at an eighth of its pixels across and down, with long steps
- * medium clouds are worked out for each view, at a quarter of its pixels across and down high
- * finer clouds and light, for a fast graphics card
- */
+/** Quality tier. */
 export type SkyTier = 'off' | 'low' | 'medium' | 'high';
-/** Why fitted cascades are drawing instead of a resident sun grid. */
+/** Reason for using fitted cascades instead of the resident sun grid. */
 export type SunFallback = 'none' | 'disabled' | 'capacity' | 'movingSun' | 'warming' | 'movingCasters' | 'precision' | 'unsupported' | 'memory';
 /** When a view settles, record which coverage observations feed the finer history. */
 export type TemporalCoverage = 'none' | 'estimated' | 'samples';
@@ -85,6 +85,8 @@ export type UpscaleReason = 'none' | 'notPrepared' | 'notBuilt' | 'backendUnavai
 export type UpscaleTechnique = 'automatic' | 'dlss' | 'fsrRuntime' | 'fsr' | 'temporal';
 export type VolumeShape = 'capsule' | 'cylinder' | 'box';
 export type VolumeTechnique = 'off' | 'reduced' | 'full';
+/** How rain and melting snow change a material. */
+export type Wetting = 'automatic' | 'sealed' | 'porous' | 'foliage';
 
 export interface Quality {
   /** @defaultValue 1024 */
@@ -100,6 +102,11 @@ export interface Quality {
    */
   reversedDepth: boolean;
   /**
+   * Samples of the anisotropic filter for material textures, 1 to 16.
+   * @defaultValue 16
+   */
+  anisotropy: number;
+  /**
    * Optional raster depth array. See setShadowPages().
    * @defaultValue 0
    */
@@ -107,32 +114,34 @@ export interface Quality {
   /** @defaultValue 256 */
   pageSize: number;
   /**
-   * Keep the depth of what stands still apart in every shadow page, so that a character that moves
-   * in it costs its own triangles and not those of the place. Takes as much memory again as the
-   * pages, at most 64 MiB, and nothing without shadow pages.
+   * Cache the depth of static casters separately for every shadow page, so that a moving caster
+   * redraws only its own triangles. Takes as much memory again as the pages, at most 64 MiB, and
+   * nothing without shadow pages.
    * @defaultValue false
    */
   movingShadows: boolean;
   /**
-   * The most megabytes of clusters on the graphics card, for draws with `DrawStyle.clusters`. Zero
-   * is off. Needs photometric raster and shadow pages.
+   * Pool size in MiB for virtual geometry: the clusters of draws with `DrawStyle.clusters`. Zero
+   * disables it. Needs photometric raster and shadow pages.
    * @defaultValue 256
    */
   virtualGeometry: number;
   /**
-   * Skip objects that something else hides. Needs photometric raster and shadow pages.
+   * GPU occlusion culling: tests the bounds of each object against the depth of the view. Does not
+   * change the image. Needs photometric raster and shadow pages.
    * @defaultValue true
    */
   occlusionCulling: boolean;
   /**
-   * Reserve a sky that is worked out from sun and air while the game runs, for `Effects.openSky`.
-   * Requires photometric raster and engine_stage_open_sky.
+   * Reserve the procedural atmospheric sky of `Effects.openSky`. Requires photometric raster and
+   * engine_stage_open_sky.
    * @defaultValue false
    */
   openSky: boolean;
   /**
-   * Reserve rain, snow and wet ground for `Effects.weather` and `Effects.groundWater`. Requires
-   * photometric raster, outputPass and engine_stage_weather.
+   * Reserve rain, snow and wet ground for `Effects.weather` and `Effects.groundWater`. Allocates
+   * about 7 MB on first use and draws nothing in dry weather. Requires photometric raster,
+   * outputPass and engine_stage_weather.
    * @defaultValue false
    */
   weather: boolean;
@@ -192,7 +201,7 @@ export interface Quality {
    */
   lobes: boolean;
   /**
-   * Reserve the blur of light under surfaces with `MaterialLobes.scatter`, for
+   * Reserve screen-space subsurface blur for surfaces with `MaterialLobes.scatter`, selected by
    * `Effects.scatterBlur`. Requires lobes and engine_stage_scatter. A view that draws such a surface
    * takes 33 bytes a pixel, or 69 with four sceneSamples.
    * @defaultValue false
@@ -222,9 +231,8 @@ export interface Quality {
   /** @defaultValue 64 */
   fogSlices: number;
   /**
-   * Live fire and smoke for `Pipeline.setVolumes`: how many at once, zero for none, at most 16, and
-   * the cells that each may have, 4096 to 16777216. Requires photometric raster and
-   * engine_stage_volumes.
+   * Simulated fire and smoke for `Pipeline.setVolumes`: the maximum number at once, 0 (none) to 16,
+   * and the cells of each, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
    * @defaultValue 0
    */
   volumes: number;
@@ -232,7 +240,7 @@ export interface Quality {
   volumeCells: number;
   /**
    * `VolumeTechnique.reduced` takes an eighth of the cells and draws in half the pixels, also where
-   * the device has room for more.
+   * the device supports the full technique.
    * @defaultValue 'full'
    */
   volumeTechnique: VolumeTechnique;
@@ -243,9 +251,9 @@ export interface Quality {
    */
   bloomPyramid: boolean;
   /**
-   * Draw `Finish.defocus` in near and far layers after the resolve: wider, smoother and with the
-   * light of small lamps kept. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of
-   * each view that blurs, from its first blurred frame on.
+   * Draw `Finish.defocus` in separate near and far layers after the resolve, with a larger radius
+   * and preserved highlights. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of
+   * each view that blurs, allocated at its first blurred frame.
    * @defaultValue false
    */
   focusBlur: boolean;
@@ -282,8 +290,8 @@ export interface Quality {
    */
   sunDistance: number;
   /**
-   * Metres around the camera with sun shadows beyond the cascades, from two coarser maps of what
-   * stands still. Zero ends the shadows at sunDistance.
+   * Radius in metres around the camera of sun shadows beyond the cascades, from two coarser maps of
+   * static casters. Zero ends the shadows at sunDistance.
    * @defaultValue 0
    */
   sunReach: number;
@@ -303,9 +311,9 @@ export interface Quality {
    */
   diffuseGrid: boolean;
   /**
-   * The most draws that live light sees at once, 1 to 2048. Mesh storage grows as needed up to 12
-   * MiB per group of 512 draws. A browser whose buffers are too small for the full tier stays at
-   * 128.
+   * Maximum number of draws that `Effects.diffuseLight` traces at once, 1 to 2048. Mesh storage
+   * grows as needed up to 12 MiB per group of 512 draws. A browser whose buffers are too small for
+   * the full tier stays at 128.
    * @defaultValue 128
    */
   diffuseDraws: number;
@@ -409,7 +417,7 @@ export interface Effects {
   /** @defaultValue false */
   filterNormals: boolean;
   /**
-   * The host guarantees continuous lighting within this take.
+   * Declares that lighting changes continuously, which keeps colour history.
    * @defaultValue false
    */
   continuousLighting: boolean;
@@ -454,7 +462,7 @@ export interface Effects {
   get ambientOcclusion(): AmbientOcclusion;
   set ambientOcclusion(value: Input<AmbientOcclusion>);
   /**
-   * Fine shadows of the sun and of lamps where things touch. Off by default. Needs
+   * Short-range screen-space shadows of the sun and of lamps. Off by default. Needs
    * `Quality.contactShadows`.
    */
   get contactShadows(): ContactShadows;
@@ -462,15 +470,12 @@ export interface Effects {
   /** Volumetric fog. Empty by default. Needs `Quality.fogTile`. */
   get fog(): Fog;
   set fog(value: Input<Fog>);
-  /**
-   * The sky with its sun and moon, and the air in front of everything. Off by default. Needs
-   * `Quality.openSky`.
-   */
+  /** Procedural sky with sun, moon and aerial perspective. Off by default. Needs `Quality.openSky`. */
   get openSky(): OpenSky;
   set openSky(value: Input<OpenSky>);
   /**
-   * Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and
-   * dry by default. Both need `Quality.weather`.
+   * Precipitation, dust, fog and wind around the camera, and the resulting water and snow on the
+   * ground. Clear and dry by default. Both need `Quality.weather`.
    */
   get weather(): Weather;
   set weather(value: Input<Weather>);
@@ -484,17 +489,20 @@ export interface Effects {
    */
   get screenReflections(): ScreenReflections;
   set screenReflections(value: Input<ScreenReflections>);
-  /** Lines around chosen draws, also through what hides them. Needs `Quality.outlineSamples`. */
+  /**
+   * Outlines around selected draws, optionally visible through occluders. Needs
+   * `Quality.outlineSamples`.
+   */
   get outlines(): readonly Outline[];
   set outlines(value: readonly Input<Outline>[]);
   /**
-   * Metres in front of a draw from which something counts as hiding it.
+   * Distance in metres in front of a draw beyond which geometry occludes its outline.
    * @defaultValue 0.05
    */
   outlineMargin: number;
   /**
-   * Soft holes in the draws with `DrawStyle.cutaway`, where they stand between the camera and a
-   * place that has to stay in sight.
+   * Soft-edged openings in draws with `DrawStyle.cutaway` that stand between the camera and a target
+   * point.
    */
   get cutaways(): readonly Cutaway[];
   set cutaways(value: readonly Input<Cutaway>[]);
@@ -517,7 +525,7 @@ export interface Effects {
   /** @defaultValue 'off' */
   diffuseLight: DiffuseLight;
   /**
-   * Where the view works out probe light and ambient occlusion.
+   * Where the view evaluates probe light and ambient occlusion.
    * @defaultValue 'automatic'
    */
   lightPoints: LightPoints;
@@ -539,69 +547,66 @@ export interface Effects {
 }
 
 /**
- * How the draws look that name it in `DrawStyle.outline`. No light, exposure or bloom changes
- * them, and an alpha of zero leaves a part out.
+ * Style of the draws that select it with `DrawStyle.outline`. Light, exposure and bloom do not
+ * affect them, and an alpha of zero disables a part.
  */
 export interface Outline {
   /**
-   * Around the draws, where they are in sight.
+   * Around the visible parts of the draws.
    * @defaultValue [0, 0, 0, 0]
    */
   get line(): Vector4Tuple;
   set line(value: Vec4);
   /**
-   * Around them, where something stands in front.
+   * Around the occluded parts.
    * @defaultValue [0, 0, 0, 0]
    */
   get hiddenLine(): Vector4Tuple;
   set hiddenLine(value: Vec4);
   /**
-   * Over the draws, where they are in sight.
+   * Over the visible parts of the draws.
    * @defaultValue [0, 0, 0, 0]
    */
   get fill(): Vector4Tuple;
   set fill(value: Vec4);
   /**
-   * Over the shape they would have, where something stands in front.
+   * Over the silhouette of the occluded parts.
    * @defaultValue [0, 0, 0, 0]
    */
   get hiddenFill(): Vector4Tuple;
   set hiddenFill(value: Vec4);
   /**
-   * Of the line, in pixels of the output. 0.5 to 16.
+   * Of the line, in output pixels. 0.5 to 254. The cost grows with the widest line of a view.
    * @defaultValue 2
    */
   width: number;
 }
 
-/**
- * A round hole in every draw with `DrawStyle.cutaway` that stands between the camera and
- * `position`.
- */
+/** A round hole in every draw with `DrawStyle.cutaway` that lies between the camera and `position`. */
 export interface Cutaway {
   /**
-   * What has to stay in sight, in the world. The middle of a body suits.
+   * World-space position that stays visible, typically the centre of a character.
    * @defaultValue [0, 0, 0]
    */
   get position(): Vector3Tuple;
   set position(value: Vec3);
   /**
-   * Metres around it that stay in sight, up to 1000. Zero opens nothing.
+   * Visible radius in metres, 0 to 1000. Zero disables the cutaway.
    * @defaultValue 0
    */
   radius: number;
   /**
-   * The share of the radius over which the edge fades, 0.01 to 1.
+   * Edge fade width as a fraction of the radius, 0.01 to 1.
    * @defaultValue 0.5
    */
   softness: number;
   /**
-   * Metres in front of `position` that stay whole, 0 to 1000.
+   * Distance in front of `position` that is not cut, in metres, 0 to 1000.
    * @defaultValue 0.5
    */
   margin: number;
   /**
-   * How much of the surface goes in the middle, 0 to 1.
+   * Fraction of the surface removed at the centre, 0 to 1.
    * @defaultValue 1
    */
   strength: number;
@@ -632,12 +637,12 @@ export interface Finish {
    */
   bloom: number;
   /**
-   * Show one layer of the picture.
+   * Show one layer of the image.
    * @defaultValue 'finished'
    */
   layer: PictureLayer;
   /**
-   * The number of a PictureLayer, for code from before `layer`. A layer wins.
+   * Number of a PictureLayer, kept for compatibility. `layer` takes precedence.
    * @defaultValue 0
    */
   debug: number;
@@ -647,17 +652,18 @@ export interface Finish {
    */
   focusDistance: number;
   /**
-   * Focus blur: radius in pixels at an endless distance, in [0, 128].
+   * Focus blur: radius in pixels at infinite distance. Not negative. maxBlurPixels limits the drawn
+   * radius.
    * @defaultValue 0
    */
   defocus: number;
   /**
-   * Motion blur: how many frames of motion one streak covers, in [0, 8].
+   * Motion blur: streak length in frames of motion. Not negative.
    * @defaultValue 0
    */
   shutter: number;
   /**
-   * Limit in pixels for the radius and for half a streak, in [1, 128].
+   * Limit in pixels of the focus radius and of half a streak, in [1, 128].
    * @defaultValue 12
    */
   maxBlurPixels: number;
@@ -673,7 +679,7 @@ export interface Finish {
   luminanceShoulder: boolean;
   /**
    * pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom).
-   * Requires `Quality.bloomPyramid`. local keeps the original filter.
+   * Requires `Quality.bloomPyramid`. local uses the compact filter.
    * @defaultValue 'local'
    */
   bloomFilter: BloomFilter;
@@ -735,12 +741,12 @@ export interface AmbientOcclusion {
   /** @defaultValue false */
   enabled: boolean;
   /**
-   * Metres in the world. Geometry further than this does not occlude. (0, 16].
+   * World-space radius in metres. Geometry beyond it does not occlude. (0, 16].
    * @defaultValue 0.5
    */
   radius: number;
   /**
-   * 1 applies the whole term, 0 none. [0, 1].
+   * 1 applies the full term, 0 none. [0, 1].
    * @defaultValue 1
    */
   strength: number;
@@ -748,22 +754,28 @@ export interface AmbientOcclusion {
   quality: OcclusionQuality;
 }
 
-/** Shadows of small things and of what touches, from the depth of the view. */
+/** Shadows of small and touching objects from the view depth. */
 export interface ContactShadows {
   /** @defaultValue false */
   enabled: boolean;
   /**
-   * 1 darkens as much as the shadow map, 0 not at all. [0, 1].
+   * 1 darkens as much as the shadow map, 0 disables. [0, 1].
    * @defaultValue 1
    */
   strength: number;
   /**
-   * How thick the march takes a surface to be, as a share of its distance. (0, .1].
+   * Assumed thickness of a surface as a fraction of its distance. (0, .1].
    * @defaultValue 0.005
    */
   thickness: number;
   /**
-   * How many lamps with a shadow map have them too: those that light the view most. [0, 4].
+   * Longest shadow as a fraction of the height of the view, so it looks the same at every
+   * resolution. The cost grows with the pixels it covers, at most 256. (0, 1].
+   * @defaultValue 0.06
+   */
+  length: number;
+  /**
+   * Shadow-mapped lamps that also cast contact shadows, by contribution to the view. [0, 4].
    * @defaultValue 4
    */
   lamps: number;
@@ -812,11 +824,11 @@ export interface Fog {
    */
   distance: number;
   /**
-   * Scales the ambient the fog scatters: `Lighting.ambient` plus the environment's
+   * Scales the scattered ambient light: `Lighting.ambient` plus the environment mean. Lower it
    * @defaultValue 1
    */
   ambientScale: number;
-  /** mean. */
+  /** indoors, where the environment is occluded. */
   get volumes(): readonly FogVolume[];
   set volumes(value: readonly Input<FogVolume>[]);
 }
@@ -849,49 +861,47 @@ export interface FogVolume {
   falloff: number;
 }
 
-/**
- * The sky of a game. State it once a frame, and the view, the light of the sun or the moon, the
- * light from the sky, reflections and the air between things follow from it.
- */
+/** Complete sky state, set once per frame. */
 export interface OpenSky {
   /** @defaultValue 'off' */
   tier: SkyTier;
   /**
-   * Direction toward the sun, of any length. May point below the ground.
+   * Direction toward the sun. Any nonzero length. May point below the horizon.
    * @defaultValue [0.45, 0.8, 0.4]
    */
   get sun(): Vector3Tuple;
   set sun(value: Vec3);
   /**
-   * Light of the sun above the air, in the unit of `Lighting.radiance`. [0, 1e6].
+   * Sunlight above the atmosphere, in the unit of `Lighting.radiance`. [0, 1e6].
    * @defaultValue 4
    */
   sunlight: number;
   /**
-   * Scales it, for another star. [0, 8] each.
+   * Scales the sunlight per channel. [0, 8] each.
    * @defaultValue [1, 1, 1]
    */
   get sunColor(): Vector3Tuple;
   set sunColor(value: Vec3);
   /**
-   * Direction toward the moon. Sun and moon together give its phase.
+   * Direction toward the moon. Its phase follows from sun and moon.
    * @defaultValue [-0.45, -0.8, -0.4]
    */
   get moon(): Vector3Tuple;
   set moon(value: Vec3);
   /**
-   * 1 is as faint beside the sun as on earth, 400000 times. Raise it to see at night. [0, 1e6].
+   * 1 is the natural ratio to sunlight, about 1 / 400000. Raise it for visibility at night. [0,
+   * 1e6].
    * @defaultValue 1
    */
   moonlight: number;
   /**
-   * Scales it, for another moon or one in eclipse. [0, 8] each.
+   * Scales the moonlight per channel. [0, 8] each.
    * @defaultValue [1, 1, 1]
    */
   get moonColor(): Vector3Tuple;
   set moonColor(value: Vec3);
   /**
-   * Of their discs, beside those seen from the earth. [0.1, 40].
+   * Angular size of the discs relative to those seen from Earth. [0.1, 40].
    * @defaultValue 1
    */
   sunSize: number;
@@ -903,28 +913,29 @@ export interface OpenSky {
    */
   stars: number;
   /**
-   * Direction around which the stars turn, of any length.
+   * Rotation axis of the star field. Any nonzero length.
    * @defaultValue [0, 0.7, -0.7]
    */
   get pole(): Vector3Tuple;
   set pole(value: Vec3);
   /**
-   * How far they have turned around it, in radians.
+   * Rotation around the pole, radians.
    * @defaultValue 0
    */
   starTurn: number;
   /**
-   * How many fall in an hour of a dark night, one at a time. [0, 900].
+   * Meteors per hour on a dark night, one at a time. [0, 900].
    * @defaultValue 0
    */
   shootingStars: number;
   /**
-   * Seconds of the game, for months. The clouds change their shape with it.
+   * Time in seconds, precise over months. Animates the cloud shapes.
    * @defaultValue 0
    */
   time: number;
   /**
-   * Metres that the clouds have moved toward world X and Z.
+   * Accumulated displacement of the clouds toward world X and Z, metres. Integrate it per frame when
+   * the wind changes to keep it continuous.
    * @defaultValue 0
    */
   driftX: number;
@@ -936,121 +947,116 @@ export interface OpenSky {
   set clouds(value: Input<SkyClouds>);
   get highClouds(): SkyHighClouds;
   set highClouds(value: Input<SkyHighClouds>);
-  /** Taste. The defaults are nature. */
+  /** Artistic adjustments. The defaults are physically based. */
   get look(): SkyLook;
   set look(value: Input<SkyLook>);
-  /** Of the storms in `clouds`. */
+  /** Applies to the storms in `clouds`. */
   get lightning(): LightningLook;
   set lightning(value: Input<LightningLook>);
 }
 
-/** What the air is made of. All lengths are metres. */
+/** Atmosphere. All lengths are in metres. */
 export interface SkyAir {
   /**
-   * Of the air itself, which makes the sky blue. 1 is the earth. [0, 20].
+   * Density of the molecules (Rayleigh scattering). 1 is Earth. [0, 20].
    * @defaultValue 1
    */
   density: number;
   /**
-   * Scales what the air scatters, for the sky of another world. [0, 8] each.
+   * Scales molecular scattering per channel. [0, 8] each.
    * @defaultValue [1, 1, 1]
    */
   get color(): Vector3Tuple;
   set color(value: Vec3);
   /**
-   * Metres at which a dark hill fades into the haze, as weather reports give it.
+   * Meteorological visibility in metres.
    * @defaultValue 80000
    */
   visibility: number;
   /**
-   * Metres over which the haze thins to about a third. [10, 20000].
+   * Scale height of the haze, metres. [10, 20000].
    * @defaultValue 1200
    */
   hazeHeight: number;
   /**
-   * Metres above the sea where the haze ends, as under a warm layer. 0: it never does. [0, 30000].
+   * Top of the haze layer above sea level, metres. 0: unbounded. [0, 30000].
    * @defaultValue 0
    */
   hazeTop: number;
   /**
-   * Micrometres across its droplets. [.05, 50].
+   * Droplet diameter of the haze in micrometres. [.05, 50].
    * @defaultValue 0.4
    */
   hazeSize: number;
   /**
-   * How much more it takes of blue than of red. 1.3 over land, near 0 for sea spray and dust. [0,
-   * 4].
+   * Angstrom exponent of the haze extinction. 1.3 over land, near 0 for sea spray and dust. [0, 4].
    * @defaultValue 1.3
    */
   hazeSlope: number;
   /**
-   * Share of the light that haze scatters and does not swallow. [0, 1] each.
+   * Single-scattering albedo of the haze. [0, 1] each.
    * @defaultValue [0.94, 0.94, 0.94]
    */
   get hazeColor(): Vector3Tuple;
   set hazeColor(value: Vec3);
   /**
-   * Thin dust 20 km up, which lights up after sunset. 1 is usual, 20 follows a great eruption. [0,
-   * 200].
+   * Stratospheric aerosol at 20 km. 1 is typical, 20 after a major eruption. [0, 200].
    * @defaultValue 1
    */
   highDust: number;
   /**
-   * Keeps the sky blue after sunset. 1 is the earth. [0, 20].
+   * Ozone column. Its absorption keeps twilight blue. 1 is Earth. [0, 20].
    * @defaultValue 1
    */
   ozone: number;
   /**
-   * Share of light that the land below the horizon returns. [0, 1] each.
+   * Albedo of the land below the horizon. [0, 1] each.
    * @defaultValue [0.15, 0.15, 0.13]
    */
   get ground(): Vector3Tuple;
   set ground(value: Vec3);
   /**
-   * World Y of the sea, where the air is densest.
+   * World Y of sea level, where the air is densest.
    * @defaultValue 0
    */
   seaLevel: number;
   /**
-   * From the middle of the planet to the sea. [1e5, 1e8].
+   * From the centre of the planet to sea level. [1e5, 1e8].
    * @defaultValue 6360000
    */
   planetRadius: number;
   /**
-   * From the sea to where the air ends. [1e4, 1e6].
+   * From sea level to the top of the atmosphere. [1e4, 1e6].
    * @defaultValue 100000
    */
   thickness: number;
 }
 
-/**
- * The clouds of the lower sky. The default has none. All fields may change at any time: clouds
- * then grow, thin out or close up where they are.
- */
+/** Clouds of the lower atmosphere. None by default. */
 export interface SkyClouds {
   /**
-   * Share of the ground with cloud above it. 0 draws none, .3 is a fine day, 1 is overcast. [0, 1].
+   * Fraction of the ground below cloud. 0 draws none, .3 is fair weather, 1 is overcast. [0, 1].
    * @defaultValue 0
    */
   cover: number;
   /**
-   * 1: single clouds that rise and dissolve. 0: a layer. Between them both. [0, 1].
+   * 1: separate cumulus clouds. 0: a stratiform layer. Values between combine both. [0, 1].
    * @defaultValue 1
    */
   heaps: number;
   /**
-   * Metres above the sea of their flat base. [100, 15000].
+   * Height of the flat cloud base above sea level, metres. [100, 15000].
    * @defaultValue 1500
    */
   height: number;
   /**
-   * Metres to the highest tops. 300 are small fair-weather clouds, 4000 great towers. A layer stays
-   * below 1200 while it has gaps. [50, 15000].
+   * Base to highest tops, metres. 300: small fair-weather clouds, 4000: towering cumulus. A layer
+   * with gaps is at most 1200. [50, 15000].
    * @defaultValue 1200
    */
   thickness: number;
   /**
-   * How much light they hold back. 1 is ordinary cloud. [0, 10].
+   * Extinction relative to ordinary cloud. [0, 10].
    * @defaultValue 1
    */
   density: number;
@@ -1060,54 +1066,53 @@ export interface SkyClouds {
    */
   size: number;
   /**
-   * How much they gather and leave wide gaps. [0, 1].
+   * Clustering, which leaves wide gaps between groups. [0, 1].
    * @defaultValue 0.7
    */
   groups: number;
   /**
-   * How much they line up along the wind. [0, 1].
+   * Alignment into streets along the wind. [0, 1].
    * @defaultValue 0.35
    */
   streets: number;
   /**
-   * A layer of cells at 0, of long rolls along the wind at 1. [0, 1].
+   * Pattern of a layer: 0 cells, 1 long rolls along the wind. [0, 1].
    * @defaultValue 0
    */
   rolls: number;
   /**
-   * How torn their old side is. [0, 1].
+   * Raggedness of dissolving edges. [0, 1].
    * @defaultValue 0.5
    */
   ragged: number;
   /**
-   * Metres that a tower leans with the wind for each metre up. [0, 2].
+   * Horizontal offset of a tower along the wind per metre of height. [0, 2].
    * @defaultValue 0.25
    */
   shear: number;
   /**
-   * Millimetres an hour below a thick layer and the widest single clouds, less below small ones. [0,
-   * 300].
+   * Peak rate below a thick layer and the widest clouds, mm/h. Less below small clouds. [0, 300].
    * @defaultValue 0
    */
   rain: number;
   /**
-   * Share of it that falls as snow, below storms too. [0, 1].
+   * Fraction of the precipitation that is snow, also below storms. [0, 1].
    * @defaultValue 0
    */
   snow: number;
   /**
-   * The wind at their height, metres a second.
+   * Wind at cloud height, m/s. It does not move the clouds: see `OpenSky.driftX` and driftZ.
    * @defaultValue [6, 2]
    */
   get wind(): Vector2Tuple;
   set wind(value: Vec2);
   /**
-   * Metres above the sea where storms stop and their anvils spread. [3000, 18000].
+   * Top of storms above sea level, where anvils spread, metres. [3000, 18000].
    * @defaultValue 11500
    */
   ceiling: number;
   /**
-   * Another number gives another sky of the same kind.
+   * Selects another sky with the same statistics.
    * @defaultValue 7
    */
   seed: number;
@@ -1116,84 +1121,83 @@ export interface SkyClouds {
 }
 
 /**
- * A storm that the game places: a tower up to `SkyClouds.ceiling` with an anvil that spreads where
- * the wind goes, and younger towers behind it.
+ * A placed storm: a cumulonimbus tower up to `SkyClouds.ceiling` with an anvil that spreads
+ * downwind, and younger towers behind it.
  */
 export interface SkyStorm {
   /**
-   * World metres of its middle.
+   * World position of its centre, metres.
    * @defaultValue 0
    */
   x: number;
   /** @defaultValue 0 */
   z: number;
   /**
-   * Metres. 0: there is none. Most are 3000 to 8000. [0, 20000].
+   * Metres. 0: no storm. Typically 3000 to 8000. [0, 20000].
    * @defaultValue 0
    */
   radius: number;
   /**
-   * 0 it begins, .3 to .7 it stands, 1 it is gone. Real ones take one to three hours. [0, 1].
+   * Life cycle, in nature one to three hours: 0 starts, .3 to .7 mature, 1 dissolved. [0, 1].
    * @defaultValue 0.5
    */
   age: number;
   /**
-   * Metres that the anvil reaches at last. [0, 200000].
+   * Final length of the anvil, metres. [0, 200000].
    * @defaultValue 40000
    */
   anvil: number;
   /**
-   * Millimetres an hour below it. [0, 300].
+   * Rain rate below it, mm/h. [0, 300].
    * @defaultValue 40
    */
   rain: number;
   /**
-   * Of lightning, in a minute. [0, 30].
+   * Lightning flashes per minute, for all storms together at most mostFlashes. [0, 60].
    * @defaultValue 0
    */
   flashes: number;
 }
 
-/** The default has none. All heights are metres above the sea. */
+/** None by default. All heights are in metres above sea level. */
 export interface SkyHighClouds {
   /**
-   * Ice, 6 to 13 km up: cirrus.
+   * Ice clouds at 6 to 13 km: cirrus.
    * @defaultValue 0
    */
   cirrus: number;
   /**
-   * Of its top. [1000, 20000].
+   * Height of its top. [1000, 20000].
    * @defaultValue 10000
    */
   cirrusHeight: number;
   /**
-   * Metres that ice falls before it is gone. [100, 5000].
+   * Fall distance of the ice before it sublimates, metres. [100, 5000].
    * @defaultValue 1600
    */
   cirrusThickness: number;
   /**
-   * Optical depth of dense trails. A shadow is still seen through 3. [0, 8].
+   * Optical depth of dense fibres. Shadows remain visible through 3. [0, 8].
    * @defaultValue 1
    */
   cirrusDensity: number;
   /**
-   * Optical depth of an even sheet of ice, cirrostratus. .3 whitens the sky. [0, 8].
+   * Optical depth of a uniform ice layer, cirrostratus. .3 whitens the sky. [0, 8].
    * @defaultValue 0
    */
   veil: number;
   /**
-   * Share of regular crystals. They draw a ring around the sun and, when it is low, its dogs. [0,
-   * 1].
+   * Fraction of regular crystals, which produce the halo and, at low sun, sun dogs. [0, 1].
    * @defaultValue 0.25
    */
   crystals: number;
   /**
-   * Droplets, 2 to 8 km up: altocumulus, smaller and higher cirrocumulus.
+   * Droplet clouds at 2 to 8 km: altocumulus, and smaller, higher cirrocumulus.
    * @defaultValue 0
    */
   ripples: number;
   /**
-   * Of their tops. [500, 20000].
+   * Height of their tops. [500, 20000].
    * @defaultValue 4500
    */
   ripplesHeight: number;
@@ -1203,281 +1207,285 @@ export interface SkyHighClouds {
    */
   ripplesThickness: number;
   /**
-   * Optical depth of their middles. 2 for cirrocumulus, 40 for grey bases. [0, 200].
+   * Optical depth at their centres. 2 for cirrocumulus, 40 for dark bases. [0, 200].
    * @defaultValue 30
    */
   ripplesDensity: number;
   /**
-   * Metres from one lump to the next. 180 for cirrocumulus. [50, 5000].
+   * Spacing of the cloudlets, metres. 180 for cirrocumulus. [50, 5000].
    * @defaultValue 500
    */
   ripplesSize: number;
   /**
-   * 0 cells, 1 long waves. [0, 1].
+   * Pattern: 0 cells, 1 long waves. [0, 1].
    * @defaultValue 0.3
    */
   rows: number;
   /**
-   * Optical depth of an even grey veil in the same layer, altostratus. The sun shows dimly through
-   * 6. [0, 200].
+   * Optical depth of a uniform grey layer at the same height, altostratus. The sun is dimly visible
+   * through 6. [0, 200].
    * @defaultValue 0
    */
   sheet: number;
   /**
-   * Radius in micrometres. Small ones draw wide coloured rings around the sun. [2, 30].
+   * Droplet radius in micrometres. Smaller droplets give wider coronas. [2, 30].
    * @defaultValue 10
    */
   droplets: number;
   get trails(): readonly SkyTrail[];
   set trails(value: readonly Input<SkyTrail>[]);
   /**
-   * Changes of these make the maps of the clouds again, over a few frames.
+   * Changing these rebuilds the cloud maps over several frames.
    * @defaultValue 20000
    */
   trailLength: number;
   /**
-   * 0 long fibres, 1 thick tufts with short tails. [0, 1].
+   * 0 long fibres, 1 dense tufts with short streaks. [0, 1].
    * @defaultValue 0.5
    */
   tufts: number;
   /**
-   * Radians from +X toward +Z in which trails stretch away from where ice forms. Usually that of the
-   * wind.
+   * Direction of the streaks away from the generating cells, radians from +X toward +Z. Usually
+   * downwind.
    * @defaultValue 0
    */
   direction: number;
   /**
-   * Another sky with the same weather. At most 65535.
+   * Selects another pattern with the same statistics. At most 65535.
    * @defaultValue 0
    */
   seed: number;
 }
 
-/** A line of ice behind an aircraft. */
+/** A contrail. */
 export interface SkyTrail {
   /**
-   * Where the aircraft is, world X and Z in metres.
+   * Position of the aircraft, world X and Z in metres.
    * @defaultValue [0, 0]
    */
   get from(): Vector2Tuple;
   set from(value: Vec2);
   /**
-   * Where the oldest part of the trail has drifted to by now. The same place draws none.
+   * Current position of the oldest part of the trail. Equal to `from`: no trail.
    * @defaultValue [0, 0]
    */
   get to(): Vector2Tuple;
   set to(value: Vec2);
   /**
-   * Seconds since that oldest part was made. [0, 36000].
+   * Age of the oldest part, s. [0, 36000].
    * @defaultValue 120
    */
   age: number;
   /**
-   * Optical depth when new. Dry air takes a trail at once: 0. [0, 4].
+   * Optical depth when new. 0 in dry air, where trails evaporate at once. [0, 4].
    * @defaultValue 0.8
    */
   density: number;
 }
 
+/**
+ * Values that scale light end at 1e6, as `OpenSky.stars` does, so that their products stay within
+ * 32-bit floats.
+ */
 export interface SkyLook {
   /**
-   * Strength of all colours of the sky and its light. 0 is grey. [0, 3].
+   * Saturation of the sky and its light. 0 is grey. [0, 3].
    * @defaultValue 1
    */
   saturation: number;
   /**
-   * The same around sunset and in dusk alone. [0, 3].
+   * Additional saturation around sunset and in twilight. [0, 3].
    * @defaultValue 1
    */
   dusk: number;
   /**
-   * Brightness of the air along the horizon, by day, in dusk and at night. [0, 10].
+   * Brightness of the sky near the horizon, at any time of day. [0, 1e6].
    * @defaultValue 1
    */
   horizonGlow: number;
   /**
-   * The night begins as the last colours of dusk go, with the sun 6 to 13 degrees below the horizon.
+   * Night settings blend in with the sun 6 to 13 degrees below the horizon.
    * @defaultValue [1, 1, 1]
    */
   get nightColor(): Vector3Tuple;
   set nightColor(value: Vec3);
   /**
-   * 0 is how a camera sees that light. 1 is how eyes do: colours are lost and turn deep blue. [0,
-   * 1].
+   * 0 is the camera response. 1 simulates scotopic vision: desaturated with a blue shift. [0, 1].
    * @defaultValue 0
    */
   nightVision: number;
   /**
-   * Of the air itself, which glows faintly without a moon. For the moon see `OpenSky.moonlight`. [0,
-   * 1e6].
+   * Airglow, the sky light without a moon. For moonlight see `OpenSky.moonlight`. [0, 1e6].
    * @defaultValue 1
    */
   nightLight: number;
   /**
-   * Of the milky way beside the stars. `OpenSky.stars` scales both. [0, 10000].
+   * Milky Way relative to the stars. `OpenSky.stars` scales both. [0, 1e6].
    * @defaultValue 1
    */
   galaxy: number;
   /**
-   * How much stars flicker. 0 holds them still, as in space. [0, 2].
+   * Scintillation of the stars. 0 disables it. At 2 the amplitude near the horizon reaches the mean
+   * light of a star. [0, 2].
    * @defaultValue 1
    */
   twinkle: number;
   /**
-   * Light of the faint stars beside that of the bright ones. 0 leaves some hundred bright ones. [0,
-   * 10].
+   * Faint stars relative to bright ones. 0 leaves a few hundred bright stars. [0, 1e6].
    * @defaultValue 1
    */
   faintStars: number;
   /**
-   * Width of all stars, 1 is a spot of 1.4 pixels. Their light grows with their area. [.5, 4].
+   * Star diameter, 1 is 1.4 pixels. The total light grows with the area. [.5, 4].
    * @defaultValue 1
    */
   starSize: number;
   /**
-   * The faint wings of light around bright stars, which a lens and an eye add. 0 draws points. [0,
-   * 10].
+   * Glare around bright stars, within a radius of 24 pixels times starSize. 0 draws points. [0,
+   * 1e6].
    * @defaultValue 1
    */
   starGlow: number;
   /**
-   * Strength of the colours of stars. 0 makes all of them white. [0, 3].
+   * Saturation of the star colours. 0 is white. [0, 3].
    * @defaultValue 1
    */
   starColor: number;
   /**
-   * Scales the light of the milky way. [0, 8] each.
+   * Scales the light of the Milky Way. [0, 1e6].
    * @defaultValue [1, 1, 1]
    */
   get galaxyColor(): Vector3Tuple;
   set galaxyColor(value: Vec3);
   /**
-   * Of the milky way: more makes its dust darker and its clouds of stars brighter. [0, 3].
+   * Contrast between dust lanes and star clouds of the Milky Way. [0, 3].
    * @defaultValue 1
    */
   galaxyContrast: number;
   /**
-   * Brightness of the red gas in it. [0, 10].
+   * Brightness of its emission nebulae. [0, 1e6].
    * @defaultValue 1
    */
   nebulae: number;
   /**
-   * Brightness of the glow that haze makes close around sun and moon. [0, 10].
+   * Brightness of the haze aureole around sun and moon. [0, 1e6].
    * @defaultValue 1
    */
   aureole: number;
   /**
-   * How much darker the disc of the sun is at its edge. 0 is an even disc. [0, 4].
+   * Limb darkening of the solar disc. 0 is uniform. [0, 4].
    * @defaultValue 1
    */
   sunEdge: number;
   /**
-   * Scales the light of the air in front of surfaces and clouds. Fades where they meet the sky. [0,
-   * 8] each.
+   * Scales in-scattered light in front of surfaces and clouds. Fades out toward the sky. [0, 1e6].
    * @defaultValue [1, 1, 1]
    */
   get airTint(): Vector3Tuple;
   set airTint(value: Vec3);
   /**
-   * How much farther one sees surfaces through the same air. 2 is twice as far. [.05, 20].
+   * Visibility distance factor for surfaces. 2 doubles it. [.05, 20].
    * @defaultValue 1
    */
   airReach: number;
   /**
-   * Scales the light of sun and moon in all clouds, and with it rings and dogs in ice. [0, 8] each.
+   * Scales direct sun and moon light in all clouds, including halos. [0, 1e6].
    * @defaultValue [1, 1, 1]
    */
   get cloudColor(): Vector3Tuple;
   set cloudColor(value: Vec3);
   /**
-   * Scales the light of sky and land in them, which colours their dark side. [0, 8] each.
+   * Scales ambient light from sky and land in clouds, which colours their shaded side. [0, 1e6].
    * @defaultValue [1, 1, 1]
    */
   get cloudShade(): Vector3Tuple;
   set cloudShade(value: Vec3);
   /**
-   * How much darker the shaded side is than the lit one. 0 is flat. A closed layer is all shade: .5
-   * shows its shapes. Ice has no sides. [0, 4].
+   * Contrast between lit and shaded sides. 0 is flat. An overcast layer is fully shaded, .5 reveals
+   * its structure. No effect on ice. [0, 4].
    * @defaultValue 1
    */
   cloudContrast: number;
   /**
-   * Brightness of the rims of low clouds near the sun or the moon. For high ones see halo. [0, 10].
+   * Silver lining of low clouds near the sun or moon. For high clouds see halo. [0, 1e6].
    * @defaultValue 1
    */
   silver: number;
   /**
-   * Brightness of rings and dogs in ice, and of coloured rings in droplets. [0, 10].
+   * Brightness of ice halos, sun dogs and coronas. [0, 1e6].
    * @defaultValue 1
    */
   halo: number;
   /**
-   * Of rainbows. [0, 10].
+   * Brightness of rainbows. [0, 1e6].
    * @defaultValue 1
    */
   rainbow: number;
 }
 
-/** The defaults are what common flashes do in nature. */
+/**
+ * The defaults follow typical natural flashes. Values that scale light end at 1e6, so that their
+ * products stay within 32-bit floats.
+ */
 export interface LightningLook {
   /**
-   * Times the blueish white of a real flash, linear sRGB. [0, 10] each.
+   * Tint relative to the natural blue-white colour, linear sRGB. [0, 1e6].
    * @defaultValue [1, 1, 1]
    */
   get color(): Vector3Tuple;
   set color(value: Vec3);
   /**
-   * Of all its light.
+   * Overall brightness.
    * @defaultValue 1
    */
   strength: number;
   /**
-   * What kinds there are.
+   * Distribution of flash kinds.
    * @defaultValue 0.25
    */
   bolts: number;
   /**
-   * Share that runs along the underside of the cloud, for kilometres. [0, 1].
+   * Fraction of the others that runs along the underside of the cloud. [0, 1].
    * @defaultValue 0.08
    */
   crawlers: number;
   /**
-   * Share of the bolts that strikes in several places at once. [0, 1].
+   * Fraction of bolts with several strike points. [0, 1].
    * @defaultValue 0.4
    */
   forks: number;
   /**
-   * The channels.
+   * Channels
    * @defaultValue 1
    */
   line: number;
   /**
-   * How thick they are. None is drawn thinner than two pixels. [.1, 100].
+   * Channel width factor. The drawn width is at least two pixels. [.1, 100].
    * @defaultValue 1
    */
   width: number;
   /**
-   * Soft light around them in rain and haze. [0, 10].
+   * Scattered light around channels in rain and haze. [0, 1e6].
    * @defaultValue 1
    */
   glow: number;
   /**
-   * How many. 0: bare channels. [0, 3].
+   * `branches` and `reach` both add segments, and a channel geometry holds 2048.
    * @defaultValue 1
    */
   branches: number;
   /**
-   * How far branches go. [0, 3].
+   * Length of branches, relative. [0, 3].
    * @defaultValue 1
    */
   reach: number;
   /**
-   * How sharply all of them bend. 0: straight. [0, 2].
+   * Displacement of all channels, relative. 0 is straight. [0, 2].
    * @defaultValue 1
    */
   crooked: number;
   /**
-   * What the light falls on.
+   * Light received
    * @defaultValue 1
    */
   clouds: number;
@@ -1486,66 +1494,66 @@ export interface LightningLook {
   /** @defaultValue 1 */
   ground: number;
   /**
-   * Time.
+   * Timing
    * @defaultValue 1
    */
   duration: number;
   /**
-   * Several strokes in one flash, up to ten a second, as real ones have. Warn players first.
+   * Several return strokes per flash at up to 10 Hz, as in nature, which exceeds the limit of WCAG.
    * @defaultValue false
    */
   flicker: boolean;
 }
 
 /**
- * The air near the ground and what falls through it. The default is dry, still and clear, and
+ * State of the air near the ground and its precipitation. The default is dry, calm and clear, and
  * draws nothing.
  */
 export interface Weather {
   /**
-   * Degrees Celsius near the ground. Decides rain or snow. [-60, 60].
+   * Air temperature near the ground, degrees Celsius. Selects rain or snow. [-60, 60].
    * @defaultValue 15
    */
   temperature: number;
   /**
-   * Relative. The ground dries slowly near 1. [0, 1].
+   * Relative humidity. Evaporation slows toward 1. [0, 1].
    * @defaultValue 0.5
    */
   humidity: number;
   /**
-   * Metres at which a black object keeps 5 % contrast, without rain, snow, dust or the layer of fog,
-   * at the level of `SkyAir.seaLevel`. Else [10, 300000].
+   * Meteorological visibility in metres (5 % contrast threshold) at `SkyAir.seaLevel`, excluding
+   * rain, snow, dust and the fog layer. Otherwise [10, 300000].
    * @defaultValue 0
    */
   visibility: number;
   /**
-   * Extinction per metre inside a layer of fog: 3 / the metres you can see in it. [0, 1].
+   * Extinction inside the fog layer, 1/m. Equals 3 / visibility in metres. [0, 1].
    * @defaultValue 0
    */
   fog: number;
   /**
-   * World Y of the top of that layer.
+   * World Y of the top of the fog layer.
    * @defaultValue 0
    */
   fogTop: number;
   /**
-   * Metres over which its top thins out. Small is a sharp top. [0.1, 10000].
+   * Falloff distance at the top of the layer, metres. Smaller is sharper. [0.1, 10000].
    * @defaultValue 10
    */
   fogFalloff: number;
   /**
-   * Extinction per metre of sand and dust in the air. [0, 1].
+   * Extinction of airborne sand and dust, 1/m. [0, 1].
    * @defaultValue 0
    */
   dust: number;
   /**
-   * Share of light that dust scatters and does not swallow. [0, 1] each.
+   * Single-scattering albedo of the dust. [0, 1] per channel.
    * @defaultValue [0.95, 0.8, 0.6]
    */
   get dustColor(): Vector3Tuple;
   set dustColor(value: Vec3);
   /**
-   * Rain, or the water in snow, in millimetres an hour: 2 light, 8 heavy, 50 violent. [0, 150].
+   * Liquid-equivalent rate, mm/h: 2 light, 8 heavy, 50 violent. [0, 300].
    * @defaultValue 0
    */
   precipitation: number;
@@ -1555,40 +1563,42 @@ export interface Weather {
    */
   snowFraction: number;
   /**
-   * Metres a second toward world X and Z, 10 m above the ground. At most 100.
+   * Mean wind toward world X and Z, m/s, 10 m above the ground. At most 100.
    * @defaultValue [0, 0]
    */
   get wind(): Vector2Tuple;
   set wind(value: Vec2);
   /**
-   * How far the wind swings around that mean. 0 steady, .17 open land, .4 a town. [0, 0.6].
+   * Relative amplitude of the gusts. 0 steady, .17 open land, .4 a town. [0, 0.6].
    * @defaultValue 0.17
    */
   gustiness: number;
   /**
-   * Metres. Slows the wind near the ground: .0002 water, .03 grass, 1 town or wood. [0.0001, 3].
+   * Roughness length, metres: .0002 water, .03 grass, 1 town or forest. [0.0001, 3].
    * @defaultValue 0.03
    */
   groundRoughness: number;
   /**
-   * Metres a second at the height of the clouds. 0, 0 follows `wind`. At most 200.
+   * Wind at cloud height, m/s. 0, 0 derives it from `wind`. At most 200.
    * @defaultValue [0, 0]
    */
   get windAloft(): Vector2Tuple;
   set windAloft(value: Vec2);
   /**
-   * Flashes of lightning a minute. [0, 60].
+   * Lightning flashes per minute. [0, mostFlashes].
    * @defaultValue 0
    */
   flashRate: number;
   /**
-   * Time of the weather. It stands still when this does. Within 1000000000 of zero.
+   * Weather time. Motion pauses while it is constant. Within 1000000000 of zero.
    * @defaultValue 0
    */
   seconds: number;
   /**
-   * How far the wind has carried the air since the start, in metres toward X and Z, near the ground
-   * and at the clouds.
+   * Accumulated wind displacement in metres toward X and Z, near the ground and at cloud height.
+   * Otherwise the Pipeline integrates the wind per frame: the result is continuous and reproducible
+   * under a constant wind, but after the wind has changed, seeking does not reproduce the same
+   * particle positions.
    * @defaultValue [0, 0]
    */
   get drift(): Vector2Tuple;
@@ -1600,59 +1610,57 @@ export interface Weather {
   carried: boolean;
 }
 
-/** What the ground remembers. */
+/** Water, snow and dust on the ground. */
 export interface GroundWater {
   /**
-   * Water in and on whatever takes it up. 0 dry, 1 soaked. [0, 1].
+   * Water on and in absorbing surfaces. 0 dry, 1 saturated. [0, 1].
    * @defaultValue 0
    */
   wetness: number;
   /**
-   * How far hollows have filled. [0, 1].
+   * Fill level of hollows. [0, 1].
    * @defaultValue 0
    */
   puddles: number;
   /**
-   * Water in the snow that lies, in millimetres. One makes about a centimetre of fresh snow. [0,
-   * 1000].
+   * Snow water equivalent, mm. 1 mm is about 1 cm of fresh snow. Not negative.
    * @defaultValue 0
    */
   snowWater: number;
   /**
-   * Share of upward faces that dust has covered. [0, 1].
+   * Fraction of upward-facing surface covered by dust. [0, 1].
    * @defaultValue 0
    */
   dustCover: number;
 }
 
-/** How `Effects.weather` is drawn. It changes nothing of the weather itself. */
+/** Appearance of `Effects.weather`. Does not affect the weather itself. */
 export interface WeatherLook {
   /**
-   * Light of drops and flakes near the camera. 1 is real. [0, 16].
+   * Brightness of drops and flakes near the camera. 1 is physical. Not negative.
    * @defaultValue 1
    */
   brightness: number;
   /**
-   * How much more the drops within 50 metres show than real ones. 1 is real rain, which is faint up
-   * to 20 mm/h. Films use larger drops, as 2 does. The air farther away stays as clear as the
-   * weather says. Snow needs none. [0, 16].
+   * Visibility of rain within 50 metres, relative to real rain. 1 is physical, which is faint up to
+   * 20 mm/h. Higher values correspond to larger drops. Distant rain follows the configured
+   * visibility. Does not affect snow. Not negative.
    * @defaultValue 2
    */
   veil: number;
   /**
-   * Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of
-   * it. [0.0005, 0.1].
+   * Exposure time of a streak in seconds. Higher is longer and fainter. Flakes use .4 of it.
+   * [0.0005, 0.1].
    * @defaultValue 0.02
    */
   shutter: number;
   /**
-   * Share of the near drops that are drawn. Fewer stand for more each. 0 leaves rain to the air
-   * alone. [0, 1].
+   * Fraction of the near drops drawn, each for more of them. 0 draws rain as a medium only. [0, 1].
    * @defaultValue 1
    */
   detail: number;
   /**
-   * Where drops land.
+   * Splashes where drops land.
    * @defaultValue true
    */
   splashes: boolean;
@@ -1671,10 +1679,10 @@ export interface ScreenReflections {
    */
   maxDistance: number;
   /**
-   * Metres behind a visible surface that still count as a hit. 0.01 to 100.
-   * @defaultValue 0.3
+   * Metres behind a visible surface that still count as a hit, at most.
+   * @defaultValue 3
    */
-  thickness: number;
+  maxThickness: number;
   /**
    * Share of the image width near each edge over which hits fade. 0.01 to 0.5.
    * @defaultValue 0.1
@@ -1786,28 +1794,27 @@ export interface Output {
 
 export interface BodyShade {
   /**
-   * Strength on ambient, environment and bounced light, 0 to 1.
+   * Attenuation of ambient, environment and bounced light, 0 to 1.
    * @defaultValue 1
    */
   ambient: number;
   /**
-   * Strength on lamps without a shadow of their own, 0 to 1.
+   * Attenuation of lamps without a shadow map, 0 to 1.
    * @defaultValue 1
    */
   lamps: number;
   /**
-   * Width of a lamp's half shadow per metre behind the body, .001 to 1.
+   * Penumbra width of a lamp per metre between body and receiver, .001 to 1.
    * @defaultValue 0.12
    */
   softness: number;
   /**
-   * Metres from the body where the shade has faded out, .1 to 100.
+   * Distance from the body in metres at which the effect reaches zero, .1 to 100.
    * @defaultValue 4
    */
   reach: number;
   /**
-   * Share of `ambient` that a body keeps on its own surface, 0 to 1. A capsule around loose cloth
-   * reaches past the limb, so at full strength an arm leaves a black stain on its own coat.
+   * Self-occlusion: share of `ambient` applied to the body's own surface, 0 to 1.
    * @defaultValue 0.5
    */
   self: number;
@@ -1955,6 +1962,11 @@ export interface Material {
    */
   unlit: boolean;
   /**
+   * Used with `Quality.weather`.
+   * @defaultValue 'automatic'
+   */
+  wetting: Wetting;
+  /**
    * Which of your surface shaders draws it, by the name of its file, or null for the usual surface.
    * See the option `shaders` of createRenderer.
    * @defaultValue null
@@ -2031,11 +2043,10 @@ export interface MaterialLobes {
   /** @defaultValue 1 */
   coatNormalScale: number;
   /**
-   * Light that enters and leaves beside the point where it came in, as in skin, wax and marble.
-   * scatter is the share of the diffuse light that does so, 0-1. scatterDistance is how far red,
-   * green and blue spread, in metres: half of the light leaves within one and a half times that.
-   * With thickness above zero, light behind the surface also shines through it, less the thicker it
-   * is.
+   * Subsurface scattering, as in skin, wax and marble. scatter is the scattered share of the diffuse
+   * light, 0-1. scatterDistance is how far each colour channel spreads, in metres: half of the light
+   * leaves within about 1.5 times that distance. With thickness above zero, light from behind is
+   * also transmitted, attenuated by the thickness.
    * @defaultValue 0
    */
   scatter: number;
@@ -2043,7 +2054,7 @@ export interface MaterialLobes {
   get scatterDistance(): Vector3Tuple;
   set scatterDistance(value: Vec3);
   /**
-   * An eye: a clear cornea above a flat iris.
+   * Eye model: a refracting cornea above a flat iris. Values above zero enable the model.
    * @defaultValue 0
    */
   iris: number;
@@ -2051,48 +2062,48 @@ export interface MaterialLobes {
   get irisCentre(): Vector2Tuple;
   set irisCentre(value: Vec2);
   /**
-   * From the top of the cornea down to the iris, up to 2.
+   * Distance from the apex of the cornea to the iris plane, up to 2.
    * @defaultValue 0.61
    */
   irisDepth: number;
   /**
-   * How far the mesh lies below that top at r radii from the middle: x r^2 + y r^4 + z r^6.
+   * Depth of the cornea surface below its apex at radius r: x r^2 + y r^4 + z r^6.
    * @defaultValue [0.3817, 0.0356, 0.0401]
    */
   get corneaShape(): Vector3Tuple;
   set corneaShape(value: Vec3);
-  /** @defaultValue 0.35 */
-  pupilPainted: number;
   /**
-   * Radius of the pupil in the texture, and the radius to draw. Zero draws it as painted.
-   * @defaultValue 0
+   * Pupil radius in the texture, and the radius to draw. Zero keeps the painted radius.
+   * @defaultValue 0.35
    */
+  pupilPainted: number;
+  /** @defaultValue 0 */
   pupil: number;
   /**
-   * Width of the soft ring where the white grows over the edge of the iris, up to 0.5.
+   * Width of the transition between iris and sclera, up to 0.5.
    * @defaultValue 0.1
    */
   limbus: number;
   /**
-   * Hair or fur, drawn as cards or as a closed shape. `hair` turns it on: the distance in metres in
-   * which straight light falls to a third inside it. .004 suits a head of hair, less a denser one,
-   * up to 1. The base colour is the colour of the hair as you see it in daylight, at most .84, and
-   * the roughness of the material spreads the highlights along the strands.
+   * Hair or fur, as cards or as a closed surface. `hair` is the distance in metres over which direct
+   * light falls to about a third inside the volume, up to 1. Values above zero enable the model.
+   * .004 suits a head of hair, lower values denser hair. The base colour is the apparent hair colour
+   * in daylight, at most .84.
    * @defaultValue 0
    */
   hair: number;
   /**
-   * Roughness across the strand, 0-1: how evenly light goes round it.
+   * Azimuthal roughness, 0-1.
    * @defaultValue 0.3
    */
   hairAcross: number;
   /**
-   * How far the scales of a strand lift towards its tip, in radians up to 0.2.
+   * Tilt of the cuticle scales toward the tip, in radians up to 0.2.
    * @defaultValue 0.035
    */
   hairTilt: number;
   /**
-   * Turns the strands in the texture by these radians, from v towards u.
+   * Rotation of the strand direction in the texture, radians from v toward u.
    * @defaultValue 0
    */
   hairRotation: number;
@@ -2131,37 +2142,36 @@ export interface Budget {
   gpuVertices: number;
 }
 
-/** The glass of a camera. The default sees 0.75 radians, 43 degrees, from the bottom to the top. */
+/** Lens and sensor. The default has a vertical field of view of 0.75 radians, 43 degrees. */
 export interface Lens {
   /**
-   * Focal length in millimetres. Longer is closer.
+   * Millimetres. Longer lenses have a narrower view.
    * @defaultValue 30.4857
    */
   focal: number;
   /**
-   * Height of the sensor in millimetres. 24 is a full-frame photo camera.
+   * Sensor height in millimetres. 24 is full frame.
    * @defaultValue 24
    */
   sensor: number;
   /**
-   * The narrowest picture that must fit, as width / height. In a narrower window the view opens up
-   * until its full width shows.
+   * Minimum aspect ratio, width / height, that stays fully visible.
    * @defaultValue 0
    */
   frame: number;
   /**
-   * The f-number.
+   * Aperture as an f-number.
    * @defaultValue 0
    */
   stop: number;
   /**
-   * How long a picture is exposed, as the angle of a film shutter at 24 pictures a second.
+   * Exposure time as a shutter angle in degrees at 24 frames per second.
    * @defaultValue 0
    */
   shutter: number;
 }
 
-/** One camera for one frame. */
+/** Camera parameters of one frame, from a rig, a key sequence or custom code. */
 export interface CameraState {
   /** @defaultValue [0, 2, 6] */
   get eye(): Vector3Tuple;
@@ -2171,87 +2181,87 @@ export interface CameraState {
   /** @defaultValue 0 */
   pitch: number;
   /**
-   * Leans the camera to the right.
+   * Positive tilts to the right.
    * @defaultValue 0
    */
   roll: number;
   get lens(): Lens;
   set lens(value: Input<Lens>);
   /**
-   * A positive height in metres draws without perspective.
+   * Height in metres of an orthographic view. 0 is perspective.
    * @defaultValue 0
    */
   orthoHeight: number;
   /**
-   * The point the camera turns around.
+   * Orbit centre.
    * @defaultValue null
    */
   get pivot(): Vector3Tuple | null;
   set pivot(value: Vec3 | null);
   /**
-   * What must stay in sight when it is not in the middle, like the player in a fight. Without it the
-   * pivot must.
+   * Point that must remain visible if it differs from the pivot.
    * @defaultValue null
    */
   get sight(): Vector3Tuple | null;
   set sight(value: Vec3 | null);
   /**
-   * The point in the world that is sharp when the lens has a stop.
+   * Focus point if the lens has an aperture.
    * @defaultValue null
    */
   get focus(): Vector3Tuple | null;
   set focus(value: Vec3 | null);
   /**
-   * 1 moves the picture like a camera on a shoulder. 0 is a tripod.
+   * Strength of handheld sway. 0 is a tripod, 1 a shoulder camera.
    * @defaultValue 0
    */
   handheld: number;
   /**
-   * Keep `sight` in sight. `Director.walls` says what is in the way.
+   * Avoid obstacles between `sight` and the eye. See `Director.walls`.
    * @defaultValue false
    */
   walls: boolean;
   /**
-   * Raise it when this camera jumps to another place. The picture then cuts.
+   * Increment when the camera moves discontinuously. The view then cuts.
    * @defaultValue 0
    */
   jumps: number;
 }
 
-/** Something that belongs in the picture beside the subject: an enemy, a friend, a goal. */
+/** An additional object to keep in view, for example an opponent. */
 export interface Body {
   /** @defaultValue [0, 0, 0] */
   get position(): Vector3Tuple;
   set position(value: Vec3);
   /**
-   * Metres around the position that must show.
+   * Radius in metres of the part that must be visible.
    * @defaultValue 1
    */
   radius: number;
 }
 
-/** Follows a subject and turns around it. */
+/** Orbit camera that follows a subject. */
 export interface Orbit {
   /** @defaultValue 4.6 */
   distance: number;
   /**
-   * Moves the eye right, up and back, in the axes of the picture.
+   * Eye offset right, up and back, in view axes.
    * @defaultValue [0, 0, 0]
    */
   get shoulder(): Vector3Tuple;
   set shoulder(value: Vec3);
   /**
-   * How the camera trails the subject. Looking around never waits.
+   * Settling time for following the subject. Look input is not smoothed.
    * @defaultValue 0.42
    */
   settle: number;
   /**
-   * It never trails further than this, however fast the subject.
+   * Maximum lag behind the subject in metres, added to `roam`.
    * @defaultValue 1.5
    */
   slack: number;
   /**
-   * Limits of the pitch.
+   * Pitch limits. Positive pitch moves the eye below the subject. .14 keeps it above the ground for
+   * a subject of 1.7 m.
    * @defaultValue -1.3
    */
   lowest: number;
@@ -2264,49 +2274,49 @@ export interface Orbit {
   get lens(): Lens;
   set lens(value: Input<Lens>);
   /**
-   * Comes closer when something is in the way. See `Director.walls`.
+   * Avoid obstacles. See `Director.walls`.
    * @defaultValue true
    */
   walls: boolean;
   /**
-   * The subject can move this far, in metres, before the camera follows.
+   * Radius in metres in which the subject can move before the camera follows.
    * @defaultValue 0
    */
   roam: number;
   /**
-   * Seconds without look input until it turns behind a moving subject. 0 never does.
+   * Seconds without look input before turning behind a moving subject. 0 disables it.
    * @defaultValue 0
    */
   recentre: number;
   /**
-   * How softly it makes room for the others in the picture, as `settle`.
+   * Settling time for framing `others`.
    * @defaultValue 1.2
    */
   gather: number;
   /**
-   * It moves no further back than this for them. The subject stays in the picture.
+   * Maximum distance for framing `others`. The subject always stays in view.
    * @defaultValue 20
    */
   farthest: number;
 }
 
-/** How a camera takes the view. */
+/** Priority and blend times of an offered camera. */
 export interface Offer {
   /** @defaultValue 0 */
   priority: number;
   /**
-   * Seconds to blend in when this camera takes over. 0 cuts.
+   * Blend time in seconds when this camera becomes active. 0 cuts.
    * @defaultValue 0
    */
   enter: number;
   /**
-   * Seconds to blend back when it ends. 0 cuts.
+   * Blend time in seconds when it ends. 0 cuts.
    * @defaultValue 0
    */
   leave: number;
 }
 
-/** How much the picture may do for effect, from 0 for none to 1. */
+/** Strength of camera effects from 0 (off) to 1. */
 export interface Comfort {
   /** @defaultValue 1 */
   shake: number;
@@ -2318,12 +2328,12 @@ export interface Comfort {
 
 export interface Blinking {
   /**
-   * Seconds between two, on average. 0 is never.
+   * Average seconds between two blinks. 0 is never.
    * @defaultValue 4
    */
   every: number;
   /**
-   * Seconds that the lids take to fall, stay shut and rise.
+   * Seconds for the lids to close, to stay shut and to open.
    * @defaultValue 0.075
    */
   close: number;
@@ -2332,7 +2342,7 @@ export interface Blinking {
   /** @defaultValue 0.17 */
   open: number;
   /**
-   * The share of blinks that come as two.
+   * Fraction of blinks that are double.
    * @defaultValue 0.12
    */
   twice: number;
@@ -2340,40 +2350,40 @@ export interface Blinking {
 
 export interface Gaze {
   /**
-   * The eyes turn this far before the head helps.
+   * Up to this angle only the eyes turn.
    * @defaultValue 0.1396
    */
   alone: number;
   /**
-   * Of the rest, what neck and head take over. 0 keeps the head still.
+   * Fraction of the remaining angle that neck and head take over. 0 keeps the head still.
    * @defaultValue 0.8
    */
   share: number;
   /**
-   * The most the head turns to a side, and up or down.
+   * Maximum turn of the head to a side, and up or down.
    * @defaultValue 1.1345
    */
   side: number;
   /** @defaultValue 0.5236 */
   tilt: number;
   /**
-   * That the head needs for it. The eyes are there first.
+   * Time that the head takes to turn. The eyes arrive first.
    * @defaultValue 0.45
    */
   seconds: number;
   /**
-   * How much the eyes wander over what they look at. 0 is a stare.
+   * Scale of the small eye movements around the target. 0 has none.
    * @defaultValue 1
    */
   restless: number;
   /**
-   * Further round than this the character looks ahead again.
+   * Beyond this angle to the side the character looks ahead.
    * @defaultValue 2.0071
    */
   lost: number;
 }
 
-/** How far an eye turns for a target so many radians to the side. */
+/** Turn of an eye for the angle to its target, in radians. */
 export interface GazeRange {
   /** @defaultValue 0.6109 */
   most: number;
@@ -2381,7 +2391,7 @@ export interface GazeRange {
   turn: number;
 }
 
-/** What a face is made of. findFace() fills it in. */
+/** Maps a face to the joints and shape keys of a rig. findFace() fills it in. */
 export interface FaceSetup {
   get range(): readonly GazeRange[];
   set range(value: readonly Input<GazeRange>[]);
@@ -2391,7 +2401,7 @@ export interface FaceSetup {
    */
   jawOpen: number;
   /**
-   * How far the mouth moves for the same words. .7 mumbles, 1.3 is clear from far away.
+   * Scale of the mouth movements.
    * @defaultValue 1
    */
   speech: number;
@@ -2409,51 +2419,59 @@ export interface FaceSetup {
   get up(): Vector3Tuple;
   set up(value: Vec3);
   /**
-   * Of blinks and small eye movements. The same seed does the same.
+   * Of blinks and small eye movements. The same seed gives the same sequence.
    * @defaultValue 1
    */
   seed: number;
+  /**
+   * Distance between the eyes in the picture below which the shape keys of blinks, gaze and speech
+   * are left out. 0 never leaves them out.
+   * @defaultValue 5
+   */
+  pixels: number;
 }
 
 /** One loose part, from the joint where it starts down to its last joint. */
 export interface SwingPart {
   joint: string;
   /**
-   * Pull back to its own pose, in times its weight. 0 hangs freely, 5 hardly moves.
+   * Pull back to its pose, in multiples of its weight. Short links and long parts take less: a
+   * straight part of n links has its largest effect at about 1500 * (length of a link in metres) /
+   * n, 18 for five of 6 cm.
    * @defaultValue 0.6
    */
   stiffness: number;
   /**
-   * The share of its swing that it loses in a 60th of a second, 0 to 1.
+   * Fraction of its velocity relative to the body that it loses in 1/60 s, 0 to 1.
    * @defaultValue 0.12
    */
   drag: number;
   /**
-   * 1 is as on earth.
+   * Multiple of 9.81 m/s^2.
    * @defaultValue 1
    */
   gravity: number;
   /**
-   * Metres that it keeps from the body.
+   * Distance that it keeps from the body, in metres.
    * @defaultValue 0.015
    */
   radius: number;
   /**
-   * The most each joint bends away from its own pose, in radians.
+   * Maximum angle of each joint to its pose, in radians.
    * @defaultValue Math.PI
    */
   limit: number;
   /**
-   * Stay out of the body.
+   * Collides with the body.
    * @defaultValue true
    */
   collides: boolean;
 }
 
-/** One moment of a shot. */
+/** A keyframe of a shot. */
 export interface CameraKey {
   /**
-   * Seconds since the start of the shot. Every key comes later than the one before.
+   * Seconds since the start of the shot, strictly increasing.
    * @defaultValue 0
    */
   at: number;
@@ -2468,32 +2486,32 @@ export interface CameraKey {
   /** @defaultValue 35 */
   focal: number;
   /**
-   * The f-number. 0 keeps everything sharp.
+   * Aperture as an f-number. 0 disables depth of field.
    * @defaultValue 0
    */
   stop: number;
   /**
-   * What is sharp. Without it the target is.
+   * Focus point. Defaults to the target.
    * @defaultValue null
    */
   get focus(): Vector3Tuple | null;
   set focus(value: Vec3 | null);
   /**
-   * The camera comes to rest here. Without it the first and the last key are in motion.
+   * Zero velocity at this key. Otherwise the first and the last key keep their velocity.
    * @defaultValue false
    */
   rest: boolean;
 }
 
-/** One shot of a film. */
+/** One shot of a sequence. */
 export interface FilmShot {
   /**
-   * 0 ends with the last key.
+   * 0 uses the time of the last key.
    * @defaultValue 0
    */
   seconds: number;
   /**
-   * Motion blur, as `Lens.shutter`.
+   * As `Lens.shutter`.
    * @defaultValue 180
    */
   shutter: number;
@@ -2502,13 +2520,13 @@ export interface FilmShot {
    * @defaultValue 0
    */
   handheld: number;
-  /** The picture that always fits, as `Lens.frame`. */
+  /** As `Lens.frame`. */
   frame: number;
 }
 
 export interface Volume {
   /**
-   * The box the gas lives in, in the world.
+   * World-space bounds of the simulation.
    * @defaultValue [-0.4, 0, -0.4]
    */
   get lower(): Vector3Tuple;
@@ -2517,48 +2535,48 @@ export interface Volume {
   get upper(): Vector3Tuple;
   set upper(value: Vec3);
   /**
-   * Cells to fill the box with, at most `Quality.volumeCells`. Zero takes that many.
+   * Number of cells in the box, at most `Quality.volumeCells`. Zero uses that maximum.
    * @defaultValue 0
    */
   cells: number;
   /**
-   * Size of the fire against one in a box 0.8 m wide. Zero goes by the box.
+   * Size of the fire relative to one in a box 0.8 m wide. Zero derives it from the width of the box.
    * @defaultValue 0
    */
   scale: number;
   /**
-   * Metres a second. Change it each frame for gusts.
+   * Metres a second. Can change each frame, for gusts.
    * @defaultValue [0, 0, 0]
    */
   get wind(): Vector3Tuple;
   set wind(value: Vec3);
   /**
-   * How strongly heat lifts the gas.
+   * Scale of the buoyancy, 0 to 10.
    * @defaultValue 1
    */
   rise: number;
   /**
-   * How fast heat goes. Higher makes shorter flames.
+   * Scale of the cooling rate, 0 to 10. Higher values shorten the flames.
    * @defaultValue 1
    */
   cooling: number;
   /**
-   * How much the gas is stirred.
+   * Strength of the turbulence, 0 to 10.
    * @defaultValue 1
    */
   turbulence: number;
   /**
-   * How much the smoke curls over as it climbs.
+   * Strength of the vorticity in rising smoke, 0 to 4.
    * @defaultValue 1
    */
   roll: number;
   /**
-   * How fast smoke thins out.
+   * Scale of the dissipation rate of smoke, 0 to 20.
    * @defaultValue 1
    */
   fade: number;
   /**
-   * Keeps thin flames sharp. False costs less and is softer.
+   * Preserves thin flames at a higher cost. False is softer.
    * @defaultValue true
    */
   sharp: boolean;
@@ -2573,29 +2591,29 @@ export interface Volume {
   /** @defaultValue 0 */
   seed: number;
   /**
-   * Steps a second, 15 to 120.
+   * Simulation steps a second, 15 to 120.
    * @defaultValue 60
    */
   rate: number;
   /**
-   * Keep every step while far away or out of sight. False slows it down there.
+   * Keep the full rate when distant or out of sight. False reduces it there.
    * @defaultValue false
    */
   steady: boolean;
   /**
-   * Start again with clean air.
+   * Restart from clear air.
    * @defaultValue false
    */
   reset: boolean;
 }
 
 /**
- * Gas let into a volume along a line with round ends. Metres and metres a second in the world.
- * Move it, turn it down to zero and light it again at any time.
+ * Inflow of gas into a volume, in the shape of a capsule. World space, metres and metres a second.
+ * Every field can change between frames. A strength of zero turns it off.
  */
 export interface VolumeSource {
   /**
-   * Ends of the line. Equal ends make a ball.
+   * End points of its axis. Equal points make a sphere.
    * @defaultValue [0, 0, 0]
    */
   get a(): Vector3Tuple;
@@ -2609,12 +2627,12 @@ export interface VolumeSource {
   get velocity(): Vector3Tuple;
   set velocity(value: Vec3);
   /**
-   * How much comes, 0 to 4. Zero shuts it.
+   * Inflow rate, 0 to 4. Zero turns it off.
    * @defaultValue 1
    */
   strength: number;
   /**
-   * What comes, 0 to 1 each. Smoke alone: no fuel, little heat, much soot.
+   * fuel and soot 0 to 1, heat 0 to 1.3. Smoke alone: no fuel, little heat, much soot.
    * @defaultValue 1
    */
   fuel: number;
@@ -2623,16 +2641,13 @@ export interface VolumeSource {
   /** @defaultValue 0 */
   soot: number;
   /**
-   * 1 splits the flow into jets, as over coals. 0 keeps it even, as from a pipe.
+   * Variation of the flow, 0 to 1. 1 splits it into jets, 0 is uniform.
    * @defaultValue 1
    */
   breakup: number;
 }
 
-/**
- * Something that stands in the gas and stops it. The gas does not see anything thinner than a
- * cell.
- */
+/** An obstacle in the gas. */
 export interface VolumeSolid {
   /** @defaultValue 'capsule' */
   shape: VolumeShape;
@@ -2648,13 +2663,13 @@ export interface VolumeSolid {
   get turn(): Vector4Tuple;
   set turn(value: Quat);
   /**
-   * How strongly its skin burns, 0 to 4. VolumePattern says where.
+   * Burning rate of its surface, 0 to 4. VolumePattern distributes it.
    * @defaultValue 0
    */
   burn: number;
 }
 
-/** Something that moves through the gas and pushes it along: a limb, a wheel, a falling beam. */
+/** A moving object that drags the gas along, in the shape of a capsule. */
 export interface VolumeMover {
   /** @defaultValue [0, 0, 0] */
   get a(): Vector3Tuple;
@@ -2672,10 +2687,7 @@ export interface VolumeMover {
   set velocity(value: Vec3);
 }
 
-/**
- * Colours of the light, linear. The default is burning soot as a camera shows it: red where it
- * cools, orange, and yellow where it is hot.
- */
+/** Emission colours, linear. */
 export interface FlameLook {
   /** @defaultValue [1, 0.02, 0.0005] */
   get edge(): Vector3Tuple;
@@ -2687,12 +2699,12 @@ export interface FlameLook {
   get core(): Vector3Tuple;
   set core(value: Vec3);
   /**
-   * Radiance of the flame. At 1 a flame a hand thick reaches about 3.
+   * Radiance scale. At 1 a flame about 10 cm thick reaches about 3.
    * @defaultValue 1
    */
   brightness: number;
   /**
-   * The clean flame at the foot, before there is soot.
+   * Colour of the soot-free flame near the source.
    * @defaultValue [0.1, 0.33, 1]
    */
   get base(): Vector3Tuple;
@@ -2700,7 +2712,7 @@ export interface FlameLook {
   /** @defaultValue 0.2 */
   baseStrength: number;
   /**
-   * How far hot air bends the light behind it. 1 is what real air does.
+   * Strength of refraction by hot air. 1 is physical.
    * @defaultValue 1
    */
   haze: number;
@@ -2708,47 +2720,48 @@ export interface FlameLook {
 
 export interface SmokeLook {
   /**
-   * Share of the light it scatters. Dark for burning rubber, near 1 for steam.
+   * Single-scattering albedo. Low for dense black smoke, near 1 for steam.
    * @defaultValue [0.54, 0.54, 0.54]
    */
   get albedo(): Vector3Tuple;
   set albedo(value: Vec3);
   /**
-   * How much light a metre of it takes.
+   * Scale of the extinction.
    * @defaultValue 1
    */
   density: number;
   /**
-   * How much of the light goes on ahead, -0.9 to 0.9.
+   * Anisotropy of the phase function, -0.9 to 0.9. Positive scatters forward.
    * @defaultValue 0.55
    */
   forward: number;
   /**
-   * How strongly its own flame lights it, times the light of the flame as drawn.
+   * Strength of the light from its own flame, as a multiple of the flame as drawn. Compensates for
+   * the display range, which is far below the radiance of a real fire.
    * @defaultValue 6
    */
   firelight: number;
 }
 
-/** Glowing sparks and flakes of ash that fly up where fuel comes in, carried by the gas. */
+/** Glowing sparks and ash that the gas carries up from sources with fuel. */
 export interface VolumeSparks {
   /**
-   * In the air at most, up to 1024. Zero for none.
+   * Maximum number of live particles, up to 1024. Zero for none.
    * @defaultValue 0
    */
   count: number;
   /**
-   * Usual radius in metres.
+   * Typical radius in metres.
    * @defaultValue 0.0012
    */
   size: number;
   /**
-   * Usual time in the air in seconds.
+   * Typical lifetime in seconds.
    * @defaultValue 1.6
    */
   life: number;
   /**
-   * Share that is ash: larger, slower and dark.
+   * Fraction that is ash: larger, slower and dark.
    * @defaultValue 0.25
    */
   ash: number;
@@ -2762,43 +2775,47 @@ export interface VolumeState {
   /** Empty with the full technique. */
   readonly reason: string;
   /**
-   * In the last view, whether they were in sight or not.
+   * In the last view, including those out of sight.
    * @defaultValue 0
    */
   readonly volumes: number;
   /**
-   * In sight.
+   * Visible ones.
    * @defaultValue 0
    */
   readonly drawn: number;
   /**
-   * Not lit yet. A browser takes some frames to say whether it has memory for them.
+   * Not simulated yet. A browser confirms the memory for them some frames later.
    * @defaultValue 0
    */
   readonly waiting: number;
   /**
-   * Drawn, but without their heat haze yet. A browser says later whether it has memory for that,
-   * too.
+   * Drawn without heat haze until a browser confirms the memory for it.
    * @defaultValue 0
    */
   readonly hazeWaiting: number;
   /**
-   * Far away or out of sight, with fewer steps a second.
+   * Distant or out of sight, at a reduced step rate.
    * @defaultValue 0
    */
   readonly slowed: number;
   /**
-   * Taken for the last frame, all volumes together.
+   * Simulation steps for the last frame, over all volumes.
    * @defaultValue 0
    */
   readonly steps: number;
+  /**
+   * Movers that reach a box and have no effect on its gas, beyond the 16 strongest of each.
+   * @defaultValue 0
+   */
+  readonly moversSkipped: number;
   /**
    * Scene pixels across a pixel of the layer the last view drew them in.
    * @defaultValue 1
    */
   readonly layerScale: number;
   /**
-   * Graphics memory.
+   * GPU memory.
    * @defaultValue 0
    */
   readonly bytes: number;
@@ -2889,28 +2906,28 @@ export interface DebugStyle {
   get color(): Vector4Tuple;
   set color(value: Vec4);
   /**
-   * Of the lines, in pixels of the picture. 0 draws no lines.
+   * Line width in pixels. 0 draws no lines.
    * @defaultValue 2
    */
   width: number;
   /**
-   * How solid the faces are, 0 to 1. 0 draws no faces.
+   * Opacity of the faces, 0 to 1. 0 draws no faces.
    * @defaultValue 0
    */
   fill: number;
   /** @defaultValue 'faded' */
   depth: DebugDepth;
   /**
-   * How long it stays. 0 is one frame, or until the next fixed step.
+   * Lifetime. 0 is one frame, or until the next fixed step.
    * @defaultValue 0
    */
   seconds: number;
 }
 
-/** Of the last build(), and what was turned away since the last frame(). */
+/** Counts of the last build(), and of shapes rejected since the last frame(). */
 export interface DebugDrawStats {
   /**
-   * In the list.
+   * In the output list.
    * @defaultValue 0
    */
   readonly lines: number;
@@ -2919,17 +2936,17 @@ export interface DebugDrawStats {
   /** @defaultValue 0 */
   readonly labels: number;
   /**
-   * Outside the picture.
+   * Outside the view.
    * @defaultValue 0
    */
   readonly culled: number;
   /**
-   * Whole shapes over a limit.
+   * Shapes over a capacity limit.
    * @defaultValue 0
    */
   readonly dropped: number;
   /**
-   * Whole shapes with a number that cannot be drawn.
+   * Shapes with non-finite or invalid values.
    * @defaultValue 0
    */
   readonly refused: number;
@@ -3030,12 +3047,12 @@ export interface ShadowStats {
   /** @defaultValue 'none' */
   readonly sunFallback: SunFallback;
   /**
-   * Casters left out of redrawn sun cascades because no reader could see their shadow.
+   * Casters omitted from redrawn sun cascades because no reader can see their shadow.
    * @defaultValue 0
    */
   readonly skipped: number;
   /**
-   * Redrawn pages that kept the depth of what stands still. See `Quality.movingShadows`.
+   * Redrawn pages that reused the static depth. See `Quality.movingShadows`.
    * @defaultValue 0
    */
   readonly kept: number;
@@ -3047,7 +3064,7 @@ export interface BodyShadeStats {
   /** @defaultValue 0 */
   readonly capsules: number;
   /**
-   * bytes: uploaded with every view.
+   * bytes: uploaded per view.
    * @defaultValue 0
    */
   readonly bytes: number;
@@ -3238,7 +3255,7 @@ export interface ReflectionState {
    */
   readonly movingMirror: boolean;
   /**
-   * The draws in view that can show a reflection.
+   * Visible draws that can receive a reflection.
    * @defaultValue 0
    */
   readonly draws: number;
@@ -3247,20 +3264,26 @@ export interface ReflectionState {
    * @defaultValue 0
    */
   readonly triangles: number;
+  /**
+   * GPU memory that the mirrored camera of this view needs and did not get, in bytes. Zero with its
+   * images in place, and for a view that asks for none.
+   * @defaultValue 0
+   */
+  readonly missingMirrorBytes: number;
 }
 
-/** What `Effects.openSky` drew in the last view. */
+/** State of `Effects.openSky` in the last view. */
 export interface OpenSkyState {
   /** @defaultValue 'off' */
   readonly asked: SkyTier;
   /**
-   * `tier` is what ran.
+   * Requested tier, and the tier that ran.
    * @defaultValue 'off'
    */
   readonly tier: SkyTier;
-  /** Why it is not what was asked. Empty when it is. */
+  /** Why `tier` differs from `asked`. Empty when it does not. */
   readonly reason: string;
-  /** What `Lighting.direction` and radiance were set to. */
+  /** The values used for `Lighting.direction` and radiance. */
   readonly light: SkyLight;
   /**
    * Graphics memory of the sky.
@@ -3268,55 +3291,55 @@ export interface OpenSkyState {
    */
   readonly bytes: number;
   /**
-   * Clouds are wanted, and what draws them is still being made.
+   * Clouds are requested, and their resources are not complete yet.
    * @defaultValue false
    */
   readonly cloudsComing: boolean;
 }
 
-/** The light that falls on a scene from the brighter of sun and moon. */
+/** Direct light from the brighter of sun and moon. */
 export interface SkyLight {
   /**
-   * Unit, toward it. For `Lighting.direction`.
+   * Unit vector toward the light. For `Lighting.direction`.
    * @defaultValue [0, 1, 0]
    */
   readonly direction: Vector3Tuple;
   /**
-   * On a face turned to it, in the unit of `OpenSky.sunlight`. For `Lighting.radiance`.
+   * On a surface facing it, in the unit of `OpenSky.sunlight`. For `Lighting.radiance`.
    * @defaultValue [0, 0, 0]
    */
   readonly radiance: Vector3Tuple;
   /**
-   * It comes from the moon.
+   * True when the moon is the source.
    * @defaultValue false
    */
   readonly moon: boolean;
 }
 
-/** What `Effects.weather` did in the last submitted view. */
+/** State of `Effects.weather` in the last submitted view. */
 export interface WeatherState {
-  /** What followed from `Effects.weather`. See render::weather::derive. */
+  /** Values derived from `Effects.weather`. See render::weather::derive. */
   readonly numbers: WeatherNumbers;
   /**
-   * Streaks or flakes that were worked out, and those with a splash.
+   * Simulated streaks or flakes, and those with a splash.
    * @defaultValue 0
    */
   readonly drops: number;
   /**
-   * A map of what keeps rain away was there.
+   * A shelter map was available.
    * @defaultValue false
    */
   readonly sheltered: boolean;
-  /** Why rain or snow does not draw as drops. Empty when it does, or when it is dry. */
+  /** Why precipitation does not draw as particles. Empty when it does, or when dry. */
   readonly reason: string;
   /**
-   * Graphics memory of the weather.
+   * GPU memory of the weather.
    * @defaultValue 0
    */
   readonly bytes: number;
 }
 
-/** What follows from a Weather. All extinctions are per metre and add up. */
+/** Quantities derived from a Weather. */
 export interface WeatherNumbers {
   /** @defaultValue 0 */
   readonly snowFraction: number;
@@ -3328,39 +3351,39 @@ export interface WeatherNumbers {
   /** @defaultValue [0, 0] */
   readonly windAloft: Vector2Tuple;
   /**
-   * Of the air itself, from `visibility`. 0 when the sky decides.
+   * Background haze, from `visibility`. 0 when the sky defines it.
    * @defaultValue 0
    */
   readonly haze: number;
   /**
-   * Inside the layer of fog, and of dust.
+   * Inside the fog layer, and of the dust.
    * @defaultValue 0
    */
   readonly fog: number;
   /** @defaultValue 0 */
   readonly dust: number;
   /**
-   * As a camera sees them. See weather::rainLoss.
+   * Apparent extinction for a camera. See weather::rainLoss.
    * @defaultValue 0
    */
   readonly rain: number;
   /** @defaultValue 0 */
   readonly snow: number;
   /**
-   * Metres through all of it at the ground.
+   * Combined visibility at the ground, metres.
    * @defaultValue 0
    */
   readonly visibility: number;
   /**
-   * Metres a second of what carries most of the water.
+   * Fall speed of the particles that carry most of the water, m/s.
    * @defaultValue 0
    */
   readonly fallSpeed: number;
-  /** Clouds that would bring this weather. `cover` 0 when it needs none. */
+  /** Clouds consistent with this weather. `cover` is 0 when none are needed. */
   readonly clouds: WeatherClouds;
 }
 
-/** The clouds as far as the weather needs to know them. */
+/** Cloud summary used by weather::derive and weather::inspect. */
 export interface WeatherClouds {
   /**
    * Share of the sky, [0, 1].
@@ -3382,7 +3405,7 @@ export interface WeatherClouds {
 /** What the last frame of a view outlined. */
 export interface OutlineState {
   /**
-   * Drawn once more for their outline.
+   * Draws that were rendered again for their outline.
    * @defaultValue 0
    */
   readonly draws: number;
@@ -3393,106 +3416,100 @@ export interface OutlineState {
   readonly samples: number;
 }
 
-/** What `Quality.virtualGeometry` does. */
+/** State of `Quality.virtualGeometry` for one view. */
 export interface GeometryState {
   /** @defaultValue 'off' */
   readonly technique: GeometryTechnique;
-  /**
-   * The setting or limit in the way, or while clusters draw, how many draws and how many shadows of
-   * animated draws come from triangles, and why the first of each does.
-   */
+  /** The setting or limit that prevents clusters. Empty otherwise. */
   readonly reason: string;
   /**
-   * Bytes for clusters on the graphics card.
+   * Bytes of the cluster pool.
    * @defaultValue 0
    */
   readonly capacity: number;
   /** @defaultValue 0 */
   readonly used: number;
   /**
-   * Bytes of its other buffers.
+   * Bytes of the working buffers.
    * @defaultValue 0
    */
   readonly working: number;
   /**
-   * Meshes that found no room. Their draws keep the ordinary triangles.
+   * Meshes that did not fit in the pool. Their draws use the ordinary triangles.
    * @defaultValue 0
    */
   readonly missing: number;
   /**
-   * Pieces that the picture looked for and that are not there yet, and models that a browser has no
-   * answer for. Coarser ones draw.
+   * Cluster pages requested but not resident yet, and models whose memory a browser has not granted
+   * yet. Coarser clusters draw.
    * @defaultValue 0
    */
   readonly waiting: number;
   /**
-   * Those of them that a .pages file did not give. They are tried again.
+   * Of those, pages that a .pages file failed to deliver. They are retried.
    * @defaultValue 0
    */
   readonly failed: number;
   /** Why the last one failed, or empty. */
   readonly error: string;
   /**
-   * Draws of the last view that it stood for, the camera's alone.
+   * Draws of the last view that used clusters, in the camera pass alone.
    * @defaultValue 0
    */
   readonly draws: number;
   /**
-   * From a frame the graphics card has finished, a few back: the camera and the shadow pages
-   * together.
+   * Totals of the camera and the shadow pages, from a completed frame a few frames back.
    * @defaultValue 0
    */
   readonly clusters: number;
   /** @defaultValue 0 */
   readonly triangles: number;
   /**
-   * Over 1: the picture and the shadows in it took this much more error than asked, to make them
-   * fit.
+   * Factor by which the error target of the view and of its shadows was raised to fit the buffers.
    * @defaultValue 1
    */
   readonly coarser: number;
   /** @defaultValue 1 */
   readonly coarserShadows: number;
   /**
-   * Even so something was left out of the picture or of a shadow. Lower the detail.
+   * Some clusters were dropped even so. Reduce the detail.
    * @defaultValue false
    */
   readonly full: boolean;
 }
 
-/** What `Quality.occlusionCulling` does. */
+/** State of `Quality.occlusionCulling` for one view. */
 export interface CullingState {
   /** @defaultValue 'view' */
   readonly technique: CullingTechnique;
-  /** Why it is not occlusion, or empty. */
+  /** Why `technique` is not occlusion, or empty. */
   readonly reason: string;
   /**
-   * From the last test of the view that the graphics card has finished.
+   * Counts of the last completed test of the view.
    * @defaultValue 0
    */
   readonly tested: number;
   /**
-   * Of those, the ones it left out.
+   * Tested objects that were culled.
    * @defaultValue 0
    */
   readonly hidden: number;
   /**
-   * That they have.
+   * Triangles of the culled objects.
    * @defaultValue 0
    */
   readonly triangles: number;
   /**
-   * Of all buffers of the test, also those that the processor writes or reads in each frame in
-   * flight.
+   * All buffers of the test, including the upload and readback buffers of each frame in flight.
    * @defaultValue 0
    */
   readonly bytes: number;
 }
 
-/** The images that stream. */
+/** Streamed images of a stage. */
 export interface ImageState {
   /**
-   * How many there are.
+   * Number of streamed images.
    * @defaultValue 0
    */
   readonly images: number;
@@ -3502,12 +3519,12 @@ export interface ImageState {
    */
   readonly waiting: number;
   /**
-   * Levels that a .pages file did not give. They are tried again.
+   * Levels that could not be read from a .pages file. They are tried again.
    * @defaultValue 0
    */
   readonly failed: number;
   /**
-   * Bytes that all of them take on the graphics card.
+   * Bytes of all of them in GPU memory.
    * @defaultValue 0
    */
   readonly used: number;
@@ -3521,13 +3538,13 @@ export interface ImageState {
    * @defaultValue 0
    */
   readonly room: number;
-  /** Why the last level failed, or empty. */
+  /** Error of the last failed level, or empty. */
   readonly error: string;
 }
 
 /**
  * What the last view read at light points. False for a term that is off or was read at every
- * pixel.
+ * pixel, and for probes while the program that reads light points is still compiling.
  */
 export interface LightPointState {
   /** @defaultValue false */
@@ -3565,7 +3582,8 @@ export interface OutputState {
   /** Why HDR was requested and not used. Empty otherwise. */
   readonly reason: string;
   /**
-   * The size the scene is drawn at before it is shown, in pixels.
+   * Size in pixels at which the scene is drawn before presentation. The window is empty when the
+   * image for that is refused too.
    * @defaultValue 0
    */
   readonly width: number;
@@ -3617,24 +3635,24 @@ export interface RasterStorage {
   readonly targets: number;
 }
 
-/** How the programs that draw the scene came out. */
+/** Compilation state of the scene programs. */
 export interface ProgramState {
   /**
-   * `Pipeline.compiling`.
+   * Programs still being compiled. Same value as `Pipeline.compiling`.
    * @defaultValue 0
    */
   readonly compiling: number;
   /**
-   * Programs that the graphics driver did not take.
+   * Programs rejected by the graphics driver.
    * @defaultValue 0
    */
   readonly refused: number;
   /**
-   * Those without such a stand-in. Their surfaces may be missing.
+   * Rejected programs without a fallback. Their surfaces may be missing.
    * @defaultValue 0
    */
   readonly missing: number;
-  /** Which shader, and what draws instead. Empty when none was refused. */
+  /** The rejected shader and what draws instead. Empty when none was rejected. */
   readonly reason: string;
 }
 
@@ -3669,6 +3687,12 @@ export interface TextureStats {
    * @defaultValue 'rgba8'
    */
   readonly preferredFormat: TextureFormat;
+  /**
+   * Samples of the anisotropic filter for material textures. In a browser this is the requested
+   * value, because WebGPU does not report the largest one.
+   * @defaultValue 1
+   */
+  readonly anisotropy: number;
   /** Empty when hardware BC7 or ASTC 4x4 is selected; explains RGBA8 fallback otherwise. */
   readonly fallbackReason: string;
 }
@@ -3799,6 +3823,7 @@ export const enums: Readonly<Record<string, readonly (readonly [name: string, va
   UpscaleTechnique: [['automatic', 0], ['dlss', 1], ['fsrRuntime', 2], ['fsr', 3], ['temporal', 4]],
   VolumeShape: [['capsule', 0], ['cylinder', 1], ['box', 2]],
   VolumeTechnique: [['off', 0], ['reduced', 1], ['full', 2]],
+  Wetting: [['automatic', 0], ['sealed', 1], ['porous', 2], ['foliage', 3]],
 };
 
 export const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[] = [
@@ -3806,6 +3831,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['shadowResolution', 'u32'],
     ['sceneSamples', 'u32'],
     ['reversedDepth', 'bool'],
+    ['anisotropy', 'u32'],
     ['shadowPages', 'u32'],
     ['pageSize', 'u32'],
     ['movingShadows', 'bool'],
@@ -3947,6 +3973,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['enabled', 'bool'],
     ['strength', 'f32'],
     ['thickness', 'f32'],
+    ['length', 'f32'],
     ['lamps', 'u32'],
   ]],
   ['Fog', [
@@ -4143,7 +4170,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
   ['ScreenReflections', [
     ['maxRoughness', 'f32'],
     ['maxDistance', 'f32'],
-    ['thickness', 'f32'],
+    ['maxThickness', 'f32'],
     ['edgeFade', 'f32'],
     ['quality', 'enum', 'ReflectionQuality'],
   ]],
@@ -4220,6 +4247,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['coat', 'f32'],
     ['reflection', 'f32'],
     ['unlit', 'bool'],
+    ['wetting', 'enum8', 'Wetting'],
     ['shader', 'shader', 'shader'],
     ['parameters', 'vec4'],
     ['displacement', 'f32'],
@@ -4342,6 +4370,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['forward', 'vec3'],
     ['up', 'vec3'],
     ['seed', 'u32'],
+    ['pixels', 'f32'],
   ]],
   ['SwingPart', [
     ['joint', 'string'],
@@ -4445,6 +4474,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['hazeWaiting', 'u32'],
     ['slowed', 'u32'],
     ['steps', 'u32'],
+    ['moversSkipped', 'u32'],
     ['layerScale', 'u32'],
     ['bytes', 'u64'],
   ]],
@@ -4594,6 +4624,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['movingMirror', 'bool'],
     ['draws', 'u32'],
     ['triangles', 'u64'],
+    ['missingMirrorBytes', 'u64'],
   ]],
   ['OpenSkyState', [
     ['asked', 'enum', 'SkyTier'],
@@ -4713,6 +4744,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['compressedCount', 'u32'],
     ['transcodedCount', 'u32'],
     ['preferredFormat', 'enum', 'TextureFormat'],
+    ['anisotropy', 'u32'],
     ['fallbackReason', 'string'],
   ]],
 ];

@@ -8,7 +8,7 @@
 namespace engine::navigation::detail {
 namespace {
 constexpr std::uint32_t version = 2;
-// Everything is written as it lies in memory. Every platform we run on stores small ends first.
+// Values are stored as they are in memory. All supported platforms are little-endian.
 static_assert(std::endian::native == std::endian::little);
 struct Head {
     std::uint32_t version, points, polygons, extras, triangles, jumps, pieces;
@@ -72,7 +72,7 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
         return refuse("it is cut off");
     std::memcpy(&head, bytes.data(), sizeof head);
     if (head.version != version)
-        return refuse("it was made by another version of the module");
+        return refuse("it was made by another version of the library");
     if (head.polygons > tilePolygons || head.points > 0xfffe || head.pieces > head.polygons || std::uint64_t(head.points) * sizeof(Point) + std::uint64_t(head.polygons) * sizeof(Edge) + std::uint64_t(head.extras) * sizeof(glm::vec3) + std::uint64_t(head.triangles) * 4 + std::uint64_t(head.jumps) * sizeof(Jump) + sizeof head != bytes.size())
         return refuse("its length does not fit its contents");
     auto out = std::make_shared<Tile>();
@@ -87,13 +87,13 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
     std::vector<Edge> edges;
     take(out->points, head.points), take(edges, head.polygons), take(out->extras, head.extras), take(out->triangles, head.triangles), take(out->jumps, head.jumps);
     if (std::abs(double(head.x)) > 1 << 24 || std::abs(double(head.z)) > 1 << 24 || std::abs(double(head.base)) > 1e9)
-        return refuse("it lies outside every world");
+        return refuse("its position is out of range");
     for (const auto& p : out->points)
         if (p.x > recipe.side || p.z > recipe.side || p.y > 0x3fff)
-            return refuse("a corner lies outside it");
+            return refuse("a corner lies outside the tile");
     for (const auto& p : out->extras)
         if (!(std::abs(p.x) < 1e5f && std::abs(p.y) < 1e5f && std::abs(p.z) < 1e5f))
-            return refuse("a height is not a number");
+            return refuse("a height is out of range");
     for (const auto& jump : out->jumps) { // No further from the tile than World::jumpers() looks.
         const auto within = [&](glm::vec3 p, int beside) {
             const float low = -float(beside) * recipe.cell, high = float(recipe.side + beside) * recipe.cell;
@@ -116,23 +116,23 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
             const auto beside = e.beside[k];
             const auto from = e.points[k], to = e.points[(k + 1) % e.count];
             if (from >= head.points || to >= head.points)
-                return refuse("a polygon has a corner that is not there");
+                return refuse("a polygon uses a corner that does not exist");
             const auto &a = out->points[from], &b = out->points[to], &c = out->points[e.points[(k + 2) % e.count] < head.points ? e.points[(k + 2) % e.count] : 0];
             if ((int(b.x) - a.x) * (int(c.z) - b.z) - (int(b.z) - a.z) * (int(c.x) - b.x) < 0)
                 return refuse("a polygon is not convex");
             if (beside != wall && beside >= border) { // On the side it says.
                 const int side = beside & 0x7fff, limit = side == 1 || side == 2 ? recipe.side : 0;
                 if (side > 3 || (side & 1 ? a.z != limit || b.z != limit : a.x != limit || b.x != limit))
-                    return refuse("an edge at the border is not there");
+                    return refuse("an edge is marked as a border and does not lie on it");
             } else if (beside != wall) {
                 if (beside >= edges.size() || beside == i)
-                    return refuse("a polygon lies beside one that is not there");
+                    return refuse("a polygon has a neighbour that does not exist");
                 const auto& other = edges[beside];
                 bool back = false;
                 for (std::size_t n = 0; n < std::min<std::size_t>(other.count, corners); ++n)
                     back |= other.beside[n] == i && other.points[n] == to && other.points[(n + 1) % std::min<std::size_t>(other.count, corners)] == from;
                 if (!back)
-                    return refuse("two polygons do not agree on their edge");
+                    return refuse("two neighbours do not share their edge");
             }
             p.points[k] = from, p.beside[k] = beside;
         }

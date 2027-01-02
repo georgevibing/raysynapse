@@ -1,12 +1,12 @@
 #pragma once
-// Inside the module: the whole world in short, for ways over ground that is not loaded. The world is cut into square
-// regions. A room is ground of one region that hangs together there, and gates lead from room to room.
+// Internal: coarse graph of the whole world, for routes over ground that is not loaded. The world is divided into square
+// regions. A room is a connected part of the ground within one region, and gates join the rooms.
 #include "map.hpp"
 
 namespace engine::navigation::detail {
 struct Overview {
     struct Gate {
-        std::array<glm::vec3, 2> at{}; // On both sides. The same place, or the ends of a link.
+        std::array<glm::vec3, 2> at{}; // Position on both sides: the same point, or the ends of a link.
         std::array<std::uint32_t, 2> rooms{};
         float cost = 0;
         bool both = true;
@@ -14,19 +14,19 @@ struct Overview {
     struct Room {
         Key region;
         std::vector<std::uint32_t> gates;
-        std::vector<float> costs; // From each gate to each other one.
+        std::vector<float> costs; // Cost from each gate to every other one.
     };
-    struct Floor {               // Of one room in one tile.
-        std::uint64_t cells = 0; // 8 by 8 of them, and where the room is.
+    struct Floor {               // The part of a room in one tile.
+        std::uint64_t cells = 0; // Occupancy mask of 8 by 8 cells.
         std::uint32_t room = 0;
         std::int16_t bottom = 0, top = 0; // Quarters of a metre.
     };
     struct Leg {
         std::uint32_t gate = 0;
-        unsigned side = 0; // From which it goes through.
+        unsigned side = 0; // Side from which the gate is entered.
         float rest = 0;    // Metres from there to the goal.
     };
-    int side = 16; // Tiles of a region.
+    int side = 16; // Tiles along one side of a region.
     std::vector<Gate> gates;
     std::vector<Room> rooms;
     std::vector<std::pair<Key, Floor>> floors; // Sorted by tile.

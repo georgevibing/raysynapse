@@ -2,13 +2,13 @@
 
 #include <emscripten.h>
 
-// Some browsers answer with the whole text of a program that the driver refused, several hundred kilobytes. The
-// bridge between WebGPU and WebAssembly copies such an answer to the stack, which is smaller, and the rest would go
-// over the memory of the game. So the device gives short answers: the beginning, which holds the reason, and the end,
-// which holds the place. Letters count in UTF-16, so 1800 of them take at most 5.4 KB there.
-// It covers what the engine asks for and the bridge puts on the stack: programs that are compiled in the background
-// and error scopes. Lost devices and uncaptured errors come through watch.hpp, on the heap. A host that asks for its
-// device through the bridge, and not as Module.preinitializedWebGPUDevice, gets those on the stack as well.
+// Some browsers return the full source of a rejected program as the error message, several hundred kilobytes.
+// The WebGPU bindings of Emscripten copy such messages to the WebAssembly stack, which is smaller, so the copy
+// would overwrite the heap. Messages are therefore shortened to their beginning, which holds the reason, and
+// their end, which holds the location. Lengths are UTF-16 code units, so 1800 of them take at most 5.4 KB.
+// This covers the messages the engine requests through the bindings: asynchronous pipeline creation and error
+// scopes. Device loss and uncaptured errors arrive through watch.hpp on the heap. A host that requests its device
+// through the bindings, not as Module.preinitializedWebGPUDevice, still receives those on the stack.
 EM_JS(void, engine_gpu_brief, (), {
   const device = Module['preinitializedWebGPUDevice'];
   if (!device || device['engineBrief']) return;

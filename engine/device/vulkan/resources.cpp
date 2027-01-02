@@ -11,6 +11,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace engine::gpu::vk {
@@ -112,7 +113,7 @@ bool filterable(const Context& context, VkFormat format) {
     return (properties.optimalTilingFeatures & needed) == needed;
 }
 namespace {
-// Threads may make resources at the same time.
+// Atomic, because several threads can create resources.
 std::uint64_t nextSerial() {
     static std::atomic<std::uint64_t> last;
     return ++last;
@@ -270,7 +271,7 @@ void JoinedDraws::reserve(Context& context, size_t draws) {
     try {
         buffer = Buffer(context, asked * sizeof(VkDrawIndexedIndirectCommand), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
     } catch (const OutOfMemory&) {
-        // Draws that find no place are calls of their own.
+        // Draws without a command in the buffer are submitted separately.
     }
 }
 
@@ -522,7 +523,7 @@ VkImageMemoryBarrier beforeUpload(VkImage image, uint32_t levels) {
     return barrier;
 }
 
-// How a picture may come. The adapter itself says no to a format without a filter.
+// Upload format of a texture. The adapter rejects formats that it cannot filter.
 rhi::Format known(VkFormat format) {
     using enum rhi::Format;
     switch (format) {
@@ -625,7 +626,9 @@ void TextureSet::upload(Context& context, std::span<const render::Texture* const
         if (!source)
             throw std::invalid_argument("Missing Vulkan texture source");
         if (source->width > limit || source->height > limit)
-            throw std::invalid_argument("Image exceeds Vulkan texture limit: " + source->name);
+            throw std::invalid_argument("The texture " + source->name + " is " + std::to_string(source->width) + " x " +
+                                        std::to_string(source->height) + ". This GPU takes up to " + std::to_string(limit) +
+                                        " on each side");
         const auto [format, bytes] = detail::plannedTextureFormat(*source, stats.support, path);
         if (!filterable(context, format) || bytes > SIZE_MAX)
             throw std::invalid_argument("Cannot sample or stage Vulkan texture: " + source->name);

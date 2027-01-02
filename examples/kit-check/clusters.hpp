@@ -127,7 +127,7 @@ struct Check {
         const float back = 1.6f * float(i), side = i & 1 ? 1.3f : -1.3f;
         return glm::scale(glm::rotate(glm::translate(glm::mat4(1), {side + .35f * float(i % 5), i % 4 < 2 ? .5f : 0.f, -back}), float(i), {0, 1, 0}), glm::vec3(.8f));
     }
-    // More than any list held before, and a model that nobody had.
+    // More than any earlier list held, and a model that is new to the stage.
     void join(const Look& look) {
         const auto crown = load("crown");
         auto& leaves = place->materials(crown)[0];

@@ -248,7 +248,7 @@ export const nearest = (name: string, names: Iterable<string>): string => {
   return best && best[0] <= Math.max(2, name.length / 3) ? ` Did you mean ${best[1]}?` : '';
 };
 
-/** @internal The names there are, for somebody who asked for another. */
+/** @internal The valid names, for the message about an unknown one. */
 export const among = (names: Iterable<string>, verb = 'has'): string => {
   const all = [...names];
   return all.length ? ` It ${verb} ${all.slice(0, 24).join(', ')}${all.length > 24 ? ` and ${all.length - 24} more` : ''}` : '';

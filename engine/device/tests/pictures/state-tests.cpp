@@ -146,9 +146,8 @@ void editAndLose(render::Scene& scene, const gpu::Config& config, const fs::path
     draw(pipeline, output, "edited");
     const auto before = measured(pipeline);
 
-    // Under the pixel limit, but two single-sample HDR views and their
-    // histories exceed the shared 768 MiB attachment budget.
-    const std::array<gpu::RenderTarget, 2> oversized{{{3328, 3328}, {3328, 3328}}};
+    // Every size is allowed, and together the images need 40 GiB.
+    const std::vector<gpu::RenderTarget> oversized(gpu::maxTargets, {8192, 8192});
     reject<std::length_error>([&] { pipeline.setTargets(oversized); }, "Accepted excess HDR storage");
     require(measured(pipeline) == before, "Refused targets changed live storage");
     const gpu::RenderTarget feed{144, 96};

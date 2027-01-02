@@ -37,7 +37,7 @@ test('skin, upscaler masks and clouds keep one order on every adapter', () => {
   }
 });
 
-// The smoke asks how much memory is left and can go on with fewer cells. Clouds cannot, so they come first.
+// The smoke adapts its number of cells to the free memory. Clouds cannot, so they are allocated first.
 test('smoke asks for its cells after the clouds have their images', () => {
   const calls = {
     'd3d12/transport.cpp': ['openSky.prepare(', 'volumes.reserve(', 'fo::record<fo::d3d12>('],

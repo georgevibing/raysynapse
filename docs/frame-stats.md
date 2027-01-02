@@ -182,7 +182,7 @@ hud.target(0, {0, 0, float(width), float(height)}); // Stretched to the window. 
 device.present(hud);
 ```
 
-The default side limit is 8192, which every WebGPU device supports. Pass 16384 as the fourth argument on D3D12. All targets share 33,554,432 pixels, so pass each view its share as the fifth argument when you use several.
+The default side limit is 8192, which every WebGPU device supports. Pass 16384 as the fourth argument on D3D12. Pass a number of pixels as the fifth argument to bound the cost of a view.
 
 ### Turn on timing and layer inspection
 
@@ -229,7 +229,7 @@ The default side limit is 8192, which every WebGPU device supports. Pass 16384 a
 | Timestamp not finite or beyond 2^32 seconds either way | `step` returns `invalid` and keeps the schedule. Draw anyway and fix the clock |
 | Timestamp moves backwards, as after a counter wrap | The schedule restarts and the frame draws. Use one clock per pacer, since mixing two can restart it repeatedly |
 | Pause, hidden tab or stall | One frame draws, then pacing resumes on the original grid. Call `reset()` to start a new grid instead |
-| Scale outside 0 to 2, or exactly 0 | `scaledTarget` throws `std::invalid_argument` |
+| Scale of 0, below it or not finite | `scaledTarget` throws `std::invalid_argument` |
 | Scaled size over a limit | The size shrinks to fit and keeps its aspect to the nearest pixel. Compare the result with the size you asked for |
 
 - **A new target set is rejected.** A synchronous limit rejection keeps the previous `targetStorage` values.

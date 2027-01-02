@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Ray-traced shadows of the D3D12 Pipeline, with Quality::rayShadows only. Compute between the depth of a view
-// and its colour, like contact-shadows.hpp, and the shade lies in the same words. See shaders/ray-shadows.slang.
+// Ray-traced shadows of the D3D12 Pipeline for Quality::rayShadows. Compute passes between the depth and the colour of a
+// view, like contact-shadows.hpp. The result uses the same words of the light list. See shaders/ray-shadows.slang.
 
 #include "../lost-device.hpp"
 #include "../passes/ray-trees.hpp"
@@ -21,8 +21,8 @@
 
 namespace engine::gpu::d3d12 {
 
-// The triangles that rays see: one tree for every different mesh, one for every animated draw and one over all
-// objects. A frame builds what it can afford and nothing waits for the card.
+// Acceleration structures for shadow rays: one BLAS per unique mesh, one per animated draw and one TLAS. Each frame
+// builds within a budget and never waits for the GPU.
 class RayScene {
     static constexpr auto TREE = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
     static constexpr auto UAV = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -42,16 +42,16 @@ class RayScene {
 
     struct Home {
         GpuAddress tree = 0;
-        Resource memory;             // Where the tree lies, with others of its batch.
-        UINT64 bytes = 0, refit = 0; // Of the memory for the tree, and of that to follow a pose.
+        Resource memory;             // Shared with the other structures of its batch.
+        UINT64 bytes = 0, refit = 0; // Size of the structure, and scratch size for a refit or rebuild.
     };
     using Trees = passes::rays::Trees<Home>;
     using Mesh = Trees::Mesh;
-    // Trees as they were built, until the card has said how small they can be.
+    // Structures at their build size, until their compacted sizes have been read back.
     struct Batch {
         struct Part {
             unsigned mesh, version;
-            Home loose{}; // Where its tree lay, once a list has packed it.
+            Home loose{}; // Location before compaction, once a list has copied it.
         };
         std::vector<Part> parts;
         Resource loose, sizes, back;
@@ -61,51 +61,51 @@ class RayScene {
         UINT64 serial = UNSENT;
         Resource memory;
     };
-    // Trees that this frame builds, with their memory.
+    // Structures that this frame builds, with their memory.
     struct Lot {
         std::vector<unsigned> some;
         std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> shapes;
         std::vector<UINT64> places, rooms;
         Resource loose, space, sizes, back;
     };
-    // Everything that a frame needs is there before its list opens. What fails then costs no more than the rays.
+    // All memory of a frame is allocated before its list opens. A failure then disables only the rays.
     struct Plan {
         bool settles = false;
-        std::vector<UINT64> sizes; // Of the oldest batch, packed.
+        std::vector<UINT64> sizes; // Compacted sizes of the oldest batch.
         Resource tight;
         Lot still, animated;
     };
-    struct Sheet { // The objects as the card reads them, and the frame that read them last.
+    struct Sheet { // Instance descriptions, and the last frame that reads them.
         Resource memory;
         UINT64 serial = 0;
     };
-    struct Cut { // Of an object whose texture has holes. See shaders/ray-shadows.slang.
+    struct Cut { // Alpha-tested instance. See shaders/ray-shadows.slang.
         std::uint32_t first = 0, map = 0;
-        float least = 0; // The smallest alpha that stops light.
+        float least = 0; // Alpha below this value does not block light.
         std::uint32_t packed = 0;
         bool operator==(const Cut&) const = default;
     };
 
     Trees trees;
-    std::vector<Batch> batches, packed; // `packed`: the open list copies their trees into smaller memory.
+    std::vector<Batch> batches, packed; // `packed`: batches whose compaction is recorded in the open list.
     std::vector<Old> old;
     std::vector<D3D12_RAYTRACING_INSTANCE_DESC> objects, held;
     std::vector<Cut> cuts, heldCuts;
     Resource top, scratch, refits;
-    std::vector<Sheet> sheets; // As many as frames and views need, so that none waits for the card.
+    std::vector<Sheet> sheets; // Grows with the frames in flight and the views, so that none waits for the GPU.
     std::size_t cursor = 0, next = 0, room = 0;
     Plan plan;
-    passes::visibility::MemoryWait wait, packing; // For rays at all, and to pack trees.
+    passes::visibility::MemoryWait wait, packing; // Retry delays after a refused allocation, for tracing and for compaction.
     bool holes = false, wrote = false;
     bool sent = true;   // Nothing has been recorded since submitted().
-    bool fresh = false; // A tree changed since the one over all objects was built. A new one can lie where an old one did.
+    bool fresh = false; // A BLAS changed since the last TLAS build. A new one can reuse the address of an old one.
 
     void drop(Resource memory) {
         if (memory)
             old.push_back({UNSENT, std::move(memory)});
     }
     [[nodiscard]] bool holds(const Batch::Part& part) const { return trees.at(part.mesh).version == part.version; }
-    // The frames on their way still read them. A batch goes with the last of its trees, and does not wait to be packed.
+    // Submitted frames still read the structures. A batch is released with its last structure, compacted or not.
     void retire() {
         auto gone = trees.dropped();
         if (gone.empty())
@@ -121,7 +121,7 @@ class RayScene {
             batch = batches.erase(batch);
         }
     }
-    // The count of vertices has to stay the same while a tree follows a pose, whatever else the scene takes in.
+    // A refit requires the vertex count of the original build, regardless of other scene changes.
     D3D12_RAYTRACING_GEOMETRY_DESC shape(const Geometry& geometry, const Mesh& mesh, bool whole = false) const {
         D3D12_RAYTRACING_GEOMETRY_DESC d{};
         d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
@@ -154,7 +154,8 @@ class RayScene {
         context.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
         return info;
     }
-    // The memory to follow a pose. A body is also built in full there: one of them each frame, and each that changes its version.
+    // Scratch size for a refit. It also covers a full rebuild: one animated draw per frame, and each one whose version
+    // changes.
     static UINT64 staging(const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& info) {
         return aligned((std::max)(info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes));
     }
@@ -172,7 +173,7 @@ class RayScene {
                 throw std::runtime_error("DXR build scratch exceeds addressable memory");
             lot.places.push_back(result);
             lot.rooms.push_back(*offset);
-            // A body has the memory for its whole mesh from the start, so another version never waits for more.
+            // An animated draw reserves memory for its whole mesh, so that a change of version needs no allocation.
             const auto most = mesh.size == mesh.count ? info.ResultDataMaxSizeInBytes
                                                       : (std::max)(info.ResultDataMaxSizeInBytes, need(context, geometry, mesh, true).ResultDataMaxSizeInBytes);
             result += aligned(most);
@@ -187,7 +188,7 @@ class RayScene {
         lot.sizes = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree sizes", UAV);
         lot.back = context.buffer(bytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Ray tree sizes");
     }
-    // Takes the memory for update().
+    // Allocates the memory for update().
     void reserve(Context& context, const render::Scene& scene, const Geometry& geometry, bool traces) {
         if (!packing.next() && !batches.empty() && batches.front().serial != UNSENT && context.finished(batches.front().serial)) {
             const auto& batch = batches.front();
@@ -206,7 +207,7 @@ class RayScene {
                     plan.tight = context.buffer(bytes, TREE, LOCAL, L"Ray trees", UAV);
             } catch (const DeviceLost&) {
                 throw;
-            } catch (const std::runtime_error&) { // The trees are good as they are, only larger.
+            } catch (const std::runtime_error&) { // The uncompacted structures remain valid.
                 plan.settles = false;
                 packing.refuse();
             }
@@ -257,7 +258,7 @@ class RayScene {
         return in;
     }
 
-    // The trees of one batch, each as small as it can be, once the card has finished them.
+    // Compacts one batch after its compacted sizes have been read back.
     void settle(List& list) {
         if (!plan.settles)
             return;
@@ -309,7 +310,7 @@ class RayScene {
         batches.push_back(std::move(batch));
     }
 
-    // Trees of animated draws follow the pose.
+    // Refits the structures of animated draws.
     void pose(List& list, const Geometry& geometry) {
         UINT64 at = refits->GetGPUVirtualAddress();
         trees.pose([&](const Mesh& mesh, bool follows) {
@@ -331,18 +332,18 @@ class RayScene {
     static constexpr UINT64 BUDGET = passes::rays::triangleBudget;
 
     struct Look {
-        bool ready = false;  // The trees of all casters are there when this frame traces.
-        bool mapped = false; // Some casters are in the shadow maps alone, so those count as well.
-        bool full = false;   // The trees would take more than half of the memory that is free, or found none.
-        bool empty = false;  // Rays have nothing to hit.
+        bool ready = false;  // The structures of all casters are complete.
+        bool mapped = false; // Some casters are only in the shadow maps, so both are evaluated.
+        bool full = false;   // The structures exceed half of the free memory, or an allocation failed.
+        bool empty = false;  // The TLAS has no instances.
     };
-    // After every edit, with the size of the scene before it.
+    // After every scene edit. `vertices` and `indices` are the counts before it.
     void edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
         wait.retry(), packing.retry();
         trees.edited(change, vertices, indices, scene);
         retire();
     }
-    // The card has too little memory for a view: the maps draw for a few seconds.
+    // Falls back to the shadow maps and retries after a delay.
     void pause() { wait.refuse(); }
     [[nodiscard]] bool resting() const { return wait.rests(); }
     // The animated vertices changed, whether or not this view traces.
@@ -358,10 +359,9 @@ class RayScene {
     }
     [[nodiscard]] UINT64 triangles() const { return trees.triangles(); }
 
-    // What throws shadows in this view, and the memory for it. Before the frame opens its list. `kind` gives the
-    // passes::rays::Caster of a draw, which says who holds its shadow.
-    // `levels` is Pipeline's choice for the animated draws, see detail::rayDraw. `memory` tells how many bytes are free. It is
-    // asked only while trees are missing.
+    // Selects the shadow casters of this view and allocates their memory. Call before the command list opens. `kind`
+    // returns the passes::rays::Caster of a draw. `levels` holds the level of each animated draw, see detail::rayDraw.
+    // `memory` returns a passes::rays::Card and is called only while structures are missing.
     Look look(Context& context, const render::Scene& scene, const Geometry& geometry, std::span<const render::Instance> instances,
               std::span<const render::shadows::State> casters, std::span<const std::uint8_t> levels, unsigned packed, const auto& kind, const auto& memory) {
         trees.begin(scene);
@@ -386,15 +386,15 @@ class RayScene {
                 passes::rays::transform(o.Transform, inst.world);
                 o.InstanceID = id;
                 o.InstanceMask = 1;
-                // Rays tell the two sides of a triangle apart only where they start inside a body. ray-shadows.slang, blocked.
-                // They go by the order of the corners before the object is placed, and a mirrored copy has it the other way round.
+                // Sidedness matters only for rays that start inside a mesh, see `blocked` in ray-shadows.slang. DXR
+                // defines the winding in object space, so mirrored instances flip it.
                 o.Flags = (cut ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE) |
                           (chosen.mirrored ? D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE : 0);
             });
         retire();
         Look result{.mapped = mapped};
-        if (missing && !passes::rays::Card{.free = memory()}.room(passes::rays::coming(missing, whole))) {
-            pause(); // As after a failed allocation.
+        if (missing && !memory().room(passes::rays::coming(missing, whole))) {
+            pause(); // Handled like a failed allocation.
             result.full = true, trees.refuse();
         }
         result.empty = objects.empty();
@@ -403,7 +403,7 @@ class RayScene {
             reserve(context, scene, geometry, result.ready);
         } catch (const DeviceLost&) {
             throw;
-        } catch (const std::runtime_error&) { // The card has no more memory. The maps draw, and a few seconds later this asks again.
+        } catch (const std::runtime_error&) { // Out of video memory. Use the shadow maps and retry after a delay.
             plan = {};
             pause();
             result.full = true, result.ready = false;
@@ -411,7 +411,7 @@ class RayScene {
         return result;
     }
 
-    // Into the open frame, after look() and once the pose lies in the vertex buffer.
+    // Records into the open frame, after look() and the vertex deformation.
     void update(List& list, const Geometry& geometry, bool traces) {
         if (traces && (!top || !scratch || next >= sheets.size() || !sheets[next].memory ||
                        objects.size() > room || trees.objects().size() != objects.size() || cuts.size() != objects.size()))
@@ -447,7 +447,7 @@ class RayScene {
             if (edge == sceneToQueries)
                 order(list, top.Get());
             else if (late)
-                order(list, nullptr); // Posed trees may share several earlier batches.
+                order(list, nullptr); // Refit structures can belong to several earlier batches.
             else {
                 order(list, top.Get());
                 order(list, scratch.Get());
@@ -465,8 +465,8 @@ class RayScene {
         held = objects, heldCuts = cuts;
         wrote = true, fresh = false;
     }
-    // The list with update() never ran, and nothing is on its way any more. Its new trees are gone, and those that it
-    // copied are still where they were.
+    // The list with update() was discarded and no work is pending. New structures are dropped, and compacted ones return
+    // to their previous location.
     void lost() {
         if (std::exchange(sent, true))
             return;
@@ -490,7 +490,7 @@ class RayScene {
             drop(std::move(batch.loose));
         packed.clear();
         std::erase_if(old, [&](const Old& o) { return o.serial != UNSENT && context.finished(o.serial); });
-        // Frames after this one may read the same objects, so the latest of them counts.
+        // Later frames can read the same instance buffer, so the latest serial counts.
         if (!sheets.empty() && (!held.empty() || wrote))
             sheets[cursor].serial = serial;
         wrote = false;
@@ -520,7 +520,7 @@ class RayShadowPass {
         root = signature(*context.gpu.Get(), params, wrap);
         heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SLOTS * FRAME_COUNT);
         constants = context.buffer(SLOTS * FRAME_COUNT * STEP, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Ray shadow constants");
-        // All programs now, so that no frame waits for a compiler.
+        // Compile all programs at creation, so that no frame stalls on compilation.
         using Kernel = passes::rays::Kernel;
         const auto load = [&](Pipeline& program, ID3D12RootSignature& layout, Kernel kernel, unsigned samples, bool cuts = false) {
             const Shader code(directory / (std::string(passes::rays::program(kernel, samples, cuts)) + ".dxil"));
@@ -538,7 +538,7 @@ class RayShadowPass {
         load(smooth, *root.Get(), Kernel::smooth, 1);
     }
     [[nodiscard]] bool created() const { return root != nullptr; }
-    // Before the frame opens its list: the memory between the passes.
+    // Allocates the buffer between the passes. Call before the command list opens.
     void prepare(Context& context, const passes::rays::Shadows& batch) {
         const auto bytes = std::max<UINT64>(64, batch.scratch);
         if (!work || work->GetDesc().Width < bytes) {
@@ -568,7 +568,7 @@ class RayShadowPass {
         }
         const auto block = constants->GetGPUVirtualAddress() + at * STEP;
         constexpr auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        // The depth goes to a buffer first, because the textures of leaves lie in another heap.
+        // Copy the depth to a buffer first, because alpha-test textures are in another descriptor heap.
         transition(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         transition(list, light, EffectContext::RESTS, write);
         ID3D12DescriptorHeap* heaps[] = {heap.get()};

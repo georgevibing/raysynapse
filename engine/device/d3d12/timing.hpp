@@ -11,8 +11,8 @@
 #include <vector>
 
 namespace engine::gpu::d3d12 {
-// Times the passes of a frame while a render::Profiler records, and costs nothing else. The results are
-// read when their submission has finished and nothing waits for them.
+// Times the passes of a frame while a render::Profiler records. Results are read after their submission has finished,
+// without waiting. Each submission also opens and closes the pass marks of the context, with or without a profiler.
 class PassTimer {
   public:
     static constexpr UINT SLOTS = 8, PASSES = gpu::detail::MarkerId::limit;
@@ -22,7 +22,7 @@ class PassTimer {
     PassTimer(const PassTimer&) = delete;
     PassTimer& operator=(const PassTimer&) = delete;
 
-    // The passes of one submission. Those that begin while it exists are timed.
+    // The passes of one submission. Passes that begin during its lifetime are timed.
     class Submission {
       public:
         Submission(PassTimer& owner, Context& context) : timer(owner) {
@@ -36,7 +36,7 @@ class PassTimer {
             current = nullptr;
             leave();
         }
-        // As the last command of the list.
+        // Has to be the last command of the list.
         void close(List& list) {
             leave();
             current = nullptr;
@@ -44,7 +44,7 @@ class PassTimer {
                 list.ResolveQueryData(timer.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, own->first, own->markers.queries(),
                                       timer.readback.Get(), UINT64(own->first) * sizeof(UINT64));
         }
-        // After the queue has the list.
+        // Call after the list was submitted. `serial`: number of the submission.
         void sent(UINT64 serial) {
             if (timer.slot && timer.slot->markers.queries())
                 timer.slot->serial = serial;
@@ -69,7 +69,7 @@ class PassTimer {
     struct Slot {
         gpu::detail::PairedMarkers markers;
         UINT first = 0;
-        UINT64 serial = 0; // 0 is free.
+        UINT64 serial = 0; // Submission whose results are pending. 0: free.
     };
     static inline PassTimer* current = nullptr;
     static inline PassMarks* marks = nullptr;
@@ -92,7 +92,7 @@ class PassTimer {
                 collect(context, ready, *profiler);
         if (!profiler->ticket())
             return;
-        // While all wait for their results, this frame goes without.
+        // If all slots have pending results, this frame is not timed.
         const auto free = std::ranges::find(slots, UINT64(0), &Slot::serial);
         if (free == slots.end())
             return;
@@ -101,7 +101,7 @@ class PassTimer {
     }
     void collect(Context& context, Slot& from, render::Profiler& profiler) {
         from.serial = 0;
-        // The clocks drift apart slowly, so compare them about once a second.
+        // The clocks drift, so they are calibrated again every 64 collected frames.
         LARGE_INTEGER rate{};
         if (!context.frequency || !QueryPerformanceFrequency(&rate) ||
             (compared++ % 64 == 0 && FAILED(context.queue->GetClockCalibration(&card, &processor)))) {
@@ -114,7 +114,7 @@ class PassTimer {
             const Mapping mapped(*readback.Get(), {begin, begin + bytes});
             std::memcpy(times.data(), mapped.data() + begin, bytes);
         }
-        // steady_clock counts the same clock as the calibration, in nanoseconds.
+        // steady_clock has the time base of the calibration (QueryPerformanceCounter), in nanoseconds.
         const auto ticks = UINT64(rate.QuadPart);
         const auto now = std::int64_t(processor / ticks * 1'000'000'000 + processor % ticks * 1'000'000'000 / ticks);
         const auto local = [&](UINT64 time) {
@@ -134,12 +134,12 @@ class PassTimer {
     std::array<Slot, SLOTS> slots;
     Slot* slot = nullptr;
     std::vector<render::ProfileSpan> spans;
-    UINT64 card = 0, processor = 0; // The same moment on both clocks.
+    UINT64 card = 0, processor = 0; // The same time on the clocks of the GPU and the CPU, in ticks.
     unsigned compared = 0;
 };
 
-// Names the commands of its scope for the profiler, for PIX and for RenderDoc. The names are literals and
-// the same as in the browser. Passes do not nest.
+// Labels the commands of its scope for the profiler, PIX and RenderDoc. Names are string literals and match those of the
+// browser. Passes do not nest.
 class [[nodiscard]] TimedPass {
   public:
     TimedPass(List& target, const char* name) : list(&target) {
@@ -172,8 +172,8 @@ class [[nodiscard]] TimedPass {
     TimedPass& operator=(const TimedPass&) = delete;
 
   private:
-    // The layout that PIX publishes in https://github.com/microsoft/PixEvents (MIT) for an event without
-    // arguments: its type, a colour, the kind of text, and the text in steps of eight bytes.
+    // Event layout of https://github.com/microsoft/PixEvents (MIT) without arguments: type, colour, string format, and the
+    // string padded to eight bytes.
     void mark(std::string_view name) {
         std::array<UINT64, 3 + 8> event{UINT64(2) << 10, 0, UINT64(8) << 55 | UINT64(1) << 54};
         const auto size = (std::min)(name.size(), std::size_t(63));
@@ -186,14 +186,15 @@ class [[nodiscard]] TimedPass {
     UINT query = 0, marked = PassMarks::PASSES;
 };
 
-// Tells a lost device how far it came within a pass. Nobody else hears of it, and without Config::markPasses it does nothing.
+// Marks the parts of a pass for the report of a lost device. Not visible in the profiler. Does nothing without
+// Config::markPasses.
 class [[nodiscard]] MarkedPart {
   public:
     explicit MarkedPart(List& target) : list(target) {}
     ~MarkedPart() { end(); }
     MarkedPart(const MarkedPart&) = delete;
     MarkedPart& operator=(const MarkedPart&) = delete;
-    void next(const char* name) { // A literal.
+    void next(const char* name) { // A string literal.
         end();
         if (PassTimer::marks)
             marked = PassTimer::marks->begin(list, name);

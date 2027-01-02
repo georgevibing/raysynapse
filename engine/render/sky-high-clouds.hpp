@@ -1,6 +1,6 @@
 #pragma once
-// The thin high clouds of render::OpenSky: ice at the height of airliners, a layer of small lumps or an even veil below
-// it, and the trails of aircraft. Each is a layer that light shines through. See docs/open-sky.md.
+// High clouds of render::OpenSky: cirrus, altocumulus or altostratus, and contrails. Each is a thin translucent layer.
+// See docs/open-sky.md.
 #include <glm/glm.hpp>
 #include <array>
 #include <cmath>
@@ -8,39 +8,39 @@
 #include <stdexcept>
 
 namespace engine::render {
-// A line of ice behind an aircraft. A new one is thin and sharp. It widens and fades with its age.
+// A contrail. Thin and sharp when new, wider and fainter with age.
 struct SkyTrail {
-    glm::vec2 from{0};  // Where the aircraft is, world X and Z in metres.
-    glm::vec2 to{0};    // Where the oldest part of the trail has drifted to by now. The same place draws none.
-    float age = 120;    // Seconds since that oldest part was made. [0, 36000].
-    float density = .8f; // Optical depth when new. Dry air takes a trail at once: 0. [0, 4].
+    glm::vec2 from{0};  // Position of the aircraft, world X and Z in metres.
+    glm::vec2 to{0};    // Current position of the oldest part of the trail. Equal to `from`: no trail.
+    float age = 120;    // Age of the oldest part, s. [0, 36000].
+    float density = .8f; // Optical depth when new. 0 in dry air, where trails evaporate at once. [0, 4].
     bool operator==(const SkyTrail&) const = default;
 };
 
-// The default has none. All heights are metres above the sea.
+// None by default. All heights are in metres above sea level.
 struct SkyHighClouds {
-    // Ice, 6 to 13 km up: cirrus.
-    float cirrus = 0;               // Share of the sky with trails of falling ice. [0, 1].
-    float cirrusHeight = 10000;     // Of its top. [1000, 20000].
-    float cirrusThickness = 1600;   // Metres that ice falls before it is gone. [100, 5000].
-    float cirrusDensity = 1;        // Optical depth of dense trails. A shadow is still seen through 3. [0, 8].
-    float veil = 0;                 // Optical depth of an even sheet of ice, cirrostratus. .3 whitens the sky. [0, 8].
-    float crystals = .25f;          // Share of regular crystals. They draw a ring around the sun and, when it is low, its dogs. [0, 1].
-    // Droplets, 2 to 8 km up: altocumulus, smaller and higher cirrocumulus.
-    float ripples = 0;              // Share of the sky with small lumps. [0, 1].
-    float ripplesHeight = 4500;     // Of their tops. [500, 20000].
+    // Ice clouds at 6 to 13 km: cirrus.
+    float cirrus = 0;               // Fraction of the sky with cirrus. [0, 1].
+    float cirrusHeight = 10000;     // Height of its top. [1000, 20000].
+    float cirrusThickness = 1600;   // Fall distance of the ice before it sublimates, metres. [100, 5000].
+    float cirrusDensity = 1;        // Optical depth of dense fibres. Shadows remain visible through 3. [0, 8].
+    float veil = 0;                 // Optical depth of a uniform ice layer, cirrostratus. .3 whitens the sky. [0, 8].
+    float crystals = .25f;          // Fraction of regular crystals, which produce the halo and, at low sun, sun dogs. [0, 1].
+    // Droplet clouds at 2 to 8 km: altocumulus, and smaller, higher cirrocumulus.
+    float ripples = 0;              // Fraction of the sky with cloudlets. [0, 1].
+    float ripplesHeight = 4500;     // Height of their tops. [500, 20000].
     float ripplesThickness = 350;   // Metres. [20, 3000].
-    float ripplesDensity = 30;      // Optical depth of their middles. 2 for cirrocumulus, 40 for grey bases. [0, 200].
-    float ripplesSize = 500;        // Metres from one lump to the next. 180 for cirrocumulus. [50, 5000].
-    float rows = .3f;               // 0 cells, 1 long waves. [0, 1].
-    float sheet = 0;                // Optical depth of an even grey veil in the same layer, altostratus. The sun shows dimly through 6. [0, 200].
-    float droplets = 10;            // Radius in micrometres. Small ones draw wide coloured rings around the sun. [2, 30].
+    float ripplesDensity = 30;      // Optical depth at their centres. 2 for cirrocumulus, 40 for dark bases. [0, 200].
+    float ripplesSize = 500;        // Spacing of the cloudlets, metres. 180 for cirrocumulus. [50, 5000].
+    float rows = .3f;               // Pattern: 0 cells, 1 long waves. [0, 1].
+    float sheet = 0;                // Optical depth of a uniform grey layer at the same height, altostratus. The sun is dimly visible through 6. [0, 200].
+    float droplets = 10;            // Droplet radius in micrometres. Smaller droplets give wider coronas. [2, 30].
     std::array<SkyTrail, 4> trails{};
-    // Changes of these make the maps of the clouds again, over a few frames. Set them where the picture changes anyway.
-    float trailLength = 20000;      // Metres over which the wind draws falling ice out. [1000, 40000].
-    float tufts = .5f;              // 0 long fibres, 1 thick tufts with short tails. [0, 1].
-    float direction = 0;            // Radians from +X toward +Z in which trails stretch away from where ice forms. Usually that of the wind.
-    std::uint32_t seed = 0;         // Another sky with the same weather. At most 65535.
+    // Changing these rebuilds the cloud maps over several frames. Change them at a cut or while the clouds are hidden.
+    float trailLength = 20000;      // Length of the wind-sheared fall streaks, metres. [1000, 40000].
+    float tufts = .5f;              // 0 long fibres, 1 dense tufts with short streaks. [0, 1].
+    float direction = 0;            // Direction of the streaks away from the generating cells, radians from +X toward +Z. Usually downwind.
+    std::uint32_t seed = 0;         // Selects another pattern with the same statistics. At most 65535.
     bool operator==(const SkyHighClouds&) const = default;
     [[nodiscard]] bool any() const {
         for (const auto& t : trails)
@@ -52,7 +52,7 @@ struct SkyHighClouds {
 
 inline void validateSkyHighClouds(const SkyHighClouds& c) {
     const auto check = [](float v, float low, float high, const char* text) {
-        if (!(v >= low && v <= high)) // NaN compares false and is refused.
+        if (!(v >= low && v <= high)) // Also rejects NaN.
             throw std::invalid_argument(text);
     };
     check(c.cirrus, 0, 1, "SkyHighClouds::cirrus must be in [0, 1]");

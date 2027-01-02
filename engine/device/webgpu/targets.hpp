@@ -20,7 +20,7 @@ namespace engine::webgpu {
 // output pixel. The larger technique appends four uint2 colour/depth records.
 struct TemporalBuffers {
     std::array<wgpu::Buffer, 2> fields;
-    std::uint64_t bytes = 0; // Both buffers.
+    std::uint64_t bytes = 0; // Size of both buffers.
     bool supersampled = false;
     void destroy() const {
         for (const auto& field : fields)
@@ -29,16 +29,16 @@ struct TemporalBuffers {
     }
 };
 
-// The copy of the solid scene for transmissive materials (Quality::lobes) and for host shaders that look behind their
-// surface, with the first groups of the scene programs that read it.
+// Copy of the opaque scene for transmissive materials (Quality::lobes) and for host shaders that sample behind their
+// surface, with group 0 of the scene programs that read it.
 struct SceneColour {
     gpu::passes::transparency::SceneCopy<EffectContext>::Picture picture;
     // The transmissive pass's group 0, cached separately for each occlusion read buffer.
     using Binding = ReflectionImages::Binding;
     std::array<Binding, 3> samples;
-    std::array<std::array<Binding, 3>, 2> travel; // One group per feedback write and AO read pair.
-    std::array<Binding, 3> seen;                  // For host shaders that look behind their surface.
-    std::array<std::array<Binding, 3>, 2> glassSeen; // For glass whose host shader looks behind it too.
+    std::array<std::array<Binding, 3>, 2> travel; // One per feedback write and occlusion read pair.
+    std::array<Binding, 3> seen;                  // For host shaders that sample behind their surface.
+    std::array<std::array<Binding, 3>, 2> glassSeen; // For transmissive materials with such a host shader.
 };
 
 // Everything one view writes before its display image. The window owns one set
@@ -47,7 +47,7 @@ struct ViewImages {
     Image hdr, motion, depth;
     std::array<Image, 2> history;
     TemporalBuffers temporal;
-    std::array<wgpu::Buffer, 2> frames; // The constants of the resolve that writes each history.
+    std::array<wgpu::Buffer, 2> frames; // Resolve constants for each history.
     std::shared_ptr<ReflectionImages> reflect; // Quality::screenReflections only.
     unsigned write = 0;
     std::shared_ptr<SceneColour> colour; // Quality::lobes only.
@@ -56,7 +56,7 @@ struct ViewImages {
     [[nodiscard]] bool mirrored() const { return reflect && reflect->radiance.texture; }
     [[nodiscard]] std::uint64_t mirrorExtra() const { return reflect ? reflect->extraBytes : 0; }
 
-    // All but the depth, the reflections and the temporal buffers, once a new set takes over.
+    // Releases everything except the depth, the reflections and the temporal buffers once a new set replaces it.
     void retire(const Device& gpu) const {
         for (const auto* item : {&hdr, &motion, &history[0], &history[1]})
             gpu.retire(item->texture);

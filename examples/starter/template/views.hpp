@@ -1,7 +1,7 @@
 #pragma once
-// Which camera has the picture. Every frame update() offers the cameras that want it and the highest
-// priority wins. Add your own beside them: a cutscene, a shoulder view for aiming, a map. See
-// docs/game-cameras.md in the RaySynapse repository.
+// Selects the active camera. Every frame update() offers the cameras that want the view and the
+// highest priority wins. To add a camera, such as a cutscene or an aiming view, offer it there.
+// See docs/game-cameras.md in the RaySynapse repository.
 #include "host/game.hpp"
 #include "host/world.hpp"
 
@@ -12,7 +12,7 @@
 
 class Views {
     enum class View : unsigned { play, fly, level }; // level + n is camera n of the level.
-    static constexpr float narrowest = .6f;          // A window narrower than 3:5 still shows this width.
+    static constexpr float narrowest = .6f;          // Lens::frame: a window narrower than 3:5 still shows this width.
 
   public:
     engine::camera::Director cameras;
@@ -21,7 +21,7 @@ class Views {
     engine::camera::Fly fly{.lens = {.frame = narrowest}};
     bool flying = false;
 
-    // Everything but the player and its copies keeps the camera out.
+    // Everything except the player and its copies blocks the camera.
     Views(host::World& world, const std::vector<engine::stage::Object>& copies) {
         cameras.farClip = 120;
         cameras.walls = [&](const engine::render::Ray& ray) {
@@ -31,7 +31,7 @@ class Views {
             return hit ? hit->distance : ray.distance;
         };
     }
-    // Backtick flies from the view on screen and back.
+    // Backtick enters free flight from the current view and returns.
     bool flies(const host::Input& input) {
         if (input.pressed(host::Key::backtick)) {
             flying = !flying;
@@ -39,16 +39,16 @@ class Views {
         }
         return flying;
     }
-    // Where `stick` points on the ground. Up on it is away from the camera.
+    // Ground direction of `stick`. Up on the stick points away from the camera.
     [[nodiscard]] glm::vec3 way(glm::vec2 stick) const {
         const float s = std::sin(follow.yaw), c = std::cos(follow.yaw);
         return {stick.x * c + stick.y * s, 0, stick.x * s - stick.y * c};
     }
-    // Once a frame, after the player has moved.
+    // Call once per frame, after the player has moved.
     void update(const host::Input& input, const host::World& world, glm::vec3 player, float seconds) {
         hero.move(player + glm::vec3(0, .85f, 0));
         cameras.offer(View::play, follow.update(hero, flying ? glm::vec2(0) : input.look, seconds), {.name = "follow"});
-        if (const auto view = world.levelView(1)) { // C picks one.
+        if (const auto view = world.levelView(1)) { // C selects one.
             auto shot = engine::camera::from(*view);
             shot.lens.frame = narrowest;
             cameras.farClip = std::max(cameras.farClip, view->farClip);

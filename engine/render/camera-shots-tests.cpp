@@ -43,7 +43,8 @@ void checkLens() {
     s.lens = {.focal = 85, .stop = 1.2f};
     check(!s.blur(2160, 1.78f, 0).limited, "f/1.2 at three metres fits");
     s.focus = {0, 0, 2};
-    check(s.blur(2160, 1.78f, 0).limited && s.blur(2160, 1.78f, 0).maxBlurPixels == 128, "A blur past the limit says so");
+    const auto wide = s.blur(2160, 1.78f, 0);
+    check(wide.limited && wide.maxBlurPixels == 128 && wide.defocus > 128, "A blur past the limit says so and keeps the radius of the lens");
     s.focus.reset();
     s.lens.stop = 0;
     check(s.blur(1080, 1.78f, 0).defocus == 0, "Without a stop all is sharp");
@@ -55,9 +56,9 @@ void checkLens() {
     check(s.focusing() == 0 && s.blur(1080, 1.78f, 0).defocus == 0, "A point behind the camera is no focus");
     // A half-open shutter shows 1/48 s, however long a frame takes.
     s.lens.shutter = 180;
-    for (const float rate : {24.f, 30.f, 60.f, 144.f, 240.f})
+    for (const float rate : {24.f, 30.f, 60.f, 144.f, 240.f, 1000.f})
         close(s.blur(1080, 1.78f, 1 / rate).shutter / rate, 1 / 48.f, 1e-6f, "The streak lasts as long at every frame rate");
-    check(s.blur(1080, 1.78f, 1e-6f).shutter == render::LensBlur::longest && s.blur(1080, 1.78f, 0).shutter == 0, "A frame without length");
+    check(std::isfinite(s.blur(1080, 1.78f, 1e-30f).shutter) && s.blur(1080, 1.78f, 0).shutter == 0, "A frame without length");
     // f/8 and 1/48 s at ISO 100 are EV 11.58.
     close(float(cam::Lens{.stop = 8, .shutter = 180}.photo().ev100()), 11.585f, .001f, "The exposure of a photo");
     rejects([] { (void)cam::Lens{}.photo().exposure(); }, "aperture");
@@ -84,12 +85,12 @@ void checkSample() {
     close(cam::sample(keys, 99).eye, keys[3].eye, 1e-5f, "It stands after the last key");
     close(cam::sample(keys, -1).eye, keys[0].eye, 1e-5f, "It stands before the first key");
     close(cam::sample(keys, 4.5f).eye, keys[3].eye, 1e-5f, "Two equal keys stand still");
-    // The speed never jumps at a key, and rest is rest.
+    // The velocity is continuous at a key and zero at a key with `rest`.
     const auto speed = [&](float t) { return (cam::sample(keys, t + 5e-3f).eye - cam::sample(keys, t).eye) / 5e-3f; };
     close(speed(1.5f), speed(1.495f), .06f, "The speed goes on through a key");
     check(glm::length(speed(3.99f)) < .05f, "It comes to rest where the key asks");
     check(glm::length(speed(0)) > .5f, "The first key is in motion");
-    // Keys far apart beside keys close together do not throw the camera past them.
+    // Unevenly spaced keys do not cause overshoot.
     const cam::Key uneven[] = {{.at = 0, .eye = {0, 0, 0}, .target = {0, 0, -9}}, {.at = 1, .eye = {10, 0, 0}, .target = {0, 0, -9}},
                                {.at = 2, .eye = {10.1f, 0, 0}, .target = {0, 0, -9}}, {.at = 3, .eye = {20, 0, 0}, .target = {0, 0, -9}}};
     float before = -1;
@@ -98,7 +99,7 @@ void checkSample() {
         check(x >= before - 1e-4f, "It never swings back at " + std::to_string(i / 100.f) + " s");
         before = x;
     }
-    // Two keys that look opposite ways: the target passes through the eye, and the film goes on.
+    // Two keys with opposite view directions: the interpolated target passes through the eye.
     const cam::Key about[] = {{.at = 0, .eye = {1, 2, 3}, .target = {1, 2, 0}, .rest = true}, {.at = 1, .eye = {1, 2, 3}, .target = {1, 2, 6}, .rest = true}};
     for (int i = 0; i <= 1000; ++i) {
         const auto forward = cam::sample(about, i / 1000.f).forward();
@@ -106,10 +107,10 @@ void checkSample() {
     }
     const cam::Key blind[] = {{.at = 0}, {.at = 1, .eye = {4, 0, 0}, .target = {4, 0, 0}}};
     rejects([&] { (void)cam::sample(blind, 0); }, "Key 1 of a shot needs a target");
-    rejects([] { (void)cam::sample({}, 0); }, "needs a key");
+    rejects([] { (void)cam::sample({}, 0); }, "needs at least one key");
     const cam::Key wrong[] = {{.at = 0}, {.at = 2}, {.at = 2}};
     rejects([&] { (void)cam::sample(wrong, 0); }, "Key 2");
-    // The same shot beside a door that has moved and turned.
+    // The same shot relative to an object that has moved and turned.
     const auto door = glm::rotate(glm::translate(glm::mat4(1), vec3(10, 0, 4)), .7f, vec3(0, 1, 0));
     const auto s = cam::sample(keys, 1.5f), t = cam::within(door, s);
     close(t.eye, vec3(door * glm::vec4(s.eye, 1)), 1e-4f, "The shot moves with its place");
@@ -176,7 +177,7 @@ void checkFilm() {
     film.stop();
     check(!film.playing(), "A film can be skipped");
     rejects([] { const cam::Shot none[] = {{.keys = face}}; (void)cam::Film(none); }, "no length");
-    rejects<std::logic_error>([] { cam::Film().play(); }, "without shots");
+    rejects<std::logic_error>([] { cam::Film().play(); }, "at least one shot");
 }
 
 void checkShake() {

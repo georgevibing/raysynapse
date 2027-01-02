@@ -14,32 +14,32 @@
 
 namespace engine::gpu::passes::forward {
 
-// Where the graphics card finds what one view reads.
+// Where the data of one view is in GPU memory.
 template<class Gpu>
 struct Upload {
     Memory frame, instances;
-    typename Gpu::Source table; // The instances again, for the culling.
+    typename Gpu::Source table; // The instances again, for culling.
 };
 
-// The frames of a gpu::Device, for every graphics API: which checks come first, the order of the steps, the culling, the HUD,
-// the render targets and what the device says about them afterwards. The adapter has the window, the images, the memory, the
-// programs and the queue. With `together` the views of a frame go to the queue with its HUD, and each for itself otherwise.
-// With `late` the queue can refuse work after the call that sent it. In a frame the adapter gets these calls:
-//   turn      Waits until the memory of this turn is free. False without a window to draw to, such as a hidden page.
-//   write     Opens the commands and brings what a view reads. `open` does the first alone.
-//   recorder  Commands for an effect. The name is for the report on times.
-//   pass      Clears a render target, or the window without one, and lends the recorder of the scene's draws.
-//   canvas    The window for a HUD, with the colour behind it.
-//   send      Submits the commands. It calls back with the serial once the queue has them, even if it then throws. Returns
-//             whether the window shows them.
-//   failed    A frame of the window ended early. The next turn can draw, or `check` refuses all work from now on.
+// The frame logic of a gpu::Device, for every graphics API: validation, order of the steps, culling, the HUD, render
+// targets and the state that the device reports afterwards. The adapter owns the window, images, memory, programs and
+// queue. With `together` all views of a frame are submitted with its HUD, and otherwise each view separately. With `late`
+// the queue can reject work after the submitting call. Calls to the adapter in a frame:
+//   turn      Waits until the memory of this frame slot is free. False without a window to draw to, such as a hidden page.
+//   write     Opens the command list and uploads what a view reads. `open` only does the former.
+//   recorder  Commands for an effect. The name labels its timing.
+//   pass      Clears a render target, or the window without one, and returns the recorder for the scene draws.
+//   canvas    The window for a HUD, cleared to the background colour.
+//   send      Submits the commands. Calls back with the serial once the queue has accepted them, even if it throws later.
+//             Returns whether the window presents them.
+//   failed    A frame of the window ended early. The next turn can draw, or `check` refuses all further work.
 template<class Adapter>
 class Frames {
     using Gpu = typename Adapter::Gpu;
     using Feed = typename Adapter::Feed;
 
   public:
-    Adapter adapter; // Goes last.
+    Adapter adapter; // Destroyed last.
 
     Frames(render::Scene& scene, const Config& config) : adapter(scene, config), effects(adapter.effects()), hint(config.offscreenClear) {
         if (config.gpuCulling) {
@@ -49,7 +49,7 @@ class Frames {
         }
         resize(config.width, config.height, hint);
     }
-    ~Frames() { adapter.finish(); } // While all that submitted work reads is alive.
+    ~Frames() { adapter.finish(); } // While everything that submitted work reads is alive.
     Frames(const Frames&) = delete;
     Frames& operator=(const Frames&) = delete;
 
@@ -89,7 +89,7 @@ class Frames {
             (void)send(false, [&] { display.recorded(view); });
     }
 
-    // A refused HUD leaves the views, so the caller can correct it and try again.
+    // An invalid HUD does not affect the views, so the caller can correct it and try again.
     void present(const Hud& overlay, const glm::vec4& clear) {
         adapter.check();
         if (adapter.mapped())
@@ -123,18 +123,18 @@ class Frames {
             if (shown)
                 return display.presented(*token);
             display.missed();
-            display.rendered(); // A picture is there for a capture, though no window has it.
+            display.rendered(); // An image exists for a capture, although no window shows it.
         });
     }
 
-    // The replacement is complete before anything of the present set goes away.
+    // The new targets are complete before the current ones are released.
     void setTargets(std::span<const RenderTarget> list) {
         adapter.check();
-        const auto change = display.targets(list, adapter.materialCount(), adapter.limit(), adapter.mapped());
+        const auto change = display.targets(list, adapter.materialCount(), adapter.limit(), adapter.mapped(), adapter.free());
         if (!change.changed)
             return;
         if (!list.empty())
-            need(); // Now, so that a browser can compile it before the first picture.
+            need(); // Starts now, so that WebGPU can compile it before the first frame.
         std::vector<Feed> next;
         next.reserve(list.size());
         for (std::size_t i = 0; i < list.size(); ++i) {
@@ -160,7 +160,7 @@ class Frames {
         return buffer ? Commands{Adapter::number(*buffer), culling.selected().commands.size()} : Commands{};
     }
 
-    // One view into a render target, or into the window without one. All checks come before the first byte.
+    // Draws one view into a render target, or into the window without one. All checks come before the first write.
     bool draw(View& view, const Mesh& mesh, Feed* feed) {
         counted = quads = false;
         const auto commands = [this] { return arguments(); };
@@ -171,7 +171,7 @@ class Frames {
         Batch work(view, mesh, &culling.selected(), [&](bool blended, unsigned slot) { return adapter.material(blended, slot, view.monitors); });
         const Upload<Gpu> sent = adapter.write(effects, view);
         auto& lease = adapter.lease();
-        (void)lease.abandon(); // A view that failed can have left it.
+        (void)lease.abandon(); // A failed view can have left it open.
         work.bind(lease, sent.frame, sent.instances);
         view.dispatch(commands, [&] {
             auto recorder = adapter.recorder(effects, "Cull");
@@ -202,7 +202,7 @@ class Frames {
             throw;
         }
     }
-    // A device without a HUD compiles nothing for it.
+    // A device without a HUD compiles no programs for it.
     void need() {
         if (!hud.ready())
             hud.create(effects, 1);
@@ -213,7 +213,7 @@ class Frames {
     output::HudPass<Gpu> hud;
     Display display;
     glm::vec4 hint;
-    bool counted = false, quads = false; // What the open commands have of both.
+    bool counted = false, quads = false; // Whether the open command list contains either.
 };
 
 } // namespace engine::gpu::passes::forward

@@ -1,30 +1,30 @@
 #pragma once
-// Light points: smooth light at one place in each block of 4x4 pixels, and at a second one where the
-// block holds another surface. The camera pass mixes the points around a pixel. Probe light and
-// ambient occlusion use them. Header-only and GPU-free, for both devices and the portable tests.
-// See shaders/points.slang and shaders/light-points.slang.
+// Light points: low-frequency lighting evaluated once in each block of 4x4 pixels, and a second time
+// where the block contains another surface. The camera pass interpolates the points around a pixel.
+// Probe light and ambient occlusion use them. Header-only and GPU-free, for every backend and the
+// portable tests. See shaders/points.slang and shaders/light-points.slang.
 #include "ambient-occlusion.hpp"
 #include "material-route.hpp"
 #include <span>
 
 namespace engine::gpu {
-// Scene-derived diffuse lighting, independent of the legacy full ray camera.
-// Automatic stays on the shared path. Enhanced opts into experimental inline queries.
-// Probes light the scene and its characters from a field of points in space around the camera,
-// with the share of the sky each place can see. Traced in compute on both backends.
+// Scene-derived diffuse lighting, independent of the legacy full ray camera. automatic stays on the
+// shared path. enhanced opts into experimental inline queries. probes lights the scene and its
+// characters from a world-space probe field around the camera, including sky visibility, traced in
+// compute.
 enum class DiffuseLight { off, low, shared, automatic, enhanced, probes };
 // The probe field and its update schedule are shared. Only the ray traversal changes.
 enum class ProbeTracing { software, preferHardware };
 enum class DiffuseTechnique { off, surface, rayTraced, probes, hardwareProbes };
 
-// Where a view works out light that changes slowly over a surface: DiffuseLight::probes and
-// Effects::ambientOcclusion. Pipeline::lightPoints tells what drew.
+// Where a view evaluates low-frequency lighting: DiffuseLight::probes and
+// Effects::ambientOcclusion. Pipeline::lightPoints reports what drew.
 enum class LightPoints {
     automatic,  // At light points where the view can hold them, else at every pixel.
     everyPixel, // At every pixel, to compare or to measure.
 };
-// What the last view read at light points. False for a term that is off or was read at every pixel. That is also so for
-// probes while the program that reads light points still compiles and a fuller one draws.
+// What the last view read at light points. False for a term that is off or was read at every pixel, and for probes
+// while the program that reads light points is still compiling.
 struct LightPointState {
     bool probes = false, occlusion = false;
     // The traced pass sampled the rectangular emitter separately from the other bounce light.
@@ -43,10 +43,10 @@ class PointDepthCoverage {
     bool partial[2]{}; // Window and render targets have separate histories.
 
   public:
-    // Whether the points can stand on the camera depth of these draws. `thin` says that the scene draws strips
-    // of Scene::thin, which this depth leaves out. `cut` tells which draws test their alpha. A host surface that
-    // looks behind itself or lets light through draws after the solid scene, so no point waits for its depth.
-    // `support` tells whether a program writes the depth of a material, given whether the draw is cut.
+    // Whether light points can be placed on the camera depth of these draws. `thin`: the scene draws strips of
+    // Scene::thin, which this depth omits. `cut`: which draws are alpha-tested. A host surface that reads the
+    // scene colour or transmits light draws after the opaque scene, so no point waits for its depth. `support`:
+    // whether a program writes the depth of a material, given whether the draw is cut.
     template<class Cut, class Support>
     bool complete(bool target, bool thin, std::span<const unsigned> draws, const render::Scene& scene,
                   const LobeRoute& route, std::span<const std::uint8_t> seeing, Cut cut, Support support) {
@@ -85,13 +85,14 @@ struct PointLayout {
 constexpr PointLayout pointLayout(unsigned width, unsigned height) {
     return {(width + pointBlock - 1) / pointBlock, (height + pointBlock - 1) / pointBlock};
 }
-// Whether rays start at light points in a view of this size. In a smaller one the points stand too far
-// apart for a sharp contact, and a ray at every pixel costs no more than the points of a large view.
+// Whether rays start at light points in a view of this size. In a smaller view the points are too far
+// apart for sharp contact occlusion, and a ray at every pixel costs no more than the points of a large
+// view.
 constexpr bool pointsCarryRays(unsigned width, unsigned height) {
     return std::uint64_t(width) * height > 640 * 360;
 }
-// Directions and steps on each side of one, per point. One frame of these comes closer to the truth
-// than the tier of the same name does at every pixel with its history. See docs/progress.md.
+// Directions, and steps on each side of one, per point. One frame has less error than the per-pixel
+// tier of the same name with its history. See docs/progress.md.
 constexpr OcclusionTier pointTier(OcclusionQuality quality) {
     return quality == OcclusionQuality::low ? OcclusionTier{4, 9}
            : quality >= OcclusionQuality::high ? OcclusionTier{8, 20}

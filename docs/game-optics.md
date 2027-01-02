@@ -45,8 +45,8 @@ pipeline.draw(view, lighting, effects);
 | Field | Default | Accepted values and effect |
 |---|---|---|
 | `focusDistance` | 1 | Positive and finite, view depth in metres that stays sharp |
-| `defocus` | 0 | 0 to 128, blur radius in pixels at infinite distance |
-| `shutter` | 0 | 0 to 8, how many frames of motion one streak covers |
+| `defocus` | 0 | 0 or more, blur radius in pixels at infinite distance |
+| `shutter` | 0 | 0 or more, how many frames of motion one streak covers |
 | `maxBlurPixels` | 12 | 1 to 128, limit in pixels for the lens radius and for each half of a streak. Streaks and the compact filter stop at 32 |
 
 - **Focus.** The lens radius in pixels is `defocus × |1 − focusDistance / depth|`, limited by `maxBlurPixels`. At half the focus distance it equals `defocus`, and it keeps growing closer to the camera.
@@ -78,9 +78,10 @@ Disable one lens effect at a time to isolate blur.
 
 | What you see | What to do |
 |---|---|
-| `std::invalid_argument` before the draw | Replace the nonfinite or out-of-range value and draw again |
+| `Finish::maxBlurPixels is 200. Use 1 to 128 pixels` and messages like it | Correct the field that it names and draw again |
 | Everything is soft | Compare `focusDistance` with [depth view 3](finish.md#diagnostic-modes) and lower `defocus` |
 | A close-up blurs less than the lens promises | `shot.blur.limited` is true. The lens asked for a radius of more than 9% of the picture's height, or 128 pixels. Raise `stop` or use a shorter lens |
+| A streak is shorter than the shutter promises | Each half stops at `maxBlurPixels`, and at 32 pixels. Lower `shutter` |
 | No streak on a moving object | Check [motion view 2](finish.md#diagnostic-modes). Black means no usable motion |
 | A streak across a camera cut | Pass `shot.number` as `ViewInput::shot`, or set `ViewInput::cut` on the first frame of the new shot |
 | Grain in wide blur | `pipeline.focusBlur()` says `compact`. [Reserve the layers](#reserve-the-layers-in-your-own-pipeline), or lower `defocus` |

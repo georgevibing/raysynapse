@@ -1,6 +1,6 @@
-// Saves in a browser. Every game has a database with two tables: "slots" has the head of each save, the head of
-// the one before it and a turn, and "pieces" has the rest under [slot, turn, number]. A save is one transaction,
-// so it is there completely or not at all. It asks for the strict kind, which waits until the disk has it.
+// Saves in a browser with IndexedDB. Each game has a database with two object stores: "slots" has the header of each
+// save, the previous header and a turn, and "pieces" has the data under [slot, turn, number]. A save is one transaction
+// and therefore atomic. It requests strict durability, which waits until the data is flushed.
 #include "storage.hpp"
 
 #include <algorithm>
@@ -11,13 +11,14 @@
 #include <emscripten/emscripten.h>
 
 // clang-format off
-// Names in quotes stay as they are under --closure 1, which gives all others new ones in every build. So what is
-// stored has no names: it is a list in a fixed order.
+// Quoted names are not renamed by --closure 1, which assigns different names to all others in every build. Stored
+// records are therefore arrays with a fixed order.
 EM_JS_DEPS(engine_save, "$UTF8ToString");
 EM_JS(int, engine_save_open, (const char* name, void* who), {
   const s = { name: UTF8ToString(name), who, db: null, opening: null, slots: new Map(), answer: null, kept: false, stop: new AbortController() };
   s.result = (request) => new Promise((ok, no) => { request.onsuccess = () => ok(request.result); request.onerror = () => no(request.error); });
-  // A record: turn, version, size, gone, head, and the first four of the one before without `gone`.
+  // Layout of a record: turn, version, size, gone, header, and the first four values of the previous save without
+  // `gone`.
   s.write = (slots, slot, r) => slots.put([r.turn, r.version, r.size, r.gone, r.head, r.before && [r.before.turn, r.before.version, r.before.size, r.before.head]], slot);
   s.read = (list) => list && { turn: list[0], version: list[1], size: list[2], gone: list[3], head: list[4], before: list[5] && { turn: list[5][0], version: list[5][1], size: list[5][2], head: list[5][3] } };
   s.forget = () => { s.db?.close(); s.db = s.opening = null; };
@@ -33,7 +34,7 @@ EM_JS(int, engine_save_open, (const char* name, void* who), {
     };
     request.onerror = () => no(request.error);
   }).catch((error) => { s.opening = null; throw error; });
-  // Without an await before the first request, so that a page which goes away still gets it out.
+  // No await before the first request, so that it is issued even when the page is closing.
   s.run = async (mode, call) => {
     for (let again = false; ; again = true) {
       let tx;
@@ -47,17 +48,17 @@ EM_JS(int, engine_save_open, (const char* name, void* who), {
       } catch (error) {
         const real = tx?.error ?? error;
         try { tx?.abort(); } catch {}
-        // Browsers can lose the connection to their storage, Safari above all.
+        // Browsers can close the connection to the database, most often Safari.
         if (again || !['InvalidStateError', 'UnknownError'].includes(real?.name)) throw real;
         s.forget();
       }
     }
   };
-  // Puts a save in its place. `piece` gives the next megabyte or nothing, `now` does not wait between them.
+  // Writes a save. `piece` returns the next megabyte or null. With `now` the requests are issued without waiting.
   s.put = async (slots, store, { slot, old, next, version, backup, damaged, head, piece, now }) => {
     const there = old && !old.gone, small = ({ turn, version, size, head }) => ({ turn, version, size, head });
     let size = head.length;
-    for (let number = 0, bytes; (bytes = piece()); ++number) { // One after the other, so that no frame has to copy them all.
+    for (let number = 0, bytes; (bytes = piece()); ++number) { // Sequential, so that a frame does not have to copy all of the data.
       size += bytes.length;
       const put = store.put(bytes, [slot, next, number]);
       if (!now) await s.result(put);
@@ -65,13 +66,13 @@ EM_JS(int, engine_save_open, (const char* name, void* who), {
     const before = !backup || !there ? null : damaged ? old.before : small(old);
     const record = { turn: next, version, size, head, before, gone: false };
     s.write(slots, slot, record);
-    store.delete(IDBKeyRange.bound([slot], [slot, before?.turn ?? next], false, true)); // Everything older.
+    store.delete(IDBKeyRange.bound([slot], [slot, before?.turn ?? next], false, true)); // Deletes older data.
     if (old && old.turn !== before?.turn) store.delete(IDBKeyRange.bound([slot, old.turn], [slot, old.turn, []]));
     return record;
   };
-  // Safari ends a transaction when the tab is closed, and in every browser a save that waits for another one never
-  // begins. Small ones are also written as a text, which stays, and the next start puts them in place, unless
-  // somebody saved there since.
+  // Safari aborts a transaction when the tab is closed, and in all browsers a queued transaction does not start then.
+  // Small saves are therefore also written to localStorage. The next start applies them unless the slot has changed
+  // since.
   s.late = s.name + '/late/', s.lates = new Map();
   s.adopt = async (db) => {
     let names = [];
@@ -98,13 +99,13 @@ EM_JS(int, engine_save_open, (const char* name, void* who), {
     s.channel = new BroadcastChannel(s.name);
     s.channel.onmessage = ({ data }) => {
       const record = s.slots.get(data);
-      if (record) record.stale = true; // Until it is read again, nothing goes over it.
+      if (record) record.stale = true; // Prevents overwriting until the record was read again.
       s.look(data).catch(() => {});
     };
   }
   if (typeof document !== 'undefined') {
-    // Firefox stops the script that runs while a tab closes, in the middle, and then tells the next event. So the page
-    // is only away once all was handed over, and the next event finishes what was cut off.
+    // Firefox can interrupt a script while a tab closes and then dispatch the next event. The page counts as left only
+    // after the handler has completed, so that the next event resumes interrupted work.
     let away = document.hidden;
     const signal = s.stop.signal, leave = () => { if (!away) _engine_save_leave(who), away = true; };
     document.addEventListener('visibilitychange', () => { document.hidden ? leave() : away = false; }, { 'signal': signal });
@@ -116,7 +117,7 @@ EM_JS(int, engine_save_open, (const char* name, void* who), {
 });
 EM_JS(void, engine_save_close, (int id), {
   const s = Module['engineSave'][id];
-  s.grab?.(); // What was asked still runs to its end, without the memory of the game.
+  s.grab?.(); // Copies the data of a pending request, which continues without the WebAssembly memory.
   s.stop.abort(), s.closed = true;
   Module['engineSave'][id] = null;
 });
@@ -160,7 +161,7 @@ EM_JS(void, engine_save_ask, (int id, int what, const char* name, int copy, doub
     () => s.run('readwrite', async (slots, store, tx) => { // Write.
       const old = now ? s.slots.get(slot) : s.read(await s.result(slots.get(slot))), there = old && !old.gone;
       const start = memory(0);
-      if (there && old.turn === turn && old.head.length === start.length && old.head.every((byte, i) => byte === start[i])) return { status: GOOD, turn, record: old }; // Another tab found the copy of this one.
+      if (there && old.turn === turn && old.head.length === start.length && old.head.every((byte, i) => byte === start[i])) return { status: GOOD, turn, record: old }; // Another tab has applied the localStorage copy of this save already.
       if (there && !force) {
         if (old.version > version) return { status: NEWER, turn: old.turn, message: `A newer version of the game made the save "${slot}", so it is not overwritten` };
         if (old.stale || (seen >= 0 && old.turn !== seen)) return { status: CHANGED, turn: old.turn, message: `Another tab saved in "${slot}" in the meantime, so it is not overwritten` };
@@ -202,19 +203,19 @@ EM_JS(void, engine_save_ask, (int id, int what, const char* name, int copy, doub
     s.grab = null;
     if (s.closed) return s.channel?.close();
     s.answer = answer;
-    if (typeof document !== 'undefined' && document.hidden) _engine_save_wake(s.who); // No frames come there.
+    if (typeof document !== 'undefined' && document.hidden) _engine_save_wake(s.who); // Hidden pages have no animation frames.
   });
 });
 EM_JS(void, engine_save_late, (int id, const char* name, double turn, double other, double seen, double version, int flags, const unsigned* pieces, int count), {
   const s = Module['engineSave'][id], slot = UTF8ToString(name), old = s.slots.get(slot);
   if (old && !old.gone && !(flags & 1) && (old.version > version || old.stale || (seen >= 0 && old.turn !== seen))) return;
   const all = Array.from({ length: count }, (_, i) => HEAPU8.subarray(HEAPU32[(pieces >> 2) + 2 * i], HEAPU32[(pieces >> 2) + 2 * i] + HEAPU32[(pieces >> 2) + 2 * i + 1]));
-  if (all.reduce((sum, one) => sum + one.length, 0) > 2 << 20) return; // About what fits.
+  if (all.reduce((sum, one) => sum + one.length, 0) > 2 << 20) return; // Approximate capacity of localStorage.
   let text = JSON.stringify([slot, turn, version, !!(flags & 2), !!(flags & 4), all[0].length, [old?.turn ?? 0, other]]) + '\n';
   for (const one of all) for (let at = 0; at < one.length; at += 8192) text += String.fromCharCode(...one.subarray(at, at + 8192));
   try { globalThis['localStorage']['setItem'](s.late + slot, text), s.lates.set(slot, turn); } catch {}
 });
-// Five numbers about the answer, five about each head that was found, and then what they count.
+// Writes five numbers for the answer and five for each header found, followed by the data they describe.
 EM_JS(double*, engine_save_answer, (int id), {
   const s = Module['engineSave'][id], answer = s.answer;
   if (!answer) return 0;
@@ -234,7 +235,7 @@ EM_JS(double*, engine_save_answer, (int id), {
 });
 EM_JS(char*, engine_save_text, (const char* key), {
   let text = "";
-  try { text = globalThis['localStorage']['getItem'](UTF8ToString(key)) ?? ""; } catch {} // The player can turn it off.
+  try { text = globalThis['localStorage']['getItem'](UTF8ToString(key)) ?? ""; } catch {} // Access can be disabled by the user.
   const bytes = new TextEncoder().encode(text), at = _engine_save_memory(bytes.length + 1);
   if (at) HEAPU8.set(bytes, at), HEAPU8[at + bytes.length] = 0;
   return at;
@@ -265,7 +266,7 @@ namespace engine::save {
 namespace detail {
 namespace {
 std::string keyOf(const std::string& studio, const std::string& game) {
-    // Never after the address of the page: a site can give the next version of the game another one.
+    // The name does not depend on the URL, because a host can serve the next version from another address.
     return "raysynapse/" + studio + "/" + game;
 }
 std::string keyOf(const Place& place) {
@@ -333,7 +334,7 @@ class Web final : public Storage {
     }
     static int flags(const Ask& ask) { return (ask.force ? 1 : 0) | (ask.backup ? 2 : 0) | (ask.damaged ? 4 : 0) | (ask.now ? 8 : 0); }
     int id;
-    std::vector<unsigned> pieces; // Address and length of each. The page reads them until it answers.
+    std::vector<unsigned> pieces; // Address and length of each piece. The script reads them until the answer.
 };
 } // namespace
 
@@ -341,7 +342,7 @@ std::unique_ptr<Storage> openStorage(const Store::Options& options, std::functio
     return std::make_unique<Web>(options, std::move(wake), std::move(leave));
 }
 std::string readText(const Place& place, bool before) {
-    if (before) // The browser replaces the text in one step.
+    if (before) // localStorage replaces a value atomically.
         return {};
     const std::unique_ptr<char, decltype(&std::free)> text(engine_save_text(keyOf(place).c_str()), &std::free);
     return text ? text.get() : "";
@@ -371,7 +372,7 @@ EMSCRIPTEN_KEEPALIVE void engine_save_wake(void* who) {
 EMSCRIPTEN_KEEPALIVE void engine_save_leave(void* who) {
     static_cast<engine::save::detail::Web*>(who)->left();
 }
-EMSCRIPTEN_KEEPALIVE void engine_save_chosen(void* call, void* bytes, unsigned size) { // Without a file when the player chose none.
+EMSCRIPTEN_KEEPALIVE void engine_save_chosen(void* call, void* bytes, unsigned size) { // Without a file when the dialog was cancelled.
     const std::unique_ptr<std::function<void(engine::save::Bytes)>> done(static_cast<std::function<void(engine::save::Bytes)>*>(call));
     const std::unique_ptr<void, decltype(&std::free)> file(bytes, &std::free);
     if (const auto* from = static_cast<const std::byte*>(bytes))

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Soft shade behind characters. Included by lights.slang, whose buffer holds the list from word
-// frame.direction.w on, 0 for none. Layout and formulas: engine/render/body-shade.hpp.
-// A camera pipeline turns this off for frames without bodies, on Windows with a program of its own.
-// A branch that is never taken is not enough: the code behind it still takes registers from every pixel.
+// Soft occlusion by characters. Included by lights.slang, whose buffer holds the list from word frame.direction.w on, 0
+// for none. Layout and formulas: engine/render/body-shade.hpp. Frames without bodies use a program without this code,
+// because an untaken branch still costs registers in every pixel.
 #if defined(WEB) && !defined(LIGHT_POINTS)
 [[vk::constant_id(13)]] const bool bodyPass = true;
 #elif defined(BARE_CAMERA)
@@ -10,7 +9,7 @@ static const bool bodyPass = false;
 #else
 static const bool bodyPass = true;
 #endif
-// Light points know the list from constants of their own.
+// Light points read the location of the list from their own constants.
 #ifdef LIGHT_POINTS
 #define SHADE_LIST occlusion.layout.w
 #else
@@ -30,7 +29,7 @@ bool gatherShade(float3 p) {
     uint root=SHADE_LIST;
     shadeRoot=0u;
     [branch] if(root==0u) return false;
-    // A map of the ground lists the bodies in reach of each square, for any eye.
+    // A grid over the ground lists the bodies in reach of each square, independent of the view.
     float2 place=(p.xz-float2(asfloat(lightSet[root+4u]),asfloat(lightSet[root+11u])))*asfloat(lightSet[root+12u]);
     uint2 size=uint2(lightSet[root+2u],lightSet[root+3u]);
     if(!(all(place>=0.) && all(place<float2(size)))) return false;
@@ -59,7 +58,7 @@ float shadeFade(float away,float radius) {
     float x=saturate((away-radius)*asfloat(lightSet[shadeRoot+9u]));
     return square(1.-x*x);
 }
-// own rises to 1 where the surface is the skin or cloth of this limb: right in front of it or inside.
+// own rises to 1 where the surface belongs to this limb: directly in front of it or inside.
 float hiddenSky(float4 a,float3 b,float3 p,float3 n,inout float own) {
     float3 axis=b-a.xyz, d=a.xyz-p;
     float len=length(axis), r=a.w;
@@ -94,7 +93,7 @@ float hiddenLamp(float4 a,float3 b,float3 p,float3 toLight,float dist,float soft
     float covered=saturate((min(away+a.w,w)-max(away-a.w,-w))/(2.*w));
     return covered*covered*(3.-2.*covered)*min(1.,t/a.w);
 }
-// Open share of the light from all around at a surface with this normal.
+// Open share of ambient light at a surface with this normal.
 float shadeSky(float3 p,float3 n) {
     float strength=asfloat(lightSet[shadeRoot+6u]), lighter=asfloat(lightSet[shadeRoot+10u]), open=1., none=0.;
     [branch] if(strength<=0.) return 1.;
@@ -105,7 +104,7 @@ float shadeSky(float3 p,float3 n) {
             bits&=bits-1u;
             float4 a=localRecord(body), b=localRecord(body+4u);
             float away=shadeAway(a.xyz,b.xyz,p), weight=strength*shadeFade(away,a.w), parts=1.;
-            // From afar one thick capsule hides as much as all the limbs.
+            // At a distance one thick capsule replaces the limbs.
             float far=saturate((away-asfloat(lightSet[body+10u]))*asfloat(lightSet[body+11u]));
             [branch] if(far<1.) {
                 uint end=lightSet[body+9u];
@@ -120,7 +119,7 @@ float shadeSky(float3 p,float3 n) {
     }
     return open;
 }
-// Open share of a light whose half shadow is this wide for each metre behind the body.
+// Open share of a light whose penumbra half-width grows by `softness` per metre behind the body.
 float shadeLamp(float3 p,float3 toLight,float dist,float softness) {
     float strength=asfloat(lightSet[shadeRoot+7u]), open=1.;
     [branch] if(strength<=0.) return 1.;
@@ -129,7 +128,7 @@ float shadeLamp(float3 p,float3 toLight,float dist,float softness) {
         [loop] while(bits!=0u) {
             uint body=shadeRoot+16u+16u*(32u*word+uint(firstbitlow(bits)));
             bits&=bits-1u;
-            // Most lamps miss most bodies. The capsule around all the limbs settles it.
+            // Early out: the capsule around all the limbs misses for most lamps.
             float4 a=localRecord(body);
             float3 b=localRecord(body+4u).xyz, axis=b-a.xyz, d=p-a.xyz;
             float aa=dot(axis,axis), al=dot(axis,toLight), den=aa-al*al;

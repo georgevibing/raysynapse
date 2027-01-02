@@ -13,8 +13,8 @@ namespace engine::gpu {
 using namespace engine::webgpu;
 namespace fw = passes::forward;
 
-// The part of gpu::Device that is WebGPU. See passes/forward-device.hpp for its calls. Each view is a submission, so the
-// writes to the shared frame buffers stay in order.
+// WebGPU implementation of gpu::Device. See passes/forward-device.hpp for its interface. Each view
+// is one submission, which keeps the writes to the shared frame buffers ordered.
 struct ForwardAdapter : MapScene {
     using Gpu = webgpu::EffectContext;
     using Recorder = SceneRecorder;
@@ -40,11 +40,11 @@ struct ForwardAdapter : MapScene {
     const bool editable; // Config::materialMaps.
     std::vector<Feed> feeds;
     std::vector<SurfaceMaterial> monitors;
-    // Of the open commands.
+    // State of the open command encoder.
     wgpu::CommandEncoder encoder;
     wgpu::Texture output;
-    std::optional<Submission> maps;    // Publishes an edit of the maps with its first frame.
-    std::shared_ptr<fw::Lease> flight; // Of their view, until the browser says that it is done.
+    std::optional<Submission> maps;    // Publishes a map edit with its first frame.
+    std::shared_ptr<fw::Lease> flight; // Resources of the view, held until the GPU has finished it.
     std::uint64_t serial = 0;
     unsigned turns = 0;
 
@@ -83,6 +83,7 @@ struct ForwardAdapter : MapScene {
             throw std::runtime_error("WebGPU device limits unavailable");
         return limits.maxTextureDimension2D;
     }
+    [[nodiscard]] static std::optional<std::uint64_t> free() { return {}; } // WebGPU does not report free memory.
     [[nodiscard]] unsigned firstSkinned() const { return skin.firstDraw(); }
     [[nodiscard]] fw::Mesh mesh() const {
         return {draws, instanceRuns, {id(vertices), vertices.GetSize()}, {id(indices), indices.GetSize()}, id(sceneLayout)};
@@ -103,7 +104,7 @@ struct ForwardAdapter : MapScene {
     void check() const { submitted.check("WebGPU rejected a display submission. Recreate the device and its targets"); }
     void finish() noexcept {}
     void failed() noexcept { maps.reset(), output = {}; }
-    bool resize(unsigned width, unsigned height, const glm::vec4&) { // The canvas owns the colour behind a picture.
+    bool resize(unsigned width, unsigned height, const glm::vec4&) { // The clear colour belongs to the canvas.
         checkMaps();
         if (!width || !height)
             throw std::invalid_argument("WebGPU requires positive canvas dimensions");

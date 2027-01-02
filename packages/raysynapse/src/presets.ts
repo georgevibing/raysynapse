@@ -20,11 +20,9 @@ export interface Preset {
 }
 export const levels: Readonly<Record<Level, Preset>> = {
   low: { shadowMap: 512, bloom: 0, cascades: 0, pageSize: 128, sunDistance: 0, sunReach: 0, contactShadows: false, reflections: false, bounceLight: false, scale: 'off', history: 'automatic' },
-  medium: { shadowMap: 1024, bloom: 0.15, cascades: 3, pageSize: 1024, sunDistance: 40, sunReach: 320, contactShadows: true, reflections: false, bounceLight: true, scale: 'native', history: 'output' },
-  high: { shadowMap: 2048, bloom: 0.15, cascades: 4, pageSize: 1024, sunDistance: 80, sunReach: 320, contactShadows: true, reflections: true, bounceLight: true, scale: 'native', history: 'automatic' },
+  medium: { shadowMap: 1024, bloom: 0.06, cascades: 3, pageSize: 1024, sunDistance: 40, sunReach: 320, contactShadows: true, reflections: false, bounceLight: true, scale: 'native', history: 'output' },
+  high: { shadowMap: 2048, bloom: 0.06, cascades: 4, pageSize: 1024, sunDistance: 80, sunReach: 320, contactShadows: true, reflections: true, bounceLight: true, scale: 'native', history: 'automatic' },
 };
-/** Bloom of the pyramid filter at every level that has bloom. */
-export const pyramidBloom = 0.06;
 export const sunMap = levels.low.shadowMap;
 
 /** Pages that `sunReach` takes. WIDE_MAPS in engine/render/shadow-pages.hpp. */
@@ -63,7 +61,7 @@ export const effectsOf = (level: Level, penumbra: number, bounce = true): readon
     ['disableLobes', level === 'low'],
     ['contactShadows.enabled', preset.contactShadows],
     ['penumbra', preset.cascades ? Math.fround((penumbra * sunMap) / levels.high.shadowMap) : penumbra],
-    ['finish.bloom', preset.bloom > 0 ? pyramidBloom : 0],
+    ['finish.bloom', preset.bloom],
     ['indirect', bounces ? 1 : 0],
     ['diffuseLight', bounces ? 'probes' : 'off'],
   ];

@@ -1,7 +1,6 @@
 #pragma once
-// Quality::virtualGeometry, the part that needs no graphics card: which meshes are on the graphics card, and the
-// lists of one frame. shaders/clusters.slang walks them. passes/clusters.hpp holds the buffers and records the
-// passes.
+// CPU side of Quality::virtualGeometry: residency of cluster pages and the lists of one frame. shaders/clusters.slang
+// traverses the cluster hierarchy. passes/clusters.hpp owns the buffers and records the passes.
 
 #include "../render/clusters.hpp"
 #include "../render/error-scale.hpp"
@@ -24,7 +23,7 @@
 
 namespace engine::gpu::clusters {
 using render::clusters::NONE;
-// Places in the counters and the draw arguments. shaders/clusters.slang has the same.
+// Indices into the counters and the draw arguments. Mirrored in shaders/clusters.slang.
 enum Counter : unsigned {
     QUEUE_FROM, QUEUE_COUNT, QUEUE_NEXT, QUEUE_TAIL, GROUP_FROM, GROUP_COUNT, GROUP_NEXT, GROUP_TAIL,
     LATER_RECORDS, LATER_CLUSTERS, DRAWN_FROM, DRAWN_COUNT, DRAWN_TAIL, TRIANGLES, ROUND, FULL,
@@ -33,61 +32,59 @@ enum Counter : unsigned {
 enum Argument : unsigned { RECORD_ARGS = 0, GROUP_ARGS = 4, LATER_ARGS = 8, INDEX_ARGS = 12, DRAW_ARGS = 24 };
 constexpr unsigned VIEWS = 512, MOST_BINS = 4096;
 using pyramid::MIPS;
-constexpr unsigned RETRIES = 2; // How often a round that does not fit begins again with more error. See Lists::tries().
-constexpr float LAST = 1e12f;   // This much error leaves the simplest version of everything. See Lists::sure().
-constexpr std::size_t MOST_ALIKE = 768; // Groups of objects among which Lists::sure() searches. It takes less than 0.2 ms with them.
-constexpr float SPARED = 3;       // The most error that shadows take to stay below their aim.
-constexpr unsigned AIM = 6u << 20; // Triangles for the shadow pages of one turn. More would show little and cost much.
-// The passes take turns with the same lists: first the shadow pages that change, a few in each turn, and then the
-// picture. So neither the picture nor another page ever costs a page its detail.
+constexpr unsigned RETRIES = 2; // Restarts of an overflowing round with a larger error. See Lists::tries().
+constexpr float LAST = 1e12f;   // Error at which every mesh uses its coarsest level. See Lists::sure().
+constexpr std::size_t MOST_ALIKE = 768; // Maximum number of object groups searched by Lists::sure(), which then takes less than 0.2 ms.
+constexpr float SPARED = 3;       // Maximum error factor applied to shadows to stay within their triangle budget.
+constexpr unsigned AIM = 6u << 20; // Triangle budget for the shadow pages of one turn.
+// A turn is one use of the shared lists. The changed shadow pages take the first turns, a few pages each, and the
+// camera view takes the last one, so the view and the shadow pages never compete for list space.
 constexpr unsigned PICTURE = 0, SHADOWS = 1, TURNS = SHADOWS + 6;
-using Counts = std::array<std::array<unsigned, BINS>, TURNS>; // What the graphics card reports of a frame.
-constexpr std::uint64_t PACE = 8ull << 20; // Bytes of pages that a picture may bring to the graphics card.
-constexpr unsigned ENTRIES = 1u << 16; // Objects with clusters. The others draw their detail levels.
-constexpr unsigned JOINT_ROWS = 6;         // Of the matrices in Bodies, for each joint.
-constexpr unsigned MOST_JOINTS = 1u << 18; // Of the bodies that one view draws from clusters. 24 MB.
+using Counts = std::array<std::array<unsigned, BINS>, TURNS>; // GPU readback of one frame.
+constexpr std::uint64_t PACE = 8ull << 20; // Maximum bytes of pages uploaded per frame.
+constexpr unsigned ENTRIES = 1u << 16; // Objects with clusters. Further objects draw their discrete levels of detail.
+constexpr unsigned JOINT_ROWS = 6;         // Rows in Bodies per joint.
+constexpr unsigned MOST_JOINTS = 1u << 18; // Joints of all skinned meshes one view draws from clusters. 24 MB.
 
-// How long the lists on the graphics card are, for this many triangles. A frame that needs more is drawn with
-// less detail.
+// Capacities of the GPU lists for a triangle count. A frame that needs more is drawn with a larger error.
 struct Room {
     static constexpr unsigned MOST = 16u << 20, LEAST = 1u << 20;
     unsigned triangles, queue, groups, laterRecords, laterClusters;
-    unsigned drawn; // Clusters. An index holds 25 bits of them.
+    unsigned drawn; // Clusters. The index format has 25 bits for them.
     explicit Room(unsigned count = MOST)
         : triangles(count), queue(count / 32), groups(count / 32), laterRecords(count / 64), laterClusters(count / 64), drawn(count / 64) {}
     [[nodiscard]] unsigned items() const { return queue + groups + laterRecords + laterClusters; }
     [[nodiscard]] static constexpr unsigned counters() { return BINS + 2 * MOST_BINS; }
     [[nodiscard]] static constexpr unsigned arguments() { return DRAW_ARGS + 5 * 2 * MOST_BINS; }
 };
-constexpr float FILLED = .7f; // A list may be this full before a frame asks for more room or more error.
-// How full the fullest list of a frame was.
+constexpr float FILLED = .7f; // Fill level of a list above which a frame requests more capacity or a larger error.
+// Fill level of the fullest list of a frame.
 inline float share(std::span<const unsigned> last, const Room& room) {
     return (std::max)({float(last[TRIANGLES]) / float(room.triangles), float(last[DRAWN_TAIL]) / float(room.drawn),
                        float(last[QUEUE_TAIL]) / float(room.queue), float(last[GROUP_TAIL]) / float(room.groups)});
 }
-// The triangles to aim for in a turn. A browser makes its lists after the shadow pages of the first frame are planned. They are
-// never shorter than LEAST, so that frame has no reason to start with more error.
+// Triangle budget of a turn. In a browser the lists are created after the shadow pages of the first frame are planned.
+// They never hold less than LEAST, so that frame can assume this size.
 inline unsigned aim(unsigned turn, const Room& room) { return turn >= SHADOWS ? std::clamp(room.triangles, Room::LEAST, AIM) : room.triangles; }
-// The error to start the picture with, after one that needed `last`. `seeds` are the entries of its first queue.
-// Rather guess too low. That costs time and no detail, because the turn then takes more by itself.
+// Initial error factor of the camera turn, based on the last result `last`. `seeds` is the size of its first queue. A
+// low estimate only costs time, because the turn restarts with a larger error when it overflows.
 inline float coarser(std::span<const unsigned> last, const Room& room, std::size_t seeds) {
     const float used = std::bit_cast<float>(last[COARSER]);
     if (!(used > 1) || !last[SEEDS])
         return 1;
-    if (used >= LAST) // How full its lists were says nothing about the error that would have been enough.
+    if (used >= LAST) // At this error the fill level does not indicate which error would have sufficed.
         return 2 * (std::max)(1.f, std::bit_cast<float>(last[TRIED]));
-    // How full the lists would be. Twice the error leaves about half.
+    // Estimated fill level. Doubling the error roughly halves it.
     const float least = used * share(last, room) * (std::min)(1.f, float(seeds) / float(last[SEEDS])) / FILLED;
-    // Keep what fits, unless there is room to spare, so that a steady scene keeps a steady error.
+    // Keep an error that fits, unless there is clear headroom, so that it stays constant in a static scene.
     return least > .8f * used ? used : (std::max)(1.f, least);
 }
-// The lists begin short and grow with what a scene needs, so that a small game does not pay for a large one.
+// Capacity of the lists. Starts small and grows with the demand of the scene.
 class Growth {
   public:
     unsigned most = Room::MOST; // Triangles. See Room.
-    // Before a frame with `seeds` in its first queue, whose objects have `detail` triangles together. Returns the
-    // triangles that the lists should hold. Guesses for the first frame and leaves the rest to saw(): a picture
-    // seldom needs more than three triangles for each pixel.
+    // Triangle capacity for a frame with `seeds` entries in its first queue, whose objects have `detail` triangles in
+    // total. The first frame is estimated at up to three triangles per pixel, later frames are adjusted by saw().
     [[nodiscard]] unsigned before(unsigned now, std::size_t seeds, std::uint64_t detail, glm::uvec2 pixels) const {
         if (!now) {
             // Saturate before multiplying. The raw counts need not fit the GPU budget.
@@ -100,15 +97,15 @@ class Growth {
             now *= 2;
         return (std::min)(now, most);
     }
-    // The shortest lists whose first queue holds `seeds`, or as many of them as one can.
+    // Smallest capacity whose first queue holds `seeds`, limited to `most`.
     [[nodiscard]] unsigned least(std::size_t seeds) const {
-        const auto one = std::uint64_t(Room::LEAST) / Room(Room::LEAST).queue; // Triangles for each.
+        const auto one = std::uint64_t(Room::LEAST) / Room(Room::LEAST).queue; // Triangles per queue entry.
         if (seeds > most / one)
             return most;
         return unsigned((std::min)(std::bit_ceil((std::max)(seeds * one, std::uint64_t(Room::LEAST))), std::uint64_t(most)));
     }
-    // After a turn that has finished. One that had to take more error waits less. A cut draws every shadow at once.
-    // That passes, and is no reason to grow as far as it asks.
+    // Call after a turn has finished. A turn that needed a larger error grows sooner. A camera cut redraws every shadow
+    // page at once, and this transient peak does not trigger growth.
     unsigned saw(std::span<const unsigned> last, const Room& room, unsigned turn) {
         const auto limit = turn >= SHADOWS ? (std::min)(AIM, most) : most;
         auto& times = pressed[turn];
@@ -126,18 +123,17 @@ class Growth {
     }
 
   private:
-    static constexpr unsigned PATIENCE = 8, HURRY = 4; // Finished frames in a row.
+    static constexpr unsigned PATIENCE = 8, HURRY = 4; // Consecutive finished frames.
     std::array<unsigned, TURNS> pressed{};
 };
 constexpr unsigned ITEM_BYTES = 16, DRAWN_BYTES = 48, ENTRY_BYTES = 32;
 
 struct Entry {
-    glm::uvec4 place{0}; // Instance, mesh, bits, and a float: how far its shader moves a corner. A body has the place of
-                         // its first joint in Bodies above the bits.
-    glm::vec4 scale{0};  // Its error in pixels and in shadow texels, its size, and its size a frame ago.
+    glm::uvec4 place{0}; // Instance, mesh, bits, vertex displacement bound as a float. For a skinned mesh, the first joint in Bodies is stored above the bits.
+    glm::vec4 scale{0};  // Error scale in pixels and in shadow texels, object scale, and object scale of the last frame.
 };
 static_assert(sizeof(Entry) == ENTRY_BYTES);
-enum EntryBits : unsigned { MIRRORED = 1, BOTH_SIDES = 2, WHOLE = 4, JOINT = 256 }; // WHOLE draws all triangles of a cluster.
+enum EntryBits : unsigned { MIRRORED = 1, BOTH_SIDES = 2, WHOLE = 4, JOINT = 256 }; // WHOLE disables triangle culling within a cluster.
 
 struct View {
     glm::mat4 vp{1};
@@ -152,8 +148,8 @@ struct View {
     }
 };
 static_assert(sizeof(View) == 96);
-// The error in units of a mesh that a view allows wherever a part of the mesh lies in this sphere. `scale` as in Entry.
-// See `fits` in shaders/clusters.slang.
+// Largest error in mesh units that a view allows for a bounding sphere. `scale` as in Entry. See `fits` in
+// shaders/clusters.slang.
 inline float allowed(const View& view, const glm::vec4& sphere, float scale) {
     const auto& m = view.vp;
     const float w = glm::dot(glm::vec4(m[0][3], m[1][3], m[2][3], m[3][3]), glm::vec4(glm::vec3(sphere), 1)), spread = view.depths.w * sphere.w;
@@ -162,35 +158,37 @@ inline float allowed(const View& view, const glm::vec4& sphere, float scale) {
 
 struct Constants {
     glm::uvec4 sizes{0}, lists{0}, tree{0}, asks{0};
-    glm::vec4 screen{0}; // Pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is of use.
+    glm::vec4 screen{0}; // Size in pixels or texels, 1 with reversed depth, 1 when the depth of the last frame is valid.
     std::array<glm::uvec4, MIPS> mips{};
     glm::mat4 before{1};
     std::array<View, VIEWS> views{};
 };
 static_assert(sizeof(Constants) == 49552);
 
-// The most that the lists hold for one object, or for all of a turn.
+// Maximum list usage of one object or of a whole turn.
 struct Need {
-    std::uint64_t triangles = 0, clusters = 0; // That are drawn.
-    std::uint64_t groups = 0, nodes = 0;       // Records of the tree that it visits. Nodes have others below them.
+    std::uint64_t triangles = 0, clusters = 0; // Drawn.
+    std::uint64_t groups = 0, nodes = 0;       // Visited hierarchy records. Nodes have children.
     Need& operator+=(const Need& other) {
         triangles += other.triangles, clusters += other.clusters, groups += other.groups, nodes += other.nodes;
         return *this;
     }
     friend Need operator*(const Need& one, std::uint64_t count) { return {one.triangles * count, one.clusters * count, one.groups * count, one.nodes * count}; }
 };
-// Whether so many quarters of the lists hold that and a first queue of `seeds`. A turn may aim for fewer `triangles` than fit.
+// True when `quarters` fourths of the lists hold `all` and a first queue of `seeds`. `triangles` is the budget of the
+// turn.
 inline bool holds(const Room& room, const Need& all, std::size_t seeds, unsigned quarters, unsigned triangles) {
     return 4 * all.triangles <= std::uint64_t(quarters) * triangles && 4 * all.clusters <= std::uint64_t(quarters) * room.drawn && all.clusters <= room.laterClusters &&
            seeds + all.nodes <= room.queue && all.groups <= room.groups && all.nodes + all.groups <= room.laterRecords;
 }
-// What a mesh may need, by the error that a view allows where it allows least. Elsewhere something coarser draws.
+// Upper bound of the list usage of a mesh as a function of the smallest error allowed by a view. Other parts of the
+// mesh use coarser clusters.
 class Needs {
   public:
     Needs() = default;
     explicit Needs(const render::clusters::Data& mesh) {
         namespace clusters = render::clusters;
-        struct Step { // At this error in this place so many triangles and clusters more are drawn, or fewer.
+        struct Step { // Change in the number of triangles and clusters at this error and position.
             std::array<float, 5> where;
             std::int64_t triangles, pieces;
         };
@@ -200,7 +198,7 @@ class Needs {
             if (r.error > 0 && r.error < 1e20f)
                 least = (std::min)(least, r.error), last = (std::max)(last, r.error);
             for (std::uint32_t k = 0; r.group() && k < (r.count & ~clusters::GROUP); ++k) {
-                // Nobody knows the size of one that is still in a file, nor what is finer.
+                // For a page that is not loaded, neither its size nor its finer clusters are known.
                 const bool here = mesh.here(r.to);
                 const auto c = here ? clusters::cluster(mesh.page(r.to), r.at + k) : clusters::Cluster{};
                 const std::int64_t triangles = here ? c.triangles() : clusters::TRIANGLES;
@@ -213,8 +211,8 @@ class Needs {
             first = step(least);
         of.resize(last > 0 ? step(last) - first + 3 : 1);
         std::ranges::sort(steps, {}, &Step::where);
-        // From the coarsest to the finest. Where a simpler version has more than what it replaces, a view that takes it there
-        // alone needs that many more.
+        // From coarse to fine. A coarser cluster group can have more triangles than the finer group it replaces. A view
+        // that uses it only there needs the difference in addition.
         std::int64_t triangles = 0, pieces = 0, moreTriangles = 0, morePieces = 0;
         auto next = steps.size();
         for (auto k = of.size(); k--;) {
@@ -231,26 +229,26 @@ class Needs {
         for (const auto& r : mesh.records)
             for (std::size_t k = 0; k < of.size() && (!k || r.error > at(k)); ++k)
                 ++(r.group() ? of[k].groups : of[k].nodes);
-        // The lists hold 32 triangles and half a cluster for each place in the first queue. See Room.
+        // The lists hold 32 triangles and half a cluster per entry of the first queue. See Room.
         const auto& end = simplest();
         places = (std::max)({1.f, float(end.triangles) / 96, float(end.clusters) * 2 / 3, float(end.nodes + end.groups) / 2});
-        // Around all places where an error is measured.
+        // Bounding sphere of all positions at which the error is evaluated.
         const auto roots = std::span(mesh.records).first((std::min)(std::size_t(mesh.head.roots), mesh.records.size()));
         for (const auto& r : roots)
             sphere += glm::vec4(glm::vec3(r.sphere), 0) / float(roots.size());
         for (const auto& r : roots)
             sphere.w = (std::max)(sphere.w, glm::distance(glm::vec3(sphere), glm::vec3(r.sphere)) + r.sphere.w);
     }
-    // `error` in units of the mesh.
+    // `error` in mesh units.
     [[nodiscard]] const Need& most(float error) const {
         const auto k = step(error);
         return of[error > 0 && k >= first ? (std::min)(std::size_t(k - first) + 1, of.size() - 1) : 0];
     }
-    // Its simplest version, which nothing replaces.
+    // The coarsest level.
     [[nodiscard]] const Need& simplest() const { return of.back(); }
-    // Errors a quarter of a doubling apart, from 1 on.
+    // Error factors from 1 on, four per doubling.
     static float quarters(unsigned k) { return std::array{1.f, 1.18920712f, 1.41421356f, 1.68179283f}[k % 4] * float(1ull << (k / 4)); }
-    // Two errors with the same number need the same of every mesh, also when both are multiplied with one of quarters().
+    // Errors with equal keys have the same Need for every mesh, also after multiplication with quarters().
     static unsigned alike(float error) {
         const auto at = step(error);
         unsigned out = at;
@@ -259,19 +257,19 @@ class Needs {
         return out;
     }
     glm::vec4 sphere{0};
-    // A view whose objects have so many places together, and at most a quarter of its first queue, holds the simplest version
-    // of all of them in three quarters of its lists.
+    // Claim of the mesh on the first queue. When the claims of a view sum to at most a quarter of that queue, three
+    // quarters of the lists hold the coarsest level of all its objects.
     float places = 1;
 
   private:
-    // Four steps for each doubling. The first one of `of` stands for no error at all.
+    // Four steps per doubling. Entry 0 of `of` is for zero error.
     static unsigned step(float error) { return std::bit_cast<unsigned>(error) >> 21; }
     [[nodiscard]] float at(std::size_t k) const { return k ? std::bit_cast<float>(unsigned(first + k - 1) << 21) : 0; }
     unsigned first = 0;
     std::vector<Need> of = std::vector<Need>(1);
 };
 
-// Free places in a list, in order.
+// Sorted free-list allocator.
 class Places {
     struct Gap {
         unsigned first, count;
@@ -308,32 +306,32 @@ class Places {
     }
 };
 
-// Whether a device has the memory for something. Later: it has to ask first and does not know yet.
+// Result of a memory request. later: the result is not available yet.
 enum class Fit { yes, later, no };
-constexpr const char* COMING = "The clusters are on their way to the graphics card";
-constexpr const char* SHORT = "The graphics card has too little free memory for clusters";
+constexpr const char* COMING = "The clusters are not in GPU memory yet";
+constexpr const char* SHORT = "The GPU has too little free memory for clusters";
 
-// What is on the graphics card. `tree` holds the entries of the frame with the matrices of its bodies, the meshes, their
-// records, where each page lies in `pool`, and which joints each record follows. Both grow with the meshes, and the tree
-// with the joints in view. When treeBytes() rises everything in the tree copies again. When poolBytes() rises the device
-// keeps what the pool held.
+// GPU residency of the cluster meshes. `tree` holds the entries of the frame with the joint matrices, the meshes, their
+// records, the page table into `pool`, and the joints of each record. Both buffers grow with the meshes, and the tree
+// also with the joints in view. When treeBytes() grows, the whole tree is uploaded again. When poolBytes() grows, the
+// device preserves the contents of the pool.
 //
-// A mesh is there with the pages of its simplest version. The others come at once while all of them fit the pool.
-// Otherwise the graphics card says each frame which pages it looked for, and the most useful ones stay.
+// A resident mesh always has the pages of its coarsest level. The remaining pages are uploaded at once while all of them
+// fit the pool. Otherwise the GPU reports the requested pages each frame and the most useful ones stay resident.
 class Store {
   public:
     struct Copy {
-        bool pool;             // Else into the tree.
-        std::uint64_t to;      // Bytes.
+        bool pool;             // Otherwise into the tree.
+        std::uint64_t to;      // Byte offset.
         std::vector<unsigned> own;
-        std::span<const std::byte> bytes; // In `own`, or in a mesh that stays while the copy waits.
+        std::span<const std::byte> bytes; // Points into `own`, or into a mesh that `keeps` holds alive.
         std::shared_ptr<const render::clusters::Data> keeps;
-        unsigned mesh = NONE, page = NONE; // The page in the table.
+        unsigned mesh = NONE, page = NONE; // Index in the page table.
     };
-    // Gets a new size of the pool and says whether the device has the memory for it.
+    // Creates a larger pool. Returns false when the device has too little memory.
     using Makes = std::function<bool(std::uint64_t poolBytes)>;
-    // For a device that must ask before it can grow: gets the new sizes, and after a yes has both. Nothing grows without
-    // one. What needs the room then waits for the next follow(), and all that is there already goes on.
+    // For devices with asynchronous allocation: requests new sizes and returns Fit::yes once both are available. Until
+    // then nothing grows, pending meshes wait for the next follow(), and resident data stays in use.
     std::function<Fit(std::uint64_t treeBytes, std::uint64_t poolBytes)> fits;
     Store() = default;
     Store(const Store&) = delete;
@@ -342,7 +340,7 @@ class Store {
         for (const auto i : reads)
             (void)unread(i);
     }
-    // The pool never takes more than `poolBytes`.
+    // `poolBytes` is the upper limit of the pool size.
     Store(std::uint64_t poolBytes, unsigned entries) : entryCount(entries) {
         most.words = unsigned((std::min)(poolBytes / 4, std::uint64_t(NONE - 1)));
         most.meshes = 1u << 16;
@@ -351,7 +349,7 @@ class Store {
         most.names = most.records * 4;
     }
 
-    [[nodiscard]] unsigned meshBase() const { return entryCount * 2 + size.joints * JOINT_ROWS; } // In uvec4.
+    [[nodiscard]] unsigned meshBase() const { return entryCount * 2 + size.joints * JOINT_ROWS; } // In units of uvec4.
     [[nodiscard]] unsigned recordBase() const { return meshBase() + size.meshes * 3; }
     [[nodiscard]] unsigned pageBase() const { return recordBase() + size.records * 3; }
     [[nodiscard]] unsigned nameBase() const { return pageBase() + (size.pages + 3) / 4; }
@@ -360,37 +358,37 @@ class Store {
     [[nodiscard]] std::uint64_t mostBytes() const { return 4ull * most.words; }
     [[nodiscard]] std::uint64_t used() const { return 4ull * usedWords; }
     [[nodiscard]] unsigned entries() const { return entryCount; }
-    [[nodiscard]] unsigned missing() const { return absent; } // Meshes that did not fit.
-    [[nodiscard]] unsigned coming() const { return expected; } // Meshes that wait until `fits` knows.
-    [[nodiscard]] unsigned changes() const { return edits; }   // How often meshes came or went.
-    [[nodiscard]] Fit answer() const { return told; }          // What `fits` said last in follow(), hold() or turn().
-    // Whether pages come and go, how long their table is, and how many are not there that a view looked for in its last
-    // answer. A frame without an answer and the answer of another view do not change what a view still needs.
+    [[nodiscard]] unsigned missing() const { return absent; } // Meshes without space.
+    [[nodiscard]] unsigned coming() const { return expected; } // Meshes waiting for the result of `fits`.
+    [[nodiscard]] unsigned changes() const { return edits; }   // Number of added and removed meshes, as a revision counter.
+    [[nodiscard]] Fit answer() const { return told; }          // Last result of `fits` in follow(), hold() or turn().
+    // True when pages are streamed, the size of the page table, and the number of requested pages that are not
+    // resident. Each view keeps the requests of its last readback until the next one.
     [[nodiscard]] bool streams() const { return scarce; }
     [[nodiscard]] unsigned pageCount() const { return size.pages; }
     [[nodiscard]] std::uint64_t askBytes() const { return scarce ? 4ull * size.pages : 0; }
-    [[nodiscard]] std::uint64_t mostAskBytes() const { return 4ull * most.pages; } // With a pool of full size.
-    // Until the first answer nobody knows what a view needs, and all that is not there counts.
+    [[nodiscard]] std::uint64_t mostAskBytes() const { return 4ull * most.pages; } // For a pool of maximum size.
+    // Before the first readback every missing page counts.
     [[nodiscard]] unsigned waiting() const {
         return looked && !clock ? unsigned(std::ranges::count_if(pages, [](const Page& p) { return p.mesh != NONE && p.at == NONE; })) : lacking;
     }
-    // A frame that looks for pages is on its way to the graphics card.
+    // Call when a frame that reports page requests was submitted.
     void looks() { looked = true; }
-    // Pages that a file did not give although the last picture looked for them, and why.
+    // Requested pages that could not be read, and the last error.
     [[nodiscard]] unsigned failed() const { return broken; }
     [[nodiscard]] const std::string& error() const { return trouble; }
-    // Rises whenever a page comes in after its mesh, and whether none has for a few pictures.
+    // Counter of pages uploaded after their mesh, and whether none has arrived for several frames.
     [[nodiscard]] std::uint64_t arrivals() const { return arrived; }
     [[nodiscard]] std::uint64_t arrival(unsigned mesh) const { return has(mesh) ? slots[mesh].arrival : 0; }
     void trackTiles() { tiles = true; }
     [[nodiscard]] bool quiet() const { return lastArrival + 4 < clock && reads.empty(); }
-    // Every mesh follows joints.
+    // True when every mesh is skinned.
     [[nodiscard]] bool bodiesAlone() const { return bodies; }
-    // A body draws its detail levels until all its pages are there. Whether they are, and whether any still waits for a
-    // turn(). A page of another mesh, or one that a view asked for, comes at once.
+    // A skinned mesh draws its discrete levels of detail until all its pages are uploaded. settled: all are uploaded.
+    // owes: uploads are waiting for turn(). Pages of other meshes and requested pages are uploaded at once.
     [[nodiscard]] bool settled(std::uint32_t mesh) const { return !slots[mesh].owed; }
     [[nodiscard]] bool owes() const { return !later.empty() || (tiles && !reads.empty()); }
-    // Room for the matrices of so many joints, up to MOST_JOINTS. Before a frame begins.
+    // Reserves space for the matrices of `joints` joints, up to MOST_JOINTS. Call before a frame begins.
     [[nodiscard]] unsigned joints() const { return size.joints; }
     void hold(std::size_t joints) {
         auto wanted = size;
@@ -399,7 +397,7 @@ class Store {
         (void)grow(wanted);
     }
 
-    // Follow the meshes of the scene.
+    // Synchronizes residency with the meshes of the scene.
     void follow(const render::clusters::Set& set) {
         const auto count = (std::min)(set.meshes.size(), std::size_t(most.meshes));
         if (slots.size() < count)
@@ -436,8 +434,8 @@ class Store {
             wanted.words = (std::max)(usedWords, unsigned(all));
         told = Fit::yes;
         (void)grow(wanted);
-        // Without a yes for more room a new mesh comes as a whole or not at all. In pieces it would show coarse ones first,
-        // and its detail levels look better.
+        // Without confirmed memory a new mesh is added completely or not at all. A partially resident mesh would show
+        // coarse clusters, which look worse than its discrete levels of detail.
         std::uint64_t whole = 0;
         for (const auto& slot : slots)
             whole += slot.there ? slot.words : 0;
@@ -450,15 +448,15 @@ class Store {
                 else
                     ++(told == Fit::later ? expected : absent);
             }
-        if (!scarce) // Also what stayed away while there was too little room.
+        if (!scarce) // Also retries pages that had no space before.
             for (unsigned i = 0, last = NONE; i < pages.size(); ++i)
                 if (pages[i].mesh != NONE && pages[i].at == NONE && (told == Fit::later || !bring(i))) {
                     scarce = true;
                     expected += told == Fit::later && std::exchange(last, pages[i].mesh) != pages[i].mesh;
                 }
     }
-    // What a view looked for in a frame that has finished: a number for each page of the table, 0 for none, which
-    // rises with the error that shows without the page. See `ask` in shaders/clusters.slang.
+    // Page requests read back from a finished frame, one value per page of the table. 0 means not requested, larger
+    // values mean a larger error without the page. See `ask` in shaders/clusters.slang.
     void asked(std::span<const unsigned> wants, unsigned view = 0) {
         ++clock;
         if (lacks.size() <= view)
@@ -473,11 +471,11 @@ class Store {
                     asks.push_back(i), own.push_back(i);
             }
     }
-    // Once a frame: bring in what was asked for, at most `bytes` and what the last page has more. Then write what
-    // changed in the table into `copies`. As much again of the pages that wait goes there too.
+    // Call once per frame. Uploads requested pages, up to `bytes` plus the remainder of the last page, and up to `bytes` of
+    // deferred pages, then writes the changed page table entries into `copies`.
     //
-    // poolBytes() may rise here. A device that cannot make a longer pool afterwards passes `makes`, which then comes
-    // before anything has a place in the new part. Where it says no, pages stay away as with a full pool.
+    // poolBytes() may grow here. A device whose pool allocation can fail passes `makes`, which is called before anything is
+    // placed in the new range. When it returns false, pages stay out as with a full pool.
     void turn(std::uint64_t bytes, const Makes& makes = {}) {
         told = Fit::yes;
         std::size_t sent = 0;
@@ -492,14 +490,14 @@ class Store {
         if (tiles)
             asks.insert(asks.end(), reads.begin(), reads.end());
         if (!asks.empty()) {
-            // What shows the most error comes first.
+            // By descending error.
             order(asks, [&](unsigned i) { return ~std::uint64_t(pages[i].want); }, false);
             asks.erase(std::ranges::unique(asks).begin(), asks.end());
             leaving.clear();
             for (unsigned i = 0; i < pages.size(); ++i)
                 if (pages[i].at != NONE && !pages[i].pinned)
                     leaving.push_back(i);
-            // What nobody has looked for goes first, the longest ago first of all, and then what shows the least error.
+            // Eviction order: pages not requested recently, oldest first, then by ascending error.
             order(leaving, [&](unsigned i) {
                 constexpr auto MOST = (std::uint64_t(1) << 31) - 1;
                 return (idle(i) ? (std::min)(pages[i].seen, MOST) : MOST + 1) << 32 | pages[i].want;
@@ -520,7 +518,7 @@ class Store {
             asks.clear();
             leaving.clear();
             next = 0;
-            if (refused) // The rest would only keep what shows more from being read.
+            if (refused) // Lower-priority reads would block the queue for more important pages.
                 std::erase_if(reads, [&](unsigned i) { return pages[i].want < refused && unread(i); });
         }
         count();
@@ -530,7 +528,7 @@ class Store {
     [[nodiscard]] const render::clusters::Data& data(std::uint32_t mesh) const { return *slots[mesh].data; }
     [[nodiscard]] const Needs& needs(std::uint32_t mesh) const { return slots[mesh].needs; }
     [[nodiscard]] unsigned firstRecord(std::uint32_t mesh) const { return slots[mesh].record; }
-    // About how many triangles the mesh has, from the usual size of one with all its simpler versions.
+    // Estimated triangle count from the average size of a mesh with all its levels.
     [[nodiscard]] std::uint64_t triangles(std::uint32_t mesh) const { return slots[mesh].words / 7; }
     std::vector<Copy> copies;
 
@@ -540,37 +538,38 @@ class Store {
         render::clusters::Coarser coarser;
         bool there = false;
         unsigned record = 0, page = 0, name = 0;
-        unsigned owed = 0;       // Its pages in `later`.
-        std::uint64_t words = 0; // Of all its pages.
+        unsigned owed = 0;       // Number of its pages in `later`.
+        std::uint64_t words = 0; // Size of all its pages.
         Needs needs;
         std::uint64_t arrival = 0;
     };
-    struct Page { // Of the table.
+    struct Page { // Entry of the page table.
         unsigned mesh = NONE, number = 0;
-        unsigned at = NONE;     // Its place in the pool.
-        unsigned finer = 0;     // Pages that need it and are there.
+        unsigned at = NONE;     // Offset in the pool.
+        unsigned finer = 0;     // Resident pages that depend on this one.
         unsigned want = 0;
         bool pinned = false, changed = false, counted = false;
-        std::uint64_t seen = 0; // When a view last looked for it.
-        // For one that its mesh keeps in a file. `read` holds it until it has room.
+        std::uint64_t seen = 0; // Clock value of the last request.
+        // For a page that is read from a file. `read` holds the data until the page has space in the pool.
         bool reading = false;
         unsigned fails = 0;
-        std::uint64_t again = 0; // When to try once more.
+        std::uint64_t again = 0; // Clock value of the next retry.
         std::vector<unsigned> read;
     };
     enum class Got { yes, later, full };
     struct Size {
         unsigned words = 0, meshes = 0, records = 0, pages = 0;
-        unsigned names = 0;  // Words that say which joints the records of bodies follow.
-        unsigned joints = 0; // Whose matrices a frame has room for.
+        unsigned names = 0;  // Words for the joint lists of skinned records.
+        unsigned joints = 0; // Joint capacity per frame.
         bool operator==(const Size&) const = default;
     };
-    static constexpr std::uint64_t IDLE = 60; // Pictures without a look, after which a page may go for any other.
-    static constexpr unsigned READS = 64;     // Pages on their way or waiting for room, 8 MiB at most.
-    // A body has the number of its joints before what its file says about the records. In whole steps of 16 bytes.
+    static constexpr std::uint64_t IDLE = 60; // Frames without a request after which a page can be replaced by any other.
+    static constexpr unsigned READS = 64;     // Maximum pages in flight or waiting for space, at most 8 MiB.
+    // The joint count followed by the joint lists of the records, rounded up to 16 bytes.
     [[nodiscard]] static unsigned nameCount(const render::clusters::Data& data) { return data.body ? (unsigned(data.joints.size()) + 4) & ~3u : 0; }
     [[nodiscard]] bool idle(unsigned i) const { return pages[i].seen + IDLE < clock; }
-    // By rank, then by number, or by falling number with `down`. One kind of sort keeps a browser game small.
+    // Sorts by rank, then by index, descending with `down`. A single sort instantiation reduces the size of the browser
+    // build.
     void order(std::vector<unsigned>& list, const auto& rank, bool down) {
         ranked.clear();
         for (const auto i : list)
@@ -580,7 +579,7 @@ class Store {
             list[k] = down ? ~ranked[k].second : ranked[k].second;
     }
 
-    // Grows by half at least, so that a world that loads piece by piece does not move everything each time.
+    // Grows by at least half, so that incremental loading does not reallocate every time.
     [[nodiscard]] static unsigned more(unsigned has, unsigned want, unsigned limit, unsigned step) {
         if (want <= has)
             return has;
@@ -591,7 +590,7 @@ class Store {
     [[nodiscard]] std::uint64_t treeBytes(const Size& of) const {
         return 16ull * (entryCount * 2 + of.joints * JOINT_ROWS + (of.meshes + of.records) * 3 + (of.pages + 3) / 4) + 4ull * of.names;
     }
-    // Room for this much, as far as it may. Returns whether anything grew.
+    // Grows the buffers toward `wanted` within their limits. Returns true when anything grew.
     bool grow(const Size& wanted) {
         const auto old = size;
         const Size longer{wordsFor(wanted.words), more(old.meshes, wanted.meshes, most.meshes, 64),
@@ -622,7 +621,7 @@ class Store {
     void remove(unsigned mesh) {
         auto& slot = slots[mesh];
         if (slot.there) {
-            // What still waits would only keep it in memory until a frame draws clusters.
+            // Pending copies would keep the removed mesh in memory until the next frame with clusters.
             for (auto* waits : {&copies, &later})
                 std::erase_if(*waits, [&](const Copy& c) { return c.mesh == mesh; });
             for (unsigned p = 0; p < slot.data->head.pages; ++p) {
@@ -641,13 +640,13 @@ class Store {
         }
         slot = {};
     }
-    // Give a mesh its part of the tree and the pages that it always needs.
+    // Allocates the tree range of a mesh and uploads its permanently resident pages.
     bool place(unsigned mesh) {
         auto& slot = slots[mesh];
         const auto records = unsigned(slot.data->records.size()), count = slot.data->head.pages;
         const auto take = [&](Places& from, unsigned many, unsigned Size::*what) {
             auto first = from.take(many);
-            if (auto wanted = size; !first) { // There may be enough in all and no gap that is long enough.
+            if (auto wanted = size; !first) { // The free space can be fragmented.
                 wanted.*what = unsigned((std::min)(std::uint64_t(size.*what) + many, std::uint64_t(most.*what)));
                 if (grow(wanted))
                     first = from.take(many);
@@ -691,7 +690,7 @@ class Store {
         return true;
     }
     [[nodiscard]] unsigned words(unsigned i) const { return slots[pages[i].mesh].data->size(pages[i].number); }
-    // A page and the coarser ones it needs, those first. Reads of all of them start together.
+    // Uploads a page after the coarser pages it depends on. Reads of all of them start together.
     Got chain(unsigned i, std::uint64_t& taken, const Makes& makes) {
         bool ready = fetch(i);
         for (const auto above : slots[pages[i].mesh].coarser.of(pages[i].number)) {
@@ -710,7 +709,8 @@ class Store {
         taken += 4ull * words(i);
         return bring(i, makes) ? Got::yes : Got::full;
     }
-    // Whether the words of a page are in memory. Else it reads them, unless what shows more had no room last time.
+    // True when the data of a page is in memory. Otherwise starts a read, unless more important pages had no space in
+    // the last turn.
     bool fetch(unsigned i) {
         auto& page = pages[i];
         const auto& data = *slots[page.mesh].data;
@@ -738,7 +738,7 @@ class Store {
             }
             break;
         case render::clusters::Source::State::failed: why = data.source->error(); break;
-        case render::clusters::Source::State::none: break; // Another device took it.
+        case render::clusters::Source::State::none: break; // Consumed by another device.
         }
         page.read = {};
         page.reading = false;
@@ -749,7 +749,7 @@ class Store {
         }
         return false;
     }
-    // Let go of what was read for a view that has moved on.
+    // Discards data read for requests that are no longer current.
     void forget() {
         std::erase_if(reads, [&](unsigned i) { return (idle(i) || !(pages[i].reading || !pages[i].read.empty())) && unread(i); });
         ceiling = std::exchange(refused, 0);
@@ -770,7 +770,7 @@ class Store {
             if ((longer == size.words || !makes || makes(4ull * longer)) && grow(wanted))
                 at = freeWords.take(count);
         }
-        if (!at && told == Fit::later) // The room is on its way, so nothing has to leave for it.
+        if (!at && told == Fit::later) // The pool is about to grow, so nothing is evicted.
             return false;
         while (!at && leave(pages[i].want))
             at = freeWords.take(count);
@@ -783,7 +783,7 @@ class Store {
         for (const auto above : slot.coarser.of(page.number))
             ++pages[slot.page + above].finer;
         if (page.read.empty()) {
-            const bool waits = slot.data->body && !scarce; // Nobody asks for it, so it may take its time.
+            const bool waits = slot.data->body && !scarce; // Not requested by a view, so the upload can be deferred.
             slots[page.mesh].owed += waits;
             borrow(waits ? later : copies, page.mesh, true, 4ull * *at, std::as_bytes(slot.data->page(page.number)), i);
         } else {
@@ -797,7 +797,8 @@ class Store {
         }
         return true;
     }
-    // Send away the page that shows least, for one that shows clearly more. Two pages would otherwise take turns.
+    // Evicts the page with the smallest error when the new one is at least 1.5 times as important. This hysteresis
+    // prevents two pages from replacing each other repeatedly.
     bool leave(unsigned want) {
         while (next < leaving.size()) {
             const auto i = leaving[next];
@@ -822,7 +823,7 @@ class Store {
         freeWords.give(std::exchange(pages[i].at, NONE), words(i));
         usedWords -= words(i);
     }
-    // What the views still need. A view that no longer draws is out of it after a while.
+    // Counts the pages the views still need. Requests of views that stopped drawing expire.
     void count() {
         lacking = broken = 0;
         for (auto& own : lacks) {
@@ -835,7 +836,7 @@ class Store {
             for (const auto i : own)
                 pages[i].counted = false;
     }
-    // Its part of the tree, without the table.
+    // Uploads the tree range of a mesh, without the page table.
     void describe(unsigned mesh) {
         const auto& slot = slots[mesh];
         auto head = slot.data->head;
@@ -849,7 +850,7 @@ class Store {
             copy(mesh, 4ull * head.joints, std::span<const unsigned>(names));
         }
         copy(mesh, 16ull * (meshBase() + 3 * mesh), std::span<const render::clusters::Mesh>(&head, 1));
-        // A record names those below it from the start of its mesh, so it copies as it is.
+        // Child indices are relative to the first record of the mesh, so the records are copied unchanged.
         borrow(copies, mesh, false, 16ull * (recordBase() + 3ull * slot.record), std::as_bytes(std::span(slot.data->records)));
         for (unsigned p = 0; p < head.pages; ++p)
             pages[slot.page + p].changed = true;
@@ -881,58 +882,59 @@ class Store {
     }
     Size size, most;
     unsigned entryCount = 0, absent = 0, expected = 0, edits = 0, usedWords = 0, lacking = 0, broken = 0;
-    unsigned refused = 0, ceiling = 0; // What the first page without room would have shown, in this turn and the last.
+    unsigned refused = 0, ceiling = 0; // Want of the first page without space, in this turn and the last.
     Fit told = Fit::yes;
     std::string trouble;
     bool scarce = false, looked = false;
     std::size_t followed = 0;
     bool tiles = false;
-    std::uint64_t clock = 0, arrived = 0, lastArrival = 0; // Pictures that said what they looked for.
-    std::vector<Copy> later; // Pages of bodies that wait for a turn().
+    std::uint64_t clock = 0, arrived = 0, lastArrival = 0; // clock counts readbacks with page requests.
+    std::vector<Copy> later; // Pages of skinned meshes deferred to turn().
     Places freeWords, freeRecords, freePages, freeNames;
     std::vector<Slot> slots;
     std::vector<Page> pages;
-    std::vector<unsigned> asks, leaving; // Of the table. The first ones of `leaving` go first.
-    std::vector<std::vector<unsigned>> lacks; // For each view, what its last answer looked for and did not find.
+    std::vector<unsigned> asks, leaving; // Page table indices. `leaving` is in eviction order.
+    std::vector<std::vector<unsigned>> lacks; // Per view: pages requested by its last readback that are not resident.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked;
-    std::vector<unsigned> reads;         // Of the table: on their way, or waiting for room.
-    std::size_t next = 0;                // In `leaving`.
+    std::vector<unsigned> reads;         // Page table indices of pages in flight or waiting for space.
+    std::size_t next = 0;                // Position in `leaving`.
     bool bodies = true;                  // See bodiesAlone().
 };
 
-// An outline shows an error later than light on a surface does, so a shadow may have twice as much. Not the shadow of a
-// body: cloth and limbs lie close to each other, and a caster that bulges out of its own body darkens it.
+// Error factor for shadows relative to the camera view. Shadow outlines tolerate a larger error than shading. Skinned
+// meshes use a smaller one, because a simplified caster that extends beyond its surface causes self-shadowing.
 constexpr float SHADOW = 2, BODY_SHADOW = .5f;
 
-// What a draw asks for. The Pipeline collects it with the other settings of the draw.
+// Cluster settings of a draw, collected by the Pipeline with its other settings.
 struct Choice {
     std::uint32_t mesh = NONE;
-    float pixels = 1, texels = 1; // The largest error, on screen and in a shadow page.
-    float reach = 0;              // How far its shader moves a corner, in mesh units.
-    bool joints = false;          // DrawStyle::joints has matrices for it.
-    const char* refused = nullptr; // Why its triangles draw although it has clusters. `mesh` is NONE then.
+    float pixels = 1, texels = 1; // Maximum error on screen and in a shadow page, in pixels and texels.
+    float reach = 0;              // Maximum vertex displacement by the shader in mesh units.
+    bool joints = false;          // DrawStyle::joints provides its matrices.
+    const char* refused = nullptr; // Why the draw uses its triangles although it has clusters. `mesh` is NONE in that case.
     bool operator==(const Choice&) const = default;
 };
 
-// Whether the bodies of a view come from clusters. The passes that pick them cost the same for one body as for many, so
-// detail levels draw a few triangles faster. A view whose still models come from clusters has paid for them already.
+// Decides whether the skinned meshes of a view are drawn from clusters. Culling has a fixed cost per view, so discrete
+// levels of detail are faster at low triangle counts. When static meshes of the view use clusters, this cost is already
+// paid.
 class Worth {
   public:
-    // Triangles that the detail levels of the bodies in view have, and the frames with less than seven tenths of that
-    // until clusters end. Only a check sets other numbers.
-    // Both numbers come from one graphics card, by the recipe in docs/engineering/virtual-characters.md.
+    // from: triangle count of the discrete levels in view at which clusters are enabled. hold: frames below 70 % of it
+    // after which they are disabled. Modified only by tests. The defaults are measured on one GPU, as described in
+    // docs/engineering/virtual-characters.md.
 #ifdef __EMSCRIPTEN__
     static inline std::uint64_t from = 350'000;
 #else
     static inline std::uint64_t from = 450'000;
 #endif
     static inline unsigned hold = 60;
-    // The last frame of the view handed over the matrices of its bodies. The first one with clusters needs them for the
-    // motion, so detail levels draw once more before it.
+    // True when the last frame of the view stored the joint matrices. The first frame with clusters needs them for
+    // motion vectors, so the discrete levels are drawn for one more frame.
     bool posed = false;
-    bool hurries = false; // There was a cut while the bodies wait for their first clusters.
-    // Once a frame. `must` is true where clusters draw anyway, and for a body that streams. Its pieces come when a view
-    // asks for them, so a later change would show coarse ones first.
+    bool hurries = false; // A camera cut happened while the skinned meshes wait for their first clusters.
+    // Call once per frame. `must` is true where clusters are drawn anyway, and for a streamed skinned mesh, whose pages
+    // are only loaded on request and would first appear coarse after a later switch.
     [[nodiscard]] bool wants(bool must, std::uint64_t triangles, bool cut) {
         if (must || triangles >= (on ? from / 10 * 7 : from)) {
             on = true;
@@ -950,13 +952,13 @@ class Worth {
     unsigned left = 0;
 };
 
-// Whether a scene draws from clusters from its first frame on. Bodies alone wait for a view with enough of them.
+// True when a scene uses clusters from its first frame. Skinned meshes alone wait for a view with enough triangles.
 [[nodiscard]] inline bool stands(const render::clusters::Set& set) {
     return std::ranges::any_of(set.meshes, [](const auto& mesh) { return mesh && !mesh->body; });
 }
-// How many places the objects of a scene that may have clusters claim, and their triangles together, for a device that asks
-// for its lists before the first frame. See Needs::places. Only a frame knows which objects do: a stage says so in
-// DrawStyle::clusters and leaves Set::draws empty. So those count that are as large as one of the meshes.
+// Estimates the first queue size and the total triangle count of a scene, for a device that allocates its lists before
+// the first frame. See Needs::places. The objects with clusters are known only per frame, since a Stage sets
+// DrawStyle::clusters and leaves Set::draws empty. Draws are therefore matched to the meshes by triangle count.
 struct Crowd {
     std::uint64_t detail = 0;
     std::size_t objects = 0;
@@ -977,30 +979,31 @@ struct Crowd {
     return out;
 }
 
-// The matrices of the bodies that one view draws from clusters, those of this frame and those of the last frame that the
-// view has drawn. They lie behind the entries in `tree`.
+// Joint matrices of the skinned meshes one view draws from clusters, for this frame and for the last drawn one. Stored
+// after the entries in `tree`.
 class Bodies {
   public:
-    static constexpr unsigned ROWS = JOINT_ROWS; // Three now and three before: a column each, with a part of the shift behind it.
+    static constexpr unsigned ROWS = JOINT_ROWS; // Three rows for the current and three for the previous matrix. Each holds a column and a translation component.
     std::vector<glm::vec4> rows;
-    // Before the first body of a frame. `draws` of the scene, and room for so many joints.
+    // Call before the first skinned mesh of a frame. `draws` is the draw count of the scene, `joints` the joint
+    // capacity.
     void begin(std::size_t draws, std::size_t joints) {
         rows.clear();
         places.clear();
         most = joints;
         now.assign(draws, {});
-        if (before.size() < draws) // A frame may begin twice, first without any draw.
+        if (before.size() < draws) // A frame can begin twice, the first time without draws.
             before.resize(draws);
     }
-    // The first joint of a draw that follows these matrices, or nothing without room. Draws of one body hand over the
-    // same list and share it. `fresh` draws have no earlier pose, so they show no motion of their joints.
+    // Returns the first joint of a draw with these matrices, or nothing without space. Draws that pass the same array
+    // share it. `fresh` draws have no previous pose, so their joints have no motion.
     [[nodiscard]] std::optional<unsigned> add(unsigned draw, std::span<const glm::mat4> joints, bool fresh) {
         const auto old = before[draw];
         const bool known = !fresh && old.count == joints.size();
-        // The draws of a body follow each other, so its place is most often the last one.
+        // Draws of one skinned mesh are usually consecutive, so the search starts at the end.
         const auto same = std::ranges::find_if(places.rbegin(), places.rend(), [&](const Place& p) { return p.from == joints.data() && p.count == joints.size() && p.fresh == fresh; });
         if (same != places.rend()) {
-            if (known && !std::exchange(same->known, true)) // The draws before this one were out of the last view.
+            if (known && !std::exchange(same->known, true)) // The earlier draws with this array were not visible in the last frame.
                 for (unsigned i = 0; i < same->count; ++i)
                     std::copy_n(last.begin() + (old.first + i) * ROWS, 3, rows.begin() + (same->first + i) * ROWS + 3);
             now[draw] = {same->first, same->count};
@@ -1020,7 +1023,8 @@ class Bodies {
         now[draw] = {first, count};
         return first;
     }
-    // The graphics card got this frame. Without that call the next one moves from the frame before.
+    // Call after the frame was submitted. Otherwise the next frame computes motion relative to the previous submitted
+    // one.
     void drew() {
         std::swap(last, rows);
         std::swap(before, now);
@@ -1033,26 +1037,27 @@ class Bodies {
     struct Place {
         const glm::mat4* from;
         unsigned first, count;
-        bool fresh, known; // Known: the rows have an earlier pose.
+        bool fresh, known; // known: the rows hold a previous pose.
     };
     std::vector<Place> places;
-    std::vector<Range> now, before; // By draw. No joints for one that was not there.
+    std::vector<Range> now, before; // By draw. Empty for a draw without matrices.
     std::vector<glm::vec4> last;
     std::size_t most = 0;
 };
 
-// Whether a view looks again for what the last depth hid. The first round picks everything without that, so the picture is
-// the same, and in a browser a view where little stands behind something else is drawn faster in one round. Direct3D 12
-// always looks, because a pass costs next to nothing there.
+// Decides whether a view runs the second occlusion round. Without it the first round draws everything in the frustum.
+// The image is the same, and in a browser one round is faster when little is occluded. Direct3D 12 always runs both,
+// because an additional pass is cheap there.
 class Second {
   public:
-    // Clusters behind something that pay for a look, for each pixel, and the frames from one look to the next of a view that
-    // has fewer. Only a check sets other numbers.
+    // least: occluded clusters per pixel at which a second round pays off. rest: frames between trial rounds of a view
+    // below that. Modified only by tests.
     static inline float least = 1 / 1024.f;
     static inline unsigned rest = 16;
-    static inline unsigned skipped = 0; // Looks that all views left out, for a check.
-    // Once a frame. The first of two frames only leaves a depth for the other. `streams` as Store::streams(): a frame
-    // without a look also asks for pieces that are hidden, and in a full pool they would keep out what shows.
+    static inline unsigned skipped = 0; // Skipped rounds of all views, for tests.
+    // Call once per frame. The first of two consecutive rounds only provides the depth for the other. `streams` as
+    // Store::streams(): without occlusion culling a frame also requests hidden pages, which would displace visible ones
+    // from a full pool.
     [[nodiscard]] bool looks(bool streams) {
         rested = streams || held >= least ? 0 : (rested + 1) % rest;
         skipped += rested > 1;
@@ -1060,14 +1065,16 @@ class Second {
             plain = passes;
         return rested < 2;
     }
-    // Before looks(): the triangles in view that have no clusters. A look also draws their depth first, so that the light
-    // runs only on what shows. Where they are so many more than in the last look that one would pay, this frame looks.
+    // Call before looks() with the number of visible triangles without clusters. A second round also draws a depth
+    // prepass for them, which reduces overdraw. When their number has grown enough since the last round, this frame
+    // runs one.
     void sees(std::uint64_t triangles, std::uint64_t pixels) {
         passes = float(triangles);
         if (passes - plain >= least * EACH * float(pixels))
             held = 3e38f;
     }
-    // What a frame that had a depth to compare with found. It may come back after a cut, so it brings the cuts() of its frame.
+    // Results of a frame with occlusion culling. They can arrive after a camera cut, so `of` is the cuts() value of
+    // their frame.
     void saw(std::span<const unsigned> last, std::uint64_t pixels, unsigned of) {
         if (of != cut)
             return;
@@ -1075,27 +1082,27 @@ class Second {
         held = (back - shown) / float(pixels);
         drawn = float(last[DRAWN_TAIL]);
     }
-    // What a frame without that drew. Where it is so much more than after the last look that a look would pay, some of it may
-    // stand behind something: a quick turn to a wall does not wait for the next look.
+    // Results of a frame without occlusion culling. When it drew clearly more than the last frame with culling, for
+    // example after a fast turn, the next round runs immediately.
     void drew(std::span<const unsigned> last, std::uint64_t pixels, unsigned of) {
         if (of == cut && float(last[DRAWN_TAIL]) - drawn >= least * float(pixels))
             held = 3e38f;
     }
-    // After a cut. What the frames before it hid says nothing about the new place.
+    // Call after a camera cut, which invalidates the previous results.
     void forget() { held = 3e38f, ++cut; }
     [[nodiscard]] unsigned cuts() const { return cut; }
 
   private:
-    static constexpr unsigned GROUP = 8; // About as many clusters of a group are drawn.
-    static constexpr float EACH = 100;   // Triangles of a cluster, about.
-    float held = 3e38f; // Clusters for each pixel that were hidden in the last look. Before it a view looks.
-    float drawn = 0; // Clusters, in the last look.
-    float plain = 0, passes = 0; // Triangles without clusters, in the last look and in this frame.
+    static constexpr unsigned GROUP = 8; // Estimated number of drawn clusters per group.
+    static constexpr float EACH = 100;   // Estimated triangles per cluster.
+    float held = 3e38f; // Occluded clusters per pixel in the last round. The initial value forces a round.
+    float drawn = 0; // Clusters drawn in the last round.
+    float plain = 0, passes = 0; // Triangles without clusters, in the last round and in this frame.
     unsigned rested = 0, cut = 0;
 };
 
 class Lists;
-// The view that a device draws now, and which of its draws stand for others.
+// The view being drawn, and the draws in it that represent a bin.
 class Current {
   public:
     enum class Rounds { first, second, both, none };
@@ -1113,53 +1120,53 @@ class Current {
     std::vector<unsigned> binOf, marked;
 };
 
-// With how much more error than asked the picture is sure to fit its lists, whatever hides or does not. The last try of a
-// round takes it, so that no model is ever left out, and no try takes more. The first round has three quarters of the lists.
-// The second one may have to draw everything once more in the last quarter. LAST where no error is known to be enough, as
-// around an eye inside a large model.
+// Error factors at which the camera turn is guaranteed to fit its lists, independent of occlusion. The last try of a
+// round uses them, so no object is ever omitted. The first round may use three quarters of the lists, and the second
+// may have to draw everything again in the last quarter. LAST when no smaller factor is guaranteed, as for a camera
+// inside a large mesh.
 struct Sure {
     float first = 0, second = 0;
 };
-// How a turn begins: with how much more error than asked, and how often it may begin again.
+// Initial error factor of a turn and its maximum number of restarts.
 struct Plan {
     float error = 1;
     unsigned tries = 0;
     Sure sure;
-    unsigned triangles = 0; // Not 0 where the second round is sure to fit only once the lists hold so many. See Room.
+    unsigned triangles = 0; // Nonzero when the second round is guaranteed to fit only after the lists grow to this size. See Room.
 };
 
-// One frame: the draws with clusters leave the lists of the frame. One of each kind stays and stands for the
-// others. A device draws it with the triangles that the graphics card collected for all of them.
+// Cluster draws of one frame. Draws with clusters are removed from the draw lists of the frame. One draw per bin
+// remains and represents the others: the device draws it with the triangles the GPU collected for the whole bin.
 class Lists {
   public:
     static constexpr unsigned CAMERA = 0;
     std::vector<Entry> entries;
     Bodies bodies;
     struct Bin {
-        unsigned draw; // It stands for all.
+        unsigned draw; // Representative draw of the bin.
     };
-    // What one turn picks.
+    // Input of one turn.
     struct Part {
         std::vector<glm::uvec4> seeds; // The first queue: entry, view and bin, first record, records.
         std::vector<Bin> bins;
-        unsigned steps = 0;  // Down the deepest tree.
-        unsigned views = 0;  // Up to the last one it reads.
-        float error = 1;     // For shadows: to start with. See coarser() for the picture.
-        bool hides = false;  // Something in it may be hidden. Nothing hides a body yet.
-        bool fine = false;   // For shadows: something in it asks for less error than usual.
-        float places = 0;    // For the picture: see Needs::places.
+        unsigned steps = 0;  // Depth of the deepest hierarchy.
+        unsigned views = 0;  // One past the last view it reads.
+        float error = 1;     // Initial error factor for shadows. See coarser() for the camera view.
+        bool hides = false;  // Contains objects that can be occluded. Skinned meshes are not tested.
+        bool fine = false;   // For shadows: contains an object with a smaller error than the default.
+        float places = 0;    // For the camera view: see Needs::places.
         [[nodiscard]] bool active() const { return !seeds.empty(); }
-        // How long a first queue it wants. See Growth.
+        // Requested size of the first queue. See Growth.
         [[nodiscard]] std::size_t wants() const { return (std::max)(seeds.size(), std::size_t(std::ceil(places))); }
     };
     std::array<Part, TURNS> parts;
     unsigned serial = 0; // See PageWatch.
-    std::uint64_t detail = 0; // Triangles of all entries together, about.
-    unsigned crowded = 0; // Draws in the camera's view that keep their triangles because the lists are full.
-    bool casts = false; // The shadow pages take the bodies that have matrices from clusters too.
-    float side = 1; // Texels across a shadow page.
-    std::vector<render::shadows::Update> changes; // The shadow pages, with their shorter lists.
-    // By view: the camera, then two for each changed page: what stands still and what moves.
+    std::uint64_t detail = 0; // Estimated triangles of all entries.
+    unsigned crowded = 0; // Draws in the camera view that keep their triangles because the lists are full.
+    bool casts = false; // Shadow pages also draw skinned meshes with matrices from clusters.
+    float side = 1; // Side length of a shadow page in texels.
+    std::vector<render::shadows::Update> changes; // The shadow pages with their reduced draw lists.
+    // View index: the camera, then two per changed page, for static and for moving casters.
     static constexpr unsigned page(std::size_t change, bool movers) { return unsigned(1 + 2 * change + movers); }
     [[nodiscard]] std::span<const Bin> of(unsigned view) const {
         if (view >= places.size())
@@ -1172,15 +1179,15 @@ class Lists {
     }
     [[nodiscard]] unsigned first(unsigned view) const { return places.at(view).first; }
     [[nodiscard]] bool active() const { return std::ranges::any_of(parts, &Part::active); }
-    // Turns of this frame, with that of the picture, and the pages of one.
+    // Number of turns in this frame including the camera turn, and the shadow pages of one turn.
     [[nodiscard]] unsigned turns() const { return SHADOWS + unsigned(firsts.size()); }
     [[nodiscard]] std::span<const render::shadows::Update> changed(unsigned turn) const {
         const auto from = firsts.at(turn - SHADOWS), to = turn - SHADOWS + 1 < firsts.size() ? firsts[turn - SHADOWS + 1] : changes.size();
         return std::span(changes).subspan(from, to - from);
     }
-    // Say before the views of a changed page how many triangles it may take, and the error to begin with where that is known.
-    // The pages of a turn share its aim and its error. So one that has to begin with much gets a turn for itself, as long
-    // as there is one.
+    // Call before the views of a changed page with its expected triangle count and, where known, its initial error. The
+    // pages of a turn share its budget and its error, so a page with a large initial error gets its own turn while one
+    // is available.
     void page(std::size_t change, float triangles, unsigned aim, float from = 1) {
         const bool much = from > SPARED, filled = expected > 0 && expected + triangles > FILLED * float(aim);
         if (firsts.empty() || ((filled || much || alone) && turns() < TURNS)) {
@@ -1192,8 +1199,8 @@ class Lists {
         auto& error = parts[turns() - 1].error;
         error = (std::max)({error, std::clamp(expected / float(aim), 1.f, SPARED), from});
     }
-    // Those of some draws in a page that may come from clusters, and the triangles of their meshes, about. Without the bodies that
-    // cast the shadow of their triangles.
+    // Number of draws in a page that can use clusters, and their estimated triangles. Excludes skinned meshes whose
+    // shadows use their triangles.
     struct Weight {
         std::size_t draws = 0;
         std::uint64_t triangles = 0;
@@ -1206,17 +1213,17 @@ class Lists {
         return sum;
     }
 
-    // Triangles of the camera's `draws` that no list took. One that stands for others does not count.
+    // Triangles of the camera's `draws` that are not drawn from clusters. Representative draws are not counted.
     [[nodiscard]] std::uint64_t plain(std::span<const render::Draw> draws, std::span<const unsigned> ids) const {
         std::uint64_t sum = 0;
         for (const auto id : ids)
             sum += draws[id].indexCount / 3;
         for (const auto& bin : of(CAMERA))
-            sum -= (std::min)(sum, std::uint64_t(draws[bin.draw].indexCount / 3)); // One that is not in `ids` never wraps the sum.
+            sum -= (std::min)(sum, std::uint64_t(draws[bin.draw].indexCount / 3)); // Saturates when a representative is not in `ids`.
         return sum;
     }
 
-    // Before the first view of a frame, with room for the matrices of so many `joints`. See Store::hold.
+    // Call before the first view of a frame. `joints` is the joint capacity. See Store::hold.
     void begin(std::size_t draws, std::size_t materials, std::size_t joints = 0) {
         entries.clear();
         spheres.clear();
@@ -1240,9 +1247,9 @@ class Lists {
         jointOf.assign(draws, NONE);
         binOf.assign(materials * KINDS, NONE);
     }
-    // The next view, the camera first and then two for each page. `ids` keeps the draws without clusters and one for each kind. `kind` is below KINDS.
-    // Draws of one material and kind share everything that a device sorts by. A body needs its matrices from pose() first,
-    // and keeps its triangles in the shadow pages without `casts`.
+    // Adds the next view: the camera first, then two per shadow page. `ids` keeps the draws without clusters and one
+    // representative per bin. `kind` returns a value below KINDS. Draws of one material and kind share all device
+    // state. A skinned mesh needs pose() first, and without `casts` it keeps its triangles in the shadow pages.
     static constexpr unsigned KINDS = 4;
     template <class Kind>
     void add(const Store& store, std::size_t most, const render::Scene& scene, std::span<const render::Instance> instances,
@@ -1262,7 +1269,8 @@ class Lists {
                     continue;
                 }
                 const auto key = scene.draws[id].material * KINDS + kind(id);
-                // The picture never takes more objects than those whose simplest versions fit, so none of them is left out.
+                // The camera view accepts only as many objects as fit at their coarsest level, so none of them is
+                // omitted.
                 const float wanted = view == CAMERA ? part.places + store.needs(choice.mesh).places : 0;
                 if (entries.size() >= store.entries() || seeds.size() >= most || 4 * wanted > float(most) || (binOf[key] == NONE && bins.size() == MOST_BINS)) {
                     crowded += view == CAMERA;
@@ -1293,8 +1301,8 @@ class Lists {
         keys.clear();
     }
     [[nodiscard]] static std::size_t counters(const Part& part) { return BINS + 2 * part.bins.size(); }
-    // The counters that a turn begins with. After a `cut` nothing hides anything yet, so what the turn needs says
-    // nothing about the next one.
+    // Initial counter values of a turn. After a `cut` there is no occlusion, so the usage of this turn is not used to
+    // predict the next one.
     void start(std::vector<unsigned>& counters, unsigned turn, float error, bool cut) const {
         const auto& part = parts[turn];
         counters.assign(Lists::counters(part), 0);
@@ -1303,26 +1311,26 @@ class Lists {
         counters[COARSER] = std::bit_cast<unsigned>(error);
         counters[SERIAL] = serial;
     }
-    // How often a turn may have to begin again with more error: never when its lists are long enough for anything that its
-    // objects can need in these views. The steps for that cost time even when they find nothing to do. Shadows of finer
-    // detail have one more, and so has the picture, whose last one is sure to fit. The finest pieces stay the finest ones while
-    // their error grows, so the usual tries can be too few.
+    // Maximum number of restarts of a turn with a larger error. Zero when the lists hold anything its objects can need
+    // in these views, because unused restarts also cost GPU time. Shadows with a finer error get one more, since their
+    // finest clusters stay selected while the error grows. The camera turn also gets one more, which is guaranteed to
+    // fit.
     [[nodiscard]] unsigned tries(unsigned turn, const Store& store, const Room& room, std::span<const View> views) const {
         const auto& part = parts[turn];
         Need all;
         for (const auto& seed : part.seeds) {
             const auto& one = entries[seed.x];
             const auto view = seed.y >> 16;
-            // Joints may stretch a body, so it may need all it has.
+            // Joint transforms can stretch a mesh, so its full detail is assumed.
             const float error = store.data(one.place.y).body ? 0 : .99f * allowed(views[view], spheres[seed.x], view == CAMERA ? one.scale.x : one.scale.y);
             all += store.needs(one.place.y).most(error);
-            // The first round of the picture leaves a quarter for its second.
+            // The first camera round leaves a quarter of the lists for the second.
             if (!holds(room, all, part.seeds.size(), turn == PICTURE ? 3 : 4, aim(turn, room)))
                 return RETRIES + (part.fine || turn == PICTURE);
         }
         return 0;
     }
-    // What a turn begins with, after one that needed `last`.
+    // Initial state of a turn, based on the last result `last`.
     [[nodiscard]] Plan plan(unsigned turn, const Store& store, const Room& room, std::span<const View> views, std::span<const unsigned> last) const {
         const auto& part = parts[turn];
         Plan out{part.error, tries(turn, store, room, views), {}, 0};
@@ -1332,7 +1340,7 @@ class Lists {
         if (!out.tries)
             return out;
         out.sure = sure(store, room, views);
-        if (out.sure.second == LAST) { // The second round may end with the simplest of everything, so a quarter has to hold that.
+        if (out.sure.second == LAST) { // The second round may fall back to the coarsest level of everything, which must fit a quarter of the lists.
             Need simplest;
             for (const auto& one : groups)
                 simplest += one.needs->simplest() * one.count;
@@ -1341,25 +1349,25 @@ class Lists {
             for (auto longer = room.triangles; longer < Room::MOST && !holds(Room(longer), simplest, part.seeds.size(), 1, longer); out.triangles = longer)
                 longer = (std::min)(2 * longer, Room::MOST);
         }
-        if (out.error >= out.sure.first) // Then nothing can overflow.
+        if (out.error >= out.sure.first) // No overflow is possible.
             out.error = out.sure.first, out.tries = 0, out.sure = {};
         return out;
     }
     [[nodiscard]] Sure sure(const Store& store, const Room& room, std::span<const View> views) const {
         const auto& seeds = parts[PICTURE].seeds;
-        // Objects of one mesh that need the same with every error below count as one, so that a crowd takes one pass.
+        // Objects of one mesh with the same Need at every tested error are grouped, so a crowd is evaluated once.
         groups.clear();
         slots.assign(std::bit_ceil(2 * seeds.size()), 0);
         for (const auto& seed : seeds) {
             const auto& one = entries[seed.x];
             const auto mesh = one.place.y;
-            // Joints may stretch a body, so it may need all it has.
+            // Joint transforms can stretch a mesh, so its full detail is assumed.
             const float error = store.data(mesh).body ? 0 : .99f * allowed(views[CAMERA], spheres[seed.x], one.scale.x);
             const auto key = std::uint64_t(mesh) << 32 | Needs::alike(error);
             for (auto at = key * 0x9e3779b97f4a7c15 >> 32;; ++at) {
                 auto& place = slots[at & (slots.size() - 1)];
                 if (!place) {
-                    if (groups.size() == MOST_ALIKE) { // To search among more would cost every frame too much.
+                    if (groups.size() == MOST_ALIKE) { // Bounds the CPU cost per frame.
                         groups.clear();
                         return {LAST, LAST};
                     }
@@ -1388,7 +1396,8 @@ class Lists {
         const auto first = find(0, 3), second = find(first, 1);
         return {first < NEVER ? Needs::quarters(first) : LAST, second < NEVER ? Needs::quarters(second) : LAST};
     }
-    // Fill in what the shader reads apart from the views and the depth. `screen` is that of the picture, and so is `sure`.
+    // Fills in the shader constants except the views and the depth pyramid. `screen` and `sure` belong to the camera
+    // turn.
     void describe(Constants& out, unsigned turn, const Store& store, const Room& room, glm::vec4 screen, unsigned samples, Sure sure = {}) const {
         const auto& part = parts[turn];
         out.sizes = {unsigned(part.bins.size()), room.triangles, room.drawn, turn == PICTURE ? samples : 1};
@@ -1397,14 +1406,14 @@ class Lists {
         if (turn != PICTURE)
             sure = {};
         out.asks = {store.streams() ? Room::counters() : 0, 2 * unsigned(entries.size()), std::bit_cast<unsigned>(sure.first), std::bit_cast<unsigned>(sure.second)};
-        out.screen = turn == PICTURE ? screen : glm::vec4(side, side, 1, -1); // Shadows have one round.
+        out.screen = turn == PICTURE ? screen : glm::vec4(side, side, 1, -1); // Shadows use one round.
     }
 
-    // Give a draw its matrices, before the camera's view. Returns why its triangles draw instead, or null.
+    // Assigns joint matrices to a draw before the camera view. Returns why its triangles are drawn instead, or null.
     const char* pose(const Store& store, unsigned id, const Choice& choice, std::span<const glm::mat4> joints, bool fresh) {
         const auto body = store.data(choice.mesh).body;
         if (!body)
-            return "Its clusters follow no joints";
+            return "Its clusters have no joint data";
         if (joints.size() != body)
             return "DrawStyle::joints needs a matrix for each joint of its clusters";
         const auto first = bodies.add(id, joints, fresh);
@@ -1415,7 +1424,7 @@ class Lists {
         jointOf[id] = *first;
         return nullptr;
     }
-    // Its triangles draw it after all. The matrices stay, as the last ones of the next frame.
+    // Draws the mesh from its triangles after all. Its matrices are kept as the previous pose of the next frame.
     void leave(unsigned id) { jointOf[id] = NONE; }
     [[nodiscard]] bool posed(unsigned id) const { return jointOf[id] != NONE; }
 
@@ -1443,8 +1452,8 @@ class Lists {
         return entryOf[id];
     }
     std::vector<unsigned> entryOf, jointOf, binOf, keys;
-    std::vector<glm::vec4> spheres; // Around each entry, in the world.
-    // Only sure() fills these, and keeps their memory: objects that need the same, with the error that the camera allows them.
+    std::vector<glm::vec4> spheres; // World-space bounding sphere of each entry.
+    // Scratch memory of sure(): objects with the same Need, and the error the camera allows for them.
     struct Alike {
         std::uint64_t key;
         const Needs* needs;
@@ -1452,14 +1461,14 @@ class Lists {
         unsigned count;
     };
     mutable std::vector<Alike> groups;
-    mutable std::vector<unsigned> slots; // By their keys, one more than where they are.
-    struct Place { // Of the bins of a view.
+    mutable std::vector<unsigned> slots; // Hash table from key to group index plus one.
+    struct Place { // Bin range of a view.
         unsigned turn = 0, first = 0, count = 0;
     };
     std::vector<Place> places;
-    std::vector<std::size_t> firsts; // The first page of each turn.
-    float expected = 0;              // Triangles of the open turn.
-    bool alone = false;              // Its page begins with much error and shares it with nobody.
+    std::vector<std::size_t> firsts; // First page of each turn.
+    float expected = 0;              // Triangles in the current turn.
+    bool alone = false;              // The page of the current turn has a large initial error and does not share it.
 };
 
 void Current::enter(const Lists& lists, unsigned view, std::size_t draws, Rounds which) {
@@ -1481,9 +1490,9 @@ void Current::enter(const Lists& lists, unsigned view, std::size_t draws, Rounds
     }
 }
 
-// A shadow page stays for many frames. One that was drawn with more error than asked, because its turn was too
-// short, draws again when there is time for it. So does one that drew something coarser for want of clusters, when
-// more have come. What a page took says how many share a turn the next time.
+// Tracks the quality of cached shadow pages. A page drawn with a larger error than requested, because its turn exceeded
+// the budget, is redrawn when there is capacity. A page that used coarser clusters because pages were missing is
+// redrawn after they arrive. The measured triangle count determines how many pages share a turn.
 class PageWatch {
   public:
     // Record dependencies before Lists::add removes the draws that will use clusters.
@@ -1507,18 +1516,18 @@ class PageWatch {
             if (auto mesh = choices[id].mesh; mesh != NONE)
                 page.movers.push_back(mesh);
     }
-    // Triangles that a page takes with all its detail, or `guess` for one that never drew.
+    // Triangles of a page at full detail, or `guess` for one that was never drawn.
     [[nodiscard]] float expects(unsigned slot, float guess) const { return slot < pages.size() && pages[slot].seen ? pages[slot].full : guess; }
-    // The error that the page Update::key begins with. One that did not fit goes on where it ended.
+    // Initial error factor for the page Update::key. A page that did not fit continues from its last factor.
     [[nodiscard]] float begins(unsigned slot, std::uint64_t key) const { return slot < pages.size() && pages[slot].key == key ? pages[slot].from : 1; }
-    // How much more error than asked it shows, and whether a part of its shadow is missing all the same.
+    // The displayed error factor, and whether parts of the shadow are still missing.
     [[nodiscard]] float error(unsigned slot) const { return slot < pages.size() ? pages[slot].error : 1; }
     [[nodiscard]] bool torn(unsigned slot) const { return slot < pages.size() && pages[slot].torn; }
-    static constexpr float LIMIT = 1 << 16; // No page begins with more. The coarsest shape of a model stands long before that.
-    // The next frame draws these pages, with the clusters of Store::arrivals(). Returns its number, which comes back
-    // in SERIAL.
+    static constexpr float LIMIT = 1 << 16; // Upper bound of the initial error factor. Every mesh reaches its coarsest level well below it.
+    // Call when the next frame draws these pages with the clusters of Store::arrivals(). Returns the frame serial,
+    // which is read back in SERIAL.
     unsigned drew(const Lists& lists, std::uint64_t arrivals = 0) {
-        if (frames.size() == KEPT) { // Its answer never came. Without it nobody knows how its pages look.
+        if (frames.size() == KEPT) { // The readback was lost, so the quality of its pages is unknown.
             const auto old = std::move(frames.front());
             frames.erase(frames.begin());
             for (const auto& slots : old.turns)
@@ -1537,17 +1546,17 @@ class PageWatch {
                 page.submitted = frame.serial;
                 if (change.clears() || page.key != change.key)
                     page.base = frame.serial;
-                if (page.key != change.key) // The slot has another page now, which has had no hole.
+                if (page.key != change.key) // The slot holds a different page now.
                     page.key = change.key, page.from = 1, page.torn = false;
                 if (!page.asked)
-                    page.tries = 0; // Something in it changed.
+                    page.tries = 0; // The content of the page changed.
                 page.asked = false;
             }
         }
         return serial;
     }
-    // Give the counters of every frame that has finished since, and what a turn aims for. Returns the pages to
-    // draw again now. `quiet` when no more clusters are coming.
+    // Evaluates the counters of every frame finished since the last call. `aim` is the triangle budget of a turn.
+    // Returns the pages to redraw now. `quiet` is true when no more clusters are arriving.
     std::span<const unsigned> again(std::span<const Counts> finished, unsigned aim, std::uint64_t arrivals = 0,
                                     bool quiet = true, const Store* store = nullptr) {
         out.clear();
@@ -1556,7 +1565,7 @@ class PageWatch {
         bool told = std::exchange(lost, false);
         for (const auto& last : finished)
             told |= learn(last, left = all, .25f * float(aim));
-        if (aimed && aim > aimed) // The lists have grown.
+        if (aimed && aim > aimed) // The budget has grown.
             for (auto& page : pages)
                 page.from = (std::max)(1.f, page.from * float(aimed) / float(aim));
         aimed = aim;
@@ -1565,9 +1574,10 @@ class PageWatch {
         const bool calm = left > .5f * all;
         for (unsigned slot = 0; slot < pages.size() && out.size() < MOST; ++slot) {
             auto& page = pages[slot];
-            // Worth it when it gets clearly better.
+            // Redraw only for a clear improvement.
             const float need = (std::min)(page.full, float(aim)), next = (std::max)({1.f, page.full / float(aim), page.from});
-            // One with a hole goes on until it has none. If not even LIMIT helps, it looks again now and then.
+            // An incomplete page is redrawn until it is complete. If LIMIT does not suffice, it is retried every REST
+            // frames.
             const bool better = page.torn ? (std::min)(page.from, page.error) < LIMIT || serial - page.drawn >= REST
                                           : page.error > (next > 1 ? 1.3f * next : 1) && page.tries < TRIES_EACH;
             const auto came = [&](unsigned mesh) { return store->arrival(mesh) > page.arrivals; };
@@ -1576,7 +1586,7 @@ class PageWatch {
                                        : quiet || serial - page.drawn >= PATIENCE);
             if (!((told && better) || finer) || page.asked || (pending(slot) && !(finer && store && page.tracked)))
                 continue;
-            if (need > left && !(calm && out.empty())) // A large one goes alone.
+            if (need > left && !(calm && out.empty())) // A page above the budget gets its own turn.
                 continue;
             left -= need;
             page.asked = true;
@@ -1585,25 +1595,25 @@ class PageWatch {
         }
         return out;
     }
-    // Pages that show more error than asked.
+    // Number of pages displayed with a larger error than requested.
     [[nodiscard]] std::size_t waiting() const { return std::size_t(std::ranges::count_if(pages, [](const Page& page) { return page.error > 1; })); }
 
   private:
     static constexpr unsigned MOST = 16, TRIES_EACH = 8, KEPT = 16;
-    static constexpr unsigned PATIENCE = 30; // Frames that a page waits while clusters keep coming.
-    static constexpr unsigned REST = 300;    // And one that fits with no error.
+    static constexpr unsigned PATIENCE = 30; // Frames a page waits while clusters keep arriving.
+    static constexpr unsigned REST = 300;    // Frames between retries of a page that does not fit at any error.
     struct Frame {
         unsigned serial;
         std::uint64_t arrivals;
-        std::vector<std::vector<std::pair<unsigned, std::uint64_t>>> turns; // Slots, and which page each one had.
+        std::vector<std::vector<std::pair<unsigned, std::uint64_t>>> turns; // Slots with the key of their page.
     };
     struct Page {
         float error = 1, full = 0;
-        float from = 1; // See begins().
+        float from = 1; // Initial error factor, see begins().
         std::uint64_t key = 0;
         unsigned tries = 0;
         bool seen = false, asked = false, lacked = false, torn = false;
-        unsigned drawn = 0; // The number of that frame.
+        unsigned drawn = 0; // Serial of the frame that drew it.
         unsigned submitted = 0, base = 0;
         bool tracked = false;
         std::vector<unsigned> meshes, movers;
@@ -1636,8 +1646,8 @@ class PageWatch {
                     page.arrivals = frame->arrivals;
                 }
                 page.drawn = frame->serial;
-                // Twice the error leaves about half of the triangles. One that takes few comes back in steps, to half of
-                // what fits. From there a last small step to all of its detail fits as well.
+                // Doubling the error roughly halves the triangle count. A page well below the budget lowers its error
+                // in steps that aim at half of the budget. The last step to full detail then fits as well.
                 page.torn = torn;
                 page.from = torn ? (std::min)(2 * took, LIMIT) : page.from * (drawn < few ? (std::max)(.5f * drawn / few, 1.f / 16) : 1);
                 if (page.from < 1.4f)
@@ -1648,7 +1658,7 @@ class PageWatch {
         frames.erase(frame);
         return true;
     }
-    // Drawn again since, and not told yet how that went.
+    // True when the page was redrawn and its result has not been read back yet.
     [[nodiscard]] bool pending(unsigned slot) const {
         return std::ranges::any_of(frames, [&](const Frame& frame) {
             if (frame.serial != pages[slot].submitted)
@@ -1659,9 +1669,9 @@ class PageWatch {
         });
     }
     std::vector<Frame> frames;
-    std::vector<Page> pages; // By slot.
+    std::vector<Page> pages; // Indexed by slot.
     std::vector<unsigned> out;
-    unsigned serial = 0, aimed = 0; // What a turn aimed for the last time.
+    unsigned serial = 0, aimed = 0; // aimed: budget used in the last call.
     bool lost = false;
 };
 } // namespace engine::gpu::clusters

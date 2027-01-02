@@ -243,8 +243,8 @@ public:
     const auto *ground = stage.material(land->model(), "Slopes");
     (void)pipeline.setTerrainLayers(unsigned(ground - stage.scene().materials.data()), layers, *slopes);
   }
-  // The sky stays round the eye, so no walk or flight brings its edge closer. light below 1 dims it
-  // for an eye that has opened to a dark room.
+  // The sky stays centred on the camera, so its edge never comes closer. light below 1 dims it for
+  // an eye that is adapted to a dark room.
   void update(stage::Stage &stage, const render::Perspective &camera, unsigned height, float light) {
     for (auto &m : stage.materials(skyModel))
       m.base = vec4(vec3(light), 1);

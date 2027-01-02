@@ -663,7 +663,7 @@ HWND create(Controls& controls) {
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280, 760, nullptr,
                                 nullptr, cls.hInstance, nullptr);
     if (!window)
-        throw std::runtime_error("Window creation failed");
+        throw std::runtime_error("Cannot create the window. Windows error " + std::to_string(GetLastError()));
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&controls));
     return window;
 }
@@ -849,8 +849,8 @@ int main(int argc, char** argv) try {
         const float initial = shot.wind;
         if (!benchmark.empty())
             ticks = 420;
-        if (ticks == 0 || ticks > 36000)
-            throw std::invalid_argument("Tick must be in [1,36000]");
+        if (ticks == 0)
+            throw std::invalid_argument("Use --ticks with a number from 1");
         for (unsigned i = 1; i <= ticks; i++) {
             if (stop && i >= stop)
                 shot.fuel = false;

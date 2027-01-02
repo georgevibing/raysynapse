@@ -7,14 +7,14 @@
 
 namespace engine::gpu::passes::occlusion {
 
-// What the camera of a view reads. Horizons at light points go into the light buffer. Everything else goes
-// through a field with a value for each pixel, which keeps its history for the next frame.
+// The ambient occlusion that the camera of a view reads: horizon samples at light points in the light buffer, or a field
+// with one value per pixel, which keeps a history for the next frame.
 enum class Source : std::uint8_t { none, points, field };
 struct Choice {
     Source source = Source::none;
     bool rays = false;  // The field filters rays that start at light points.
-    bool early = false; // Such a field may run before the camera when it has no history. A mirror waits.
-    // The accepted view reads its points directly. It gives its field back with the history.
+    bool early = false; // Such a field can run before the camera pass when it has no history. Not for a mirrored view.
+    // The view reads its light points directly once accepted, and releases its field with the history.
     [[nodiscard]] bool retires() const { return source == Source::points; }
 };
 [[nodiscard]] inline Choice choose(const lighting::Points& points, const AmbientOcclusion& settings,
@@ -26,7 +26,7 @@ struct Choice {
     return {.source = Source::field, .rays = points.traced, .early = points.traced && !mirrored};
 }
 
-// How a view is seen in this frame.
+// Parameters of a view in this frame.
 struct Seen {
     rhi::Extent size;
     detail::OcclusionCamera camera;
@@ -86,7 +86,7 @@ struct Work {
                                               size.view.width, size.view.height, settings, step.history,
                                               step.history, unsigned(frame.temporal.y), reverse);
         if (traced()) {
-            // The camera and the ray pass share the probe table and its word addresses.
+            // The camera and the ray pass share the probe table and its word offsets.
             result.control.y = lampMoved ? 5.f : 15.f;
             result.control.z = float(step.frame);
             result.depth.w = -frame.bounce.w;
@@ -104,7 +104,7 @@ struct Work {
 
     // Only the tiled smoother gathers both layers in a single group. The
     // portable shader reads each layer separately. Both finish at pixel rate.
-    // The first step reads what no other step wrote.
+    // The first step reads nothing that another step wrote.
     template<class Program, class Dispatch>
     void record(const Program& horizon, const Program& rays, const Program& filter,
                 const Program& pointRays, const Program& smooth, const Program& pointFilter,

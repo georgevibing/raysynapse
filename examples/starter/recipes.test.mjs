@@ -199,7 +199,7 @@ test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, gam
         }
       }
     }
-    // M3: assert per recipe that every recipe has at least one compiled C++ or Slang block.
+    // Assert per recipe that every recipe has at least one compiled C++ or Slang block.
     assert(recipeCompiled >= 1, `${r.file} has no compiled C++ or Slang block`);
   }
   assert(cppCount >= recipes.length, `Expected >= ${recipes.length} C++ recipe blocks, got ${cppCount}`);
@@ -261,7 +261,7 @@ test('all recipes compile as separate translation units on Windows (MSVC) with S
     assert.equal(sh.status, 0, `Windows Slang recipe compilation failed:\n${sh.stdout}\n${sh.stderr}`);
   }
 
-  // Negative control: broken C++ snippet MUST fail compilation under the exact same build.
+  // Negative control: broken C++ snippet must fail compilation under the exact same build.
   const negDir = join(work, 'neg-cpp');
   const negBuild = join(work, 'neg-cpp-build');
   writeRecipeProject(negDir, [], { brokenCpp: true });
@@ -341,7 +341,7 @@ test('all recipes compile as separate translation units on Emscripten (WebGPU) w
     assert.equal(sh.status, 0, `Emscripten Slang WGSL recipe compilation failed:\n${sh.stdout}\n${sh.stderr}`);
   }
 
-  // Negative control: broken C++ snippet MUST fail under Emscripten too.
+  // Negative control: broken C++ snippet must fail under Emscripten too.
   const negDir = join(work, 'neg-cpp');
   const negBuild = join(work, 'neg-cpp-build');
   writeRecipeProject(negDir, [], { brokenCpp: true });
@@ -952,7 +952,7 @@ class RecipeHarness final : public host::Game {
         effects.packedMotion = true;
         effects.scatterBlur = raster::effects().scatterBlur;
         effects.environmentScale = .6f;
-        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom * raster::localBloom};
         effects.exposure = mode == "automatic-exposure"
             ? makeAutoExposure(lastDt, 1.8f)
             : output.exposure(raster::level().autoExposure, 1.8f);
@@ -1455,14 +1455,14 @@ export function playWindowsRecipes(project, allRecipes = loadRecipes()) {
   const agentsStateDoc = stateExample(readFileSync(join(root, 'docs/agent-json.md'), 'utf8'));
   const realPickupState = runMode('pickup', true);
   assert.deepEqual(diffStateKeys(agentsStateDoc, realPickupState), [], 'docs/agent-json.md state keys must match the Windows player at every nesting depth');
-  // Negative control (G3-m4): dropping a nested key (rendering.fog) from the example MUST fail!
+  // Negative control: dropping a nested key (rendering.fog) from the example must fail.
   const staleExample = structuredClone(agentsStateDoc);
   delete staleExample.rendering.fog;
   assert(diffStateKeys(staleExample, realPickupState).some((d) => d.includes('$.rendering')), 'G3-m4 negative control failed to catch missing rendering.fog');
   // Also prove spawned pickup copies report model name ("robot.pack") in real objects[], matching AGENTS.md
   assert(realPickupState.objects.filter((o) => o.name === 'robot.pack').length === 3, `Expected 3 spawned robot.pack copies: ${JSON.stringify(realPickupState.objects)}`);
 
-  // G3: Run pickup.md's exact documented ./dev shot script live on Windows and verify shots[*].game in stdout!
+  // Run pickup.md's exact documented ./dev shot script live on Windows and verify shots[*].game in stdout.
   const pickupScriptMatch = /--input\s+'([^']+)'/.exec(recipes.get('pickup').raw);
   assert(pickupScriptMatch, 'pickup.md must include a --input shot script');
   const shotRun = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'shot', '--windows', '--input', pickupScriptMatch[1], '--json'], {
@@ -1481,8 +1481,8 @@ export function playWindowsRecipes(project, allRecipes = loadRecipes()) {
     ['all', 3, 0, true],
   ]);
 
-  // Negative control 1 (I4 + m-i): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION
-  // naming the unsynced texture index and the Stage::sync fix (never blaming texture format)!
+  // Negative control 1: pre-fix picture-on-screen without sync before setHud must fail with RS-RUN-EXCEPTION
+  // naming the unsynced texture index and the Stage::sync fix (never blaming texture format).
   const negPic = runMode('neg-picture-no-sync', false);
   assert.equal(negPic.status, 1, 'Crashing picture-on-screen without sync must exit 1');
   assert.equal(negPic.out.ok, false);
@@ -1491,7 +1491,7 @@ export function playWindowsRecipes(project, allRecipes = loadRecipes()) {
   assert(negPic.out.problems[0].message.includes('Stage::sync before setHud'), negPic.out.problems[0].message);
   assert(!negPic.out.problems[0].message.includes('8-bit UNORM'), negPic.out.problems[0].message);
 
-  // Negative control 2 (I4): old text-and-counter replacing pipeline->setHud(...) MUST fail integrity check!
+  // Negative control 2: old text-and-counter replacing pipeline->setHud(...) must fail integrity check.
   const sOldHud = runMode('neg-old-hud', true);
   assert.throws(
     () => assertRecipeStateIntegrity(sOldHud, 'old broken text-and-counter'),

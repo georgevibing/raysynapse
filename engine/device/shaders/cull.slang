@@ -43,7 +43,7 @@ bool visible(Transform world, float4 lo, float4 hi) {
         if (c.x > c.w + m) bits |= 2u;
         if (c.y < -c.w - m) bits |= 4u;
         if (c.y > c.w + m) bits |= 8u;
-        if (c.z < -m) bits |= 16u; // Clip depth is 0 <= z <= w on both backends.
+        if (c.z < -m) bits |= 16u; // Clip depth is 0 <= z <= w on every backend.
         if (c.z > c.w + m) bits |= 32u;
         outside &= bits;
     }

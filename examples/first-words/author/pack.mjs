@@ -186,7 +186,7 @@ for (const [file, material, most, far] of PARTS) {
   const mesh = document.createMesh(file.replace('-cut', '')).addPrimitive(primitive);
   names.forEach((name, s) => {
     const d = pick(part.D, 3, s * count), n = pick(part.DN, 3, s * count);
-    for (let i = 0; i < used * 3; i += 3) {  // What moves less than a few hundredths of a millimetre fades out: no one sees it, and every point costs 40 bytes.
+    for (let i = 0; i < used * 3; i += 3) {  // Fade out displacements below a few hundredths of a millimetre. They are not visible, and every point costs 40 bytes.
       const t = Math.max(0, Math.min(1, (Math.hypot(d[i], d[i + 1], d[i + 2]) * 1000 - .025) / .065)), much = t * t * (3 - 2 * t);
       for (let k = 0; k < 3; ++k) d[i + k] *= much, n[i + k] *= much;
     }

@@ -9,7 +9,7 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from '../assets/tangents.mjs';
 import { decodeJPEG, drawableLobeMap, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
 import { LIVING } from '../assets/convert.mjs';
-import { gltfLobes } from '../assets/lobes.mjs';
+import { gltfLobes, gltfWetting } from '../assets/lobes.mjs';
 import { orderMeshes } from '../assets/triangle-order.mjs';
 import {
   compressMipsToUastc,
@@ -217,7 +217,7 @@ function geometry(root, bones, ids, preserveMaterial, file) {
     };
     const lobes = m ? gltfLobes(lobeExtensionJson(m), name, file, resolve) : null;
     materials.set(m, surfaces.length);
-    surfaces.push({ source: m, name, factors, slots, lobes });
+    surfaces.push({ source: m, name, factors, slots, lobes, wetting: gltfWetting(m?.getExtras(), name, file) });
     return surfaces.length - 1;
   }
   for (const { node } of bones) {
@@ -323,7 +323,7 @@ function compileClip(animation, index, ids, shapes) {
   return { name: animation.getName() || `Clip${index}`, duration, tracks };
 }
 
-// What a VRM avatar says about its face and loose parts, as convert.mjs left it in the scene, with the joints of this rig.
+// The data of a VRM avatar about its face and loose parts, as convert.mjs left it in the scene, with the joints of this rig.
 // Leaves out what is not in the scene and chains that no motion can follow. Null when nothing is left.
 function livingNotes(scene, bones, morphs) {
   const notes = scene.getExtras()?.[LIVING];
@@ -489,13 +489,14 @@ export async function compileRig(input, output, options = {}) {
       ...(draw.levels?.length ? { levels: draw.levels } : {}),
       ...(draw.clusters ? { clusters: draw.clusters } : {}),
     })),
-    materials: surfaces.map(({ name, factors, slots, lobes }) => ({
+    materials: surfaces.map(({ name, factors, slots, lobes, wetting }) => ({
       name,
       factors,
       maps: slots.slice(0, 3),
       blend: !!slots[3],
       both: !!slots[4],
       ...(lobes ? { lobes } : {}),
+      ...(wetting ? { wetting } : {}),
     })),
     vertices: draws.map((draw) => draw.vertex),
     indices: draws.map((draw) => draw.index),

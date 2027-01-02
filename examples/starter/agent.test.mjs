@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Agent tooling tests: JSON output schemas, exit codes, timeouts (C1), bounded output (I1),
-// unexpected exceptions (I2), project lock (I5), schema/validator fuzz + drift detection (I6),
-// compare edge cases (M7), relative paths (M2), doctor/hints (M3/M4), RS_PROBLEM & Slang (M5/M6),
-// WebGPU-only wording (M10), checkout upgrade (M11), AGENTS.md and dist cleanliness.
+// Agent tooling tests: JSON output schemas, exit codes, timeouts, bounded output,
+// unexpected exceptions, project lock, schema/validator fuzz + drift detection,
+// compare edge cases, relative paths, doctor/hints, RS_PROBLEM & Slang,
+// WebGPU-only wording, checkout upgrade, AGENTS.md and dist cleanliness.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { AUTO_RUN_SENTINEL, TIME_LIMIT, absoluteBasisMessage, acquireProjectLock, buildPlayer, defaultShotTarget, fitJsonBudget, pruneRunDirs, runBuild, selectPreferredWindowsAdapter } from './agent.mjs';
+import { AUTO_RUN_SENTINEL, MAX_TIMEOUT, TIME_LIMIT, absoluteBasisMessage, acquireProjectLock, buildPlayer, defaultShotTarget, fitJsonBudget, pruneRunDirs, runBuild, selectPreferredWindowsAdapter } from './agent.mjs';
 import { classifyWebFailure, detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
 import { check as checkWebSupport } from './template/host/web/support.js';
 import { comparePngFiles, decodePng, encodePng } from './compare.mjs';
@@ -23,7 +23,7 @@ import { readGame } from './import.mjs';
 import { packageWeb } from './package.mjs';
 import { parse, usage } from './run.mjs';
 import { diffStateKeys, stateExample, validateSchema } from './schema-validate.mjs';
-import { DEFAULT_FPS, KEY_NAMES, compileScript, filmReport, loadScript, prepareFilms } from './script.mjs';
+import { DEFAULT_FPS, KEY_NAMES, MAX_FRAMES, compileScript, filmReport, loadScript, prepareFilms } from './script.mjs';
 
 const here = import.meta.dirname;
 const root = resolve(here, '../..');
@@ -48,7 +48,7 @@ function solidPng(width, height, rgba) {
   return buf;
 }
 
-// Helper to craft custom PNGs (palette colorType=3 and 16-bit RGBA bitDepth=16) for M7 tests.
+// Helper to craft custom PNGs (palette colorType=3 and 16-bit RGBA bitDepth=16) for the tests.
 const CRC = new Uint32Array(256);
 for (let i = 0; i < 256; ++i) {
   let c = i;
@@ -70,7 +70,7 @@ function buildCustomPng(ihdr, extraChunks, rawScanlines) {
   return Buffer.concat([sig, pngChunk('IHDR', ihdr), ...extraChunks, pngChunk('IDAT', deflateSync(rawScanlines)), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
-// ---------- M7: compare & PNG decoding ----------
+// ---------- Compare & PNG decoding ----------
 
 test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparent, large-image max-percent 0 and size mismatch (M7)', (t) => {
   const dir = temporary(t);
@@ -137,7 +137,7 @@ test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparen
   assert.equal(rShift.differingPixels, 16);
   assert.deepEqual(rShift.bbox, { x: 8, y: 6, width: 6, height: 4 });
 
-  // Size mismatch: percent, meanDiff and maxDiff must be null (no invented 100/255, M7).
+  // Size mismatch: percent, meanDiff and maxDiff must be null (no invented 100/255).
   const rSize = comparePngFiles(fBase, fSmall);
   assertCliSchema(rSize, 'compare size mismatch');
   assert.equal(rSize.ok, false);
@@ -158,7 +158,7 @@ test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparen
   assert.equal(rMissing.ok, false);
   assert.equal(rMissing.problems[0].code, 'RS-COMPARE-READ');
 
-  // M7: fully transparent pixels with different RGB must NOT count as differing.
+  // Fully transparent pixels with different RGB must not count as differing.
   const tA = join(dir, 'ta.png'), tB = join(dir, 'tb.png');
   writeFileSync(tA, encodePng(4, 4, solidPng(4, 4, [255, 0, 0, 0])));
   writeFileSync(tB, encodePng(4, 4, solidPng(4, 4, [0, 255, 128, 0])));
@@ -167,7 +167,7 @@ test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparen
   assert.equal(rTrans.differingPixels, 0);
   assert.equal(rTrans.maxDiff, 0);
 
-  // M7: >1M pixels with 1 differing pixel MUST fail when maxPercent=0 (exact count check).
+  // >1M pixels with 1 differing pixel must fail when maxPercent=0 (exact count check).
   const lw = 1024, lh = 1024;
   const bigA = solidPng(lw, lh, [10, 20, 30, 255]);
   const bigB = new Uint8Array(bigA);
@@ -179,7 +179,7 @@ test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparen
   assert.equal(rBig.differingPixels, 1);
   assert.equal(rBig.ok, false, '1 differing pixel on 1M-pixel image must fail with maxPercent=0');
 
-  // M7: Palette PNG (colorType 3, 8-bit) with tRNS chunk decodes accurately.
+  // Palette PNG (colorType 3, 8-bit) with tRNS chunk decodes accurately.
   const ihdrPal = Buffer.alloc(13);
   ihdrPal.writeUInt32BE(2, 0); ihdrPal.writeUInt32BE(1, 4);
   ihdrPal[8] = 8; ihdrPal[9] = 3; // 8-bit indexed
@@ -189,7 +189,7 @@ test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparen
   const palDec = decodePng(palPng);
   assert.deepEqual([...palDec.data], [10, 20, 30, 255, 200, 150, 100, 128]);
 
-  // M7: 16-bit RGBA PNG decodes accurately (high byte per channel).
+  // 16-bit RGBA PNG decodes accurately (high byte per channel).
   const ihdr16 = Buffer.alloc(13);
   ihdr16.writeUInt32BE(1, 0); ihdr16.writeUInt32BE(1, 4);
   ihdr16[8] = 16; ihdr16[9] = 6; // 16-bit RGBA
@@ -198,7 +198,7 @@ test('compare handles identical, one-pixel, shifted, palette, 16-bit, transparen
   assert.deepEqual([...dec16.data], [0x12, 0x56, 0x9a, 0xff]);
 });
 
-// ---------- C1: Browser watchdog timeout with fake stalled page ----------
+// ---------- Browser watchdog timeout with fake stalled page ----------
 
 test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill browser and free port (C1)', async (t) => {
   const dir = temporary(t);
@@ -236,7 +236,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
                 if (progressCb) progressCb(1);
               },
               async waitForFunction(_fn, _arg, opts) {
-                // Simulate smoke stalling after frame 17!
+                // Simulate smoke stalling after frame 17.
                 if (progressCb) {
                   progressCb(17);
                   return new Promise((_res, rej) => {
@@ -250,7 +250,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
               async evaluate(fn) {
                 const src = String(fn);
                 if (src.includes('window.game.step')) {
-                  // Never resolves until browser closes!
+                  // Never resolves until browser closes.
                   return new Promise((_res, rej) => {
                     if (closed) rej(new Error('Target closed'));
                     else rejectPending.push(rej);
@@ -288,7 +288,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
   assert(smokeRes.problems[0].fix, 'RS-RUN-TIMEOUT must include a fix hint');
   assert(closeCalls >= 1, 'browser.close() must be called');
   assert(observedPort > 0);
-  // Prove the static server port was freed!
+  // Prove the static server port was freed.
   await new Promise((res, rej) => {
     const probe = createServer().once('error', rej).listen(observedPort, '127.0.0.1', () => probe.close(res));
   });
@@ -309,7 +309,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
   assert.equal(scriptRes.stage, 'run');
   assert.equal(scriptRes.frames, 0);
   assert(scriptRes.problems[0].message.includes('800 ms'), scriptRes.problems[0].message);
-  // 3. Watchdog firing mid-launch must still close the browser when launch() resolves late!
+  // 3. Watchdog firing mid-launch must still close the browser when launch() resolves late.
   let lateCloseCalls = 0;
   const lateLaunchModule = {
     chromium: {
@@ -334,7 +334,7 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
   assert(lateCloseCalls >= 1, 'Late-resolving browser after watchdog timeout must still be closed');
 });
 
-// ---------- I1: Bounded problem output (< 16 KB, <= 20 problems, <= 400 chars, dedup, dropped) ----------
+// ---------- Bounded problem output (< 16 KB, <= 20 problems, <= 400 chars, dedup, dropped) ----------
 
 test('parseBuildProblems and boundProblems cap at 20 deduplicated problems, <= 400 chars, and < 16 KB JSON (I1)', () => {
   const lines = [];
@@ -426,6 +426,7 @@ test('input script parser matches host::Key order and rejects every invalid form
     [{ hold: 'w', seconds: -1 }],
     [{ hold: 'w', seconds: 1, frames: 60 }],
     [{ hold: 'w', frames: 0 }],
+    [{ hold: 'w', frames: MAX_FRAMES + 1 }], [{ hold: 'w', seconds: MAX_FRAMES }], [{ wait: MAX_FRAMES }], [{ wait: Infinity }],
     [{ press: 'unknown' }],
     [{ wait: 0 }], [{ wait: -0.5 }], [{ wait: 1, frames: 10 }],
     [{ stick: [2, 0], seconds: 1 }], [{ stick: [0], seconds: 1 }],
@@ -441,7 +442,10 @@ test('input script parser matches host::Key order and rejects every invalid form
     assert.throws(() => compileScript(bad), (err) => err.code === 'RS-SHOT-SCRIPT-INVALID', JSON.stringify(bad));
   }
 
-  // M10: {"wait": true, "frames": n} and EVERY documented input-script example in AGENTS.md and docs/agent-json.md must parse!
+  // A script of an hour. Only --timeout limits how long it plays.
+  assert.equal(compileScript([{ hold: 'w', seconds: 2400 }, { wait: 1200 }]).frames.length, 3600 * DEFAULT_FPS);
+
+  // {"wait": true, "frames": n} and every documented input-script example in AGENTS.md and docs/agent-json.md must parse.
   const waitTrue = compileScript([{ wait: true, frames: 30 }, { shot: 'a' }]);
   assert.equal(waitTrue.frames.length, 30);
   const waitZero = compileScript([{ wait: 0, frames: 15 }, { shot: 'a' }]);
@@ -529,7 +533,7 @@ function generateGameMutations() {
     },
     materials: {
       'robot.glb': {
-        Shell: { colour: [0.8, 0.2, 0.1], roughness: 0.4, metallic: 0.2, glow: [0, 0.5, 1] },
+        Shell: { colour: [0.8, 0.2, 0.1], roughness: 0.4, metallic: 0.2, glow: [0, 0.5, 1], wetting: 'porous' },
       },
     },
     text: [{ words: 'Hello', at: [16, 16], size: 24, when: 'always' }],
@@ -646,6 +650,7 @@ function generateGameMutations() {
   for (const r of [0, 1, -0.01, 1.01]) addSibling(`material.roughness = ${r}`, (d) => { d.materials['robot.glb'].Shell.roughness = r; });
   for (const m of [0, 1, -0.01, 1.01]) addSibling(`material.metallic = ${m}`, (d) => { d.materials['robot.glb'].Shell.metallic = m; });
   for (const g of [[0, 0, 0], [65504, 0, 0], [-1, 0, 0], [65505, 0, 0]]) addSibling(`material.glow = ${JSON.stringify(g)}`, (d) => { d.materials['robot.glb'].Shell.glow = g; });
+  for (const w of ['automatic', 'sealed', 'porous', 'foliage', 'wet', '', 1]) addSibling(`material.wetting = ${JSON.stringify(w)}`, (d) => { d.materials['robot.glb'].Shell.wetting = w; });
 
   // text keys
   for (const key of GAME_RULES.textKeys) {
@@ -783,7 +788,7 @@ test('problem codes are unique, every code in source is registered, and docs/err
 test('parseBuildProblems parses structured RS_PROBLEM (M5), Slang caret identifier (M6) and compiler errors', () => {
   const project = 'D:/game';
 
-  // M5: structured RS_PROBLEM from import.mjs/publish.mjs
+  // Structured RS_PROBLEM from import.mjs/publish.mjs
   const structured = parseBuildProblems(
     'models/junk.glb could not be imported.\n' +
     'RS_PROBLEM ' + JSON.stringify({
@@ -800,7 +805,7 @@ test('parseBuildProblems parses structured RS_PROBLEM (M5), Slang caret identifi
   assert(!structured.problems[0].message.includes('Unexpected token'));
   assert(structured.problems[0].fix.includes('Export it again'));
 
-  // M6: Slang caret line identifier is preserved in message!
+  // Slang caret line identifier is preserved in message.
   const slang = parseBuildProblems(
     'error[E30015]: undefined identifier\n' +
     '  --> D:/game/shaders/toon.slang:13:22\n' +
@@ -940,7 +945,7 @@ test('parseBuildProblems ignores GCC/Slang warning arrows, reports Ninja FAILED 
   }
 });
 
-// ---------- M4, M10, AGENTS.md, CLAUDE.md, gitignore & dist cleanliness ----------
+// ---------- AGENTS.md, CLAUDE.md, gitignore & dist cleanliness ----------
 
 test('AGENTS.md <= 120 lines, zero WebGL mentions (M10), runnable hints (M4), gitignore & clean dist/', (t) => {
   const agents = readFileSync(join(template, 'AGENTS.md'), 'utf8').replaceAll('\r\n', '\n');
@@ -949,14 +954,14 @@ test('AGENTS.md <= 120 lines, zero WebGL mentions (M10), runnable hints (M4), gi
   assert(lines <= 120, `template/AGENTS.md has ${lines} lines (limit 120)`);
   assert(agents.includes('<!-- raysynapse:managed:start -->') && agents.includes('<!-- raysynapse:managed:end -->'));
   assert(agents.includes('<!-- raysynapse:digest:start -->') && agents.includes('<!-- raysynapse:digest:end -->'));
-  // M8: coordinate conventions and stick quantisation documented in both
+  // Coordinate conventions and stick quantisation documented in both
   assert(agents.includes('foot point') && agents.includes('-Z'), 'AGENTS.md missing coordinate notes');
   assert(docsAgents.includes('foot point') && docsAgents.includes('0.25'), 'docs/agent-json.md missing coordinate/stick notes');
-  // M10: no WebGL mentions anywhere in AGENTS.md, docs/agent-json.md or docs/agents.md
+  // No WebGL mentions anywhere in AGENTS.md, docs/agent-json.md or docs/agents.md
   assert(!/webgl/i.test(agents), 'template/AGENTS.md must not mention WebGL (M10)');
   for (const guide of [docsAgents, readFileSync(join(root, 'docs/agents.md'), 'utf8')]) assert(!/webgl/i.test(guide), 'The agent guides must not mention WebGL (M10)');
 
-  // M4: gitignore includes node_modules/, fix hints work across PowerShell/Bash/cmd and pin Playwright
+  // gitignore includes node_modules/, fix hints work across PowerShell/Bash/cmd and pin Playwright
   const gitignore = readFileSync(join(template, 'gitignore'), 'utf8');
   assert(gitignore.includes('node_modules/'), 'template/gitignore missing node_modules/');
   const emWin = emscriptenInstallFix('win32');
@@ -998,7 +1003,7 @@ test('AGENTS.md <= 120 lines, zero WebGL mentions (M10), runnable hints (M4), gi
   }
 });
 
-// ---------- Acceptance 1 gap: validate ALL success shapes & gameState against cli-output.schema.json ----------
+// ---------- Validate every success shape and gameState against cli-output.schema.json ----------
 
 test('cli-output.schema.json validates complete success shapes for every command and gameState', () => {
   const successFixtures = [
@@ -1013,7 +1018,7 @@ test('cli-output.schema.json validates complete success shapes for every command
     }],
     ['shot success', {
       ok: true, command: 'shot', project: 'D:/g', target: 'windows', stage: null, outDir: 'D:/g/out/shots/run1',
-      frames: 122, medianMs: 1.3, worstMs: 6.1, adapter: 'RTX 4090',
+      deletedRuns: ['D:/g/out/shots/windows-1000000001-123'], frames: 122, medianMs: 1.3, worstMs: 6.1, adapter: 'RTX 4090',
       shots: [{ name: 'start', frame: 1, screenshot: 'D:/g/out/shots/run1/start.png', state: 'D:/g/out/shots/run1/start.json' }],
       dropped: 0, problems: [],
     }],
@@ -1041,8 +1046,8 @@ test('cli-output.schema.json validates complete success shapes for every command
   ];
   for (const [label, doc] of successFixtures) assertCliSchema(doc, label);
 
-  // N1: For EVERY command, ok:false MUST include a non-empty top-level problems array with a valid RS-* code.
-  // Negative control: ok:false with empty top-level problems MUST be rejected by cli-output.schema.json!
+  // For every command, ok:false must include a non-empty top-level problems array with a valid RS-* code.
+  // Negative control: ok:false with empty top-level problems must be rejected by cli-output.schema.json.
   const emptyProblemFailures = [
     ['check ok:false empty problems', {
       ok: false, command: 'check', project: 'D:/g', targets: ['windows'],
@@ -1170,7 +1175,7 @@ test('cli-output.schema.json validates complete success shapes for every command
   assert(validateSchema(sampleState, stateSchema).length, 'rendering.fog is required even when disabled');
 });
 
-// ---------- I2 (RS-INTERNAL), I5 (project lock), M2 (cwd relative paths), M3 (doctor) & CLI commands ----------
+// ---------- RS-INTERNAL, project lock, cwd relative paths, doctor & CLI commands ----------
 
 test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-CLI-BUSY (I5), cwd paths (M2) and doctor (M3)', async (t) => {
   const work = temporary(t);
@@ -1195,7 +1200,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(listed.status, 0, listed.stderr);
   assertCliSchema(JSON.parse(listed.stdout), 'list --json');
 
-  // 3. ./dev doctor --json (M3: readyPlayers, defaultPlayer, requiredFor, Slang auto-download ok)
+  // 3. ./dev doctor --json (readyPlayers, defaultPlayer, requiredFor, Slang auto-download ok)
   const doc = dev(['doctor', '--json']);
   const docJson = JSON.parse(doc.stdout);
   assertCliSchema(docJson, 'doctor --json');
@@ -1204,7 +1209,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(docJson.ok, docJson.readyPlayers.includes(docJson.defaultPlayer));
   assert.equal(docJson.checks.slang.ok, true, 'auto-download Slang should report ok: true');
 
-  // 4. M2: relative paths resolve against process.cwd() from a subdirectory!
+  // 4. Relative paths resolve against process.cwd() from a subdirectory.
   const sub = join(project, 'shaders');
   const relScript = join(sub, 'local-script.json');
   writeFileSync(relScript, '[{"hold":"invalidKey","seconds":1}]');
@@ -1212,10 +1217,10 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(fromSub.status, 1);
   const fromSubJson = JSON.parse(fromSub.stdout);
   assertCliSchema(fromSubJson, 'shot from subdir --json');
-  // Proves local-script.json was found in cwd (shaders/) and parsed (RS-SHOT-SCRIPT-INVALID, NOT RS-SHOT-SCRIPT-READ).
+  // Proves local-script.json was found in cwd (shaders/) and parsed (RS-SHOT-SCRIPT-INVALID, not RS-SHOT-SCRIPT-READ).
   assert.equal(fromSubJson.problems[0].code, 'RS-SHOT-SCRIPT-INVALID');
 
-  // 5. I2: unexpected filesystem exceptions under --json produce ONE valid JSON with RS-INTERNAL + log!
+  // 5. Unexpected filesystem exceptions under --json produce one valid JSON with RS-INTERNAL + log.
   const a = join(work, 'a.png'), b = join(work, 'b.png');
   writeFileSync(a, encodePng(4, 4, solidPng(4, 4, [10, 20, 30, 255])));
   writeFileSync(b, encodePng(4, 4, solidPng(4, 4, [200, 20, 30, 255])));
@@ -1227,7 +1232,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(badOutJson.problems[0].code, 'RS-INTERNAL');
   assert(badOutJson.log && existsSync(badOutJson.log), 'RS-INTERNAL must write a log file');
 
-  // 6. I5: project lock blocks concurrent check with RS-CLI-BUSY naming the PID, and recovers stale dead-PID locks!
+  // 6. Project lock blocks concurrent check with RS-CLI-BUSY naming the PID, and recovers stale dead-PID locks.
   const lock = acquireProjectLock(project, 'check');
   try {
     const busy = dev(['check', '--json']);
@@ -1245,7 +1250,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   const recovered = acquireProjectLock(project, 'check');
   recovered.release();
 
-  // 7. ./dev build --json and single-player ./dev check --json with bad game.json -> stage='import', non-empty top-level pointer problem (N1)
+  // 7. ./dev build --json and single-player ./dev check --json with bad game.json -> stage='import', non-empty top-level pointer problem
   const origGame = readFileSync(join(project, 'game.json'), 'utf8');
   writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, badKey: 1 }));
   const badBuild = dev(['build', '--json']);
@@ -1305,7 +1310,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(badOptJson, 'unknown option --json');
   assert.equal(badOptJson.problems[0].code, 'RS-CLI-OPTION');
 
-  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE with absolute path (M7)
+  // 10. buildPlayer with textures='compressed' and hidden/empty Basis cache reports RS-BUILD-BASIS-CACHE with absolute path
   const emptyBasis = join(work, 'empty-basis');
   mkdirSync(emptyBasis, { recursive: true });
   const missingBasis = await buildPlayer(project, { root, pinned: false }, 'windows', {
@@ -1327,16 +1332,19 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(shotAllJson, 'shot --all refused --json');
   assert.equal(shotAllJson.problems[0].code, 'RS-CLI-TARGET');
 
-  // 12. N2/M5: pruneRunDirs keeps newest 5 sentinel-marked auto folders and NEVER touches explicit --out folders even with matching prefix
+  // 12. pruneRunDirs keeps newest 5 sentinel-marked auto folders and never touches explicit --out folders even with matching prefix
   const pruneBase = join(work, 'prune-check');
   mkdirSync(join(pruneBase, 'explicit-user-out'), { recursive: true });
-  mkdirSync(join(pruneBase, 'run-0001-mine'), { recursive: true }); // Matches prefix 'run-' but has NO sentinel!
+  mkdirSync(join(pruneBase, 'run-0001-mine'), { recursive: true }); // Matches prefix 'run-' but has no sentinel.
   for (let i = 1; i <= 8; ++i) {
     const autoDir = join(pruneBase, `run-100000000${i}-123`);
     mkdirSync(autoDir, { recursive: true });
     writeFileSync(join(autoDir, AUTO_RUN_SENTINEL), '');
   }
-  pruneRunDirs(pruneBase, 'run-', 5);
+  const told = [], deleted = pruneRunDirs(pruneBase, 'run-', 5, (line) => told.push(line));
+  assert.deepEqual(deleted.sort(), [1, 2, 3].map((i) => join(pruneBase, `run-100000000${i}-123`)), 'The deleted folders are returned');
+  assert(deleted.every((folder) => told.some((line) => line.includes(folder))), 'The log names each deleted folder');
+  assert.deepEqual(pruneRunDirs(pruneBase, 'run-', 5), []);
   const remaining = readdirSync(pruneBase).sort();
   assert(remaining.includes('explicit-user-out'), 'explicit --out directory must never be pruned');
   assert(remaining.includes('run-0001-mine'), 'M5: explicit --out matching run- prefix without sentinel must never be pruned');
@@ -1348,9 +1356,12 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.throws(() => parse(['check', '--locale', 'bad locale!'], 'win32'), (err) => err.code === 'RS-CLI-OPTION');
 
   assert.equal(parse(['check', '--all', '--frames', '30', '--json'], 'win32').frames, 30);
+  assert.equal(parse(['measure', '--frames', '500000'], 'win32').frames, 500000);
+  assert.equal(parse(['shot', '--input', 'tour.json', '--timeout', '86400'], 'win32').timeout, 86400);
+  assert.throws(() => parse(['check', '--timeout', String(MAX_TIMEOUT + 1)], 'win32'), (err) => err.code === 'RS-CLI-OPTION');
 });
 
-// ---------- M11: upgrade refreshes game.schema.json for checkout-created games too ----------
+// ---------- Upgrade refreshes game.schema.json for checkout-created games too ----------
 
 const hasGit = spawnSync('git', ['--version']).status === 0;
 
@@ -1384,7 +1395,7 @@ test('upgrade --json updates AGENTS.md and unmodified game.schema.json for both 
     'examples/starter/template/game.schema.json': '{"v":2}\n',
   });
 
-  // Case A: checkout-created game (has raysynapse.local.json, NO .raysynapse/renderer-<old>!) (M11)
+  // Case A: checkout-created game (has raysynapse.local.json, no .raysynapse/renderer-<old>)
   const { folder: localGame } = createProject(join(temporary(t), 'up-local'), { renderer: { repository: origin, revision: first }, local: origin });
   writeFileSync(join(localGame, 'AGENTS.md'), agentsV1 + 'My custom boss fight rule.\n');
   writeFileSync(join(localGame, 'CLAUDE.md'), 'Custom CLAUDE note\n');
@@ -1405,7 +1416,7 @@ test('upgrade --json updates AGENTS.md and unmodified game.schema.json for both 
   assert(upLocalJson.templateChanges.length > 0, 'M11: templateChanges should be populated via git show');
 });
 
-// ---------- N1: SIGINT under --json prints RS-CLI-INTERRUPTED JSON and exits 130 ----------
+// ---------- SIGINT under --json prints RS-CLI-INTERRUPTED JSON and exits 130 ----------
 
 test('withSignalCleanup emits valid RS-CLI-INTERRUPTED JSON and exits 130 on SIGINT (N1)', () => {
   const script = `
@@ -1439,7 +1450,7 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
 
   const runDocs = (...args) => spawnSync(process.execPath, [join(project, 'dev.mjs'), 'docs', ...args], { cwd: project, encoding: 'utf8' });
 
-  // M11: --help prints usage and exits 0; unknown flag fails with RS-CLI-OPTION
+  // --help prints usage and exits 0; unknown flag fails with RS-CLI-OPTION
   const helpText = runDocs('--help');
   assert.equal(helpText.status, 0, helpText.stderr);
   assert(helpText.stdout.includes('Usage: ./dev docs'));
@@ -1468,7 +1479,7 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assert.equal(recJson.kind, 'recipe');
   assert(recJson.content.includes('setSunCascades'));
 
-  // I3: Reviewer's six words + qualified lookups in both text and JSON modes
+  // Single-word and qualified lookups in both text and JSON modes
   const drawText = runDocs('draw');
   assert.equal(drawText.status, 0, drawText.stderr);
   assert(drawText.stdout.includes('Best match: engine::gpu::Pipeline::draw'), drawText.stdout.slice(0, 300));
@@ -1511,7 +1522,7 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assertCliSchema(shotJson, 'docs shot --json');
   assert.equal(shotJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
   assert(shotJson.problems[0].message.includes('CLI command'), shotJson.problems[0].message);
-  // m-d: text-mode ./dev docs errors must include [RS-DOCS-NOT-FOUND] too
+  // Text-mode ./dev docs errors must include [RS-DOCS-NOT-FOUND] too
   const shotTextRes = runDocs('shot');
   assert.equal(shotTextRes.status, 1);
   assert(shotTextRes.stderr.includes('[RS-DOCS-NOT-FOUND]'), `m-d: expected [RS-DOCS-NOT-FOUND] in stderr: ${shotTextRes.stderr}`);
@@ -1536,7 +1547,7 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assertCliSchema(missJson, 'docs missing --json');
   assert.equal(missJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
 
-  // M12: a checkout-linked game reads live docs from its local checkout unless --pinned is passed
+  // A checkout-linked game reads live docs from its local checkout unless --pinned is passed
   const fakeCheckout = join(temporary(t), 'fake-checkout');
   mkdirSync(join(fakeCheckout, 'docs/api'), { recursive: true });
   mkdirSync(join(fakeCheckout, 'docs/recipes'), { recursive: true });
@@ -1582,7 +1593,7 @@ test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags so
   assert.equal(calls.length, 2);
   assert.equal(calls[1].forceFallbackAdapter, true);
 
-  // I7: software adapter device loss reports RS-RUN-SOFTWARE-ADAPTER with device.lost reason/message and parked-issue fix
+  // Software adapter device loss reports RS-RUN-SOFTWARE-ADAPTER with device.lost reason/message and parked-issue fix
   const swLost = classifyWebFailure(
     { frames: 4, error: 'The graphics device was lost (reason: destroyed).', deviceLost: { reason: 'destroyed', message: 'Device was destroyed.' } },
     [],
@@ -1604,9 +1615,9 @@ test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags so
   assert.equal(hwLost.problems[0].code, 'RS-RUN-WEBGPU-ERROR');
 });
 
-// ---------- G3: Every new statement in AGENTS.md / docs / recipes stays synced with code (one negative control each) ----------
+// ---------- Every new statement in AGENTS.md / docs / recipes stays synced with code (one negative control each) ----------
 
-// Recursive key-equality check across every nested object of a state snapshot (G3-m4).
+// Recursive key-equality check across every nested object of a state snapshot.
 function assertMatchingStateKeys(expected, actual, path = '$') {
   const diffs = diffStateKeys(expected, actual, path);
   assert.deepEqual(diffs, [], `State JSON keys drifted:\n${diffs.join('\n')}`);
@@ -1630,7 +1641,7 @@ function checkAgentsCodeSync({
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const schemaErrs = validateSchema(docState, stateSchema);
   assert.deepEqual(schemaErrs, [], `docs/agent-json.md state example failed schema: ${schemaErrs.join('; ')}`);
-  // Build canonical nested key tree directly from cli-output.schema.json's gameState $def and compare recursively!
+  // Build canonical nested key tree directly from cli-output.schema.json's gameState $def and compare recursively.
   const schemaShape = (node) => {
     if (node.$ref) {
       const refName = node.$ref.replace('#/$defs/', '');
@@ -1673,7 +1684,7 @@ function checkAgentsCodeSync({
   assert(agentsText.includes('defaults to `--windows` on Windows, `--web` elsewhere'), 'AGENTS.md missing default shot player');
   assert(usageText.includes('defaults to Windows on Windows, web elsewhere'), 'usage missing default shot player');
 
-  // 5. HUD safe band from named constants in host/hud.hpp (G3-m2: Overlay::append uses errorY/problemY derived from safeBottom + safeMaxSize)
+  // 5. HUD safe band from named constants in host/hud.hpp (Overlay::append uses errorY/problemY derived from safeBottom + safeMaxSize)
   const topM = /safeTop\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
   const botM = /safeBottom\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
   const maxSzM = /safeMaxSize\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
@@ -1725,12 +1736,12 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
     winShotTarget: defaultShotTarget('win32'),
     linuxShotTarget: defaultShotTarget('linux'),
   };
-  // Positive control: real files pass every check AND parse() agrees with defaultShotTarget().
+  // Positive control: real files pass every check and parse() agrees with defaultShotTarget().
   assert.deepEqual(parse(['shot', '--input', '[{"shot":"a"}]'], 'win32').targets, [base.winShotTarget]);
   assert.deepEqual(parse(['shot', '--input', '[{"shot":"a"}]'], 'linux').targets, [base.linuxShotTarget]);
   checkAgentsCodeSync(base);
 
-  // One negative control per statement: mutating the underlying code or doc MUST make checkAgentsCodeSync throw!
+  // One negative control per statement: mutating the underlying code or doc must make checkAgentsCodeSync throw.
   const mutations = [
     ['1a. state JSON top-level key drift', { ...base, agentsText: base.agentsText.replace('"game": {}\n}', '"customGame": {}\n}') }],
     ['1b. state JSON nested key drift (G3-m4: drop rendering.fog)', { ...base, agentsText: base.agentsText.replace('"fog": false, ', '') }],
@@ -1750,13 +1761,13 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
   for (const [label, mutated] of mutations) {
     assert.throws(() => checkAgentsCodeSync(mutated), `Negative control failed to catch: ${label}`);
   }
-  // G3-m4 direct recursive helper negative control: removing a nested key (lights.sun.radiance) MUST fail!
+  // Direct recursive helper negative control: removing a nested key (lights.sun.radiance) must fail.
   const docExample = stateExample(base.agentsText);
   const missingNested = structuredClone(docExample);
   delete missingNested.lights.sun.radiance;
   assert.throws(() => assertMatchingStateKeys(missingNested, docExample), /lights\.sun/);
 
-  // Also test shot --json game summary & fitJsonBudget size guard + selectPreferredWindowsAdapter (m-h)
+  // Also test shot --json game summary & fitJsonBudget size guard + selectPreferredWindowsAdapter
   const smallShotReport = {
     ok: true, command: 'shot', project: 'D:/g', target: 'windows', stage: null, outDir: 'D:/g/out',
     frames: 30, medianMs: 1.0, worstMs: 2.0, adapter: 'RTX 4090',
@@ -1777,7 +1788,7 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
   assert(Buffer.byteLength(JSON.stringify(fittedHuge, null, 2), 'utf8') <= 15500, 'fitJsonBudget must keep shot --json under 16 KB');
   assertCliSchema(fittedHuge, 'trimmed shot report');
 
-  // m-h: selectPreferredWindowsAdapter rejects Microsoft Basic Display Adapter and picks discrete NVIDIA over integrated Radeon
+  // selectPreferredWindowsAdapter rejects Microsoft Basic Display Adapter and picks discrete NVIDIA over integrated Radeon
   assert.equal(selectPreferredWindowsAdapter(['Microsoft Basic Display Adapter']), null);
   assert.equal(selectPreferredWindowsAdapter(['AMD Radeon(TM) Graphics', 'NVIDIA GeForce RTX 4090']), 'NVIDIA GeForce RTX 4090');
 

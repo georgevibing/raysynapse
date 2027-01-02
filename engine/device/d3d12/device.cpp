@@ -29,18 +29,18 @@ ComPtr<ID3D12RootSignature> forwardSignature(ID3D12Device& gpu) {
     draw.Constants = {1, 0, 1};
     const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), draw,
                             descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0), table(maps)};
-    const std::array samplers{sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP)};
+    const std::array samplers{sampler(0, D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP)};
     return signature(gpu, params, samplers);
 }
 } // namespace
 
-// The part of gpu::Device that is Direct3D 12. See passes/forward-device.hpp for its calls. All views of a frame go into one
-// list, which the window sends.
+// D3D12 backend of gpu::Device. See passes/forward-device.hpp for its interface. All views of a frame are recorded into
+// one list, which is submitted with the window.
 struct ForwardAdapter {
     using Gpu = EffectContext;
     using Recorder = SceneRecorder<>;
     static constexpr bool together = true, late = false;
-    static constexpr auto numbering = cull::ROOT_ID; // An indirect draw sets the number of its object first.
+    static constexpr auto numbering = cull::ROOT_ID; // An indirect draw first sets the object index.
     struct Feed {
         Resource color, depth;
         RenderTarget shape;
@@ -51,7 +51,7 @@ struct ForwardAdapter {
         Slot slot;
         UploadRing ring;
         std::array<fw::Lease, 4 * maxTargets> leases;
-        unsigned views = 0; // Complete ones in its list.
+        unsigned views = 0; // Completed views in its list.
     };
 
     Context context;
@@ -69,8 +69,8 @@ struct ForwardAdapter {
     std::filesystem::path shaderDirectory;
     std::array<Turn, FRAME_COUNT> turns;
     size_t cursor = 0;
-    bool opened = false;       // The list of this turn takes commands.
-    std::optional<UINT> shown; // The image of the window that it draws to.
+    bool opened = false;       // The list of this turn is recording.
+    std::optional<UINT> shown; // The swap chain image that it renders to.
     std::optional<detail::SkinUpload::Revision> staged;
     unsigned width = 0, height = 0;
     bool vsync = true;
@@ -79,7 +79,8 @@ struct ForwardAdapter {
 
     ForwardAdapter(render::Scene& scene, const Config& config)
         : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
-                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
+                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                   .reservedMiB = config.reservedMiB}),
           editable(config.materialMaps), skin(scene), shaderDirectory(config.shaderDirectory), vsync(config.vsync) {
         checkExtent(config.width, config.height);
         createPrograms();
@@ -119,18 +120,26 @@ struct ForwardAdapter {
     }
 
     [[nodiscard]] EffectContext effects() { return EffectContext(context, shaderDirectory); }
-    [[nodiscard]] static cull::Limits cullLimits() { return {}; } // Every device takes the most that a dispatch has.
+    [[nodiscard]] static cull::Limits cullLimits() { return {}; } // The D3D12 dispatch limits are the same on every device.
     [[nodiscard]] static std::uint64_t number(const EffectContext::Buffer& buffer) { return id(buffer.resource.Get()); }
     [[nodiscard]] static std::uint64_t id(const void* native) { return reinterpret_cast<std::uintptr_t>(native); }
 
     [[nodiscard]] std::string adapterName() const { return context.name; }
-    [[nodiscard]] TextureStats textureStats() const { return geometry.textureStats(); }
+    [[nodiscard]] TextureStats textureStats() const {
+        auto stats = geometry.textureStats();
+        stats.anisotropy = context.anisotropy;
+        return stats;
+    }
     [[nodiscard]] unsigned compiling() const noexcept { return 0; } // Pipelines are compiled before the constructor returns.
     [[nodiscard]] rhi::Extent size() const { return {width, height}; }
     [[nodiscard]] bool mapped() const { return editable; }
     [[nodiscard]] auto formats() const { return geometry.formats(); }
     [[nodiscard]] size_t materialCount() const { return geometry.materialOffset.size(); }
     [[nodiscard]] static unsigned limit() { return D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION; }
+    [[nodiscard]] std::optional<std::uint64_t> free() const {
+        const auto local = context.localMemory();
+        return local ? std::optional<std::uint64_t>(local->free()) : std::nullopt;
+    }
     [[nodiscard]] unsigned firstSkinned() const { return skin.firstDraw(); }
     [[nodiscard]] fw::Mesh mesh() const {
         return {geometry.draws, geometry.instanceRuns, {id(geometry.vertices.Get()), geometry.vbv.SizeInBytes},
@@ -165,9 +174,9 @@ struct ForwardAdapter {
         if (w == width && h == height)
             return false;
         checkExtent(w, h);
-        auto next = depthImage(w, h, L"View depth"); // Before the display changes: a refused size leaves both images in use.
+        auto next = depthImage(w, h, L"View depth"); // Allocated before the display changes, so a refused size leaves both images in use.
         const D3D12_CLEAR_VALUE preferred{OUTPUT_FORMAT, {{hint.x, hint.y, hint.z, hint.w}}};
-        display.resize(context, rtvs, w, h, &preferred); // Waits for the frames that read the old depth.
+        display.resize(context, rtvs, w, h, &preferred); // Waits for frames that read the old depth.
         depth = std::move(next);
         context.gpu->CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
         width = w;
@@ -187,7 +196,7 @@ struct ForwardAdapter {
             return maps.reset();
         const detail::MapSet plan(bound.size(), changed);
         const auto charge = measureMaps(*context.gpu.Get(), plan, 0, geometry.compression);
-        maps.replace(charge, [&](auto spare) { return geometry.replacePlanned(context, bound, plan, 0, std::move(spare)); });
+        maps.replace(charge, free(), [&](auto spare) { return geometry.replacePlanned(context, bound, plan, 0, std::move(spare)); });
     }
 
     // Contents stay undefined until a view, which clears before any draw or sample.
@@ -239,7 +248,7 @@ struct ForwardAdapter {
         auto& [slot, ring, all, views] = turns[cursor];
         if (opened && views)
             return true; // The views of a frame share its list.
-        if (opened) // A view that failed left it.
+        if (opened) // Left by a view that failed.
             abandon();
         context.wait(slot.serial);
         const auto completed = context.finished(slot.serial) ? slot.serial : 0;
@@ -327,7 +336,7 @@ struct ForwardAdapter {
         record(to);
         if (feed)
             transition(list, *feed->color.Get(), RENDER, SAMPLED);
-        for (auto& source : feeds) // Now, because a list without a complete view never runs.
+        for (auto& source : feeds) // Deferred to here, because a list without a completed view is never submitted.
             source.defined |= &source == feed || (view.monitors && source.shape.material != UINT32_MAX);
         ++turns[cursor].views;
     }
@@ -358,15 +367,15 @@ struct ForwardAdapter {
         context.diagnostics();
         return true;
     }
-    // The views of this frame are lost once a HUD has begun to draw after them.
+    // The views of this frame cannot be recovered once a HUD has started to draw after them.
     void failed() noexcept {
         if (shown && turns[cursor].views)
             maps.fail();
         else if (opened && !turns[cursor].views)
             abandon();
     }
-    // Nothing of the list has reached the queue. An open one keeps its allocator from being reset, and it can name an image of
-    // the window, which gives those back before it takes another size.
+    // The list has not been submitted. Release it, because an open list keeps its allocator from being reset and can
+    // reference a swap chain image, which has to be released before a resize.
     void abandon() noexcept {
         auto& slot = turns[cursor].slot;
         slot.list.Reset();
@@ -375,7 +384,7 @@ struct ForwardAdapter {
     }
 
   private:
-    GpuAddress frame = 0; // Of the uniforms of this view. The instances follow.
+    GpuAddress frame = 0; // Constants of this view, followed by the instances.
 };
 } // namespace engine::gpu
 
@@ -386,7 +395,7 @@ void Device::capture(const std::filesystem::path& path) const {
     impl_->adapter.check();
     d3d12::capture(impl_->adapter.context, impl_->adapter.display, impl_->canCapture(), path);
 }
-// Every Direct3D 12 adapter reads BC7.
+// BC7 support is mandatory at the required feature level 12_0.
 render::CompressionSupport compressionSupport(const Config& config) {
     return {.bc = true, .forceUncompressed = config.forceUncompressedTextures};
 }

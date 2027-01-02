@@ -62,7 +62,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 
 ## Limits
 
-- **The softer edge draws instead** without `Quality::scatterBlur`, with `Effects::scatterBlur` off, on blended materials, in mirrored views, in a render target when all of them together would pass 768 MiB, and in a browser when the [lobe maps of the scene cannot be packed](surfaces.md#limits). It softens the shadow where a surface curves away from the light. It does not soften the edge of a shadow that falls across a face.
+- **The softer edge draws instead** without `Quality::scatterBlur`, with `Effects::scatterBlur` off, on blended materials, in mirrored views, in a render target without [memory for its images](memory.md#keep-memory-for-your-own-work), and in a browser when the [lobe maps of the scene cannot be packed](surfaces.md#limits). It softens the shadow where a surface curves away from the light. It does not soften the edge of a shadow that falls across a face.
 - **Low draws the softer edge** in the starter. It has no blur and none of its memory.
 - **The sun and the lamps shine through thin parts.** The sky and probe light do not.
 - **Thickness does not follow the pose.** It is one value or one map. A thin part takes no shadow from a thing that almost touches its far side.

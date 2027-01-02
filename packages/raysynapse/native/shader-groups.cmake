@@ -1,7 +1,8 @@
-# The shader programs of the npm package in groups, one list of files in ${lists} for each. The targets of the engine are there.
-# PACKAGE_SHADER_GROUPS has the names of the groups. src/shaders.ts has to name the same; shader-groups.test.mjs compares without compiling.
+# Groups the shader programs of the npm package and writes one file list per group to ${lists}. Include it after the
+# targets of the engine exist. PACKAGE_SHADER_GROUPS holds the names of the groups. src/shaders.ts must have the same
+# names, which shader-groups.test.mjs checks without compiling.
 set(lists "${CMAKE_BINARY_DIR}/shader-lists")
-# Register a finished group without adding variants of its own. Optional reconstruction is a leaf.
+# Registers a group of finished programs without adding variants.
 function(program_group name)
     set(files ${ARGN})
     list(REMOVE_DUPLICATES files)
@@ -11,8 +12,8 @@ function(program_group name)
     set_property(GLOBAL APPEND PROPERTY PACKAGE_SHADER_FILES ${files})
 endfunction()
 
-# A biased camera downloads only beside the ordinary group it belongs to. Ask the engine's exact
-# recipes: some materials and air combinations have no upscaling path, so make no group for them.
+# Adds the upscaling variants of the camera programs in a group, which a page downloads only together with that group.
+# Only programs with an ENGINE_UPSCALE_ recipe have a variant. No group is created when there is none.
 function(upscale_group name)
     set(cameras)
     set(blended)
@@ -21,13 +22,13 @@ function(upscale_group name)
         get_property(recipe GLOBAL PROPERTY "ENGINE_UPSCALE_${file}")
         if(recipe)
             cmake_path(GET file FILENAME program)
-            # pack-shaders.mjs puts this ordinary base camera in parts.plain. Its biased version
-            # must follow that same part, so a game using shadow pages does not download it.
+            # pack-shaders.mjs puts this program in parts.plain. Its upscaling variant belongs to the same part, so that
+            # a game with shadow pages does not download it.
             if(name STREQUAL "base" AND program STREQUAL "physical-scene-ps.wgsl")
                 list(APPEND plain "${file}")
             else()
                 list(APPEND cameras "${file}")
-                # The same camera for surfaces that light passes through, with one more output.
+                # The variant for transparent surfaces, with one more output.
                 get_property(recipe GLOBAL PROPERTY "ENGINE_UPSCALE_BLEND_${file}")
                 if(recipe)
                     list(APPEND blended "${file}")
@@ -79,8 +80,8 @@ function(shader_group name)
     endif()
     air_group(${name} ${files})
 endfunction()
-# Quality::openSky and Quality::weather draw with other texts of the cameras, fog and fire, under the same names. A page
-# with neither never loads them.
+# Quality::openSky and Quality::weather use variants of the camera, fog and fire programs under the same names. A page
+# with neither does not download them.
 function(air_group name)
     set(cameras)
     foreach(file IN LISTS ARGN)
@@ -98,7 +99,7 @@ function(air_group name)
     endif()
 endfunction()
 add_custom_target(shader-programs)
-# The program for layers of ground is built for a player of its own, which nobody makes.
+# The program for terrain layers is staged for a placeholder executable that is never built.
 file(CONFIGURE OUTPUT ground.cpp CONTENT "int main() {}\n")
 add_executable(ground EXCLUDE_FROM_ALL "${CMAKE_CURRENT_BINARY_DIR}/ground.cpp")
 engine_stage_terrain_layers(ground)
@@ -127,12 +128,12 @@ shader_group(cutouts engine-physical-cutout-shaders)
 shader_group(motion engine-differential-motion-shaders)
 shader_group(joint engine-joint-filtering-shaders)
 
-# The FSR kernels do not bring any cameras or produce grid/air variants.
+# The FSR kernels have no camera programs and no grid or air variants.
 get_target_property(upscalePrograms engine-upscaling-shaders FILES)
 add_dependencies(shader-programs engine-upscaling-shaders)
 program_group(upscaling ${upscalePrograms})
 
-# A reconfigure over an older build must not feed its obsolete lists to pack-shaders.mjs.
+# Remove the lists of groups that no longer exist, so that pack-shaders.mjs does not read them.
 get_property(groups GLOBAL PROPERTY PACKAGE_SHADER_GROUPS)
 file(GLOB oldLists "${lists}/*.txt")
 foreach(file IN LISTS oldLists)

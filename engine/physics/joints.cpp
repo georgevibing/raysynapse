@@ -19,11 +19,11 @@ JPH::SpringSettings spring(const Spring& s) {
 }
 void check(const Spring& s, const char* what) {
     if (!(s.speed >= 0 && s.speed <= 30) || !(s.damping >= 0 && s.damping <= 100))
-        refuse(std::string("The spring of ") + what + " needs a speed from 0 to 30 a second and a damping from 0 to 100");
+        refuse(std::string("The spring of ") + what + " has a speed of " + number(s.speed) + " and a damping of " + number(s.damping) + ". The speed can be from 0 to 30 Hz, the damping from 0 to 100");
 }
 void check(float value, const char* what) {
     if (!(value >= 0) || !finite(value))
-        refuse(std::string(what) + " is " + number(value) + ". It is 0 or more");
+        refuse(std::string(what) + " is " + number(value) + ". It has to be 0 or more");
 }
 JPH::Vec3 across(JPH::Vec3 axis) {
     return axis.GetNormalizedPerpendicular();
@@ -35,7 +35,7 @@ Ends ends(WorldData& world, Body a, Body b, const JointSettings& settings) {
     auto* first = world.find(a);
     auto* second = b == Body{} ? nullptr : world.find(b);
     if (!first || (b != Body{} && !second))
-        refuse("The joint needs two bodies of this world, or one body and an empty one for the world itself");
+        refuse("The joint needs two bodies of this world, or one body and an empty Body for the world itself");
     if (a == b)
         refuse("A body cannot be joined to itself");
     if (first->motion != Motion::moving && (!second || second->motion != Motion::moving))
@@ -43,7 +43,7 @@ Ends ends(WorldData& world, Body a, Body b, const JointSettings& settings) {
     check(settings.force, "JointSettings::force");
     check(settings.torque, "JointSettings::torque");
     if (settings.rounds < 0 || settings.rounds > 255)
-        refuse("JointSettings::rounds can be up to 255");
+        refuse("JointSettings::rounds can be from 0 to 255");
     return {first->body, second ? second->body : &JPH::Body::sFixedToWorld};
 }
 } // namespace
@@ -192,7 +192,7 @@ Joint World::join(Body a, Body b, const Pin& joint, const JointSettings& setting
     const std::unique_lock lock(data->guard);
     const auto [first, second] = ends(*data, a, b, settings);
     if (!finite(joint.at))
-        refuse("The pin has a place that is no number");
+        refuse("The position of the pin is not finite");
     JPH::PointConstraintSettings s;
     s.mPoint1 = s.mPoint2 = JPH::RVec3(to(joint.at));
     return tie(*data, Tie::Type::pin, a, b, settings, s.Create(*first, *second));
@@ -201,9 +201,9 @@ Joint World::join(Body a, Body b, const Hinge& joint, const JointSettings& setti
     const std::unique_lock lock(data->guard);
     const auto [first, second] = ends(*data, a, b, settings);
     if (!finite(joint.at))
-        refuse("The hinge has a place that is no number");
+        refuse("The position of the hinge is not finite");
     if (!(joint.lowest <= 0 && joint.highest >= 0))
-        refuse("A hinge starts at 0, so its lowest angle is 0 or less and its highest 0 or more");
+        refuse("The hinge has limits from " + number(joint.lowest) + " to " + number(joint.highest) + ". They have to include 0, the angle at creation");
     check(joint.spring, "the hinge");
     check(joint.friction, "Hinge::friction");
     JPH::HingeConstraintSettings s;
@@ -220,7 +220,7 @@ Joint World::join(Body a, Body b, const Slider& joint, const JointSettings& sett
     const std::unique_lock lock(data->guard);
     const auto [first, second] = ends(*data, a, b, settings);
     if (!(joint.lowest <= 0 && joint.highest >= 0))
-        refuse("A slider starts at 0, so its lowest place is 0 or less and its highest 0 or more");
+        refuse("The slider has limits from " + number(joint.lowest) + " to " + number(joint.highest) + ". They have to include 0, the position at creation");
     check(joint.spring, "the slider");
     check(joint.friction, "Slider::friction");
     JPH::SliderConstraintSettings s;
@@ -236,11 +236,11 @@ Joint World::join(Body a, Body b, const Rope& joint, const JointSettings& settin
     const std::unique_lock lock(data->guard);
     const auto [first, second] = ends(*data, a, b, settings);
     if (!finite(joint.a) || !finite(joint.b) || !finite(joint.shortest) || !finite(joint.longest))
-        refuse("The rope has an end or a length that is no number");
+        refuse("An end or a length of the rope is not finite");
     const float now = (to(joint.a) - to(joint.b)).Length();
     const float longest = joint.longest < 0 ? now : joint.longest;
     if (joint.shortest < 0 || joint.shortest > longest)
-        refuse("The rope is at least " + number(joint.shortest) + " and at most " + number(longest) + " metres long. The first is 0 or more and not above the second");
+        refuse("The rope has a length from " + number(joint.shortest) + " to " + number(longest) + " metres. Rope::shortest has to be 0 or more and not above the longest");
     check(joint.spring, "the rope");
     JPH::DistanceConstraintSettings s;
     s.mPoint1 = JPH::RVec3(to(joint.a));
@@ -254,22 +254,22 @@ Joint World::join(Body a, Body b, const Limb& joint, const JointSettings& settin
     const std::unique_lock lock(data->guard);
     const auto [first, second] = ends(*data, a, b, settings);
     if (!finite(joint.at))
-        refuse("The limb has a place that is no number");
+        refuse("The position of the limb is not finite");
     if (!(joint.swing >= 0 && joint.swing <= pi) || !(joint.twist >= 0 && joint.twist <= pi) || !(joint.aside <= pi))
-        refuse("Limb::swing, aside and twist can be from 0 to half a turn, 3.14159 radians");
+        refuse("Limb::swing, aside and twist can be from 0 to 3.14159 radians");
     const auto middle = detail::unit(joint.middle);
     if (!middle || !finite(joint.side))
-        refuse("Limb::middle or Limb::side is no number");
+        refuse("Limb::middle or Limb::side is not finite");
     check(joint.friction, "Limb::friction");
     JPH::SwingTwistConstraintSettings s;
     s.mPosition1 = s.mPosition2 = JPH::RVec3(to(joint.at));
-    // The limits count from where the axes of both bodies meet, and that is in the middle of the range.
+    // Jolt measures the limits from the alignment of both reference frames, which is the middle of the range.
     s.mTwistAxis2 = to(unit(joint.axis, "The limb"));
     const auto side = to(joint.side) - to(joint.side).Dot(s.mTwistAxis2) * s.mTwistAxis2;
     s.mPlaneAxis2 = side.LengthSq() > 1e-8f ? side.Normalized() : across(s.mTwistAxis2);
     s.mTwistAxis1 = to(*middle) * s.mTwistAxis2;
     s.mPlaneAxis1 = to(*middle) * s.mPlaneAxis2;
-    s.mPlaneHalfConeAngle = joint.swing; // Towards the plane axis, so around the normal.
+    s.mPlaneHalfConeAngle = joint.swing; // Half angle towards the plane axis, which is a rotation around the normal.
     s.mNormalHalfConeAngle = joint.aside >= 0 ? joint.aside : joint.swing;
     s.mTwistMinAngle = -joint.twist;
     s.mTwistMaxAngle = joint.twist;
@@ -316,7 +316,7 @@ bool World::motor(Joint joint, float speed, float most) {
     if (!found)
         return false;
     if (!finite(speed) || !(most >= 0) || !finite(most) || (found->type != Tie::Type::hinge && found->type != Tie::Type::slider)) {
-        data->report("motor() turns a hinge or moves a slider, with a speed and a strength that are numbers");
+        data->report("motor() needs a hinge or a slider, a finite speed and a finite strength of 0 or more");
         return false;
     }
     if (found->type == Tie::Type::hinge) {
@@ -340,7 +340,7 @@ bool World::aim(Joint joint, float value, float most, Spring spring) {
         return false;
     if (!finite(value) || !(most >= 0) || !finite(most) || !(spring.speed > 0 && spring.speed <= 30) || !(spring.damping >= 0 && spring.damping <= 100) ||
         (found->type != Tie::Type::hinge && found->type != Tie::Type::slider)) {
-        data->report("aim() with a value turns a hinge or moves a slider. Its spring has a speed above 0 and up to 30");
+        data->report("aim() with a value needs a hinge or a slider, a strength of 0 or more, and a spring with a speed above 0 and up to 30 Hz");
         return false;
     }
     if (found->type == Tie::Type::hinge) {
@@ -366,7 +366,7 @@ bool World::aim(Joint joint, glm::quat turn, float most, Spring spring) {
         return false;
     const auto goal = unit(turn);
     if (!goal || !(most >= 0) || !finite(most) || !(spring.speed > 0 && spring.speed <= 30) || !(spring.damping >= 0 && spring.damping <= 100) || found->type != Tie::Type::limb) {
-        data->report("aim() with a rotation holds a limb. Its spring has a speed above 0 and up to 30");
+        data->report("aim() with a rotation needs a limb, a strength of 0 or more, and a spring with a speed above 0 and up to 30 Hz");
         return false;
     }
     auto& limb = static_cast<JPH::SwingTwistConstraint&>(*found->constraint);

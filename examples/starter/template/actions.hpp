@@ -1,7 +1,7 @@
 #pragma once
-// What the player can do, and with which key, button or finger. To add something, give it a name in Do and a line
-// below, then ask for it in main.cpp: player.pressed(Do::jump). Keys are places, so WASD is right on every keyboard.
-// See docs/input.md in the RaySynapse repository, also for menus and players who choose their own controls.
+// The actions of the player with their default keys, gamepad buttons and touch gestures. To add one, name it in Do,
+// add a line below and query it in main.cpp: player.pressed(Do::jump). Keys are physical positions, so WASD works on
+// every keyboard layout. See docs/input.md in the RaySynapse repository, also for menus and rebinding.
 #include "host/game.hpp"
 
 enum class Do { move, copy, standard, toon, dissolve };

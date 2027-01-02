@@ -319,8 +319,6 @@ Graph::Graph(const Rig& rig, const Description& description) : rig_(&rig) {
                 if (!s.x.empty() || !s.y.empty())
                     reject(at + " plays one clip, so it takes no blend parameters x or y");
             } else {
-                if (s.samples.size() > 64)
-                    reject(at + " has " + std::to_string(s.samples.size()) + " samples. The limit is 64");
                 if (s.x.empty())
                     reject(at + " is a blend space. Name its parameter in x");
                 state.x = paramOf(s.x, at + " x", true);
@@ -338,6 +336,7 @@ Graph::Graph(const Rig& rig, const Description& description) : rig_(&rig) {
                                    quote(sample.clip) + " at the same position");
                     state.samples.push_back({clip, point, rig.clips[static_cast<std::size_t>(clip)].duration});
                 }
+                mostSamples_ = std::max(mostSamples_, state.samples.size());
                 if (state.dimensions == 1) {
                     for (std::size_t i = 0; i < state.samples.size(); ++i)
                         state.sorted.push_back(static_cast<int>(i));
@@ -762,6 +761,7 @@ Animator::Animator(const Graph& graph) : graph_(&graph) {
         auto& run = runs_[l];
         run.current = {0, entry(graph.layers_[l].states[0], values_), true};
         run.snapshot = run.out = scratch_;
+        run.currentWeights.resize(graph.mostSamples_), run.sourceWeights.resize(graph.mostSamples_);
     }
     (void)update(0);
 }
@@ -833,6 +833,7 @@ void Animator::bind(const Graph& next, float blendSeconds) {
         auto& run = runs[l];
         run.current = {0, entry(next.layers_[l].states[0], values), true};
         run.snapshot = run.out = scratch_;
+        run.currentWeights.resize(next.mostSamples_), run.sourceWeights.resize(next.mostSamples_);
         for (std::size_t k = 0; k < prior.layers_.size(); ++k) {
             if (prior.layers_[k].name != next.layers_[l].name)
                 continue;
@@ -1104,8 +1105,12 @@ void Animator::advance(int layer, Playing& playing, std::span<const float> w, do
                     seconds = time;
                 }
             }
-            if (!(carried > 0) || events_.size() == events_.capacity())
+            if (!(carried > 0))
                 return;
+            if (events_.size() == events_.capacity()) {
+                ++dropped_;
+                return;
+            }
             float at = static_cast<float>(glm::clamp((when - before) / span, 0.0, 1.0));
             events_.push_back({mark.name, layer, playing.state, clip, weight * std::min(carried, 1.f), seconds, at});
         };
@@ -1131,6 +1136,13 @@ void Animator::advance(int layer, Playing& playing, std::span<const float> w, do
                         emit(k + mark.phase, mark);
                 }
             }
+            // The remaining passes are only counted. All but the last of them are complete.
+            if (const double rest = std::min(k1 - k0 - cycles, 1e15); rest > 0)
+                for (const auto& mark : marks)
+                    if (s.samples.empty() || std::any_of(mark.carriers.begin(), mark.carriers.end(), [&](const auto& carrier) {
+                            return w[static_cast<std::size_t>(carrier.first)] > 0;
+                        }))
+                        dropped_ += static_cast<std::uint64_t>(rest - 1) + (hit((forward ? k1 : k0) + mark.phase) ? 1 : 0);
         }
     }
     if (motion) {
@@ -1248,6 +1260,7 @@ bool Animator::update(double dt) {
     if (!std::isfinite(dt) || dt < 0)
         return false;
     events_.clear();
+    dropped_ = 0;
     motion_ = {};
     solved_ = false;
     for (std::size_t l = 0; l < runs_.size(); ++l) {

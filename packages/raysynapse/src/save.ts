@@ -7,42 +7,42 @@ import { compile, guard, lend, locate, once, start, type Runtime } from './wasm.
 export { RaySynapseError, type ErrorCode } from './errors.js';
 
 /**
- * How something went.
+ * The result of an operation.
  * - `good`
  * - `recovered`: the newest copy of the save is damaged, and the one before it was loaded. Tell the player
- * - `missing`: nothing is saved there
- * - `damaged`: and no older copy is left
- * - `newer`: a newer version of the game made it. It is not overwritten either
+ * - `missing`: the slot is empty
+ * - `damaged`: the save is damaged and there is no older copy
+ * - `newer`: written by a newer version of the game. It is not overwritten
  * - `changed`: another tab saved in the slot in the meantime. Ask the player, and save with `force`
- * - `replaced`: not written, because a newer save for the same slot came before its turn
- * - `noSpace`: what the browser gives to a site is full
- * - `unavailable`: the browser refuses. In a private window that is normal
+ * - `replaced`: not written, because a newer save for the same slot was requested before this one started
+ * - `noSpace`: the storage quota of the site is used up
+ * - `unavailable`: the browser denies storage, as in some private windows
  */
 export type Status = 'good' | 'recovered' | 'missing' | 'damaged' | 'newer' | 'changed' | 'replaced' | 'noSpace' | 'unavailable';
 export interface Result {
   /** True for `good` and `recovered`. */
   readonly ok: boolean;
   readonly status: Status;
-  /** One sentence for a log, or for a player when nothing better is there. Empty when good. */
+  /** One sentence for a log or as a fallback message for the player. Empty when good. */
   readonly message: string;
 }
-/** A small picture for the list. See {@link takePicture}. */
+/** A thumbnail for the list. See {@link takePicture}. */
 export interface Picture {
   readonly width: number;
   readonly height: number;
   /** Red, green, blue and alpha of each pixel, from the top left. */
   readonly pixels: Uint8Array | Uint8ClampedArray;
 }
-/** What a list of saves shows. Reading it does not read the save. */
+/** Details for a list of saves. They are read without the save itself. */
 export interface Facts {
   readonly title?: string;
   readonly place?: string;
-  /** Seconds. */
+  /** Play time in seconds. */
   readonly played?: number;
   /** @defaultValue 'manual' */
   readonly kind?: 'manual' | 'quick';
   readonly picture?: Picture | null;
-  /** Anything else. */
+  /** Custom data. */
   readonly more?: unknown;
 }
 /** One save in the list. */
@@ -59,7 +59,7 @@ export interface Entry {
   readonly at: number;
   /** `version` of the game that made it. */
   readonly version: number;
-  /** In the browser's storage. */
+  /** Size in the storage of the browser. */
   readonly bytes: number;
 }
 export interface Loaded extends Result {
@@ -70,31 +70,31 @@ export interface Loaded extends Result {
 }
 
 export interface SavesOptions {
-  /** Saves are found by it, so never change it. */
+  /** Identifies the saves. Do not change it after the release. */
   readonly game: string;
-  /** Your name, so that two games with one name on the same site stay apart. Do not change it either. */
+  /** The name of the studio, which separates games with the same name on one site. Do not change it after the release. */
   readonly studio?: string;
-  /** Keeps nothing after the page closes, for a test or a demo. @defaultValue false */
+  /** Nothing is kept after the page closes, for a test or a demo. @defaultValue false */
   readonly memory?: boolean;
-  /** Raise it when older versions of the game can no longer read what this one saves. @defaultValue 1 */
+  /** Increase it when older versions of the game can no longer read new saves. @defaultValue 1 */
   readonly version?: number;
-  /** How many are kept in turn. @defaultValue 3 */
+  /** Number of rotating automatic saves. @defaultValue 3 */
   readonly autosaves?: number;
-  /** Keeps the save before each one, in case that is damaged. Takes twice the space. @defaultValue true */
+  /** Keeps the previous save of each slot as a backup. Needs twice the space. @defaultValue true */
   readonly backup?: boolean;
-  /** Ask the browser to keep the saves, after the first one by hand. Firefox asks the player. @defaultValue true */
+  /** Request persistent storage after the first manual save. Firefox asks the player. @defaultValue true */
   readonly persist?: boolean;
-  /** The page is hidden or closes, which may be the last moment. Save now, with one call that needs no `await`. */
+  /** Called when the page is hidden or closes, which can be the last opportunity. Save with one call that needs no `await`. */
   readonly leaving?: () => void;
   /** The address of the `dist` folder, when your bundler or server puts `raysynapse-save.wasm` somewhere else. */
   readonly assetBase?: string | URL;
 }
 export interface SettingsOptions {
-  /** They are found by it, so never change it. */
+  /** Identifies the settings. Do not change it after the release. */
   readonly game: string;
-  /** Your name. Do not change it either. */
+  /** The name of the studio. Do not change it after the release. */
   readonly studio?: string;
-  /** Another name has other settings. Small letters, digits, `-` and `_`. @defaultValue 'settings' */
+  /** Another name has separate settings. Small letters, digits, `-` and `_`. @defaultValue 'settings' */
   readonly name?: string;
   /** Reads and writes nothing, for a test. @defaultValue false */
   readonly memory?: boolean;
@@ -169,8 +169,8 @@ async function load(call: string, options: { readonly game: string; readonly ass
 const forgotten = new FinalizationRegistry<NativeParts>((native) => native.delete());
 
 /**
- * What a save contains, each part under its name. Parts that did not change since the last save are not compressed
- * again, so keep one object as long as the game runs, and give a large world a part for each region.
+ * The contents of a save, each part under its name. Parts that did not change since the last save are not compressed
+ * again, so keep one object for the whole game, and split a large world into one part for each region.
  */
 export class Parts {
   readonly #module: Module;
@@ -211,7 +211,7 @@ export class Saves {
   readonly #waiting = new Map<number, { readonly done: (answer: Answer) => void; readonly failed: (error: unknown) => void }>();
   #last = 0;
   #pumping = false;
-  #own: Parts | null = null; // Of the saves that came as plain objects, so that what stays the same is not compressed again.
+  #own: Parts | null = null; // For saves from plain objects, so that unchanged parts are not compressed again.
 
   /** @internal */
   constructor(module: Module, { game, studio = '', memory = false, version = 1, autosaves = 3, backup = true, persist = true, leaving }: SavesOptions) {
@@ -220,25 +220,25 @@ export class Saves {
       try {
         leaving?.();
       } catch (error) {
-        reportError(error); // It must not stop the save that has already begun.
+        reportError(error); // The save that has already begun has to continue.
       }
     };
     this.#native = guard(module, what, () => new module.Saves({ game, studio, memory, version, autosaves, backup, persist, leaving: away }));
   }
 
-  /** Empty ones to fill. */
+  /** Create empty parts. */
   parts(): Parts { return new Parts(this.#module); }
 
   /**
-   * Save `parts`, or an object whose members become the parts. The values are copied before this returns, and the game
-   * never waits. A slot is a name of up to 64 small letters, digits, `-` and `_`. What the player calls the save is `title`.
-   * The promise tells how it went and is never rejected for a full or closed storage: look at `ok`.
+   * Save `parts`, or an object whose members become the parts. The values are copied before this returns, and the write
+   * is asynchronous. A slot is a name of up to 64 small letters, digits, `-` and `_`. `title` is the name for the player.
+   * The promise resolves with the result and is not rejected for a full or closed storage: check `ok`.
    */
   save(slot: string, parts: Parts | Readonly<Record<string, unknown>>, facts: Facts = {}, { force = false }: { readonly force?: boolean } = {}): Promise<Result> {
     const { native } = this.#parts(parts);
     return this.#ask((own, id) => { this.#describe(own, facts); own.save(id, slot, native, force); }).then(result);
   }
-  /** Into `auto-1`, `auto-2` and so on, over the oldest. Never over a save by hand. */
+  /** Save into `auto-1`, `auto-2` and so on, replacing the oldest. Manual saves are never replaced. */
   autosave(parts: Parts | Readonly<Record<string, unknown>>, facts: Omit<Facts, 'kind'> = {}): Promise<Result> {
     const { native } = this.#parts(parts);
     return this.#ask((own, id) => { this.#describe(own, facts); own.autosave(id, native); }).then(result);
@@ -252,10 +252,10 @@ export class Saves {
     const answer = await this.#ask((own, id) => own.list(id));
     return { ...result(answer), entries: (answer.entries ?? []).map(shown) };
   }
-  /** `restore` brings it back, until something else is saved there. */
+  /** Delete a save. `restore` brings it back until the slot is used again. */
   remove(slot: string): Promise<Result> { return this.#ask((own, id) => own.remove(id, slot)).then(result); }
   restore(slot: string): Promise<Result> { return this.#ask((own, id) => own.restore(id, slot)).then(result); }
-  /** Everything of this game, also what `restore` would bring back. */
+  /** Delete all saves of this game, including those that `restore` would bring back. */
   removeAll(): Promise<Result> { return this.#ask((own, id) => own.removeAll(id)).then(result); }
 
   /** One save as one file, for a backup or another device. Give it to {@link offerFile}. */
@@ -263,20 +263,20 @@ export class Saves {
     const answer = await this.#ask((own, id) => own.take(id, slot)), how = result(answer);
     return { ...how, file: how.ok ? answer.file ?? null : null };
   }
-  /** Put such a file into a slot. It is checked first. */
+  /** Import such a file into a slot. It is validated first. */
   give(slot: string, file: Uint8Array | ArrayBuffer): Promise<Result> {
     const bytes = file instanceof ArrayBuffer ? new Uint8Array(file) : file;
     return this.#ask((own, id) => lend(this.#module, [bytes], (at) => own.give(id, slot, at!, bytes.length))).then(result);
   }
 
-  /** Something is being written. Show it. */
+  /** True while a save is being written. Show an indicator. */
   get busy(): boolean { return this.#alive().busy(); }
   /** Seconds since the last good save, or since the start. */
   get sinceSave(): number { return this.#alive().sinceSave(); }
-  /** True when the browser promised to keep the saves also when it needs space. */
+  /** True when the browser granted persistent storage. */
   get persistent(): boolean { return this.#alive().persistent(); }
 
-  /** What has begun is still written. */
+  /** Close the saves. Pending writes are completed. */
   dispose(): void {
     this.#native?.delete();
     this.#native = null;
@@ -299,7 +299,7 @@ export class Saves {
     lend(this.#module, [picture?.pixels, extra], (pixels, at) =>
       own.describe(title, place, played, kind === 'quick', picture?.width ?? 0, picture?.height ?? 0, pixels!, at!, extra?.length ?? 0));
   }
-  // The call reaches the module before this returns. While the page closes that is all the time there is.
+  // The module receives the call before this returns, because a closing page runs no later tasks.
   #ask(run: (own: NativeSaves, id: number) => void): Promise<Answer> {
     const own = this.#alive(), id = ++this.#last;
     const answer = new Promise<Answer>((done, failed) => this.#waiting.set(id, { done, failed }));
@@ -356,10 +356,10 @@ export async function openSaves(options: SavesOptions): Promise<Saves> { return 
 /** What a setting can be: what JSON holds. */
 export type Setting = null | boolean | number | string | readonly Setting[] | { readonly [name: string]: Setting };
 
-/** A setting that starts with `0.8` can be any number later. */
+/** The type for a default value: one that starts with `0.8` can be any number later. */
 export type Kept<T extends Setting> = T extends boolean ? boolean : T extends number ? number : T extends string ? string : T;
 
-/** What a player chose, kept from one visit to the next. Open it with {@link openSettings}. */
+/** Preferences of the player that persist between visits. Open them with {@link openSettings}. */
 export class Settings {
   readonly #module: Module;
   #native: (NativeSettings & Owned) | null;
@@ -370,19 +370,19 @@ export class Settings {
     this.#native = guard(module, what, () => new module.Settings(game, studio, name, memory));
   }
 
-  /** `otherwise` when the player chose nothing, or when what is kept is of another type. */
+  /** Returns `otherwise` when there is no stored value, or when it has another type. */
   get<T extends Setting>(name: string, otherwise: T): Kept<T> {
     const bytes = this.#alive().get(name), kept = bytes && decode(bytes), kind = (value: unknown): string => value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value;
     return (bytes && (otherwise === null || kind(kept) === kind(otherwise)) ? kept : otherwise) as Kept<T>;
   }
-  /** Written by itself, right after the function that calls this. */
+  /** Change a value. It is written automatically as soon as the calling code has finished. */
   set(name: string, value: Setting): void {
     const own = this.#alive(), bytes = encode(value, name);
     lend(this.#module, [bytes], (at) => guard(this.#module, what, () => own.set(name, at!, bytes.length)));
     this.#write();
   }
   has(name: string): boolean { return this.#alive().has(name); }
-  /** Back to what the game starts with. */
+  /** Reset to the defaults of the game. */
   remove(name: string): boolean {
     const gone = this.#alive().remove(name);
     this.#write();
@@ -393,19 +393,19 @@ export class Settings {
     this.#write();
   }
   get names(): readonly string[] { return this.#alive().names(); }
-  /** Now. False when the browser refuses. */
+  /** Write now. False when the browser denies storage. */
   write(): boolean { return this.#alive().write(); }
-  /** All of them as text. */
+  /** All settings as text. */
   get json(): string { return this.#alive().json(); }
-  /** Take over all of them from such a text. False for anything else, and then nothing changes. */
+  /** Replace all settings from such a text. False for an invalid text, which changes nothing. */
   replace(json: string): boolean {
     const good = this.#alive().replace(json);
     if (good) this.#write();
     return good;
   }
-  /** What was wrong with the stored text, in sentences. */
+  /** Problems of the stored text, in sentences. */
   get problems(): readonly string[] { return this.#alive().problems(); }
-  dispose(): void { // Writes what is new.
+  dispose(): void { // Writes pending changes.
     this.#native?.delete();
     this.#native = null;
   }
@@ -433,9 +433,9 @@ export class Settings {
 export async function openSettings(options: SettingsOptions): Promise<Settings> { return new Settings(await load('openSettings', options), options); }
 
 /**
- * A small picture of the canvas for `Facts.picture`. Call it right after drawing, because a canvas forgets its
- * picture then: `renderer.render(0); const picture = takePicture(renderer.canvas);`. It cuts the sides, or the top and
- * the bottom, so that nothing is squeezed. Null when the canvas has no size yet.
+ * A thumbnail of the canvas for `Facts.picture`. Call it right after drawing, because a canvas does not keep its
+ * content: `renderer.render(0); const picture = takePicture(renderer.canvas);`. It is cropped to the aspect ratio of
+ * the thumbnail. Null when the canvas has no size yet.
  */
 export function takePicture(canvas: HTMLCanvasElement | OffscreenCanvas, width = 320, height = 180): Picture | null {
   if (!canvas.width || !canvas.height) return null;
@@ -452,9 +452,9 @@ export function offerFile(name: string, file: Uint8Array): void {
   const link = document.createElement('a'), url = URL.createObjectURL(new Blob([file.slice()]));
   link.href = url, link.download = name;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000); // The download reads it a little later.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // The browser reads the URL after the click.
 }
-/** Let the player choose a file. Null when they choose none. Call it right after a click, or the browser refuses. */
+/** Let the player choose a file. Null when the dialog is cancelled. Browsers allow it only right after a user gesture. */
 export const askForFile = (): Promise<Uint8Array | null> => new Promise((done, failed) => {
   const input = document.createElement('input');
   input.type = 'file';

@@ -21,7 +21,7 @@ namespace {
 constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto writable = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-constexpr auto readable = UpscaleLoans::REST; // The pictures of the view.
+constexpr auto readable = UpscaleLoans::REST; // Resting state of the images of the view.
 struct Constants {
     std::array<unsigned, 2> render, output;
     std::array<float, 2> depth{}, jitter{};
@@ -33,7 +33,7 @@ static_assert(sizeof(Constants) == 48);
 class Programs {
   public:
     Context& context;
-    const std::shared_ptr<const UpscaleShared> around; // With the programs of the steps that every upscaler shares.
+    const std::shared_ptr<const UpscaleShared> around; // Owns the programs of the steps that every upscaler shares.
     ComPtr<ID3D12RootSignature> depthRoot, masksRoot, exposureRoot;
     Pipeline masks, depth, exposure;
     Reason failure = Reason::none;
@@ -101,7 +101,7 @@ class Part final : public UpscalePart {
         // fails while the device is still live. The error path allocates nothing.
         Inputs retainedInputs;
         std::shared_ptr<const Programs> retainedPrograms;
-        Descriptors heap; // Depth, both masks as they are drawn, the split ones, and the exposure.
+        Descriptors heap; // Depth, the combined and the split masks, and the exposure.
         struct Flight { ComPtr<ID3D12CommandAllocator> allocator; ComPtr<List> list; UINT64 serial = 0; };
         std::array<Flight, 3> flights;
     };
@@ -166,7 +166,7 @@ class Part final : public UpscalePart {
         spatialReady = portable->status().spatialReady;
     }
     void prepare(Extent render, Extent output, std::uint64_t budget, bool compositeSnapshot = false) override {
-        if (adapter) release(); // The built-in FSR has drawn already without one, and goes on with its histories.
+        if (adapter) release(); // The built-in FSR continues with its histories.
         collect();
         if (!adapter) { failure = Reason::none; diagnostic.clear(); portable->prepare(render, output, budget, compositeSnapshot); }
     }

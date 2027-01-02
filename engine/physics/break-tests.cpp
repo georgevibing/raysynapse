@@ -1,7 +1,9 @@
-// Things that break: what holds, what falls, who goes on, and the same again after a load.
+// Destructible objects: attachment, collapse, momentum and save games.
 #include "breakable.hpp"
+#include "notes.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -100,14 +102,15 @@ void bonds() {
     check(cracks.bonds().size() == 6 * 3 + 5, "What hangs on nothing hangs on the nearest");
     check(cracks.whole().volume() > .76f && cracks.whole().volume() < .78f, "All of it as one");
 
-    check(refused([] { Cracks(std::vector<Piece>{}); }, "needs pieces"), "Nothing cannot break");
-    check(refused([] { Cracks(std::vector<Piece>{{Shape{}}}); }, "piece 0"), "A piece without a shape");
+    check(refused([] { Cracks(std::vector<Piece>{}); }, "at least one piece"), "Nothing cannot break");
+    check(refused([] { Cracks(std::vector<Piece>{{Shape{}}}); }, "Piece 0"), "A piece without a shape");
     check(refused([&] { Cracks(wall, std::vector<Bond>{{0, 99}}); }, "joint"), "A joint with nobody");
     World world = ground();
     Breakables things(world);
-    check(refused([&] { things.add({}, {}, {}); }, "no pieces"), "Without cracks");
+    check(refused([&] { things.add({}, {}, {}); }, "Cracks are empty"), "Without cracks");
     check(refused([&] { things.add(cracks, {.strength = 0}, {}); }, "strength"), "Without strength");
-    check(refused([&] { things.add(cracks, {}, {.motion = Motion::driven}); }, "stands or falls"), "A lift that breaks");
+    check(refused([&] { things.add(cracks, {.tap = 2}, {}); }, "BreakSettings::tap is 2"), "A tap of more than the strength");
+    check(refused([&] { things.add(cracks, {}, {.motion = Motion::driven}); }, "Motion::still or Motion::moving"), "A lift that breaks");
     check(world.stats().bodies == 1 && !things.remove({}) && !things.body({}), "Nothing came of it");
 }
 void walls() {
@@ -146,7 +149,7 @@ void walls() {
     check(foot.things.hit(foot.things.body(tower, 0), {0, 0, 60}, {0, .2f, -.1f}), "A bullet hits");
     foot.play(120);
     check(foot.standing(tower, 5) <= 1 && foot.things.where(tower, 4).at.y < 1.4f, "The top falls: " + std::to_string(foot.things.where(tower, 4).at.y));
-    // A car goes through a fence.
+    // A heavy striker passes through a fence.
     Scene fence;
     const auto rail = fence.things.add(Cracks(blocks(8, 3, {.3f, .3f, .05f})), {.strength = 100}, {.motion = Motion::still, .mass = 60});
     const auto car = fence.world.add(box({1.8f, 1, 4}), {.at = {0, .55f, -5}, .mass = 1400, .velocity = {0, 0, 15}, .drag = 0});
@@ -191,6 +194,33 @@ void vases() {
         sky.step(), things.update(sixtieth);
     const auto way = middle() - from;
     check(std::abs(way.x - 3) < .05f && std::abs(way.y) < .05f && way.z > 2 && way.z < 4, "The pieces fly on together: " + std::to_string(way.x) + " " + std::to_string(way.y) + " " + std::to_string(way.z));
+}
+void blows() {
+    // Small blows add up when BreakSettings::tap is 0.
+    for (const float tap : {0.f, .15f}) {
+        Scene s;
+        const auto thing = s.things.add(Cracks(blocks(6, 6)), {.strength = 20, .tap = tap}, {.motion = Motion::still, .mass = 54});
+        const auto ball_ = s.world.add(ball(.15f), {.at = {0, 1.4f, -2}, .mass = 5});
+        for (int i = 0; i < 40; ++i) {
+            s.world.place(ball_, {{0, 1.4f, -.4f}});
+            s.world.velocity(ball_, {0, 0, .45f});
+            s.play(30);
+        }
+        check(s.things.whole(thing) == (tap > 0), "Forty small blows with a tap of " + std::to_string(tap));
+    }
+    // A blow is passed on in full, less what breaks the joints.
+    World sky({.gravity = {0, 0, 0}});
+    Breakables things(sky);
+    const auto vase = things.add(Cracks(shards()), {.strength = 1}, {.mass = 2, .drag = 0});
+    things.hit(things.body(vase), {0, 0, 400}, sky.centre(things.body(vase)));
+    float given = 0;
+    for (std::uint32_t i = 0; i < 6; ++i)
+        if (std::uint32_t first = 0; things.body(vase, i)) {
+            while (things.body(vase, first) != things.body(vase, i))
+                ++first;
+            given += first == i ? sky.mass(things.body(vase, i)) * sky.velocity(things.body(vase, i)).z : 0;
+        }
+    check(!things.whole(vase) && std::abs(given - 399) < 4, "The pieces get the whole blow: " + std::to_string(given));
 }
 void roofs() {
     // A bridge on two pillars. One goes.
@@ -254,7 +284,7 @@ void limits() {
     for (int i = 0; i < 80; ++i)
         world.update(sixtieth), things.update(sixtieth);
     check(things.size(second, 40) == 0, "Or after their time");
-    // The game takes a piece.
+    // The caller removes a piece.
     for (std::uint32_t i = 0; i < 48; ++i)
         if (things.body(first, i) && world.motion(things.body(first, i)) == Motion::moving) {
             check(world.remove(things.body(first, i)), "A piece can be taken away");
@@ -263,7 +293,13 @@ void limits() {
             break;
         }
 
-    // A world without room.
+    // A splinter beside a block: the smallest mass is a milligram.
+    Breakables dust(world);
+    const auto crumb = dust.add(Cracks(std::vector<Piece>{{box({1, 1, 1})}, {box({.001f, .001f, .001f}), {{.5005f, 0, 0}}}}), {.strength = 1}, {.at = {0, 20, 0}, .mass = 1});
+    dust.hit(dust.body(crumb), {0, 0, 50}, {.5f, 20, 0});
+    check(dust.body(crumb, 1) && world.mass(dust.body(crumb, 1)) >= 1e-6f, "A splinter keeps a mass");
+
+    // The capacity of the world is exhausted.
     World small({.bodies = 12});
     Breakables few(small);
     const auto thing = few.add(wall, {.strength = 5, .shatters = true}, {.motion = Motion::still, .mass = 100});
@@ -351,6 +387,29 @@ void goesBack() {
         check(!s.things.load(save, wrong) && !s.things.load(save, {}) && !other.things.load(Save(save.bytes()), own, shape) && look(s.things, s.walls, 30) == end, "Damaged ones and other cracks change nothing" + when);
     }
 }
+// The data of Breakables::save() in format 1, which has no BreakSettings::tap.
+std::vector<std::byte> older(std::vector<std::byte> bytes, float tap) {
+    bytes.resize(bytes.size() - sizeof(std::uint64_t)); // The checksum.
+    bytes[4] = std::byte(1);
+    const auto found = std::ranges::search(bytes, std::bit_cast<std::array<std::byte, sizeof(float)>>(tap));
+    check(!found.empty(), "The save has the tap");
+    bytes.erase(found.begin(), found.end());
+    detail::Notes out;
+    for (auto byte : bytes)
+        out(byte);
+    return out.sealed();
+}
+void loadsOlder() {
+    Scene s;
+    const auto thing = s.things.add(Cracks(blocks(5, 5)), {.strength = 20, .tap = .3456f}, {.motion = Motion::still, .mass = 54});
+    s.things.blast({0, 1, -.5f}, 2, 400);
+    s.play(5);
+    const auto world = s.world.save();
+    const auto own = s.things.save();
+    const auto then = look(s.things, std::span(&thing, 1), 25);
+    s.play(30);
+    check(s.things.load(world, older(own, .3456f)) && look(s.things, std::span(&thing, 1), 25) == then, "A save of format 1 loads");
+}
 void sameness() {
     Site s;
     s.build();
@@ -390,7 +449,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {bonds, walls, vases, roofs, blasts, limits, shifts, goesBack, sameness})
+    for (const auto test : {bonds, walls, vases, blows, roofs, blasts, limits, shifts, goesBack, loadsOlder, sameness})
         try {
             test();
         } catch (const std::exception& error) {

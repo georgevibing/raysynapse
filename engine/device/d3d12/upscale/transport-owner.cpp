@@ -68,7 +68,7 @@ struct TransportOwner::Impl {
             const std::lock_guard lock(state.mutex);
             state.live = bytes <= state.live ? state.live - bytes : 0;
         }
-        Memory callbacks() { return {this, reserve, release, upscaling::combinedBudget}; }
+        Memory callbacks() { return {this, reserve, release, UINT64_MAX}; } // reserve() applies `limit`.
     };
     // Native shutdown failures retain this callback state along with the runtime.
     std::unique_ptr<Admission> admission = std::make_unique<Admission>();
@@ -272,7 +272,7 @@ bool TransportOwner::requested(bool nvidia) const {
 void TransportOwner::memoryLimit(std::uint64_t bytes) {
     if (!impl->admission) return;
     const std::lock_guard lock(impl->admission->mutex);
-    impl->admission->limit.store(std::min(bytes, upscaling::combinedBudget), std::memory_order_relaxed);
+    impl->admission->limit.store(bytes, std::memory_order_relaxed);
 }
 void TransportOwner::constrainMemoryLimit(std::uint64_t bytes) {
     if (!impl->admission) return;

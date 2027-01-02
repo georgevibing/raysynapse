@@ -170,7 +170,7 @@ export function checkFrame(row, request, look, samples, timing, stage = null) {
         Math.abs(v - view.rotorX?.[i]) < 0.00004 + Math.abs(angle) * 2e-7), 'Animated transform off schedule');
     }
   }
-  // Validate per-frame rig containment metadata when present (P2.4).
+  // Validate per-frame rig containment metadata when present.
   // Legacy saved rig reports without these fields remain readable, and legitimate
   // out-of-bounds controls are allowed at capture time (audited by rig-bounds.mjs).
   if ('rigVertices' in view)

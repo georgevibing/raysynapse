@@ -5,8 +5,8 @@
 #include "effects.hpp"
 
 namespace engine::gpu::vk {
-// Shared by all raster profiles and scene replacements. Group 2 of host surface programs has them at 5 and 6, after the
-// layers of a terrain material. See material.slang.
+// Shared by all raster profiles and scene replacements. Host surface shaders read them from set 2, bindings 5 and 6,
+// after the layers of a terrain material. See material.slang.
 class Pictures : public passes::Pictures<EffectContext> {
   public:
     Pictures(Context&, EffectContext&, std::span<const HostPicture>);

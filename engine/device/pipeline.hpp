@@ -67,9 +67,10 @@ struct Submission;
 namespace detail {
 struct TerrainPack;
 
-// Whether a draw can show a reflection of the picture. Unmapped roughness can round down by .001 in
-// encodeSurface. Programs, lobe maps and ORM can change it. No strand of hair is a mirror. Unlit
-// surfaces and those without DrawStyle::reflects show none. In `wet` weather everything with DrawStyle::weathers can.
+// Whether a draw can receive screen-space reflections. Unlit surfaces, draws without DrawStyle::reflects and hair without
+// a host program never do. Of the others, a host program, an ORM map, active lobes or `liveMaps` always qualify, because
+// they can change the roughness, and so does DrawStyle::weathers with `wet`. The rest needs a roughness of at most `limit`.
+// The .001 margin covers the rounding of unmapped roughness in encodeSurface.
 inline bool canReflect(const render::Scene& scene, const render::Instance& instance, unsigned id, float limit,
                        bool liveMaps = false, bool wet = false) {
     if (instance.detail.w != 0 || instance.emissive.w < 0)
@@ -84,11 +85,12 @@ inline bool canReflect(const render::Scene& scene, const render::Instance& insta
 // engine_stage_terrain_layers. See docs/terrain.md#textured-layers.
 inline constexpr const char* terrainLayersShader = "terrain_layers";
 enum class ShadowTechnique { raster, rayTraced };
-// Surfaces with MaterialLobes::scatter: none in view, a softer edge of the shadow, or their light
-// blurred in the picture. Blended and mirrored ones always draw the edge.
+// How surfaces with MaterialLobes::scatter draw. none: no such surface is in view. edge: a softened
+// terminator. blur: a screen-space blur of their light. Blended surfaces and mirrored views always
+// use edge.
 enum class ScatterMode { none, edge, blur };
-// Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
-// is created. Hard ignores emitter radius and penumbra on pages only.
+// Edge filter for shadow pages, from highest quality to lowest cost. Fixed when the pipeline is
+// created. hard ignores emitter radius and penumbra on pages only.
 enum class PageFilter { soft, compact, hard };
 // Multisample coverage and directional shadow-map edge in pixels.
 struct RasterProfile {
@@ -198,8 +200,8 @@ constexpr TemporalState targetViewport(TemporalScale scale, unsigned width, unsi
 }
 } // namespace detail
 
-// What every view of a Pipeline keeps between frames, out of what Quality prepared. The programs
-// stay resident, so a selection compiles nothing. See Pipeline::selectViews.
+// Images that every view of a Pipeline keeps between frames, chosen from what Quality prepared. The
+// programs stay resident, so a selection compiles nothing. See Pipeline::selectViews.
 struct ViewProfile {
     TemporalScale temporalScale = TemporalScale::off;
     TemporalHistory temporalHistory = TemporalHistory::automatic;
@@ -210,38 +212,39 @@ struct ViewProfile {
 struct Quality {
     unsigned shadowResolution = 1024;
     Tracing tracing = Tracing::raster;
-    bool computeBend = false;   // Own the declared deformation tail on this device.
+    bool computeBend = false;   // Bend the Scene::deform tail in a compute pass.
     unsigned sceneSamples = 1;  // 1 or 4. Four requires the photometric resolve.
     bool photometric = false;   // Requires engine_stage_photometric in addition to the stock shaders.
     bool reversedDepth = false; // Reverse the D32 scene pass only, preserving CPU view and shadow space.
+    // Samples of the anisotropic filter for material textures, 1 to 16. 1 is trilinear. The device can allow fewer: read
+    // TextureStats::anisotropy. See docs/meshes.md.
+    unsigned anisotropy = 16;
     unsigned shadowPages = 0, pageSize = 256;            // Optional raster depth array. See setShadowPages().
-    // Keep the depth of what stands still apart in every shadow page, so that a character that moves in it
-    // costs its own triangles and not those of the place. See DrawStyle::moves. Takes as much memory
-    // again as the pages, at most 64 MiB, and nothing without shadow pages.
+    // Cache the depth of static casters separately for every shadow page, so that a moving caster redraws
+    // only its own triangles. See DrawStyle::moves. Takes as much memory again as the pages, at most 64
+    // MiB, and nothing without shadow pages.
     bool movingShadows = false;
-    // The most megabytes of clusters on the graphics card, for draws with DrawStyle::clusters. It then picks
-    // the detail of each piece of a model by itself, for the camera and every shadow page, and skips the
-    // pieces that something else hides. Zero is off. It takes memory as models with clusters arrive, and
-    // none without them. Bodies that follow joints use it where that is usually faster than their simpler versions,
-    // and not yet in a browser. Needs photometric raster and shadow pages. Where it cannot run the ordinary triangles draw, and
-    // Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
+    // Pool size in MiB for virtual geometry: the clusters of draws with DrawStyle::clusters. The GPU selects the detail
+    // of each cluster for the camera and every shadow page, and culls occluded clusters. Zero disables it. Memory is
+    // allocated as models with clusters arrive. Skinned bodies use clusters where that is usually faster than their
+    // detail levels. Needs photometric raster and shadow pages. Where it cannot run, the ordinary triangles draw and
+    // Pipeline::virtualGeometry() gives the reason. See docs/virtual-geometry.md.
     unsigned virtualGeometry = 256;
-    // Skip objects that something else hides. The graphics card tests the box of each one against the depth
-    // of the picture. The picture stays the same and a game does nothing for it. Needs photometric raster and
-    // shadow pages. Where it cannot run every object in view draws, and Pipeline::occlusionCulling() says why.
-    // See docs/culling.md.
+    // GPU occlusion culling: tests the bounds of each object against the depth of the view. Does not change
+    // the image. Needs photometric raster and shadow pages. Where it cannot run, every object in view draws
+    // and Pipeline::occlusionCulling() gives the reason. See docs/culling.md.
     bool occlusionCulling = true;
     const materials::Environment* environment = nullptr; // Borrowed only during construction.
     // A panorama drawn behind the scene, borrowed only during construction. Requires environment,
     // photometric raster and engine_stage_sky. Lighting::clear then shows only in orthographic
     // views. Effects::environmentScale dims it together with its light. See docs/sky.md.
     const materials::SkyPicture* sky = nullptr;
-    // Reserve a sky that is worked out from sun and air while the game runs, for Effects::openSky. Takes about
-    // 9 MB. Requires photometric raster and engine_stage_open_sky. See docs/open-sky.md.
+    // Reserve the procedural atmospheric sky of Effects::openSky. Takes about 9 MB. Requires photometric
+    // raster and engine_stage_open_sky. See docs/open-sky.md.
     bool openSky = false;
-    // Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Takes about 7 MB when they are
-    // first used, and nothing is drawn while it is dry. Requires photometric raster, outputPass and engine_stage_weather.
-    // See docs/rain-and-snow.md.
+    // Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Allocates about 7 MB on first
+    // use and draws nothing in dry weather. Requires photometric raster, outputPass and engine_stage_weather. See
+    // docs/rain-and-snow.md.
     bool weather = false;
     const render::atmosphere::Atlas* atmosphere = nullptr; // Immutable upload, also borrowed only at setup.
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -270,11 +273,12 @@ struct Quality {
     bool layerInspection = false;
     // Host surface shaders selected by Material::shader, in index order. Stage each name with
     // engine_stage_material. Requires photometric raster. See docs/shaders.md. The name
-    // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers).
+    // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers). Each shader adds
+    // programs for every pass to memory, and to the download in a browser.
     std::vector<std::string> shaders{};
-    // Up to two pictures that the game paints with Pipeline::paint and its surface shaders read as
-    // hostPicture0 and hostPicture1. They start as zeros. 1 or 4 bytes a texel on the graphics card, and on
-    // Direct3D 12 as much again in memory. Requires shaders. See docs/painted-pictures.md.
+    // Up to two textures that the host updates with Pipeline::paint and surface shaders read as
+    // hostPicture0 and hostPicture1. Initially zero. 1 or 4 bytes per texel of GPU memory, and as much
+    // again in system memory on Direct3D 12. Requires shaders. See docs/painted-pictures.md.
     std::vector<HostPicture> hostPictures{};
     // No material will change its shader, blend or doubleSided, and no edit will bring a new
     // combination of them. WebGPU compiles only the camera programs the scene draws.
@@ -292,9 +296,10 @@ struct Quality {
     // their own programs. Requires photometric raster and engine_stage_lobes. Without it lobed
     // materials draw the stock surface. See docs/surfaces.md#glass-cloth-and-brushed-metal.
     bool lobes = false;
-    // Reserve the blur of light under surfaces with MaterialLobes::scatter, for Effects::scatterBlur.
-    // Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel,
-    // or 69 with four sceneSamples. Without it they draw with a softer edge of the shadow. See docs/skin.md.
+    // Reserve screen-space subsurface blur for surfaces with MaterialLobes::scatter, selected by
+    // Effects::scatterBlur. Requires lobes and engine_stage_scatter. A view that draws such a surface takes
+    // 33 bytes a pixel, or 69 with four sceneSamples. Without it these surfaces draw with a softened
+    // terminator. See docs/skin.md.
     bool scatterBlur = false;
     // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute
     // programs and light points. Traced contact adds a history and scratch per view, about 9.5 bytes
@@ -306,27 +311,29 @@ struct Quality {
     // 4 bytes a pixel of the largest view, or 8 with lamps. The depth of a view then draws before its colour. Requires
     // photometric raster and engine_stage_contact_shadows. See docs/contact-shadows.md.
     bool contactShadows = false;
-    // Reserve ray-traced shadows for Effects::rayShadows. A card that cannot trace, and every browser, draws
-    // the shadow maps and contact shadows instead. See docs/ray-traced-shadows.md.
+    // Reserve ray-traced shadows for Effects::rayShadows. Adapters without ray tracing, and every browser,
+    // draw the shadow maps and contact shadows instead. See docs/ray-traced-shadows.md.
     bool rayShadows = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
     unsigned fogSlices = 64;
-    // Live fire and smoke for Pipeline::setVolumes: how many at once, zero for none, at most 16, and the cells
-    // that each may have, 4096 to 16777216. Half a million, such as 64 x 128 x 64, take 30 MB. Requires
-    // photometric raster and engine_stage_volumes. See docs/volumes.md.
+    // Simulated fire and smoke for Pipeline::setVolumes: the maximum number at once, 0 (none) to 16, and the
+    // cells of each, 4096 to 16777216. 2^19 cells, such as 64 x 128 x 64, take 30 MB. Requires photometric
+    // raster and engine_stage_volumes. See docs/volumes.md.
     unsigned volumes = 0;
     unsigned volumeCells = 1u << 19;
     // VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the
-    // device has room for more. A device without room does so by itself. See Pipeline::volumeState.
+    // device supports the full technique. A device without the capacity selects it automatically. See
+    // Pipeline::volumeState.
     VolumeTechnique volumeTechnique = VolumeTechnique::full;
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
-    // Draw Finish::defocus in near and far layers after the resolve: wider, smoother and with the light of
-    // small lamps kept. Requires outputPass and engine_stage_focus. Without it a compact filter draws.
-    // About 7 bytes a pixel of each view that blurs, from its first blurred frame on. See docs/game-optics.md.
+    // Draw Finish::defocus in separate near and far layers after the resolve, with a larger radius and
+    // preserved highlights. Requires outputPass and engine_stage_focus. Without it a compact filter draws.
+    // About 7 bytes a pixel of each view that blurs, allocated at its first blurred frame. See
+    // docs/game-optics.md.
     bool focusBlur = false;
     // Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires
     // photometric raster and engine_stage_outlines. See docs/outlines.md.
@@ -342,8 +349,9 @@ struct Quality {
     // Fitted cascades at construction. Zero for both leaves page selection to the caller.
     unsigned sunCascades = 0;
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
-    // Metres around the camera with sun shadows beyond the cascades, from two coarser maps of what stands
-    // still. They take two more pages. Zero ends the shadows at sunDistance. See docs/sun-shadows.md.
+    // Radius in metres around the camera of sun shadows beyond the cascades, from two coarser maps of
+    // static casters. They take two more pages. Zero ends the shadows at sunDistance. See
+    // docs/sun-shadows.md.
     float sunReach = 0;
     // Cache fitted sun shadows on a fixed grid when the reserved pages suffice.
     // False keeps fitted cascades. See shadowStats() for the choice this frame.
@@ -353,13 +361,13 @@ struct Quality {
     unsigned sunPoolMiB = 0;
     // Stage engine_stage_diffuse_grid after camera and material programs.
     bool diffuseGrid = false;
-    // The most draws that live light sees at once, 1 to 2048. Those that are large and near the camera come
-    // first, and a lamp keeps the walls around it. Mesh storage grows as needed up to 12 MiB per
+    // Maximum number of draws that Effects::diffuseLight traces at once, 1 to 2048. Large draws near the
+    // camera take priority, as do the surfaces around a lamp. Mesh storage grows as needed up to 12 MiB per
     // group of 512 draws. A browser whose buffers are too small for the full tier stays at 128.
     unsigned diffuseDraws = 128;
-    // Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share
-    // of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by
-    // the caller. 12 bytes a vertex. Stage engine_stage_baked_light last. See docs/baked-light.md.
+    // Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, sky
+    // visibility and the shadows of up to four overlapping lamps, precomputed by the caller. 12
+    // bytes a vertex. Stage engine_stage_baked_light last. See docs/baked-light.md.
     bool bakedLight = false;
     // Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
     TemporalScale temporalScale = TemporalScale::off;
@@ -397,7 +405,7 @@ struct Quality {
 struct BenchmarkSample {
     double lightMs, sceneMs, resolveMs, gpuMs;
     uint64_t videoBytes;
-    double shadeMs = 0; // The part of sceneMs that contact shadows or ray-traced shadows take, with the trees of the rays.
+    double shadeMs = 0; // Part of sceneMs for contact or ray-traced shadows, including acceleration structure builds.
 };
 #endif
 
@@ -405,9 +413,9 @@ struct BenchmarkSample {
 // the upper three bytes of its IEEE-754 value, most significant byte in red.
 enum class Measurement { none, illuminance, exposed };
 
-// How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee.
-// pyramid: a linear, energy-conserving pyramid in the output pass that keeps the
-// halo of a small moving source steady. See docs/finish.md#bloom-pyramid.
+// How Finish::bloom spreads light. local: a compact 5x5 filter above a soft knee. pyramid: a
+// linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source
+// steady. See docs/finish.md#bloom-pyramid.
 enum class BloomFilter { local, pyramid };
 
 // Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
@@ -420,14 +428,14 @@ struct Finish {
     float contrast = 1;    // Display-linear contrast about 0.18 in [0.5, 2].
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
-    // Show one layer of the picture. The pipeline leaves out what would change it, such as fog or blur.
+    // Show one layer of the image. Effects that would alter it, such as fog and blur, are turned off.
     PictureLayer layer = PictureLayer::finished;
-    int debug = 0;         // The number of a PictureLayer, for code from before `layer`. A layer wins.
+    int debug = 0;         // Number of a PictureLayer, kept for compatibility. `layer` takes precedence.
     float focusDistance = 1;  // Depth in metres that stays sharp. See docs/game-optics.md.
-    float defocus = 0;        // Focus blur: radius in pixels at an endless distance, in [0, 128].
-    float shutter = 0;        // Motion blur: how many frames of motion one streak covers, in [0, 8].
-    // Limit in pixels for the radius and for half a streak, in [1, 128]. Streaks, and the radius without
-    // Quality::focusBlur, stop at 32.
+    float defocus = 0;        // Focus blur: radius in pixels at infinite distance. Not negative. maxBlurPixels limits the drawn radius.
+    float shutter = 0;        // Motion blur: streak length in frames of motion. Not negative.
+    // Limit in pixels of the focus radius and of half a streak, in [1, 128]. Streaks, and the radius without
+    // Quality::focusBlur, are limited to 32, because they have 16 samples.
     float maxBlurPixels = 12;
     // Extract bloom before averaging raster samples. For transparency over clear,
     // undo the accumulated coverage before the knee. Dormant when bloom is zero.
@@ -435,22 +443,21 @@ struct Finish {
     // Use the luminance-based filmic curve even if filmic is false. Keeps the same neutral scale.
     bool luminanceShoulder = false;
     // pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom).
-    // Requires Quality::bloomPyramid. local keeps the original filter.
+    // Requires Quality::bloomPyramid. local uses the compact filter.
     BloomFilter bloomFilter = BloomFilter::local;
     // Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD.
     // Zero turns it off. Requires Quality::outputPass.
     float sharpen = 0;
-    // Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
+    // Copies the focus and motion blur of a lens, such as the result of camera::Director::frame.
     void blur(const render::LensBlur& lens) {
         focusDistance = lens.focusDistance, defocus = lens.defocus, shutter = lens.shutter, maxBlurPixels = lens.maxBlurPixels;
     }
-    // Whether the camera shows a value of the surfaces, without any light.
+    // Whether the selected layer is an unlit surface property.
     [[nodiscard]] bool inspectsSurface() const { return debug >= shadedNormals && debug < int(PictureLayer::light); }
     bool operator==(const Finish&) const = default;
 };
 
-// World-space bounds of the directional light. One texel covers 2*extent/resolution.
-// A caller can explicitly opt out of a derived setting. Reads retain bool semantics.
+// A setting that the engine derives unless the caller supplies a value. Reads as a bool.
 struct InferredFlag {
     bool enabled = false, supplied = false;
     constexpr InferredFlag() = default;
@@ -482,13 +489,13 @@ struct Effects {
     unsigned channel = 0;
     bool traceLocalShadows = false; // Automatic tracing uses shadow pages when queries are unavailable.
     InferredFlag filterNormals{};
-    // The host guarantees continuous lighting within this take. Explicit cuts
-    // and exposure changes still reset the pre-exposed colour history.
+    // Declares that lighting changes continuously, which keeps colour history. Explicit cuts and
+    // exposure changes still reset the pre-exposed history.
     bool continuousLighting = false;
     float seaLevel = 0; // World-space Y in metres, relative to the current origin.
     unsigned atmosphereSteps = 24;
-    // Photometric raster only. Split orthographic depth across two exact half channels. A scene with
-    // MaterialLobes::hair always does: light finds its way through hair by that depth.
+    // Photometric raster only. Split orthographic depth across two exact half channels. Always on
+    // for a scene with MaterialLobes::hair, whose transmission reads this depth.
     bool preciseShadowDepth = false;
     // Keep shadowing receivers downstream of the map. The host must bound all relevant
     // casters. Does not extend the footprint or affect directional shadow pages.
@@ -513,37 +520,38 @@ struct Effects {
     Exposure exposure{};
     // Off by default. Needs Quality::ambientOcclusion. See docs/ambient-occlusion.md.
     AmbientOcclusion ambientOcclusion{};
-    // Fine shadows of the sun and of lamps where things touch. Off by default. Needs Quality::contactShadows. See
-    // docs/contact-shadows.md.
+    // Short-range screen-space shadows of the sun and of lamps. Off by default. Needs Quality::contactShadows.
+    // See docs/contact-shadows.md.
     ContactShadows contactShadows{};
-    // Shadows from rays where the card can trace. Off by default. Needs Quality::rayShadows. See docs/ray-traced-shadows.md.
+    // Ray-traced shadows on adapters that support them. Off by default. Needs Quality::rayShadows. See
+    // docs/ray-traced-shadows.md.
     RayShadows rayShadows{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
-    // The sky with its sun and moon, and the air in front of everything. Off by default. While it is on it replaces
-    // Lighting::direction and radiance and stands in for Quality::environment. Needs Quality::openSky. See
-    // docs/open-sky.md.
+    // Procedural sky with sun, moon and aerial perspective. Off by default. While enabled it replaces
+    // Lighting::direction and radiance, and Quality::environment. Needs Quality::openSky. See docs/open-sky.md.
     render::OpenSky openSky{};
-    // Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and dry by default. Fill
-    // both in from a render::weather::Schedule or from your own numbers. Both need Quality::weather. See docs/rain-and-snow.md.
+    // Precipitation, dust, fog and wind around the camera, and the resulting water and snow on the ground. Clear and
+    // dry by default. Set both directly or from a render::weather::Schedule. Both need Quality::weather. See
+    // docs/rain-and-snow.md.
     render::Weather weather{};
     render::GroundWater groundWater{};
     WeatherLook weatherLook{};
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
     // defaults. See docs/reflections.md.
     ScreenReflections screenReflections{};
-    // Lines around chosen draws, also through what hides them. DrawStyle::outline n uses entry n - 1.
-    // Needs Quality::outlineSamples. See docs/outlines.md.
+    // Outlines around selected draws, optionally visible through occluders. DrawStyle::outline n uses
+    // entry n - 1. Needs Quality::outlineSamples. See docs/outlines.md.
     std::array<Outline, maxOutlines> outlines{};
-    float outlineMargin = .05f; // Metres in front of a draw from which something counts as hiding it.
-    // Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs
-    // Quality::debugDraw. See docs/debug-draw.md.
+    float outlineMargin = .05f; // Distance in metres in front of a draw beyond which geometry occludes its outline.
+    // Debug shapes and text drawn over this view. Borrowed until the draw call returns. Null draws none.
+    // Needs Quality::debugDraw. See docs/debug-draw.md.
     const render::DebugDraw* debugDraw = nullptr;
-    // Your own drawing over everything else in the window, such as a panel of Dear ImGui. Borrowed until the draw
-    // call returns. Views into a render target do not call it. See docs/own-panels.md.
+    // Host callback that draws last in the window, such as a Dear ImGui panel. Borrowed until the draw call
+    // returns. Not called for views into a render target. See docs/own-panels.md.
     LastPass* lastPass = nullptr;
-    // Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that
-    // has to stay in sight. Shadows stay whole. See docs/cutaways.md.
+    // Soft-edged openings in draws with DrawStyle::cutaway that stand between the camera and a target
+    // point. Shadows are unaffected. See docs/cutaways.md.
     std::array<Cutaway, maxCutaways> cutaways{};
     // 1..8 cells per axis. Active draws require grid² × reflecting or emitting
     // rectangles × all rectangles <= 256, including blockers in the last count.
@@ -555,7 +563,7 @@ struct Effects {
     // softer shadow edge instead, which costs no pass. See Pipeline::scatterMode.
     bool scatterBlur = true;
     DiffuseLight diffuseLight = DiffuseLight::off;
-    // Where the view works out probe light and ambient occlusion. See Pipeline::lightPoints.
+    // Where the view evaluates probe light and ambient occlusion. See Pipeline::lightPoints.
     LightPoints lightPoints = LightPoints::automatic;
     unsigned diffuseSamples = 8; // 4, 8 or 16 area samples and four times as many visibility rays.
     ResolveFrame resolve{};
@@ -592,8 +600,8 @@ struct Effects {
         previous.extent = extent;
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         if (openSky.enabled() && previous.openSky.enabled())
-            previous.openSky = openSky; // A day goes on smoothly. Pipeline looks for jumps of its light.
-        previous.weather = weather; // Drops draw over the finished picture, and the ground turns wet slowly.
+            previous.openSky = openSky; // Changes smoothly. detail::skyJumps finds discontinuities.
+        previous.weather = weather; // Precipitation draws after the resolve, and surface wetness changes slowly.
         previous.groundWater = groundWater;
         previous.weatherLook = weatherLook;
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
@@ -601,9 +609,9 @@ struct Effects {
         previous.outlineMargin = outlineMargin;
         previous.debugDraw = debugDraw;
         previous.lastPass = lastPass;
-        previous.cutaways = cutaways; // They follow somebody who walks. The resolve settles each pixel.
+        previous.cutaways = cutaways; // Cutaways move continuously. The resolve converges per pixel.
         if (continuousLighting && previous.continuousLighting)
-            previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
+            previous.environmentScale = environmentScale; // Changes smoothly, like the other lights.
         if (reflectionsReserved)
             previous.reflections = reflections;
         return *this == previous;
@@ -616,9 +624,9 @@ inline bool needsSunMap(std::span<const uint32_t> pages, const Effects& effects,
     return pages.size() <= 4 || pages[4] == 0 ||
            (!diffuseOffset && effects.indirect > 0 && effects.bounceRadius > 0);
 }
-// Whether two still views show the same. The clock of a clear sky changes nothing in it, once the last cloud has left.
+// Whether two static views give the same image. Without clouds the time of an open sky has no effect.
 inline bool sameStill(const Effects& was, Effects now, bool cloudy) {
-    if (!now.groundWater.any()) // Drops draw over the picture later. Only puddles would show their time.
+    if (!now.groundWater.any()) // Precipitation is composited later. Only surface water depends on the time.
         now.weather.seconds = was.weather.seconds, now.weather.drift = was.weather.drift, now.weather.driftAloft = was.weather.driftAloft;
     if (!now.openSky.enabled())
         return was == now;
@@ -626,7 +634,9 @@ inline bool sameStill(const Effects& was, Effects now, bool cloudy) {
         now.openSky.time = was.openSky.time;
     return was == now;
 }
-// Whether the sun of an open sky went on by more than a day does in a frame. Sun and moon take turns in the dark.
+// Whether the light of an open sky changed discontinuously since the last frame: a turn of more than 2.5 degrees, or a
+// change of luminance by more than a factor of 2. The exchange of sun and moon, which differ by at least a factor of 100,
+// does not count.
 inline bool skyJumps(const Lighting& now, const Lighting& was) {
     const glm::vec3 weight(.2126f, .7152f, .0722f);
     const float a = glm::dot(now.radiance, weight), b = glm::dot(was.radiance, weight);
@@ -635,8 +645,9 @@ inline bool skyJumps(const Lighting& now, const Lighting& was) {
     const bool turned = glm::dot(glm::normalize(now.direction), glm::normalize(was.direction)) < .99905f;
     return turned ? std::min(a, b) > .01f * std::max(a, b) : a > 2 * b + 1e-4f || b > 2 * a + 1e-4f;
 }
-// Takes what an open sky and its weather moved in a frame into the light that the last frame is compared with. The rest
-// still counts as a change. `sameAmbient`: the host's own ambient light is that of the last frame, so weather moved it.
+// Copies the continuous change of an open sky and its weather into `compared`, the light of the last frame. Any other
+// difference still counts as a change. `sameAmbient`: the host's own ambient light is that of the last frame, so a
+// difference comes from the weather.
 inline void followSky(Lighting& compared, const Lighting& now, bool sameAmbient) {
     if (skyJumps(now, compared))
         return;
@@ -645,7 +656,8 @@ inline void followSky(Lighting& compared, const Lighting& now, bool sameAmbient)
     if (sameAmbient)
         compared.ambient = now.ambient;
 }
-// Prepares a view for Finish::layer: takes its number and turns off what would falsify the layer.
+// Prepares a view for Finish::layer: resolves its number and turns off the effects that would alter
+// the layer.
 void revealLayer(render::ViewInput& input, Effects& effects);
 // Whether a view with these effects blurs what lies out of focus. Inspection and measurements stay sharp.
 inline bool defocuses(const Effects& effects) noexcept {
@@ -665,20 +677,20 @@ namespace detail {
                                   ExposureMode now) {
     return viewCut || fresh || stored != size || was != now;
 }
-// The largest share of colour history while the sun turns. Kept colour shows light from an earlier
-// direction, turn * share / (1 - share) behind on average. This holds that below 0.2 radians, about
-// 11 degrees. At 60 frames a second a sun slower than 75 degrees a second keeps the whole default share.
+// Upper bound of the history weight while the sun turns. Accumulated colour lags by turn * weight / (1 -
+// weight) on average. The bound keeps this lag below 0.2 radians, about 11 degrees. At 60 frames a
+// second a sun slower than 75 degrees a second keeps the whole default weight.
 [[nodiscard]] inline float turningMemory(glm::vec3 was, glm::vec3 now) {
     constexpr float behind = .2f;
     return behind / (behind + std::atan2(glm::length(glm::cross(was, now)), glm::dot(was, now)));
 }
-// The same while lightning strikes: the share of the light that was there a frame ago too. Mirrors on wet ground would keep
-// dark spots from before the flash. Beside daylight, or far away, a flash changes nothing.
+// Upper bound of the history weight during a lightning flash: the fraction of the current light that the last frame
+// already had. Limits ghosting in reflections on wet ground. Close to 1 in daylight and for distant flashes.
 [[nodiscard]] inline float flashMemory(const render::OpenSky& was, const render::OpenSky& now, glm::vec3 eye) {
     const double before = render::detail::flashLux(was, eye), here = render::detail::flashLux(now, eye);
     if (here <= before)
-        return 1; // It fades slower than history does.
-    const double up = now.sun.y, other = .5 + 400 * std::exp(46 * std::min(0., up)) + 1e5 * std::max(0., up); // Lux of a night, of dusk and of day.
+        return 1; // The flash decays more slowly than history.
+    const double up = now.sun.y, other = .5 + 400 * std::exp(46 * std::min(0., up)) + 1e5 * std::max(0., up); // Approximate lux at night, twilight and day.
     return float((other + before) / (other + here));
 }
 } // namespace detail
@@ -706,59 +718,59 @@ struct RasterStorage {
     [[nodiscard]] std::uint64_t total() const noexcept { return window + histories + sun + pages + targets; }
 };
 
-// The largest buffers, in bytes, and images that a device takes. See Pipeline::limits.
+// Largest buffers, in bytes, and images that a device supports. See Pipeline::limits.
 struct DeviceLimits {
     std::uint64_t buffer = 0;  // Any one buffer. All vertices of a scene share one, at 64 bytes each.
-    std::uint64_t storage = 0; // One that a shader reads: the instances of a scene, or the pose of GPU skinning.
+    std::uint64_t storage = 0; // A storage binding: the instances of a scene, or the pose of GPU skinning.
     std::uint32_t texture = 0; // Texels along a side of an image.
     bool operator==(const DeviceLimits&) const = default;
 };
 
-// What draws the models that have clusters.
+// How models with clusters draw.
 enum class GeometryTechnique {
     off,     // Quality::virtualGeometry is 0.
-    levels,  // The ordinary triangles of each draw. GeometryState::reason says why.
-    clusters // Picked on the graphics card.
+    levels,  // The ordinary triangles of each draw. GeometryState::reason has the reason.
+    clusters // Clusters selected on the GPU.
 };
-// What Quality::virtualGeometry does.
+// State of Quality::virtualGeometry for one view.
 struct GeometryState {
     GeometryTechnique technique = GeometryTechnique::off;
-    // The setting or limit in the way, or while clusters draw, how many draws and how many shadows of animated draws come
-    // from triangles, and why the first of each does. Else empty.
+    // The setting or limit that prevents clusters. While clusters draw: how many draws and how many shadows of animated
+    // draws use triangles, with the reason for the first of each. Empty otherwise.
     std::string reason;
-    std::uint64_t capacity = 0, used = 0; // Bytes for clusters on the graphics card.
-    std::uint64_t working = 0;      // Bytes of its other buffers.
-    unsigned missing = 0;           // Meshes that found no room. Their draws keep the ordinary triangles.
-    unsigned waiting = 0;           // Pieces that the picture looked for and that are not there yet, and models that a browser has no answer for. Coarser ones draw.
-    unsigned failed = 0;            // Those of them that a .pages file did not give. They are tried again.
+    std::uint64_t capacity = 0, used = 0; // Bytes of the cluster pool.
+    std::uint64_t working = 0;      // Bytes of the working buffers.
+    unsigned missing = 0;           // Meshes that did not fit in the pool. Their draws use the ordinary triangles.
+    unsigned waiting = 0;           // Cluster pages requested but not resident yet, and models whose memory a browser has not granted yet. Coarser clusters draw.
+    unsigned failed = 0;            // Of those, pages that a .pages file failed to deliver. They are retried.
     std::string error;              // Why the last one failed, or empty.
-    unsigned draws = 0;             // Draws of the last view that it stood for, the camera's alone.
-    // From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
+    unsigned draws = 0;             // Draws of the last view that used clusters, in the camera pass alone.
+    // Totals of the camera and the shadow pages, from a completed frame a few frames back.
     unsigned clusters = 0, triangles = 0;
-    // Over 1: the picture and the shadows in it took this much more error than asked, to make them fit.
+    // Factor by which the error target of the view and of its shadows was raised to fit the buffers. 1
+    // when it was not.
     float coarser = 1, coarserShadows = 1;
-    bool full = false; // Even so something was left out of the picture or of a shadow. Lower the detail.
+    bool full = false; // Some clusters were dropped even so. Reduce the detail.
 };
 
-// How the camera leaves out objects.
+// How objects are culled for the camera.
 enum class CullingTechnique {
-    view,     // Those outside the view.
-    occlusion // Also those that something else hides.
+    view,     // Against the view frustum.
+    occlusion // Against the view frustum and occluders.
 };
-// What Quality::occlusionCulling does.
+// State of Quality::occlusionCulling for one view.
 struct CullingState {
     CullingTechnique technique = CullingTechnique::view;
-    std::string reason;      // Why it is not occlusion, or empty.
-    // From the last test of the view that the graphics card has finished. A view that gains nothing tests only in
-    // every eighth frame.
-    unsigned tested = 0;     // Objects it looked at. Small ones draw without a test.
-    unsigned hidden = 0;     // Of those, the ones it left out.
-    unsigned triangles = 0;  // That they have.
-    std::uint64_t bytes = 0; // Of all buffers of the test, also those that the processor writes or reads in each frame in flight.
+    std::string reason;      // Why `technique` is not occlusion, or empty.
+    // Counts of the last completed test of the view. A view without benefit is tested only in every eighth frame.
+    unsigned tested = 0;     // Objects tested. Small ones draw without a test.
+    unsigned hidden = 0;     // Tested objects that were culled.
+    unsigned triangles = 0;  // Triangles of the culled objects.
+    std::uint64_t bytes = 0; // All buffers of the test, including the upload and readback buffers of each frame in flight.
 };
 
 namespace detail {
-// What one view draws, and with what. The pipeline fills it, and each adapter reads it while it records the view.
+// Inputs of one view. The pipeline fills it, and each backend reads it while it records the view.
 struct ViewPacket : render::FramePacket<1> {
     // The local light list and D3D12 page table keep their existing addresses.
     // Extra storage is reserved only on a camera with diffuseGrid.
@@ -770,8 +782,8 @@ struct ViewPacket : render::FramePacket<1> {
     std::vector<unsigned> mirrorDraws;
     std::vector<render::Bounds> mirrorBounds;
     bool collectMirror = false;
-    // The draws in view that can show a reflection, in the order of opaque and transparent. The
-    // others only hide them.
+    // Visible draws that can receive reflections, in the order of opaque and transparent. The other
+    // draws only occlude them.
     std::vector<unsigned> receivers, panes;
     bool captureFront() const { return !receivers.empty() || !panes.empty(); }
     void collectReceivers(const render::Scene& scene, float limit, bool liveMaps, bool wet) {
@@ -804,16 +816,16 @@ struct ViewPacket : render::FramePacket<1> {
     bool unchangedSurfaces = false;
     bool accumulate = false;
     bool resetDetail = false;
-    float memory = 1; // The largest share of colour history. See detail::turningMemory.
+    float memory = 1; // Upper bound of the history weight. See detail::turningMemory.
     unsigned target = UINT32_MAX;
     uint64_t windowFrame = 0; // Views of one window frame share a skinned pose.
     glm::vec2 clipPlanes{};
     bool hostCut = false;   // Automatic exposure. See detail::hostCut.
     bool effectCut = false; // AO, fog and reflections also restart with shared colour history.
     std::span<const uint32_t> lightWords;
-    bool generalLamps = true; // See render::lights::detail::general. True always draws the right picture.
-    // Whether a surface has had a clear coat or grain. It stays set, so that a surface that
-    // comes and goes does not change the camera program each time.
+    bool generalLamps = true; // See render::lights::detail::general. True is the conservative value.
+    // Whether any surface has used a clear coat or anisotropy. Never cleared, so that the camera
+    // program does not change each time such a surface enters or leaves the view.
     bool coated = false;
     unsigned shadeOffset = 0; // First word of the body shade behind the lights, 0 for none.
     unsigned lobeOffset = 0;  // First word of the lobes of such surfaces behind both, 0 for none.
@@ -842,13 +854,13 @@ struct ViewPacket : render::FramePacket<1> {
         // A missed refill can retry its turn. A missed settle needs a fresh start.
         return nextFieldEpoch || (diffuseField > 1 && !nextProbeView.refill);
     }
-    // First of 16 words in lightWords for the light of an open sky, which the graphics card writes there. 0 for none.
+    // First of 16 words in lightWords for the light of an open sky, written by the GPU. 0 for none.
     unsigned distantWord = 0;
     static constexpr unsigned distantScale = 21; // Words from there to the scale of that light.
-    // The word of flags in the header of bounce light, and the flag for a map of what clouds leave of the sun. The
-    // transport sets it once it has that map. See shaders/cloud-shade.slang.
+    // Word of the flags in the header of bounce light, and the flag for a cloud shadow map, which the transport
+    // sets once it has that map. See shaders/cloud-shade.slang.
     static constexpr unsigned bounceFlags = 10, bounceClouds = 16, bouncePanel = 32, bounceHits = 64;
-    bool lampMoved = false;    // A mesh light moved in the last frames. Traced occlusion forgets faster.
+    bool lampMoved = false;    // A mesh light moved in the last frames. Traced occlusion then shortens its history.
     bool diffuseMasks = false;
     bool hasLocalLights() const { return (shadeOffset ? shadeOffset : lobeOffset ? lobeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
     bool reconstructSpots = false;
@@ -856,17 +868,18 @@ struct ViewPacket : render::FramePacket<1> {
     detail::VolumePlan* volumes = nullptr; // Null without Quality::volumes.
     detail::DistantLight distant;          // Of Quality::environment.
     std::span<const render::lights::Light> lamps;
-    bool layeredLamps = false; // A lamp leaves out a light layer.
+    bool layeredLamps = false; // A lamp excludes a light layer.
     std::vector<uint8_t> masks;
     std::vector<render::shadows::State> casters;
-    // Quality::virtualGeometry: what each draw asks for, and the lists of this frame.
+    // Quality::virtualGeometry: the request of each draw, and the lists of this frame.
     std::vector<clusters::Choice> choices;
-    detail::BakedDraws* baked = nullptr; // Quality::bakedLight: which of them have values that clusters cannot show.
+    detail::BakedDraws* baked = nullptr; // Quality::bakedLight: which draws have values that clusters cannot show.
     clusters::Lists picked;
-    clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
-    clusters::Store* feed = nullptr;  // Pages wait there for a frame, whether or not this one draws clusters.
+    clusters::Store* store = nullptr; // Null when this frame draws detail levels only.
+    clusters::Store* feed = nullptr;  // Receives pages for upload, whether or not this frame draws clusters.
     render::SkinNeed pose; // Quality::skinning: the vertices that this frame reads.
-    // Quality::rayShadows: the animated draws that rays meet, and the version of each. See detail::rayDraw.
+    // Quality::rayShadows: animated draws in the ray tracing scene, and the version of each. See
+    // detail::rayDraw.
     std::vector<unsigned> rayBodies;
     std::vector<std::uint8_t> rayLevels;
     struct Body { // A draw with DrawStyle::joints.
@@ -879,9 +892,9 @@ struct ViewPacket : render::FramePacket<1> {
         const auto found = std::ranges::lower_bound(bodies, id, {}, &Body::draw);
         return found != bodies.end() && found->draw == id ? &*found : nullptr;
     }
-    // Quality::occlusionCulling: the boxes of what is in view, and what this frame tests.
+    // Quality::occlusionCulling: bounds of the objects in view, and what this frame tests.
     std::vector<render::Bounds> viewBounds;
-    mutable hidden::Plan hidden; // It counts its draws while a backend records them.
+    mutable hidden::Plan hidden; // Mutable because it counts its draws while a backend records them.
     std::span<const uint32_t> shadowWords;
     std::span<const render::shadows::Update> changes;
     detail::WeatherWork weather;
@@ -919,7 +932,7 @@ struct ViewPacket : render::FramePacket<1> {
         // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
         const bool switched = temporal.scale != TemporalScale::off && motion.switched(id, material.shader);
         (void)motion.update(id, material, style, restart, instances[id]);
-        // An emitter keeps its own values in these, and never draws with a leaner program.
+        // Emitters store other values in these fields and never use the reduced program.
         coated = coated || (style.detail.w != 2 && glm::vec3(style.detail) != glm::vec3(0));
         // Validate every draw, including off-screen casters. A changing
         // pose, replacement, blend or custom displacement precludes a hold.
@@ -934,7 +947,7 @@ struct ViewPacket : render::FramePacket<1> {
             casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount, style.moves,
                            style.levels, style.levelShift, style.levelError, style.clusters != render::clusters::NONE};
         if (!choices.empty()) {
-            // A shader may move clusters when its material says how far.
+            // A shader may displace clusters only when its material bounds the displacement.
             const bool moves = motion.moves(material.shader), told = !moves || (motion.movesClusters(material.shader) && material.displacement > 0);
             const bool dynamic = id >= firstDynamic, joints = !style.joints.empty();
             const char* const refused = style.clusters == clusters::NONE ? style.unclustered
@@ -979,30 +992,30 @@ class Pipeline final {
 
     // Active GPU adapter description string.
     [[nodiscard]] std::string adapter() const;
-    // What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with
-    // the same report. Make a new Pipeline to go on, in a browser with a new GPUDevice from the page.
+    // Report of a lost graphics device, empty while it works. After a loss every frame throws DeviceLost with
+    // the same report. Create a new Pipeline to continue, in a browser with a new GPUDevice from the page.
     [[nodiscard]] std::optional<LostDevice> lost() const;
-    // What lies in memory now, by name with Config::trackMemory. Sorts a list, so ask once a second and not in
-    // every frame.
+    // Current memory use, by name with Config::trackMemory. Sorts a list, so avoid calling it in every frame.
     [[nodiscard]] render::MemoryReport memory() const;
-    // Ends the graphics device as a failing driver would, without harm, to see what your game does then.
+    // Simulates the loss of the graphics device, to test how the host recovers.
     void loseDevice();
     // Uploaded texture counts, memory bytes and selected compression formats.
     [[nodiscard]] TextureStats textureStats() const;
     // Hardware block-compression support detected on this adapter.
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
-    // The image in the format this device draws. A Stage converts the levels of images that stream with it.
+    // Converts an image to a format that this device supports. Stage uses it for the levels of streamed
+    // images.
     [[nodiscard]] render::Texture prepareTexture(const render::Texture& image) const {
         return gpu::prepareTexture(image, compressionSupport(), "Pipeline::prepareTexture");
     }
-    // The largest buffers of this device, so a game can load less on a small one. A browser
+    // Largest buffers and images of this device, for choosing how much content to load. A browser
     // grants what its page asked for, or 256 MiB and 128 MiB. Direct3D 12 always has 4 GiB. A
     // larger scene throws std::length_error naming both sizes. See docs/stage.md#limits.
     [[nodiscard]] DeviceLimits limits() const noexcept;
     // True when a fixed GPU skin writes directly into the scene vertex buffer.
     // False without skinning, with separate output, or when the device needs a copy.
     [[nodiscard]] bool directSkinning() const noexcept;
-    // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
+    // Local budget minus current usage and Config::reservedMiB, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
     [[nodiscard]] std::optional<std::uint64_t> localMemoryHeadroom() const noexcept;
     // Render pipelines compiling in the background. Windows includes optional upscaling cameras;
@@ -1014,9 +1027,10 @@ class Pipeline final {
     // Programs refused in the background. A ready fuller camera or renderer fallback draws instead.
     // Synchronous native program failures still report from construction.
     [[nodiscard]] ProgramState programState() const;
-    // Whether Quality::virtualGeometry draws, and what the last view of the window or a target used.
+    // Whether Quality::virtualGeometry draws, and what it used in the last view of the window or a
+    // target.
     [[nodiscard]] GeometryState virtualGeometry(unsigned target = UINT32_MAX) const;
-    // Whether Quality::occlusionCulling runs, and what it left out of the last view of the window or a target.
+    // Whether Quality::occlusionCulling runs, and what it culled in the last view of the window or a target.
     [[nodiscard]] CullingState occlusionCulling(unsigned target = UINT32_MAX) const;
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
@@ -1030,13 +1044,14 @@ class Pipeline final {
     [[nodiscard]] bool diffuseLimited() const noexcept { return activeDiffuseLimited; }
     // Which filter drew Finish::defocus in the last submitted view.
     [[nodiscard]] FocusTechnique focusBlur() const noexcept { return activeFocus; }
-    // What the last submitted view worked out at light points and not at every pixel.
+    // What the last submitted view evaluated at light points instead of at every pixel.
     [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
     // Whether rays drew the shadows of the last submitted view with Effects::rayShadows, and why not.
     [[nodiscard]] const RayShadowState& rayShadows() const noexcept { return activeRays; }
     // What Effects::openSky did in the last submitted view: its tier, and the light it gave the scene.
     [[nodiscard]] const OpenSkyState& openSkyState() const noexcept { return activeSky; }
-    // What Effects::weather did in the last submitted view: its numbers, the drops and what is missing.
+    // State of Effects::weather in the last submitted view: its derived parameters, drop count and why
+    // drops do not draw.
     [[nodiscard]] const WeatherState& weatherState() const noexcept { return activeWeather; }
     // True when the last submitted view drew Effects::contactShadows. The shadow map alone draws elsewhere.
     [[nodiscard]] bool contactShadows() const noexcept { return activeContact; }
@@ -1049,8 +1064,8 @@ class Pipeline final {
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
     [[nodiscard]] bool editable() const { return !tracing() && preparedOptions.takes(detail::Option::Pipeline_edit); }
     // Resize the window targets in pixels. Same-size calls are a cheap no-op. A device without the memory
-    // throws and keeps the old size. A browser cannot tell at once: it shows the scene of the old size,
-    // scaled, until it knows, and goes on so after a refusal. See OutputState::imagesReason.
+    // throws and keeps the old size. In a browser the result of the allocation arrives later. Until then,
+    // and after a refusal, the scene keeps the old size and is scaled. See OutputState::imagesReason.
     void resize(unsigned width, unsigned height);
     // Last submitted view (window or target). Zero extent before the first successful draw.
     [[nodiscard]] TemporalState temporalState() const noexcept { return activeTemporal; }
@@ -1072,8 +1087,9 @@ class Pipeline final {
     // texture, or the coat's strength and roughness maps cannot. Direct3D 12 always draws them.
     [[nodiscard]] bool coatMapsLimited() const noexcept;
     // True when every view draws its materials without their extra lobes, as with Effects::disableLobes. Only with
-    // Config::softwareAdapter and shadow pages: there the processor of Windows takes minutes, never ends or draws
-    // such surfaces broken. The log says so when the pipeline starts. Every graphics card draws the lobes.
+    // Config::softwareAdapter and shadow pages: the software adapter of Windows takes minutes, hangs or draws
+    // these surfaces incorrectly. The log reports it when the pipeline starts. Hardware adapters always draw the
+    // lobes.
     [[nodiscard]] bool plainLobes() const noexcept { return simpleLobes; }
     // How the last submitted view drew its surfaces with MaterialLobes::scatter.
     [[nodiscard]] ScatterMode scatterMode() const noexcept { return activeScatter; }
@@ -1081,24 +1097,23 @@ class Pipeline final {
     // Select between frames. False means unavailable or still preparing; the current profile
     // and history stay intact. With upscaling prepared, first use allocates the profile's images.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
-    // Select a prepared profile and fit the shared page pool. Zero disables
-    // directional pages. Invalid or unprepared requests leave the old set live.
-    // pageSide selects smaller power-of-two pages (128..1024). Zero uses the reserved size. Only
-    // pages of the selected size stay in memory. A change of size allocates them, redraws every
-    // page and restarts history. D3D12 waits for the GPU once. A browser changes to them some
-    // frames later, once it has the memory. After a refusal the earlier ones stay. See
-    // OutputState::imagesReason.
-    // reach follows setSunCascades. sunPoolMiB replaces the optional Quality budget for this level.
+    // Select a prepared profile and fit the shared page pool. Zero disables directional pages.
+    // Invalid or unprepared requests leave the old set live. pageSide selects smaller power-of-two
+    // pages (128..1024). Zero uses the reserved size. Only pages of the selected size stay in
+    // memory. A change of size allocates them, redraws every page and restarts history. D3D12 waits
+    // for the GPU once. In a browser the change takes effect some frames later, once the memory is
+    // granted. After a refusal the earlier pages stay. See OutputState::imagesReason. reach follows
+    // setSunCascades. sunPoolMiB replaces the optional Quality budget for this level.
     void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0,
                       float reach = 0, unsigned sunPoolMiB = 0);
     // Choose between frames what the window and every render target hold: the scale and history of
     // the temporal resolve, and the images of screen reflections. Only this profile's images stay
-    // in memory. Construct with Quality::temporalScale or Quality::screenReflections to prepare
-    // the programs. Without them a request throws std::invalid_argument and changes nothing.
-    // Allocates at the current sizes and restarts every history. D3D12 waits for the GPU once.
-    // Selecting the active profile does nothing. When a history does not fit, the view draws the
-    // smaller one or the stock resolve, and temporalState() reports it. A browser changes to the
-    // profile some frames later, once it has the memory. viewProfile() says what draws.
+    // in memory. Construct with Quality::temporalScale or Quality::screenReflections to prepare the
+    // programs. Without them a request throws std::invalid_argument and changes nothing. Allocates
+    // at the current sizes and restarts every history. D3D12 waits for the GPU once. Selecting the
+    // active profile does nothing. When a history does not fit, the view draws the smaller one or
+    // the stock resolve, and temporalState() reports it. In a browser the change takes effect some
+    // frames later, once the memory is granted. viewProfile() returns the profile in use.
     void selectViews(const ViewProfile& profile);
     [[nodiscard]] const ViewProfile& viewProfile() const noexcept { return activeViews; }
     // Between frames on the render thread. Settings are copied; the scene and output size
@@ -1127,31 +1142,33 @@ class Pipeline final {
     [[nodiscard]] UpscaleState upscaleState(unsigned target) const;
     // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
-    // Declare the offscreen views, between frames and best while loading: it allocates every image,
-    // and D3D12 waits for the GPU once. A target that no frame draws costs only this memory. Each
-    // has its own camera, history and exposure. The same list again does nothing. Another list
-    // replaces them all without pictures, and leaves the window's picture and history alone.
-    // A browser says some frames later whether it has the memory. Until then, and after a refusal, the
-    // earlier images stay: a target draws into the one with its index, at the size that it had. Without
-    // one renderTo draws nothing. Until the answer the window keeps its last picture where the HUD shows
-    // such a target, and after a refusal the HUD shows it black. output().imagesReason then says why.
-    // The pipeline asks again after an edit or 300 views, and for another list at once. An empty list
-    // and Config::repeatable take effect in the call. New images are black until you draw each again.
-    // In a browser with Quality::upscale drawing and presenting keep the last window picture until the
-    // images are there, and upscaleState reports waiting. After a refusal it has the reason, and only
-    // another list goes on, also an empty one.
-    // Its history then goes on. It restarts when the samples of the camera change with the targets.
+    // Declare the offscreen views, between frames and preferably while loading: it allocates every
+    // image, and D3D12 waits for the GPU once. A target that no frame draws costs only this memory. Each
+    // has its own camera, history and exposure. The same list again does nothing. Another list replaces
+    // all targets, whose images start empty, and leaves the window's image and history alone.
+    //
+    // In a browser the result of the allocation arrives some frames later. Until then, and after a
+    // refusal, the earlier images stay: a target draws into the one with its index, at its earlier size.
+    // Without one renderTo draws nothing. While the HUD shows such a target the window keeps its last
+    // image, and after a refusal the HUD shows the target black. output().imagesReason then has the
+    // reason. The request is repeated after an edit or 300 views, and at once for another list. An empty
+    // list and Config::repeatable take effect in the call. New images are black until each is drawn
+    // again.
+    //
+    // In a browser with Quality::upscale, drawing and presenting keep the last window image until the
+    // new images exist, and upscaleState reports waiting. After a refusal it has the reason, and only
+    // another list, which may be empty, resumes drawing. The window history then continues. It restarts
+    // when the sample count of the camera changes with the targets.
     void setTargets(std::span<const RenderTarget> targets);
     // Bytes charged for this configured target's images, or zero for an absent index. In a browser also
-    // zero until the images of the last setTargets are there. To draw a target once, call renderTo until
-    // this is not zero behind the call.
-    // D3D12 includes allocation padding. WebGPU reports logical texel storage.
-    // Excludes shared resources, transient replacements and driver overhead.
+    // zero until the images of the last setTargets exist. To draw a target once, call renderTo until
+    // this is nonzero after the call. D3D12 includes allocation padding. WebGPU reports logical texel
+    // storage. Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
     [[nodiscard]] RasterStorage rasterStorage() const noexcept;
     // Show the batch's targets through the HUD and present the window without a view of its own.
     // For a window with one, set the HUD with setHud and call draw instead. Without a renderTo in
-    // the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a
+    // the batch it shows only the clear colour (sRGB, while Lighting::clear is linear) and the HUD, for a
     // loading screen; it then restarts every target's history. Needs the same pipeline as
     // setTargets: photometric raster, fixed maps and no compute bend.
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
@@ -1170,10 +1187,11 @@ class Pipeline final {
     [[nodiscard]] std::optional<ExposureReading> exposure() const;
     [[nodiscard]] std::optional<ExposureReading> exposure(unsigned target) const;
 
-    // Live fire and smoke. Call once a frame before drawing, after setLights, with every volume there is.
-    // The gas moves on by `seconds`: zero holds it still and 1/60 takes one step. Every view of the frame
-    // draws the same gas. The call copies what it gets. An empty list removes all of them. Throws
-    // std::invalid_argument before anything changes when a volume is not usable. Needs Quality::volumes.
+    // Set the simulated fire and smoke volumes. Call once a frame before drawing, after setLights, with
+    // the complete list, which is copied. Advances the simulation by `seconds`: zero pauses it and 1/60
+    // takes one step. Every view of the frame draws the same state. An empty list removes all volumes.
+    // Throws std::invalid_argument before anything changes when a volume is invalid. Needs
+    // Quality::volumes.
     void setVolumes(std::span<const Volume> volumes, double seconds);
     // What the last view drew, with which technique and why. See docs/volumes.md.
     [[nodiscard]] VolumeState volumeState() const;
@@ -1210,10 +1228,11 @@ class Pipeline final {
     // storage buffer throws std::length_error, both before anything changes.
     SceneStorage edit(const render::SceneEdit& change);
 
-    // The layer in the last picture. A browser keeps the finished one until it has compiled a new layer.
+    // Layer shown by the last view. A browser shows the finished image until it has compiled a new
+    // layer.
     [[nodiscard]] PictureLayer layerShown() const noexcept { return activeLayer; }
-    // Whether this pipeline can show a layer, and the next one that it can show, for a key that goes
-    // through them. After the last comes the finished picture. See Finish::layer.
+    // Whether this pipeline can show a layer, and the next layer that it can show, for cycling
+    // through them. The last one is followed by the finished image. See Finish::layer.
     [[nodiscard]] bool shows(PictureLayer layer) const;
     [[nodiscard]] PictureLayer layerAfter(PictureLayer layer) const;
     // Textured layers for terrain drawn with `material`, which must select terrainLayersShader
@@ -1222,7 +1241,7 @@ class Pipeline final {
     // and the factors into a small buffer; the host can free its data after the call. Between
     // frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming
     // the layer and field (render::checkTerrainLayers), the material or the setting before
-    // anything changes. At most 4 materials; calling it again for a material replaces its
+    // anything changes. At most 32 materials; calling it again for a material replaces its
     // layers. Until it is called the material draws white. Returns the bytes uploaded.
     // Needs Tracing::raster and Quality::materialMaps = false.
     std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers,
@@ -1232,28 +1251,28 @@ class Pipeline final {
     std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
                                      std::uint32_t row, std::uint32_t columns, std::uint32_t rows);
 
-    // Write a rectangle of a picture from Quality::hostPictures, for the next frame and every one after it.
-    // Between frames, as often as you like. `pixels` holds the rows from the first, 1 byte a texel for
-    // Picture::r8 and 4 for rgba8, and is free after the call. With `stride`, the texels from one row to the
-    // next, it can be a part of a larger array. Does not wait for the GPU. Cached shadows do not follow a
-    // picture: to cut holes with it also change Material::parameters. Throws std::invalid_argument before
-    // anything changes. Returns the bytes taken. See docs/painted-pictures.md.
+    // Write a rectangle of a texture from Quality::hostPictures, for the next frame and every one after it.
+    // Call between frames, any number of times. `pixels` holds the rows from the first, 1 byte a texel for
+    // Picture::r8 and 4 for rgba8, and can be released after the call. With `stride`, the texels from one
+    // row to the next, it can be a part of a larger array. Does not wait for the GPU. Cached shadows do not
+    // track the texture: when an alpha test reads it, also change Material::parameters. Throws
+    // std::invalid_argument before anything changes. Returns the bytes taken. See docs/painted-pictures.md.
     std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels,
                         unsigned stride = 0);
 
-    // Copy up to 32 rectangles between draws. Empty removes the dynamic return.
+    // Copy up to 32 rectangles between draws. An empty list removes their indirect light.
     void setIndirectSurfaces(std::span<const IndirectSurface> surfaces);
 
-    // Copies the sources. The view determines clustering at draw time. The lamps that setShadowPages chose
-    // stay chosen, by their number in this list. If the new ones need more pages than the pool has, this
-    // throws std::invalid_argument naming Quality::shadowPages and the old list stays. Where spots become
-    // point lights, take their shadows off with setShadowPages first.
+    // Copies the sources. The view determines clustering at draw time. The lamps selected by
+    // setShadowPages stay selected, by index in this list. If the new list needs more pages than the pool
+    // has, this throws std::invalid_argument naming Quality::shadowPages and the old list stays. Before a
+    // spot becomes a point light, deselect its shadow with setShadowPages.
     void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
     [[nodiscard]] render::lights::Stats lightStats() const { return localSet.stats(); }
-    // Soft shade behind characters: capsules that follow their joints dim the sky, the bounce
-    // and every lamp without its own shadow. Copies the list. Call it after posing, before a
-    // draw. Empty turns it off. At most 64 bodies of 16 capsules, or std::invalid_argument.
-    // Needs Quality::photometric. No shadow map, and no other pass draws. See docs/body-shade.md.
+    // Capsule occlusion for characters: capsules attached to joints occlude the sky, bounced light
+    // and every lamp without its own shadow. Copies the list. Call it after posing, before a draw.
+    // Empty turns it off. At most 64 bodies of 16 capsules, or std::invalid_argument. Needs
+    // Quality::photometric, and neither a shadow map nor an extra pass. See docs/body-shade.md.
     void setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options = {});
     // What the last view uploaded. Zero bodies while it is off.
     [[nodiscard]] render::shade::Stats bodyShadeStats() const {
@@ -1265,11 +1284,11 @@ class Pipeline final {
     // Window and target views share one pool. Change options between frames. A pool too
     // small for the selection throws std::invalid_argument naming Quality::shadowPages.
     void setShadowPages(const render::shadows::Options& options);
-    // Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera,
-    // keeping the local lights already selected. Reserve Quality::shadowPages of at least
-    // `cascades` for each view that draws them. Zero cascades turns them off.
-    // A `reach` above `distance` adds shadows of what stands still out to that many metres around
-    // the camera, from two more pages. See Quality::sunReach and docs/sun-shadows.md.
+    // Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera, keeping
+    // the local lights already selected. Reserve Quality::shadowPages of at least `cascades` for
+    // each view that draws them. Zero cascades turns them off. A `reach` above `distance` adds
+    // shadows of static casters out to that many metres around the camera, from two more pages. See
+    // Quality::sunReach and docs/sun-shadows.md.
     void setSunCascades(unsigned cascades, float distance, float reach = 0);
     [[nodiscard]] render::shadows::Stats shadowStats() const {
         return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
@@ -1325,10 +1344,10 @@ class Pipeline final {
         endBatch();
     }
 
-    // Draw one offscreen view of this frame, before the draw or present that shows it. A target
-    // drawn in every window frame keeps its own history and exposure. One that a frame leaves out
-    // keeps its picture and restarts its history at its next renderTo. Under an open sky a picture that is drawn
-    // once has its light at once, and its clouds when openSkyState().cloudsComing is false behind the call.
+    // Draw one offscreen view of this frame, before the draw or present that shows it. A target drawn in every
+    // window frame keeps its own history and exposure. One that a frame leaves out keeps its picture and
+    // restarts its history at its next renderTo. Under an open sky the light is complete in a single draw, and
+    // the clouds are once openSkyState().cloudsComing is false after the call.
     template <class Policy = render::ScenePolicy>
     void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {},
                   const Effects& effects = {}, Policy&& policy = Policy{},
@@ -1358,7 +1377,7 @@ class Pipeline final {
             batch.wait(target);
     }
 
-#if !defined(__EMSCRIPTEN__) || defined(ENGINE_WEB_PROFILES) // The test page brings a capture of its own.
+#if !defined(__EMSCRIPTEN__) || defined(ENGINE_WEB_PROFILES) // The test page provides its own capture.
     // Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
     void capture(const std::filesystem::path& path) const;
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1391,7 +1410,7 @@ class Pipeline final {
     void initializeUpscale(const Quality& quality, bool sceneReaders = false);
     // Blended surfaces or composited layers can draw. Super resolution then keeps the scene from before them.
     bool compositeSnapshot() const noexcept;
-    // Every view asks planUpscale. An implementation then prepares only a photometric one.
+    // Every view calls planUpscale. An implementation then prepares only a photometric one.
     upscaling::Choice planUpscale(unsigned target, const upscaling::PlanInput& input, upscaling::View& view);
     upscaling::Choice prepareUpscale(unsigned target, upscaling::PlanInput input, upscaling::View& view);
     upscaling::PlanInput upscaleInput(const render::ViewInput&, const Effects&, const FieldFrame&,
@@ -1417,7 +1436,7 @@ class Pipeline final {
     detail::BakedDraws bakedDraws; // For Quality::virtualGeometry.
     const render::Skinning* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
     detail::PoseNeed poseNeed;
-    render::RayVersions rayVersions; // Quality::rayShadows: what trees of animated meshes hold.
+    render::RayVersions rayVersions; // Quality::rayShadows: mesh versions in acceleration structures.
     std::vector<render::RayVersions::Caster> rayCasters;
     bool stripWidths = false, solidWidths = false, radialWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
@@ -1467,13 +1486,14 @@ class Pipeline final {
     unsigned diffuseMost = 0;
     bool diffuseTextureMips = false;
     unsigned diffusePass = 0;
-    // All views share one store of bounce light. This is who wrote it last, and the technique of the
-    // window while it draws, which render targets beside it then use too.
+    // All views share one store of bounce light. The view that wrote it last, and the technique of
+    // the window while it draws, which the render targets of that frame also use.
     unsigned diffuseView = UINT32_MAX;
     DiffuseLight windowLight = DiffuseLight::off;
     std::map<DiffuseKey, DiffuseMesh> diffuseMeshes;
     unsigned diffuseUploaded = 0;
-    // From the first edit on: Scene::indices and Scene::levelIndices as the keys know them, and what each tree came from.
+    // Set from the first edit on: Scene::indices and Scene::levelIndices that the keys refer to, and the source of each
+    // tree.
     const std::uint32_t* diffuseIndices = nullptr;
     std::pair<const std::uint32_t*, std::size_t> diffuseLevels{};
     std::map<DiffuseKey, detail::DiffuseUse> diffuseUses;
@@ -1483,19 +1503,19 @@ class Pipeline final {
     unsigned fieldEpoch = 0, fieldStill = 0; // Updates in a row without a change.
     std::uint64_t fieldLamps = 0;            // Where the mesh lights are.
     unsigned fieldMoved = 0;
-    // A draw that moved, around all its places in this span of 8 frames and in the one before.
+    // A draw that moved, with its bounds over the current span of 8 frames and over the one before.
     struct Mover {
         unsigned draw = 0, age = 0; // Frames since it last moved.
         glm::vec3 low[2], high[2];
     };
     std::vector<Mover> fieldMovers;
     bool moversPending = false; // Already aged for a leading draw which has not submitted yet.
-    std::vector<std::pair<unsigned, std::array<glm::vec3, 2>>> fieldPlaces; // Each draw a frame ago.
-    render::OpenSky cloudsSeen; // Of the last bounce light, and frames until clouds count as standing still.
+    std::vector<std::pair<unsigned, std::array<glm::vec3, 2>>> fieldPlaces; // Each draw in the last frame.
+    render::OpenSky cloudsSeen; // Sky of the last bounce light, and frames until its clouds count as static.
     unsigned cloudsMoved = 0;
-    unsigned cloudsShown = 0; // Frames until the light has forgotten the last clouds of the picture.
+    unsigned cloudsShown = 0; // Frames until the accumulated light no longer contains the last clouds.
     glm::vec3 cloudsEye{0};
-    bool cloudsLate = false; // They were still being made.
+    bool cloudsLate = false; // They were not complete yet.
     std::uint64_t fieldState = 0;
     detail::DistantLight distantLight; // Of Quality::environment.
     bool activeDiffuseLimited = false, activeTraced = false;
@@ -1546,7 +1566,7 @@ class Pipeline final {
     bool pendingMasks{};
     std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
     std::vector<uint64_t> drawRevision; // Bumped when an edit gives a draw another mesh.
-    SceneStorage store(const render::SceneEdit& change); // Of an editable() scene. The adapters do not ask again.
+    SceneStorage store(const render::SceneEdit& change); // For an editable() scene. The backends do not check it again.
     SceneStorage editLevels(const render::SceneEdit& change);
     int terrainShader = -1;              // Quality::shaders index of terrainLayersShader, or -1.
     std::vector<int> terrainSlots;       // By material: its terrain layer slot, or -1.
@@ -1562,6 +1582,7 @@ class Pipeline final {
     void reserveMirror(Packet&, size_t count) const;
     void prepareMirror(Packet&, const ScreenReflections&) const;
     bool mirrorAvailable(unsigned target) const noexcept;
+    void returnMirror(unsigned target); // For a view that needs a mirrored camera and was configured without one. Call once per frame.
     bool prepareDetail(unsigned target); // True when the view holds a history pair for this frame.
     bool configureViews(const ViewProfile& profile); // False when the images come later.
     void acceptViews(const ViewProfile& profile);
@@ -1574,10 +1595,10 @@ class Pipeline final {
     bool geometryAsked = false;              // Quality::virtualGeometry.
     std::string geometryReason;              // Why it does not draw.
     static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
-    static constexpr const char* FEW = "So few triangles of animated models draw faster from simpler versions";
-    static constexpr const char* COMING = "The clusters of animated models are on their way to the graphics card";
+    static constexpr const char* FEW = "The animated models in view have too few triangles to draw faster from clusters";
+    static constexpr const char* COMING = "The clusters of animated models are not in GPU memory yet";
     const char* geometryWait = UNDRAWN;      // Why it did not draw the last frame.
-    unsigned geometryComing = 0;             // Models that wait until the browser has said whether there is memory for them.
+    unsigned geometryComing = 0;             // Models whose memory a browser has not granted yet.
     unsigned geometryAbsent = 0;             // Meshes with clusters that detail levels drew in the last frame.
     bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
     void prepareGeometry(Packet&, const Effects&, bool reflecting);
@@ -1596,7 +1617,7 @@ class Pipeline final {
     const char* posesAll(const Packet&, const Effects&) const; // What reads the vertices of every body, or null.
     const char* posesCasters(const Packet&, const Lighting&, const Effects&) const; // The same for bodies that cast shadows.
     void chooseRays(Packet&, const Lighting&, const Effects&);
-    bool raysReady() const; // Whether the next view may trace shadows: the card can, and has the memory.
+    bool raysReady() const; // Whether the next view may trace shadows: the adapter supports it and has the memory.
     std::span<const unsigned> cullingCounts(unsigned slot) const; // See hidden::Count.
     std::uint64_t cullingBytes() const;
     clusters::PageWatch geometryPages;
@@ -1621,7 +1642,8 @@ class Pipeline final {
     // frame draws none, so the memory can come a part at a time. geometryBegun() says when only a little is left.
     const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early);
     bool geometryBegun() const;
-    // How many objects one of its lists can take now, for a view or some shadow pages with up to so many.
+    // Number of objects that one of its lists can hold now, for a view or some shadow pages with up to
+    // `objects`.
     unsigned geometryHolds(std::size_t objects, unsigned share = 1);
     const clusters::Room& geometryRoom() const;
     std::uint64_t geometryBytes() const; // Of its working buffers.
@@ -1636,7 +1658,7 @@ class Pipeline final {
         std::unique_ptr<upscaling::View> upscale;
         Effects effects;
         Lighting light;
-        glm::vec3 ambient{0}; // Of the host alone. `light` has what weather adds.
+        glm::vec3 ambient{0}; // Of the host alone. `light` includes the weather.
         float struck = 1;     // See detail::flashMemory.
         bool lightsChanged = false;
         bool reconstruction = false;
@@ -1703,13 +1725,13 @@ class Pipeline final {
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
     void requireHistory() const;
-    // Throws once the pipeline knows that it can draw no more: DeviceLost with the report of lost(), or what to do after
-    // a failed submission. The same words on every graphics API, for a call that changes what is drawn.
+    // Throws when the pipeline can no longer draw: DeviceLost with the report of lost(), or how to recover after a
+    // failed submission. Gives the same text on every graphics API. For calls that change what is drawn.
     void requireDrawable() const;
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) const;
     [[nodiscard]] std::optional<ExposureReading> manualReading(const History& history) const;
     [[nodiscard]] double graphicsBytes() const; // In use now, for the profiler. 0 when that is not known.
-    [[nodiscard]] bool cloudsArrive(unsigned target) const; // The clouds that a sky has from its start come in this frame.
+    [[nodiscard]] bool cloudsArrive(unsigned target) const; // Whether the initial clouds of a sky arrive in this frame.
     // One call, including renderTo. The display size stays fixed when the
     // prepared input switches to a smaller scene viewport.
     struct ViewRequest {

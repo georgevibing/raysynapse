@@ -100,8 +100,8 @@ float4 psMip(float4 position : SV_Position) : SV_Target0 {
     uint2 size=uint2(width,height);
     bool2 odd=(size&1)!=0;
     float4 sum=0;
-    // Half of an odd size is rounded down, so a texel covers two of the source and its part of the one left over.
-    // With two alone, everything would move towards the end of the picture, further with each such level.
+    // Half of an odd size is rounded down, so a texel covers two of the source and its part of the remaining one. With
+    // two alone, the picture would shift towards its end at each such level.
     [branch] if(any(odd)) {
         float2 whole=float2(size), rest=float2(size>>1), at=float2(p);
         float2 weight[3]={select(odd,(rest-at)/whole,.5),select(odd,rest/whole,.5),(at+1)/whole};

@@ -85,9 +85,9 @@ export interface SoundOptions extends Input<Config> {
   /** The address of the `dist` folder, when your bundler or server puts `raysynapse-sound.wasm` somewhere else. */
   readonly assetBase?: string | URL;
 }
-/** Where the player hears from. `renderer.camera` is one. */
+/** The position and orientation of the listener. `renderer.camera` is one. */
 export interface Ear { readonly position: Vec3; readonly direction: Vec3; readonly up: Vec3 }
-/** Say what stands between a sound and the listener, for example with a ray of your physics engine. */
+/** Returns the occlusion between a sound and the listener, for example from a ray of the physics engine. */
 export type Walls = (sound: Vector3Tuple, listener: Vector3Tuple) => Input<Barrier>;
 /** An address, or the bytes of a .wav, .ogg or .mp3 file. */
 export type SoundSource = string | URL | Blob | ArrayBuffer | ArrayBufferView;
@@ -113,8 +113,8 @@ const isGroup = (target: object): target is Group => 'index' in target;
 const isVoice = (target: unknown): target is Voice => typeof target === 'object' && target !== null && 'slot' in target;
 
 /**
- * Loads, plays and mixes sounds. Play them by the name you load them with. A sound that cannot play is
- * skipped, and `problems` and the console say why. A call for a voice that ended returns false.
+ * Loads, plays and mixes sounds. Play them by the name given to `load`. A sound that cannot play is skipped, and the
+ * reason is in `problems` and on the console. A call for a voice that ended returns false.
  */
 export class Sounds {
   readonly #desk: Desk<Module>;
@@ -128,7 +128,7 @@ export class Sounds {
     this.#mixer = guard(desk.module, 'The mixer', () => new desk.module.Sounds());
   }
 
-  /** Once a frame, with the seconds since the last. Sends what changed and hears what ended. */
+  /** Call once a frame, with the seconds since the last call. Sends changes to the mixer and reads the voices that ended. */
   update(seconds: number): void {
     this.#run('update', this.#number(seconds, 'update'));
     const broke = this.#broke;
@@ -136,7 +136,7 @@ export class Sounds {
     if (broke) throw broke;
   }
 
-  /** Download or take a sound and give it a name. A name that is in use gets the new samples, and copies that play go on with the old ones. */
+  /** Download or decode a sound and give it a name. A name in use gets the new samples, and playing voices keep the old ones. */
   async load(name: string, source: SoundSource): Promise<Info> {
     let data: ArrayBuffer | ArrayBufferView;
     if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) data = source;
@@ -150,23 +150,23 @@ export class Sounds {
     lend(this.#desk.module, [bytes], (at) => this.#run('load', name, at!, bytes.byteLength));
     return this.info(name);
   }
-  /** Forget a sound. Its copies stop. */
+  /** Unload a sound. Its voices stop. */
   unload(name: string): boolean { return this.#run('unload', name); }
   info(name: string): Info { return this.#copy('Info', this.#run('info', name)); }
-  /** Nothing is being read any more. */
+  /** True when no sound is loading. */
   get ready(): boolean { return this.#run('ready'); }
 
-  /** Play a sound. Returns null when a limit or a mistake kept it from starting. */
+  /** Play a sound. Returns null when a voice limit or an error prevents it. */
   play(name: string, options?: Input<Play>): Voice | null {
     this.#desk.give('Play', options, 'play');
     return this.#started(this.#run('play', name));
   }
-  /** Sounds that are never quite the same. `step1`, `step2` and `step3` need no more than `play('step')`. This changes pitch and volume a little too, and with `files` it makes a new name. */
+  /** Random variations of a sound. `step1`, `step2` and `step3` need only `play('step')`. This also varies pitch and volume slightly, and with `files` it defines a new name. */
   vary(name: string, how?: Input<Vary>): boolean {
     this.#desk.give('Vary', how, 'vary');
     return this.#run('vary', name);
   }
-  /** Start a sound that follows a value, then tell it the value every frame. The voice moves, fades and stops as one. */
+  /** Start a sound that is controlled by a value, and set the value every frame. The voice moves, fades and stops as one. */
   drive(sound: readonly Input<Loop>[], value: number, options?: Input<Play>): Voice | null;
   drive(voice: Voice | null, value: number, seconds?: number): boolean;
   drive(what: readonly Input<Loop>[] | Voice | null, value: number, more?: Input<Play> | number): Voice | null | boolean {
@@ -189,12 +189,12 @@ export class Sounds {
     return this.#either(target, 'volume', (voice) => this.#run('volume', voice, volume, seconds), (group) => this.#run('setVolume', group, volume, seconds));
   }
   pitch(voice: Voice | null, pitch: number, seconds = 0.02): boolean { return this.#voice(voice, 'pitch', (own) => this.#run('pitch', own, this.#number(pitch, 'pitch'), seconds)); }
-  /** Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing. */
+  /** Low-pass filter with a cutoff in hertz: 800 sounds like behind a wall, 24000 has no effect. */
   treble(target: Voice | Group | null, hertz: number, seconds = 0.05): boolean {
     this.#number(hertz, 'treble');
     return this.#either(target, 'treble', (voice) => this.#run('treble', voice, hertz, seconds), (group) => this.#run('trebleGroup', group, hertz, seconds));
   }
-  /** Give a voice a place, or a new one. Call it every frame for something that moves. */
+  /** Give a voice a position. Call it every frame for a moving source. */
   move(voice: Voice | null, at: Vec3, facing?: Vec3): boolean {
     const [x, y, z] = components(at, 3, 'move at') as [number, number, number];
     if (facing === undefined) return this.#voice(voice, 'move', (own) => this.#run('move', own, x, y, z));
@@ -202,9 +202,9 @@ export class Sounds {
     return this.#voice(voice, 'move', (own) => this.#run('turn', own, x, y, z, dx, dy, dz));
   }
   /**
-   * The mouth of whoever says this, as it is heard now: how much of each of 15 shapes, for `hero.face.mouth(...)` every frame.
-   * It comes from the sound alone, so any language will do. Play speech in `groups.speech`, and it is listened to in time.
-   * While nothing is said the first number is 1. 16 voices can speak at once.
+   * Lip sync for a voice at its current playback position: the weights of 15 mouth shapes, for `hero.face.mouth(...)`
+   * every frame. They are computed from the audio alone, for any language. Play speech in `groups.speech`, so that it
+   * is analysed in time. In silence the first number is 1.
    */
   mouth(voice: Voice | null): Float32Array {
     if (voice !== null && !isVoice(voice)) fail('option', 'mouth takes what play() returned');
@@ -215,7 +215,7 @@ export class Sounds {
   /** Also true while it is paused, delayed or loading. */
   playing(voice: Voice | null): boolean { return this.#voice(voice, 'playing', (own) => this.#run('playing', own)); }
 
-  /** Play this music, and fade over from what plays now. Call it as often as you like: the same piece goes on. */
+  /** Play this music, with a crossfade from the current piece. Repeated calls with the same piece have no effect. */
   music(piece: string | Input<Music>, how?: Input<Change>): void {
     this.#desk.give('Music', typeof piece === 'string' ? { layers: [{ file: piece }] } : piece, 'music');
     this.#desk.give('Change', how, 'change');
@@ -225,58 +225,58 @@ export class Sounds {
     this.#desk.give('Change', how, 'change');
     this.#run('stopMusic');
   }
-  /** Turn a layer of the music up or down, for example with the danger the player is in. False: there is no such layer. */
+  /** Set the volume of a layer of the music, for example with the danger around the player. False when there is no such layer. */
   layer(index: number, volume: number, seconds = 0.5): boolean { return this.#run('layer', index, this.#number(volume, 'layer'), seconds); }
-  /** Beats of the music since the first one, for lights and steps that follow it. 0 without a tempo. */
+  /** Beats of the music since the first one, to synchronise lights and steps. 0 without a tempo. */
   get beat(): number { return this.#run('beat'); }
 
-  /** A group of your own, for example `group('engines')`. The same name gives the same group. */
+  /** A custom group, for example `group('engines')`. The same name gives the same group. */
   group(name: string, parent: Group = groups.effects): Group { return Object.freeze(this.#run('group', name, parent)); }
-  /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
+  /** Lower `group` while `under` is audible: `duck(groups.music, groups.speech)`. Call it once. */
   duck(group: Group, under: Group, how?: Input<Duck>): boolean {
     this.#desk.give('Duck', how, 'duck');
     return this.#run('duck', group, under);
   }
-  /** Keep the peaks of a group below a level, however much plays in it: `hold(guns, decibels(-6))`. A crowd of its sounds then no longer presses music and speech down. 1 ends it. */
+  /** Limit the peaks of a group to a level: `hold(guns, decibels(-6))`. Many voices of the group then do not trigger the limiter for music and speech. 1 ends it. */
   hold(group: Group, level: number): boolean { return this.#run('hold', group, this.#number(level, 'hold')); }
-  /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
+  /** Save a mix, then `blend` it in and out. Several can be active at once. The volumes set by the player stay. */
   save(mix: string, parts: readonly Input<Part>[]): boolean {
     this.#desk.giveList('Part', parts, 'save');
     return this.#run('save', mix);
   }
-  /** 0 takes a saved mix out again. */
+  /** 0 removes a saved mix again. */
   blend(mix: string, amount = 1, seconds = 0.5): boolean { return this.#run('blend', mix, this.#number(amount, 'blend'), seconds); }
-  /** Play every file of a group as if it was recorded at this loudness, in LUFS. It counts for sounds that start from now on. 0 ends it. */
+  /** Normalise every file of a group to this loudness, in LUFS. It applies to sounds that start from now on. 0 ends it. */
   level(group: Group, lufs: number): void { this.#run('level', group, this.#number(lufs, 'level')); }
-  /** Start `state.loudness` again. */
+  /** Reset `state.loudness`. */
   measure(): void { this.#run('measure'); }
 
-  /** Limit the copies of one sound or of a whole group. */
+  /** Limit the number of voices of one sound or of a whole group. */
   limit(target: string | Group, limit: Input<Limit>): void {
     this.#desk.give('Limit', limit, 'limit');
     if (typeof target === 'string') this.#run('limit', target);
     else this.#run('limitGroup', target);
   }
-  /** Of what starts in the group from now on. */
+  /** Priority of the sounds of the group that start from now on. */
   priority(group: Group, priority: Priority): void { this.#run('priority', group, numberOf(this.#desk, 'Priority', priority, 'priority')); }
 
-  /** Where the player hears from: `renderer.camera`, or a place of your own. Call it every frame, before `update`. Distances are measured from `body`, for example the character of a game seen from behind. */
+  /** The listener: `renderer.camera`, or a custom place. Call it every frame, before `update`. Distances are measured from `body`, for example the character in a third-person game. */
   listen(from: Ear | Input<Listener>, body?: Vec3 | null): void {
-    // A camera that cuts has a new number, and sounds do not glide there.
+    // A camera cut changes this number, and sounds then do not glide.
     const { position, direction, up, _shot: shot = 0 } = from as Ear & { _shot?: number };
     this.#desk.give('Listener', { ...(direction ? { position, forward: direction, up, shot } : from), ...(body !== undefined && { body }) }, 'listener');
     this.#run('listen');
   }
-  /** For the settings of the game. */
+  /** Spatial rendering for headphones, for the settings of the game. */
   headphones(choice: Headphones): void { this.#run('headphones', numberOf(this.#desk, 'Headphones', choice, 'headphones')); }
 
-  /** The echo where the listener is. Zones blend, and where they overlap the last one counts. The list replaces the one before. Only sounds with a place echo. */
+  /** Reverberation at the listener. Zones blend, and where they overlap the last one has priority. Replaces the previous list. Applies only to sounds with a position. */
   rooms(zones: readonly Input<Zone>[], outside: Input<Room> = { volume: 0 }): void {
     this.#desk.giveList('Zone', zones, 'rooms');
     this.#desk.give('Room', outside, 'outside');
     this.#run('rooms');
   }
-  /** Muffle what is behind walls. The query is asked during `play` and `update`. What it throws comes out of the next `update`. Null ends it. */
+  /** Occlusion of sounds behind walls. The query is called during `play` and `update`. An error in it is thrown by the next `update`. Null ends it. */
   walls(query: Walls | null, how?: Input<Muffle>): void {
     if (query !== null && typeof query !== 'function') fail('option', 'walls takes a function, or null to end it');
     this.#query = query;
@@ -288,24 +288,24 @@ export class Sounds {
     try {
       barrier = this.#query!([x, y, z], [lx, ly, lz]);
       this.#desk.give('Barrier', barrier, 'walls');
-    } catch (error) { // It would end the WebAssembly call halfway.
+    } catch (error) { // An exception would terminate the WebAssembly call.
       this.#broke ??= error;
       this.#desk.give('Barrier', {}, 'walls');
     }
   };
 
-  /** Open the speakers again. For a button in the settings: some phones lose the sound of a page without telling it. */
+  /** Reopen the audio output, for a button in the settings. Some phones stop the audio of a page without an event. */
   restart(): void { this.#run('restart'); }
 
-  /** Whether sound comes out and why not, how many copies play, how loud it is and what the music does. */
+  /** Output state with the reason for silence, number of voices, loudness and state of the music. */
   get state(): State { return this.#copy('State', this.#run('state')); }
-  /** Everything that went wrong, each once, oldest first. */
+  /** All problems, each reported once, oldest first. */
   get problems(): readonly Problem[] { return Array.from({ length: this.#run('problems') }, (_, i) => this.#copy<Problem>('Problem', this.#run('problem', i))); }
-  /** For a debug view: every copy that plays, the loudest first, and why some of them are not heard. */
+  /** For a debug view: every voice, the loudest first, with the reason when it is inaudible. */
   voices(): readonly Heard[] { return Array.from({ length: this.#run('voices') }, (_, i) => this.#copy<Heard>('Heard', this.#run('heard', i))); }
-  /** One sentence: why this sound is not heard, or how loud it is. */
+  /** One sentence: the reason why this sound is inaudible, or its loudness. */
   why(name: string): string { return this.#run('why', name); }
-  /** All of this as text, for tools and agents. */
+  /** The complete state as text, for tools and agents. */
   json(): string { return this.#run('json'); }
 
   /** Stop everything and give the memory back. */

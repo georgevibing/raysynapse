@@ -1,4 +1,4 @@
-// CPU contract for shapes and words in the world. No device required.
+// CPU contract for world-space debug shapes and text. No device required.
 #include "debug-draw.hpp"
 #include "light-shapes.hpp"
 
@@ -51,7 +51,7 @@ void letters() {
     unsigned boxes = 0;
     detail::writeStrokes("\xc3\xa9", [&](glm::vec2, glm::vec2) { ++boxes; }); // One letter of two bytes.
     require(boxes == 4, "a character outside ASCII is one box");
-    // An H fills its place from 0 to 4 and from 0 to 6, so its lines show where a word begins and ends.
+    // An H extends from 0 to 4 and from 0 to 6, so its strokes give the bounds of the text.
     std::array<glm::vec2, 2> low{glm::vec2(1e9f), glm::vec2(1e9f)}, high{glm::vec2(-1e9f), glm::vec2(-1e9f)};
     detail::writeStrokes("HHHH\nHH", [&](glm::vec2 from, glm::vec2 to) {
         const auto row = std::size_t(from.y < -1);
@@ -110,9 +110,18 @@ void groups() {
     require(!d.show(40, true) && !d.shown(40), "an unknown group is refused");
     d.line({0, 0, 0}, {1, 0, 0}, {.channel = 40});
     require(list(d, out).refused == 1, "a shape in an unknown group is counted");
-    for (int i = 0; i < 40; ++i)
-        (void)d.channel("more " + std::to_string(i));
-    require(d.channels().size() == DebugDraw::maxChannels && d.channel("one more") == 0, "groups have a limit");
+    // Every name has a group of its own, also beyond 256.
+    d.frame(0);
+    const auto first = unsigned(d.channels().size());
+    for (unsigned i = 0; i < 300; ++i) {
+        const auto one = d.channel("more " + std::to_string(i));
+        require(one == first + i, "a new name is a new group");
+        d.line({0, 0, 0}, {1, 0, 0}, {.channel = one});
+    }
+    DebugDraw copy;
+    copy.add(d);
+    require(copy.channel("more 299") > 255 && copy.show(copy.channel("more 299"), false), "many groups of another object keep their names");
+    require(list(d, out).lines == 300 && list(copy, out).lines == 299, "each of many groups is switched alone");
 
     DebugDraw worker, all;
     (void)all.channel("first");
@@ -174,7 +183,7 @@ void shapes() {
     }
     require(std::abs(std::abs(volume) / (4. / 3 * std::numbers::pi * 8) - 1) < .1, "a ball is closed and turned one way");
 
-    // Lines of physics keep their look.
+    // Lines of the physics module keep their colour and width.
     DebugLines old;
     old.line({0, 0, 0}, {1, 0, 0}, {1, 0, 0, 1}, 3);
     d.frame(0);
@@ -281,7 +290,7 @@ void screen() {
         require(d.empty(), "for one frame");
     }
 }
-// What one drawing holds goes to another as plain lists, as between two WebAssembly modules.
+// Transfers the content of one DebugDraw to another as plain arrays, as between two WebAssembly modules.
 void handOver() {
     DebugDraw from, to;
     std::vector<DebugRecord> records, out, own;

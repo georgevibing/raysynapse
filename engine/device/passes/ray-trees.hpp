@@ -14,50 +14,51 @@
 
 namespace engine::gpu::passes::rays {
 
-// Which trees the shadow rays of a view need, and what a frame does with each: build it, let it follow a pose, build it
-// again in its place, keep it or drop it. Every different mesh has one tree. An animated draw has one of its own, because
-// its pose is its own. The structures, their memory and the barriers are the adapter's.
+// Which acceleration structures (trees) the shadow rays of a view need, and what a frame does with each: build, refit to a
+// pose, rebuild in place, keep or drop. Each mesh has one tree. An animated draw has its own, because its pose is unique.
+// The structures, their memory and the barriers belong to the backend.
 //
-// Memory is what an adapter keeps for one tree. A default one is empty.
+// Memory: what a backend stores per tree. Default-constructed means empty.
 template<class Memory>
 class Trees {
   public:
     static constexpr unsigned NONE = UINT32_MAX;
 
-    // Whether one tree of those that follow is built again each frame. A tree that only follows gets slower to trace.
+    // Whether one refitted tree per frame is rebuilt. Refitting alone makes tracing slower over time.
     explicit Trees(bool again = true) : again(again) {}
 
     struct Mesh {
         std::uint64_t key = 0;
-        std::uint32_t first = 0, count = 0, uses = 0; // Its triangles in Scene::indices, and how many draws have it.
-        std::uint32_t from = 0, size = 0;             // Those that its tree has: all of them, or a simpler version of a body.
-        std::uint32_t low = 0, high = 0;              // Its first and last vertex when the tree was built.
-        unsigned version = 0;                         // Another one for every tree.
+        std::uint32_t first = 0, count = 0, uses = 0; // Triangles in Scene::indices, and the number of draws that use it.
+        std::uint32_t from = 0, size = 0;             // Triangles of its tree: all of them, or those of a lower level of detail.
+        std::uint32_t low = 0, high = 0;              // Range of vertices when the tree was built.
+        unsigned version = 0;                         // Unique for every tree.
         bool body = false, wanted = false, behind = false;
-        bool built = false; // A frame has built its tree.
-        bool renew = false; // The tree still has another version than `from`. pose() has it built anew in the same place.
+        bool built = false; // A submitted or open list has built its tree.
+        bool renew = false; // The tree has another level of detail than `from`. pose() rebuilds it in place.
         Memory memory{};
     };
     struct Found {
-        bool mapped = false;                  // The shadow maps alone hold some of the casters.
-        std::uint64_t missing = 0, whole = 0; // Triangles to build, and those that their memory is for.
+        bool mapped = false;                  // Some casters are only in the shadow maps.
+        std::uint64_t missing = 0, whole = 0; // Triangles to build, and triangles that their memory is for.
     };
 
     [[nodiscard]] Mesh& at(unsigned mesh) { return meshes[mesh]; }
     [[nodiscard]] const Mesh& at(unsigned mesh) const { return meshes[mesh]; }
     [[nodiscard]] std::span<const Mesh> all() const { return meshes; }
-    [[nodiscard]] std::span<const unsigned> objects() const { return owners; } // The mesh of every object, as find() went.
-    [[nodiscard]] std::span<const unsigned> posed() const { return bodies; }   // The bodies of the view.
+    [[nodiscard]] std::span<const unsigned> objects() const { return owners; } // The mesh of every object, in the order of find().
+    [[nodiscard]] std::span<const unsigned> posed() const { return bodies; }   // The animated meshes of the view.
     [[nodiscard]] std::uint64_t triangles() const {
         std::uint64_t sum = 0;
         for (const auto& mesh : meshes)
             sum += mesh.built ? mesh.size / 3 : 0;
         return sum;
     }
-    // Memory that no tree needs any more. Frames on their way may still read it.
+    // Memory of dropped trees. Frames in flight can still read it.
     [[nodiscard]] std::vector<Memory> dropped() { return std::exchange(old, {}); }
 
-    // After every edit, with the size of the scene before it. An adapter then takes dropped(), as no view with rays may follow.
+    // Call after every edit, with the scene size before it. The backend then takes dropped(), since no view with rays may
+    // follow.
     void edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
         remap = true;
         if (std::ranges::none_of(meshes, &Mesh::built))
@@ -77,14 +78,14 @@ class Trees {
             }
         leave(change, scene);
     }
-    // The animated vertices changed, whether or not this view traces.
+    // The animated vertices changed. Call it also when this view does not trace.
     void moved() {
         for (auto& mesh : meshes)
             mesh.behind |= mesh.body;
     }
-    // The list with everything that build() and pose() gave since the last call is on its way.
+    // Call after submitting a list with everything that build() and pose() returned since the last call.
     void sent() noexcept { open.clear(); }
-    // It never ran. The trees that it built from nothing are gone. The others are as they were, and have to follow again.
+    // Call if that list was abandoned. New trees are discarded. The others are unchanged and have to be refitted again.
     void lost() {
         for (const auto& step : open) {
             auto& mesh = meshes[step.mesh];
@@ -98,7 +99,7 @@ class Trees {
         open.clear();
     }
 
-    // Before find(), in every view that asks for rays.
+    // Call before find(), in every view with ray-traced shadows.
     void begin(const render::Scene& scene) {
         if (remap)
             follow(scene);
@@ -106,12 +107,12 @@ class Trees {
         for (auto& mesh : meshes)
             mesh.wanted = false;
     }
-    // Every object that throws a shadow of rays, in the order of the draws. `levels` is Pipeline's choice for the animated
-    // draws, see detail::rayDraw.
-    //   kind(id, material, instance)          the Caster of a draw, which says who holds its shadow
-    //   measure(mesh)                         takes the measures of a body for the version that `from` tells now, which
-    //                                         pose() needs, and says whether the memory of its tree has room for it
-    //   object(id, mesh, caster, instance)    writes it for the graphics card
+    // Visits every object that casts a ray-traced shadow, in draw order. `levels` is the level of detail that the pipeline
+    // chose for animated draws, see detail::rayDraw.
+    //   kind(id, material, instance)          the Caster of a draw, which decides who draws its shadow
+    //   measure(mesh)                         computes the sizes for the level of detail in `from`, which pose() needs, and
+    //                                         returns whether the memory of the tree is large enough
+    //   object(id, mesh, caster, instance)    writes the instance for the GPU
     template<class Kind, class Measure, class Object>
     [[nodiscard]] Found find(const render::Scene& scene, std::span<const render::Instance> instances,
                              std::span<const render::shadows::State> casters, std::span<const std::uint8_t> levels, const Kind& kind,
@@ -140,7 +141,8 @@ class Trees {
         }
         return found;
     }
-    // The trees that this frame builds, with the vertices that they reach. False when some have to wait for the next one.
+    // The trees to build in this frame, and the vertices that they use. Returns false if some have to wait for the next
+    // frame.
     bool share(const render::Scene& scene, std::vector<unsigned>& still, std::vector<unsigned>& animated) {
         std::uint64_t sum = 0;
         bool all = true;
@@ -159,8 +161,8 @@ class Trees {
         }
         return all;
     }
-    void refuse() { wanted.clear(); } // Without memory for new trees.
-    // The list builds this one.
+    void refuse() { wanted.clear(); } // Call if there is no memory for new trees.
+    // The list builds this tree.
     Mesh& build(unsigned i) {
         auto& mesh = meshes[i];
         open.push_back({.mesh = i, .version = ++mesh.version, .first = true});
@@ -168,13 +170,14 @@ class Trees {
         return mesh;
     }
 
-    // How many trees of the view are behind their pose. A tree that this frame has built is not.
+    // Number of trees of the view that do not match their pose. Excludes trees built in this frame.
     [[nodiscard]] std::size_t late() {
         std::erase_if(bodies, [&](unsigned i) { return !meshes[i].built || (!meshes[i].behind && !meshes[i].renew); });
         return bodies.size();
     }
-    // After late(). A tree that takes another version is built again in its place, and so is one a frame when asked to.
-    //   write(mesh, follows)
+    // Call after late(). A tree with another level of detail is rebuilt in place, and so is one more per frame if
+    // requested.
+    //   write(mesh, refit)
     template<class Write>
     void pose(const Write& write) {
         ++turn;
@@ -208,7 +211,7 @@ class Trees {
         mesh.built = mesh.renew = false;
         ++mesh.version;
     }
-    // The version of a body that this frame traces.
+    // Selects the level of detail of an animated mesh for this frame.
     template<class Measure>
     void take(Mesh& mesh, const render::Draw& version, const Measure& measure) {
         if (mesh.from == version.firstIndex && mesh.size == version.indexCount)
@@ -218,16 +221,16 @@ class Trees {
             return;
         if (measure(mesh))
             mesh.renew = true;
-        else // A version that is larger than its mesh.
+        else // A level that is larger than its mesh.
             forget(mesh);
     }
-    // The mesh of a draw. An animated draw keeps its own, whatever it shows.
+    // The mesh of a draw. An animated draw has its own, whatever it shows.
     [[nodiscard]] static std::uint64_t keyOf(const render::Scene& scene, std::size_t id) {
         const auto& draw = scene.draws[id];
         return id >= scene.deform.firstDraw ? BODY | id : std::uint64_t(draw.firstIndex) << 32 | draw.indexCount;
     }
-    // Trees that lost their last draw go. This looks at the draws of the edit alone, as a world that streams has many edits in
-    // a frame. Meshes that are new wait for follow(), which goes through all draws before the next view with rays.
+    // Drops trees without draws. Looks only at the draws of the edit, because streaming makes many edits per frame. New
+    // meshes are found in follow(), which visits all draws before the next view with rays.
     void leave(const render::SceneEdit& change, const render::Scene& scene) {
         std::vector<unsigned> left;
         const auto update = [&](std::size_t id) {
@@ -240,7 +243,7 @@ class Trees {
             ++meshes[place->second].uses, meshOf[id] = place->second;
         };
         const auto before = meshOf.size(), now = scene.draws.size();
-        if (now < before) // The numbers are other ones.
+        if (now < before) // The indices have changed.
             return follow(scene);
         meshOf.resize(now, NONE);
         for (auto id = before; id < now; ++id)
@@ -274,7 +277,7 @@ class Trees {
                 mesh.first = mesh.from = draw.firstIndex, mesh.count = mesh.size = draw.indexCount;
             }
             auto& mesh = meshes[place->second];
-            if (mesh.first != draw.firstIndex || mesh.count != draw.indexCount) { // An animated draw that shows something else.
+            if (mesh.first != draw.firstIndex || mesh.count != draw.indexCount) { // An animated draw that now shows another mesh.
                 forget(mesh);
                 mesh.first = mesh.from = draw.firstIndex, mesh.count = mesh.size = draw.indexCount;
             }

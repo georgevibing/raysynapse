@@ -111,8 +111,13 @@ int main(int argc, char** argv) try {
     w.reload(content, false);
     check(w.models[0].clipOf("wave") == 0 && w.models[0].size == 1.1f, "Action or size edit missed");
     retained();
+    const auto wetting = [&] { return w.stage.materials(model)[0].wetting; };
+    write(scene, hero + "material\t0 1 1 1 1 0 0 0 0 0\trobot.pack\t" + w.stage.materials(model)[0].name + "\t3\n");
+    w.reload(content, false);
+    check(wetting() == engine::render::Wetting::foliage, "Wetting edit missed");
     write(scene, hero);
     w.reload(content, false);
+    check(wetting() == engine::render::Wetting::automatic, "The wetting of the file did not come back");
     check(w.models[0].clipOf("wave") == 1, "Original action was not restored");
     retained();
     w.stage.budget(normal);

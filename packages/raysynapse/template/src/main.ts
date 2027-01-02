@@ -9,11 +9,11 @@ const canvas = document.querySelector('canvas')!, message = document.querySelect
 const say = (...lines: string[]): void => { message.replaceChildren(...lines.map((line, i) => Object.assign(document.createElement(i ? 'p' : 'h1'), { textContent: line }))); };
 
 async function play(): Promise<void> {
-  const renderer = await createRenderer({ canvas, ...settings(looks.afternoon), onError: (error) => say('The picture stopped', error.message) });
+  const renderer = await createRenderer({ canvas, ...settings(looks.afternoon), onError: (error) => say('A graphics error occurred', error.message) });
   const [scene, robot, world, devices] = await Promise.all([buildScene(renderer), renderer.load('robot.glb'), createWorld(), createDevices({ canvas })]);
   const player = devices.actions(controls), hero = renderer.spawn(robot, { play: 'Idle' });
 
-  // Everything solid stops the hero, with its own shape.
+  // Solid objects of the scene become static colliders with their own shape.
   const props = new Props(world), walker = world.character({ position: [0, height(0, 9) + 0.1, 9], height: 1.6, radius: 0.35 });
   for (const object of scene.solid) props.add(object, { motion: 'still' });
 
@@ -49,7 +49,8 @@ async function play(): Promise<void> {
     cameras.step(seconds);
   });
   await renderer.ready;
-  // An open sky has its clouds some frames after the first picture. The loading screen stays for them, two seconds at most.
+  // The clouds of an open sky need some frames after the first picture. Keep the loading screen for them, at most two
+  // seconds.
   const until = performance.now() + 2000;
   for (let covered = true; covered;) {
     await new Promise(requestAnimationFrame);

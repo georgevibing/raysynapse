@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The check copies this parent and examples/installed/main.cpp into an empty directory.
+# packaging/native.cmake copies this project and examples/installed/main.cpp into an empty directory.
 cmake_minimum_required(VERSION 3.28)
 project(SourceDraw LANGUAGES CXX)
 

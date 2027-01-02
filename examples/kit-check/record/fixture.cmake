@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Keep the observer out of every engine target in a regular build or SDK.
+# Builds against a copy of the engine with the recording code. Regular builds and the SDK do not contain that code.
 find_program(KIT_CHECK_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(local "${CMAKE_CURRENT_LIST_DIR}")
 set(recordRoot "${CMAKE_CURRENT_BINARY_DIR}/record-inputs")

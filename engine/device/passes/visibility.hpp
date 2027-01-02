@@ -63,15 +63,15 @@ void views(std::array<gpu::clusters::View, gpu::clusters::VIEWS>& rows, const gl
                 rows[view] = {changes[i].matrix, glm::vec2(float(side()))};
 }
 
-// What finds the hidden parts of a view: the kernels that ask the depth of this frame, of which clusters and objects
-// share one pyramid. Some implementations can reuse the depth attachment only when a later pass can load it.
+// How the hidden parts of a view are found: the kernels that test the depth of this frame. Clusters and objects share one
+// depth pyramid. Some implementations can reuse the depth attachment only when a later pass can load it.
 struct Recovery {
     bool clusters, objects, reload = true;
     [[nodiscard]] bool active() const { return clusters || objects; }
 };
 
-// What the next draws take: the clusters of which list, and the objects of which round. It borrows both for the recording
-// of one view and starts with every object and no clusters, for draws that have no lists of their own.
+// Selects what the next draws use: the cluster list, and the round of the object test. Borrows both while one view is
+// recorded. Starts with every object and no clusters, for draws without lists of their own.
 class Rounds {
     using Round = gpu::clusters::Current::Rounds;
     using Lists = gpu::clusters::Lists;
@@ -92,15 +92,15 @@ class Rounds {
         standing.leave();
         untested();
     }
-    // Every object, also where the view tests them. Its clusters stay.
+    // Draws every object, also if the view tests them. Keeps the clusters.
     void untested() { tested.enter(hidden::NONE); }
-    // One side of a shadow page. Nothing hides a caster.
+    // One side of a shadow page. Casters are never culled.
     void page(std::size_t change, bool movers) {
         if (picked)
             standing.enter(*picked, Lists::page(change, movers), draws, Round::first);
         untested();
     }
-    // Clusters may stand behind something. A view without such ones has one round of them.
+    // Clusters can be occluded. A view without occlusion has one round of them.
     void camera(Round round = Round::both) {
         if (picked)
             standing.enter(*picked, Lists::CAMERA, draws,
@@ -108,11 +108,12 @@ class Rounds {
         tested.enter(round == Round::first ? hidden::FIRST : round == Round::second ? hidden::SECOND : hidden::BOTH);
     }
 
-    // Whether a pass can go on with the depth of the first round.
+    // Whether a pass can continue with the depth of the first round.
     [[nodiscard]] bool reloads() const { return recovery.reload; }
 
-    // `predict` draws the depth of what should stand in front, and `pick` and `test` find in it what does. `finish` gets
-    // whether the depth of the rest still has to draw. After that the camera draws both rounds, also without a recovery.
+    // `predict` draws the depth of the predicted occluders, and `pick` and `test` test clusters and objects against it.
+    // `finish` is told whether the depth of the rest has to be drawn. The camera then draws both rounds, also without a
+    // recovery.
     template<class Predict, class Pyramid, class Pick, class Test, class Finish>
     void recover(Predict predict, Pyramid pyramid, Pick pick, Test test, Finish finish) {
         if (recovery.active()) {
@@ -130,41 +131,41 @@ class Rounds {
     }
 };
 
-// What a view found no memory for: the lists, what brings the counts back, or its depth pyramid.
+// The allocation that failed for a view: the lists, the readback buffers or the depth pyramid.
 enum class Short : std::uint8_t { none, lists, readback, depth };
 
-// Memory that a view can do without: clusters, the lists of the object test, the buffers of traced shadows. After a
-// refusal the views go on without it and rest before one of them asks again. A full card then costs no view a failed
-// allocation or a wait for the queue.
+// Waiting time after a refused optional allocation: clusters, the lists of the object test, or the buffers of ray-traced
+// shadows. The views continue without it, so that a full GPU does not cause a failed allocation or a queue wait in every
+// frame.
 class MemoryWait {
     unsigned left = 0;
 
   public:
     static constexpr unsigned pause = 300;
-    static constexpr const char* noMemory = "The graphics card has too little free memory for occlusion culling";
+    static constexpr const char* noMemory = "The GPU has too little free memory for occlusion culling";
     void refuse() noexcept { left = pause; }
-    // Without the lists of the object test every object draws.
+    // Without the lists of the object test every object is drawn.
     void refuse(hidden::Plan& plan) {
         plan.refuse(noMemory);
         refuse();
     }
     // A scene edit can free memory or need less of it.
     void retry() noexcept { left = 0; }
-    // Whether the next view goes without.
+    // Whether the next view has to do without it.
     [[nodiscard]] bool rests() const noexcept { return left > 1; }
-    // Once for each view, before it asks. Null when it may.
+    // Call once per view, before a request. Returns null if the request is allowed, otherwise the reason.
     [[nodiscard]] const char* next(const char* reason = noMemory) noexcept {
         return left && --left ? reason : nullptr;
     }
-    // Instead of next() for an API that answers later and remembers a no. Once for each view, with whether it knows of
-    // one. True when it has to forget the refusal and ask again.
+    // Replaces next() on an API that answers later and stores the refusal. Call once per view with the stored refusal.
+    // Returns true when the caller has to clear it and request again.
     [[nodiscard]] bool again(bool refused) noexcept {
         if (refused && left)
             return !next();
         left = refused ? pause : 0;
         return false;
     }
-    // For an API that throws `Refused` for memory. Any other error leaves the frame.
+    // For an API that throws `Refused` on a lack of memory. Any other error propagates.
     template<class Refused, class Allocate>
     [[nodiscard]] bool reserve(Allocate&& allocate) {
         try {
@@ -177,24 +178,23 @@ class MemoryWait {
     }
 };
 
-// The same for each view, the window and then the render targets. One of them can need more than the others, so a refusal
-// costs only the view that got it.
+// One MemoryWait per view: the window, then the render targets. A refusal applies only to the view that got it.
 class ViewWaits {
     std::array<MemoryWait, output::viewSlots> views;
 
   public:
     [[nodiscard]] MemoryWait& of(unsigned view) { return views.at(view); }
-    // A scene edit changes what every view needs.
+    // A scene edit changes the memory that every view needs.
     void retry() noexcept {
         for (auto& view : views)
             view.retry();
     }
-    // The view went away. The next one in its place has not asked yet.
+    // The view was removed. A new view in this slot has no refusal yet.
     void release(unsigned view) { of(view).retry(); }
 };
 
-// Another set of images for a view that must not lose the one it has, on an API that answers about memory later. The view
-// goes on with the old set until the new one is sure to be there, and after a refusal. `Wanted` says what a set is for.
+// Replaces the images of a view on an API that reports allocation failures later. The view keeps its old set until the new
+// one is available, and after a refusal. `Wanted` describes a set.
 template<class Wanted>
 class LateImages {
     Wanted asked{};
@@ -202,11 +202,11 @@ class LateImages {
     bool failed = false;
 
   public:
-    enum class Answer { none, later, yes, no }; // About the set that was asked for. None without one.
+    enum class Answer { none, later, yes, no }; // State of the requested set, or `none`.
     enum class Step { stay, ask, take, drop };
 
-    // Once for each view, before it draws. `ask` makes a set for `wanted`, and `drop` gives the asked one back.
-    // One request at a time. A size that changes in every frame is then a step behind, but it gets there.
+    // Call once per view, before it draws. `ask` requests a set for `wanted`, and `drop` releases the requested one. Only
+    // one request is pending at a time, so a size that changes in every frame is one step behind.
     [[nodiscard]] Step next(const Wanted& held, const Wanted& wanted, Answer answer) {
         if (answer == Answer::later)
             return Step::stay;
@@ -226,7 +226,7 @@ class LateImages {
         asked = wanted;
         return Step::ask;
     }
-    void retry() noexcept { wait.retry(); } // As MemoryWait.
+    void retry() noexcept { wait.retry(); } // See MemoryWait.
     [[nodiscard]] bool refused() const noexcept { return failed; }
     void done() noexcept { failed = false; }
 };

@@ -108,7 +108,7 @@ test('every opt-in links to activation instructions shared with the settings gui
     assert(paragraph && choose.includes(paragraph), guide);
   }
 });
-// AGENTS.md, "Guides have one shape".
+// docs/engineering/documentation.md, "Guides".
 test('every feature guide has the same five parts', () => {
   const features = pages.filter(([group, id]) => group === 'Features' && !tables.includes(id));
   assert(features.length >= 50);

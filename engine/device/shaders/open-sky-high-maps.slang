@@ -1,10 +1,10 @@
-// The maps of the high clouds. Each repeats without a seam. They are made once, part by part. Clouds change their form
-// afterwards because their sheets and the places where there are clouds at all move beside one another.
-//   csHighSeed    where ice forms, in four sizes
+// The maps of the high clouds. Each repeats without a seam. They are made once, part by part. Afterwards clouds change
+// their form because their sheets and the large-scale cover move relative to one another.
+//   csHighSeed    where ice forms, in large and small heads, the bend of the trails, and noise for the strands
 //   csHighStrands fine noise drawn out along the wind, the hair of the trails
 //   csHighFibres  the trails that ice draws while it falls through wind that changes with height
 //   csHighCells   the cells and rows of the middle layer
-//   csHighWide    where over hundreds of kilometres there are clouds at all
+//   csHighWide    cover over hundreds of kilometres
 #include "open-sky.slang"
 #include "open-sky-high.slang"
 
@@ -45,13 +45,13 @@ float waves(float2 p,int period,uint seed,float t,int octaves,float gain=.5) {
     [loop] for(int i=0;i<octaves;++i) { sum+=a*wave(p,period,seed+uint(i)*17u,t); p*=2.; period*=2; a*=gain; t*=1.5; }
     return sum;
 }
-// Places that turn round, for a flow without sources.
+// Curl of a smooth noise, for a flow without sources.
 float2 swirl(float2 p,int period,uint seed,float t) {
     float e=.02;
     return float2(wave(p+float2(0,e),period,seed,t)-wave(p-float2(0,e),period,seed,t),
         wave(p-float2(e,0),period,seed,t)-wave(p+float2(e,0),period,seed,t))/(2.*e);
 }
-// Bumps at scattered places. Each lives for a while and comes back elsewhere. `few`: share of the cells that have one.
+// Bumps at scattered places with a limited lifetime. `few`: share of the cells that have one.
 float bumps(float2 p,int period,uint seed,float t,float few) {
     float2 i=floor(p), f=p-i;
     float most=0.;
@@ -63,14 +63,14 @@ float bumps(float2 p,int period,uint seed,float t,float few) {
         if(r.z>few) continue;
         float2 d=f-float2(x,y)-r.xy;
         float size=lerp(.35,1.,life.z*life.z), v=saturate(1.-dot(d,d)/(size*size));
-        // Few are dense and many hardly show.
+        // Few are dense and most are faint.
         float dense=.12+.88*pow(frac(life.y*7.31+r.z*3.7),2.5);
         most=max(most,v*v*dense*smoothstep(0.,.3,age)*(1.-smoothstep(.6,1.,age)));
     }
     return most;
 }
 
-// The direction in which trails run at a place, stored as an angle from that of the whole layer.
+// Direction of the trails at a place, stored as an angle from that of the whole layer.
 static const float FAN=1.2; // Radians to each side that the map can hold.
 float2 turned(float2 v,float a) { return float2(v.x*cos(a)-v.y*sin(a),v.x*sin(a)+v.y*cos(a)); }
 
@@ -83,7 +83,7 @@ void csHighSeed(uint3 id:SV_DispatchThreadID) {
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
     float2 u=(at+.5)/size; float t=high.bake.w;
-    // Weather of some tens of kilometres decides where ice forms at all.
+    // Variation over some tens of kilometres decides where ice forms.
     float2 bend=float2(wave(u*5.,5,11u,t),wave(u*5.,5,12u,t));
     float region=smoothstep(-.1,.55,waves(u*3.+bend*.25,3,1u,t*.5,3));
     float2 rough=float2(waves(u*40.,40,21u,t,4),waves(u*40.,40,22u,t,4));
@@ -92,7 +92,7 @@ void csHighSeed(uint3 id:SV_DispatchThreadID) {
     float tufts=high.iceLook.y, turrets=saturate(.5+.9*waves(u*44.+rough*.7,44,4u,t*2.,5));
     float r=large*lerp(.45+.35*turrets,1.4*turrets*turrets,tufts)*lerp(.25,1.,region);
     float g=small*(.05+.95*region)*(.3+.7*turrets);
-    // Trails bend over some kilometres, and spread like a fan away from the middle of the head that they come from.
+    // Trails bend over some kilometres, and diverge from the middle of their head.
     float turn=.6*wave(u*3.,3,31u,t*.4)+.34*wave(u*7.,7,32u,t*.6)+.1*wave(u*19.,19,33u,t);
     float2 across=float2(-high.iceWind.w,high.iceWind.z)*.012;
     turn+=.5*(bumps((u-across)*9.+bend*.3,9,2u,t,.7)-bumps((u+across)*9.+bend*.3,9,2u,t,.7));
@@ -101,8 +101,8 @@ void csHighSeed(uint3 id:SV_DispatchThreadID) {
 #endif
 
 #ifdef STRANDS
-// Fine noise drawn out along the trails, in two widths: the hair that they are made of. Twice, first over a short
-// way in small steps and then over a long one, so that no step shows.
+// Line integral convolution: noise drawn out along the trails, in two widths. Two passes, first over a short distance
+// in small steps and then over a long one, which hides the steps.
 [[vk::binding(3,0)]] Texture2D<float4> seed : register(t0);
 #if STRANDS==2
 [[vk::binding(4,0)]] Texture2D<float4> hair : register(t1);
@@ -134,7 +134,7 @@ void csHighStrands(uint3 id:SV_DispatchThreadID) {
             all+=w;
         }
     }
-    // The mean of many grains lies close to one half. Spread it again.
+    // The mean of many samples has a low variance. It is rescaled to the full range.
 #if STRANDS==2
     float3 v=saturate(.5+(sum/all-.5)*float3(3.6,4.7,1.9));
 #else
@@ -158,8 +158,8 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
     float2 u=(at+.5)/size; float t=high.bake.w;
     float length=high.iceLook.x*(1.+.7*wave(u*4.,4,33u,t))/HIGH_TILE;
     float4 sheets=0;
-    // Up the trail, from this place to where its ice formed. Ice falls through ever slower wind, so the trail is steep
-    // at first and flat at its end.
+    // Trace the trail upward from this place to where its ice formed. The wind decreases with the height of fall, so
+    // the trail is steep at first and flat at its end.
     const int steps=96;
     float2 p=u; float last=0.;
     [loop] for(int i=0;i<steps;++i) {
@@ -168,19 +168,18 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
         p-=along*(gone-last)*length; last=gone;
         float4 v=seed.SampleLevel(wrap,p,3.*sqrt(q)); v.rg*=v.rg;
         float3 hair=strands.SampleLevel(wrap,p,0.).rgb;
-        // What was much at the start lasts longest, and each bundle has its own length, so a trail thins out in points and
-        // has no edge.
+        // Dense ice lasts longest, and each bundle has its own length, so a trail ends in points without an edge.
         float way=q/lerp(.4,1.1,saturate(.75*hair.b+.35*hair.r)), end=saturate(2.-2.*way);
         float2 left=max(0.,v.rg*(.3+1.4*hair.r)-float2(.22,.24)*way*way)*end*end;
         left*=left/(left+.05);
         sheets[min(int(q*HIGH_SHEETS),HIGH_SHEETS-1)]+=(left.x*2.8+left.y*1.2)*(1.-.5*q)*HIGH_SHEETS/steps;
     }
-    // Bundles of all widths have gaps between them. Fine hair shows in some of them only, or they would look combed. The
-    // less ice there is and the farther it fell, the more of it hangs in single strands.
+    // Bundles of all widths have gaps between them. Fine strands show in some of them only, which avoids a combed look.
+    // The less ice there is and the farther it fell, the more of it is in single strands.
     float3 h=strands.SampleLevel(wrap,u,0.).rgb*2.-1.;
     float2 fine=saturate(.5+1.3*float2(wave(u*13.,13,37u,t),wave(u*17.,17,38u,t)));
     float strand=2.1*h.z+lerp(.4,1.2,fine.x*fine.x)*h.x+1.3*fine.y*fine.y*h.y;
-    // Thin hair between the trails. Each strand of it begins and ends in a place of its own.
+    // Thin strands between the trails, each with its own start and end.
     float2 bent=u+.03*float2(wave(u*6.,6,39u,t),wave(u*6.,6,40u,t));
     float region=smoothstep(-.1,1.1,waves(bent*4.,4,36u,t*.5,4)+.45*h.z+.25*h.x), haze=.16*region*region*exp(.7*strand-.6);
     [unroll] for(int s=0;s<HIGH_SHEETS;++s) {
@@ -193,8 +192,8 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
 
 #ifdef CELLS
 [[vk::binding(8,0)]] [format("rgba8")] WTexture2D<float4> cellsOut : register(u0);
-// Distances to the nearest and the second nearest of the points of a grid that was shaken. z: a number of the nearest.
-// Longer on the side that the wind comes from: there a lump ends sharply, and on the other side it frays out.
+// Distances to the nearest and the second nearest point of a jittered grid. z: a number of the nearest. Stretched
+// upwind, so a lump ends sharply there and frays on the lee side.
 float3 nearest(float2 p,int period,uint seed,float t,float shake) {
     float2 i=floor(p), f=p-i; float3 best=float3(9,9,0);
     [loop] for(int y=-1;y<=1;++y) [loop] for(int x=-1;x<=1;++x) {
@@ -215,7 +214,7 @@ void csHighCells(uint3 id:SV_DispatchThreadID) {
     const int N=32; // Cells along one side of the map.
     float2 bend=float2(waves(u*6.,6,61u,t*.5,3),waves(u*6.,6,62u,t*.5,3));
     float2 rough=float2(waves(u*90.,90,63u,t*2.,3),waves(u*90.,90,64u,t*2.,3));
-    // Cells: air rises in the middle of each and sinks in the lanes between. Twice, large and half as large.
+    // Cells: rising air in the middle of each and sinking air between them. Two sizes, large and half as large.
     float2 p=u*N+bend*.9+rough*.22;
     float3 c=nearest(p,N,65u,t,.44), d=nearest(u*(2*N)+bend*1.8+rough*.35,2*N,66u,t*1.5,.45);
     float2 lane=saturate((float2(c.y,d.y)-float2(c.x,d.x))*float2(1.3,1.5)), near=float2(c.x,d.x);
@@ -227,7 +226,7 @@ void csHighCells(uint3 id:SV_DispatchThreadID) {
     float across=u.y*20.+bend.y*1.6+1.2*wave(u*9.,9,68u,t)+rough.y*.12;
     float beads=.5+.5*cos(2.*SKY_PI*(across+.5*floor(phase+.5)));
     float row=pow(crest,1.3)*(.55+.45*beads*smoothstep(-.4,.4,wave(u*7.,7,69u,t)));
-    // Small lumps, which eat the edges and leave the middle whole.
+    // Small lumps, which erode the edges and keep the middle.
     float lumps=.5+.62*waves(u*96.+rough*.5,96,70u,t*3.,5);
     cellsOut.Store(at,float4(cell,row,saturate(lumps),dome.y));
 }
@@ -235,7 +234,7 @@ void csHighCells(uint3 id:SV_DispatchThreadID) {
 
 #ifdef WIDE
 [[vk::binding(8,0)]] [format("rgba8")] WTexture2D<float4> wideOut : register(u0);
-// Spreads noise so that every value is as frequent as any other. A share of cover is then a share of the sky.
+// Equalizes the distribution of the noise, so that a share of cover is the same share of the sky.
 float even(float v) { return .5+.5*tanh(v*1.9); }
 [numthreads(8,8,1)]
 void csHighWide(uint3 id:SV_DispatchThreadID) {
@@ -261,7 +260,7 @@ void csHighMips(uint3 id:SV_DispatchThreadID) {
     coarser.GetDimensions(size.x,size.y);
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
-    float4 sum=0; // The maps hold square roots. The mean is that of what they stand for.
+    float4 sum=0; // The maps hold square roots. The mean is taken of the squares.
     [unroll] for(int k=0;k<4;++k) { float4 v=finer.Load(int3(int2(at)*2+int2(k&1,k>>1),0)); sum+=v*v; }
     coarser.Store(at,sqrt(sum*.25));
 }

@@ -47,7 +47,7 @@ class Fjord final : public worlds::World {
   stage::Model land, ice, dome, sea, lights, body, splash, house, blades, ship;
   stage::Object sky, curtains, animal, rotor, boat;
   std::vector<render::lights::Light> lamps;
-  Tier tier = Tier::high, built = Tier::high; // Asked for, and what the device was made for.
+  Tier tier = Tier::high, built = Tier::high; // The requested tier, and the tier that the device was created for.
   gpu::TemporalState active;
   double now = 0;
   mutable bool bare = false; // Plain light without a finish, to bake the surroundings from.
@@ -150,7 +150,7 @@ public:
     }
   }
 
-  // Where the station stands. Its long side runs along x and its front looks at the camera.
+  // Position of the station. Its long side runs along x and its front faces the camera.
   static mat4 platform() { return glm::translate(mat4(1), {-48, 5.3f, -85}) * glm::rotate(mat4(1), .515f, vec3(0, 1, 0)); }
 
   render::Scene &scene() override { return stage.scene(); }
@@ -161,7 +161,7 @@ public:
     built = t;
     gpu::Quality q{.photometric = true};
     q.shaders = shaders;
-    q.fixedMaterials = true; // Every material keeps its shader, so the browser compiles only what is drawn.
+    q.fixedMaterials = true; // One shader per material, so the browser compiles only what is drawn.
     q.environment = &light;
     q.skinning = stage.skinning();
     q.outputPass = true;
@@ -215,7 +215,7 @@ public:
     fx.environmentScale = 1.25f;
     // The screen gives the near things. Mountains, glacier and sky come from the baked surroundings.
     if (tier != Tier::low)
-      fx.screenReflections = {.maxRoughness = .55f, .maxDistance = 170, .thickness = 3, .edgeFade = .12f, .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};
+      fx.screenReflections = {.maxRoughness = .55f, .maxDistance = 170, .maxThickness = 3, .edgeFade = .12f, .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};
     if (tier == Tier::high)
       fx.ambientOcclusion = {.enabled = true, .radius = 1.2f, .strength = .85f};
     if (bare)

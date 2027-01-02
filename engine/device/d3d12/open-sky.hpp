@@ -1,7 +1,8 @@
 #pragma once
 #include "../upscaling/cloud-inputs.hpp"
-// Quality::openSky of the D3D12 Pipeline: what passes/open-sky.hpp needs of this API. The views of a frame share the images. Each
-// view is a list of its own that ends before the next one begins, so none reads what another one writes. See docs/open-sky.md.
+// Quality::openSky of the D3D12 Pipeline: the D3D12 parts of passes/open-sky.hpp. The views of a frame share its images.
+// Each view has a command list of its own, and the lists execute in order, so no view overwrites what another one still
+// reads. See docs/open-sky.md.
 
 #include "../passes/open-sky.hpp"
 #include "effects.hpp"
@@ -19,10 +20,10 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     using Shared = passes::sky::OpenSky<EffectContext>;
 
   public:
-    UINT srv = 0; // Of the atlas in each view's heap.
+    UINT srv = 0; // First atlas descriptor in the heap of each view.
 
-    // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
-    // Quality::probeEnvironment, or empty. `backwards`: the scene has reversed depth.
+    // `side`: texels along a tile of the atlas. `local`: lower half of an atlas with a second environment from
+    // Quality::probeEnvironment, or empty. `backwards`: the scene uses reversed depth.
     void create(EffectContext& shared, const std::filesystem::path& directory, std::initializer_list<unsigned> samples, unsigned side,
                 std::span<const std::uint16_t> local, bool backwards) {
         effects = &shared;
@@ -30,18 +31,18 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         for (const unsigned count : samples)
             scenes.push_back({{nullptr, count, backwards}, {nullptr, count, backwards}});
         Shared::create(shared, side, local, 1 + unsigned(maxTargets), scenes);
-        for (const auto& program : detail::clouds::programs) // A game that forgot to stage them hears it now, not with its first cloud.
+        for (const auto& program : detail::clouds::programs) // Report missing shader files at creation, not at the first use of clouds.
             if (std::string name = std::string(program.name) + ".dxil"; !std::filesystem::exists(directory / name))
-                throw std::runtime_error("Missing or invalid DXIL file: " + name);
+                throw std::runtime_error("The shader file " + name + " is missing. Stage the .dxil files of this build");
     }
     // The atlas that surfaces read while the sky is on.
     void views(ID3D12Device& gpu, const Descriptors& table) const {
         if (ready())
             gpu.CreateShaderResourceView(atlas().resource.Get(), nullptr, table.cpu(srv));
     }
-    // A copy source after record().
+    // In COPY_SOURCE after record().
     [[nodiscard]] ID3D12Resource& shares() const { return *Shared::shares().resource.Get(); }
-    // Compute programs and copies can read it after record().
+    // Readable by compute shaders and copies after record().
     [[nodiscard]] ID3D12Resource* shadow() const {
         const auto* map = Shared::shadow();
         return map ? map->resource.Get() : nullptr;
@@ -54,7 +55,7 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         return in;
     }
 
-    // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow.
+    // Plans the work of this frame for a view. Afterwards scale() is valid, and prepare() and record() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
         Shared::plan(*effects, slot, sky, camera, in, [&] { return want(*effects); });
     }
@@ -65,14 +66,14 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         Shared::draw(*effects, open, samples, reversed, plain);
     }
     struct Scene {
-        ID3D12Resource* depth = nullptr;                     // Written now. Left so.
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> colors{}; // Render targets now. Left so.
+        ID3D12Resource* depth = nullptr;                     // In DEPTH_WRITE before and after.
+        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> colors{}; // In RENDER_TARGET before and after.
         GpuAddress frame = 0, air = 0;
         unsigned samples = 1;
         bool reversed = false;
     };
-    // The clouds of this view, once its surfaces have written their depth. The viewport stays. The caller binds its own
-    // targets, heap and root signature again. `owner`: the command slot, whose descriptors are free again.
+    // Draws the clouds of a view after its surfaces have written depth. Keeps the viewport. The caller sets its own
+    // targets, heap and root signature again. `owner`: the command slot, which identifies the descriptors to reuse.
     void over(Context& context, List& list, const Scene& scene, const void* owner) {
         auto& surfaces = depths[owner];
         if (!surfaces.count())

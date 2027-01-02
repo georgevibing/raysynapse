@@ -158,7 +158,7 @@ void viewMemory() {
     views.waits.release(monitor);
     require(!views.view(monitor) && views.view(window), "A new target must not take over the rest of the last one");
 
-    // As a browser, which remembers a no until somebody asks again.
+    // As in a browser, where a refusal is stored until the next request.
     vis::ViewWaits late;
     for (unsigned i = 0; i < pause; ++i)
         require(!late.of(window).again(true) && !late.of(monitor).again(false), "A browser asked again too early");
@@ -237,7 +237,7 @@ void lateImages() {
     require(after(vis::MemoryWait::pause + 3, 200) == 1 && full.held == 200 && !full.rule.refused(), "Free memory must be found after a rest");
 }
 
-// A card that stays full, over three rests. The driver of D3D12 and Vulkan answers at once, a browser two views later.
+// Memory that stays exhausted over three retry delays. D3D12 and Vulkan report it immediately, a browser two views later.
 void fullCard() {
     struct Refused {};
     constexpr unsigned views = 3 * vis::MemoryWait::pause;
@@ -608,7 +608,7 @@ void hiddenObjects() {
         gpu.next();
     require(!held(pyramid) && !held(bits), "A table keeps the old pyramid or the old lists");
 
-    // Nobody looks at the results: the frames go on without another one. A frame that is given up returns nothing.
+    // The results are not read, so no further readback is recorded. A discarded frame returns nothing.
     Hiding behind;
     for (unsigned i = 0; i < 8; ++i) {
         Scene same;
@@ -629,7 +629,7 @@ void hiddenObjects() {
         lost.gpu.next();
     }
 
-    // A full card, and a browser that answers later.
+    // Exhausted memory, and a browser that reports it later.
     Hiding full;
     full.gpu.world->room = 1000;
     require(full.reserve(scene) == Fit::no && full.reserve(scene) == Fit::no && full.objects.withoutResults(), "A full card gave memory");
@@ -684,7 +684,7 @@ void refusals() {
     all.gpu.next();
     require(all.work.size() == 5, "A view goes on after a refused recording");
 }
-// Memory that a picture can do without: a full card says no, and a browser answers later.
+// Optional memory: native APIs refuse it immediately, a browser reports the refusal later.
 void asked() {
     using test::Recorded;
     using rhi::Fit;
@@ -738,7 +738,8 @@ void asked() {
     slowly.next();
     require(wait(600) == Fit::yes && late.bytes() == 900 && slowly.requests == 4, "The spare room was lost");
 
-    // A no for the spare part asks for what is needed. A no for that rests until something changed.
+    // If the spare part is refused, only the required part is requested. If that is refused too, requests wait for a
+    // change.
     browser.room = 1000;
     require(wait(950, 1400) == Fit::later, "A longer list has to ask");
     slowly.next();
@@ -975,7 +976,7 @@ void written() {
     refused("Bytes of an earlier frame", [&] { gpu.next(); });
 }
 
-// A copy comes back to the processor once its frame is over, and nobody waits for it.
+// A readback completes after its frame, without a wait.
 void returned() {
     using test::Recorded;
     const auto refused = [](const char* what, auto&& call) {

@@ -1,6 +1,6 @@
 #pragma once
-// Faces and swinging parts of the npm package, behind the calls of src/living.ts. living.cpp is built for size, like
-// the cameras. Every call but the drafts takes a copy that has joints. The page checks that first.
+// Faces and swinging parts of the npm package, called from src/living.ts. living.cpp is optimised for size, like
+// cameras.cpp. `object` must be a copy with joints, which the page checks first.
 #include "cameras.hpp"
 
 #include <engine/stage/stage.hpp>
@@ -24,29 +24,32 @@ class Living : public Cameras {
     void faceAhead(double object) { face(object).lookAhead(); }
     bool faceLooks(double object) const { return face(object).looking(); }
     void faceBlink(double object) { face(object).blink(); }
-    Address faceMouth() const; // Fifteen shapes for faceSpeak().
+    Address faceMouth() const; // The 15 mouth shape weights that faceSpeak() reads.
     void faceSpeak(double object) { face(object).mouth(shapes); }
     Address faceBlinking(double object) const;
     Address faceGaze(double object) const;
     float faceSpeech(double object) const { return face(object).speech(); }
     void setFaceSpeech(double object, float amount) { face(object).speech(amount); }
 
-    // A face of the caller's own: what the names say, then changes, then useFace().
+    // A custom face setup: draftFace() derives it from the names in the model, the next calls change it and useFace()
+    // applies it.
     Address draftFace(double object); // struct FaceSetup.
-    void faceExpression(const std::string& name, float blink, float gaze, float speech); // The next keys are its own.
-    void faceKeys(unsigned list); // Or those of the lids, the gaze and the mouth, in the order of src/living.ts.
+    void faceExpression(const std::string& name, float blink, float gaze, float speech); // Target of the next keys.
+    void faceKeys(unsigned list); // The same for lids, gaze or mouth, in the order of src/living.ts.
     void faceKey(const std::string& shape, float weight);
     void faceJoint(double object, unsigned which, const std::string& name); // Head, neck, eyes and jaw. "" is none.
     void useFace(double object);
 
     Address swingAt(unsigned count); // struct SwingPart.
-    unsigned swing(double object, bool parts); // Those of swingAt(), or what the file says. Returns how many chains swing.
+    unsigned swing(double object, bool parts); // Uses swingAt() or the parts in the file. Returns the number of chains.
     Address swingWind(double object) const;
     void setSwingWind(double object, float x, float y, float z);
+    float swingAir(double object) const;
+    void setSwingAir(double object, float perSecond);
     void swingRest(double object);
 
   protected:
-    std::uint64_t owner = 0; // Of every handle of this stage.
+    std::uint64_t owner = 0; // Owner id in every handle of this stage.
 
   private:
     engine::animation::Face& face(double object) const;

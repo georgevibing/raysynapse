@@ -192,7 +192,7 @@ def solve(clip, loop=False):
     """Local turns for every joint. The legs bend so that each ankle comes to its place."""
     world = {n: clip.turned[:, k].copy() for k, n in enumerate(JOINTS)}
     hips, most = clip.hips.copy(), 0
-    drop = np.zeros(len(hips))  # Where a leg would be too short for its step, the hips give way a little, and softly.
+    drop = np.zeros(len(hips))  # Lower the hips smoothly where a leg would be too short for its step.
     for s in "LR":
         hip = hips + world["hips"] @ (rest[f"upperLeg.{s}"] - rest["hips"])
         across = np.linalg.norm((clip.feet[s] - hip)[:, [0, 2]], axis=1)
@@ -226,7 +226,7 @@ def solve(clip, loop=False):
     return q, hips, most
 
 
-def soften(x, sigma, loop=False):  # Takes the last tremble of the markers out.
+def soften(x, sigma, loop=False):  # Removes marker jitter.
     n = int(3 * sigma) + 1
     k = np.exp(-(np.arange(-n, n + 1) / sigma) ** 2 / 2)
     y = np.concatenate([x[-n - 1:-1], x, x[1:n + 1]]) if loop else np.concatenate([np.repeat(x[:1], n, 0), x, np.repeat(x[-1:], n, 0)])
@@ -296,7 +296,7 @@ _, a, n = min(span)
 print("idle: frames", a, "to", a + n, round(n / FPS, 2), "s, difference", round(min(span)[0], 3))
 middle = (calm.feet["L"].mean(0) + calm.feet["R"].mean(0)) / 2 * [1, 0, 1]
 calm.aim(0, middle)
-# She sways on purpose in this take. A third of that is how people shift their weight.
+# This take exaggerates the sway. A third of it is a natural weight shift.
 still_ = Clip(stand, 0, len(stand.at))
 straight = calm.copy()
 straight.turned = np.repeat(to_matrix(to_quat(still_.turned).mean(0))[None], len(calm), 0)
@@ -314,7 +314,7 @@ for s in "LR":
     yaw = np.degrees(np.arctan2(idle.turned[:, foot, 0, 2], idle.turned[:, foot, 2, 2])).mean()
     idle.turned[:, foot] = idle.turned[:, foot + 1] = about([0, 1, 0], yaw)  # Flat soles.
     print("  foot", s, "at", idle.feet[s][0].round(3), "turned", yaw.round(1))
-# The head keeps to the front, where the game turns it from, and she breathes a little deeper than the take shows.
+# The head stays to the front, where procedural gaze starts from. Breathing is slightly amplified.
 for n_, share in (("neck", .45), ("head", .7)):
     k = JOINTS.index(n_)
     idle.turned[:, k] = mix(idle.turned[:, k], np.repeat(np.eye(3)[None], len(idle), 0), np.full(len(idle), share))
@@ -335,7 +335,7 @@ feet_end = (last.feet["L"][-6:].mean(0) + last.feet["R"][-6:].mean(0)) / 2
 for p in (stop.hips, *stop.feet.values()):
     p -= feet_end * [1, 0, 1]
 D = walking.hips[0, 2] - stop.hips[0, 2]  # From here to where she stands.
-TIME = 2 * D / SPEED  # She slows down evenly.
+TIME = 2 * D / SPEED  # Constant deceleration.
 t = steps / FPS
 travel = np.where(t < TIME, SPEED * t - SPEED * t * t / (2 * TIME), D)
 print("stop:", round((SETTLE - 1) / FPS, 2), "s, travels", round(D, 3), "m and stands after", round(TIME, 2), "s")

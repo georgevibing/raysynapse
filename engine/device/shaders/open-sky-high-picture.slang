@@ -55,7 +55,7 @@ void csHighWhole(uint3 id:SV_DispatchThreadID) {
 void csHighShadow(uint3 id:SV_DispatchThreadID) {
     uint n=uint(work.rows.y); uint2 at=uint2(id.x,id.y+uint(work.rows.x));
     if(any(at>=n)) return;
-    // The texel holds the place nearest to the camera that falls on it.
+    // Toroidal addressing: the texel holds the nearest place to the camera that maps to it.
     float2 q=(at+.5)/float(n)*work.place.z-work.place.xy;
     q+=work.place.z*round((work.eye.xy-q)/work.place.z);
     uint where=CLOUD_HEADER+at.x+n*at.y;

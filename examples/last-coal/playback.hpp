@@ -23,7 +23,7 @@ public:
     explicit Playback(std::filesystem::path from = {}, engine::sound::Config config = {})
         : folder(std::move(from)), config(std::move(config)) {}
 
-    // The first call that wants sound opens the speakers. A player who never asks has none open. After a
+    // The audio output opens with the first call that needs it. Without sound it stays closed. After a
     // failure it tries again with fresh files.
     void set(Mode next) {
         if (failed())
@@ -97,7 +97,7 @@ private:
         for (std::size_t i = 0; i < files.size(); ++i) {
             sounds->stop(voices[i]);
             engine::sound::Play play{.volume = 0, .loop = true};
-            if (i < 2) { // The bowl has a place. mix() already knows how far it is.
+            if (i < 2) { // The bowl has a position. Its curve is flat, because mix() already applies the distance.
                 play.at = bowl;
                 play.space = {.reach = 100, .curve = engine::sound::curves::flat, .size = .28f, .air = 0};
             }

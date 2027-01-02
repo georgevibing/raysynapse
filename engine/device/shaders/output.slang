@@ -45,6 +45,8 @@ float sharpenMix(float middle,float neighbours,float weight) {
 }
 
 #ifndef __cplusplus
+// Mirrors OutputFrame in output.hpp, which lists the free bits and the other mirrors. An option in frame.w needs a mask in
+// both comparisons of that word below.
 struct OutputFrame {
     float4 exposure; // x pre-exposure gain, y automatic, z cut, w seconds
     float4 adapt;    // x brighter, y darker, z compensation, w EV100 without votes
@@ -167,7 +169,7 @@ float3 bloomGlow(float2 pixel) {
     return lerp(low,high,share.y)*(1./float(output.view.w));
 }
 
-// Exposed light to 0 to 1 and back, close to equal steps for the eye.
+// Maps exposed light to 0 to 1 and back, with nearly perceptually uniform steps.
 float3 sharpenEncode(float3 c) { return sqrt(c/(1.+max(c.r,max(c.g,c.b)))); }
 float3 sharpenDecode(float3 c) { c*=c; return c/max(1.-max(c.r,max(c.g,c.b)),1e-5); }
 float3 sharpenTap(int2 pixel,float gain) {
@@ -244,7 +246,7 @@ float4 psOutput(float4 position:SV_Position):SV_Target0 {
 #else
     float gain=output.exposure.y>0. ? states[output.view.x*STATE_STRIDE].y : output.exposure.x;
     float scale=gain/output.exposure.x, sharpen=asfloat(output.frame.z);
-    // Sharpen the scene, then let the glow lie over it.
+    // Sharpen the scene before the bloom is added.
     [branch] if(sharpen>0.) c.rgb=sharpened(int2(position.xy),max(0,c.rgb*scale),scale,sharpen)/scale;
     // The pyramid is linear, so mixing it in at the stored pre-exposure and scaling after
     // is the same as at the displayed gain. Metering read the alpha, before the glow.

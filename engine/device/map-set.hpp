@@ -1,21 +1,31 @@
 #pragma once
 #include "device.hpp"
 #include "../render/map-charges.hpp"
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::gpu::detail {
+
+// Memory for the replaced maps of a device that does not report free memory, with every set that frames in flight still
+// use. The browser build has the same number in retirement.js, for all renderers of one GPUDevice.
+inline constexpr uint64_t mapBudget = 512ull << 20;
+
+// `needed`: bytes of a new set of maps. `room`: what a device without a report has left of mapBudget, or the optional share
+// of the free memory.
+inline void requireMaps(uint64_t needed, uint64_t room) {
+    if (needed > room)
+        throw std::length_error("setMaterialMaps needs " + std::to_string((needed >> 20) + (needed % (1 << 20) != 0)) +
+                                " MiB of GPU memory and " + std::to_string(room >> 20) +
+                                " MiB are available. Use smaller or compressed maps, or retry after frames in flight finish. The previous maps stay in use");
+}
 
 // Prepare the entire batch before allocating, encoding or publishing anything.
 // Shared CPU texture pointers become one GPU texture per update.
 struct MapSet {
-    // At most 1,536 distinct resources for tiny maps. The same charge
-    // applies to each backend before device-specific validation.
-    static constexpr uint64_t limit = render::map_detail::limit;
     std::vector<const render::Texture*> images;
     std::vector<unsigned> table;
-    uint64_t bytes = 0;
-
-    static uint64_t validate(const render::Texture& t) { return render::map_detail::charge(t); }
 
     MapSet(size_t count, std::span<const MaterialMap> maps) {
         if (count > UINT32_MAX / 3 || maps.size() > count * 3)
@@ -37,9 +47,7 @@ struct MapSet {
                 throw std::invalid_argument("Duplicate map binding");
             const auto [it, inserted] = shared.emplace(map.pixels, static_cast<unsigned>(images.size()));
             if (inserted) {
-                bytes += validate(*map.pixels);
-                if (bytes > limit)
-                    throw std::invalid_argument("Replacement exceeds the upload budget");
+                (void)render::map_detail::charge(*map.pixels); // Validates the size, the format and the mip bytes.
                 images.push_back(map.pixels);
             }
             target = it->second;

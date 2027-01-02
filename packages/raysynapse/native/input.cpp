@@ -1,5 +1,5 @@
-// The input module as the npm package calls it. ../src/input.ts owns the public API. It counts actions
-// and sets, so their names never come here with a question.
+// The input module as the npm package calls it. ../src/input.ts owns the public API. It assigns the
+// numbers of actions and sets, so no lookup by name is needed here.
 
 #include "input.gen.hpp"
 #include "desk.hpp"
@@ -32,7 +32,7 @@ std::string text(const Binding& binding) { return binding.parts[0] ? name(bindin
 Control control(Text name) {
     if (const auto found = controlFromName(name))
         return *found;
-    throw std::invalid_argument("\"" + name + "\" is no control");
+    throw std::invalid_argument("\"" + name + "\" is not a control");
 }
 // One in each line.
 std::vector<Binding> bindings(Text action, Text lines) {
@@ -42,7 +42,7 @@ std::vector<Binding> bindings(Text action, Text lines) {
         const auto one = lines.substr(at, end - at);
         const auto binding = bindingFromName(one);
         if (!binding)
-            throw std::invalid_argument("The action \"" + action + "\" has \"" + one + "\", which is no control");
+            throw std::invalid_argument("The action \"" + action + "\" has \"" + one + "\", which is not a control");
         out.push_back(*binding);
         at = end + 1;
     }
@@ -122,7 +122,8 @@ class Desk {
     void rumble(double which) { devices.rumble(device(which), given<Rumble>()); }
     void stopRumble() { devices.stopRumble(); }
     double pressed() const { return number(devices.pressed()); }
-    void record(bool on) { devices.record(on); }
+    void record(bool on, double limit) { devices.record(on, std::size_t(std::clamp(limit, 0., 4294967295.))); }
+    bool recordingFull() const { return devices.recordingFull(); }
     std::string recording() const { return devices.recording(); }
     bool play(Text recording) { return devices.play(recording); }
     void stop() { devices.stop(); }
@@ -241,7 +242,7 @@ EMSCRIPTEN_BINDINGS(raysynapse_input) {
     class_<Desk>("Devices").constructor<>()
         METHOD(poll) METHOD(advance) METHOD(now) METHOD(events) METHOD(event) METHOD(list) METHOD(at) METHOD(info) METHOD(contacts) METHOD(contact)
         METHOD(connect) METHOD(disconnect) METHOD(post) METHOD(focusLost) METHOD(capture) METHOD(captured) METHOD(pointing) METHOD(pointer) METHOD(rumble) METHOD(stopRumble)
-        METHOD(pressed) METHOD(record) METHOD(recording) METHOD(play) METHOD(stop) METHOD(playing) METHOD(interrupted) METHOD(label);
+        METHOD(pressed) METHOD(record) METHOD(recordingFull) METHOD(recording) METHOD(play) METHOD(stop) METHOD(playing) METHOD(interrupted) METHOD(label);
 #undef METHOD
 #define METHOD(name) .function(#name, &Player::name)
     class_<Player>("Actions").constructor<Desk&>()

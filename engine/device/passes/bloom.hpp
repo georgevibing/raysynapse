@@ -57,15 +57,15 @@ class Bloom {
 
 inline constexpr std::array<rhi::Slot, 5> bloomSlots{{
     {0, rhi::BindingAccess::uniform},
-    {1, rhi::BindingAccess::sample, 0}, // The picture to reduce, or the coarser sum.
-    {2, rhi::BindingAccess::sample, 1}, // The finer level that a sum adds to.
+    {1, rhi::BindingAccess::sample, 0}, // The image to downsample, or the coarser sum.
+    {2, rhi::BindingAccess::sample, 1}, // The finer level that is added to it.
     {3, rhi::BindingAccess::store, 0, rhi::Format::rgba16f},
     {4, rhi::BindingAccess::sampler},
 }};
 
-// The pyramid of Finish::bloomFilter for every view of a pipeline. It exists only with Quality::bloomPyramid. It
-// reads the linear picture of a view and leaves the sum of all levels at half its size for the display pass. It is
-// linear, so it conserves light. See shaders/bloom.slang and docs/finish.md#bloom-pyramid.
+// Quality::bloomPyramid and Finish::bloomFilter: the bloom pyramid for every view of a pipeline. It reads the linear image
+// of a view and leaves the sum of all levels at half resolution for the display pass. It conserves energy. See
+// shaders/bloom.slang and docs/finish.md#bloom-pyramid.
 template<rhi::EffectDevice Gpu>
 class BloomPyramid {
   public:
@@ -80,8 +80,8 @@ class BloomPyramid {
     }
     [[nodiscard]] bool ready() const { return !views.empty(); }
 
-    // Makes the images of a view on first use and again when its size changes, which waits for the graphics card
-    // where the API needs it. Returns the sum of every level.
+    // Creates the images of a view on first use and when its size changes, which blocks until the GPU is idle where the API
+    // needs it. Returns the sum of all levels.
     const Image& prepare(Gpu& gpu, unsigned slot, rhi::Extent size) {
         auto& view = views.at(slot);
         if (!view.plan.matches(size.width, size.height)) {
@@ -106,7 +106,7 @@ class BloomPyramid {
         }
         return view.images.back();
     }
-    // Let go of the picture that a view read last. Submitted work goes on with it as long as its owner keeps it.
+    // Forgets the image that a view read last. Submitted work can still read it while its owner keeps it alive.
     void unbind(unsigned slot) { views.at(slot).first.unbind(); }
     void release(Gpu& gpu, unsigned slot) {
         auto& view = views.at(slot);
@@ -115,8 +115,8 @@ class BloomPyramid {
         view = {};
     }
 
-    // The picture has to be readable by compute programs. Every level is readable afterwards. Only the first step reads the
-    // picture, which can be another one in each frame.
+    // The image must be readable by compute programs. Every level is readable afterwards. Only the first step reads the
+    // image, which can change in each frame.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned slot, const Source& picture) {
         auto& view = views.at(slot);
         const auto constants = view.plan.steps().front().constants();
@@ -138,7 +138,7 @@ class BloomPyramid {
     struct View {
         Bloom plan;
         std::vector<Image> images;
-        rhi::LiveTables<Gpu> first; // Of the step that reads the picture.
+        rhi::LiveTables<Gpu> first; // For the step that reads the image.
         typename Gpu::Tables others;
     };
     typename Gpu::Kernel down, up;

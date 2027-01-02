@@ -221,7 +221,7 @@ void distant() {
             "The weather of a view forgot the picture of the sky");
 }
 
-// Answers for a graphics card that is not there. The log holds what a view asked for, and in which order.
+// Stand-in for the device queries of a view plan. The log holds the requests in order.
 struct Adapter {
     std::string log;
     float stored = .25f; // Of the sky. See SkyWork::stored.

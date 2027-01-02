@@ -1,5 +1,5 @@
-// The shapes of the mouth for sound that is made here: silence, noise, vowels, closed lips, broken input. How well it
-// does on real voices is measured in tools/mouth, with recordings that are not in the repository.
+// Mouth shapes for synthetic sound: silence, noise, vowels, closed lips and invalid input. The accuracy on recorded speech is
+// measured in tools/mouth, with recordings that are not in the repository.
 #include "mouth.hpp"
 
 #include <algorithm>
@@ -61,7 +61,7 @@ std::vector<Mouth> read(std::span<const float> sound, unsigned rate, std::size_t
     reader.finish(), take();
     return out;
 }
-double largest(const std::vector<Mouth>& a, const std::vector<Mouth>& b) { // Difference.
+double largest(const std::vector<Mouth>& a, const std::vector<Mouth>& b) { // Largest difference of a shape.
     double out = a.size() == b.size() ? 0 : 1;
     for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
         for (unsigned s = 0; s < Mouth::SHAPES; ++s)
@@ -76,7 +76,7 @@ double average(const std::vector<Mouth>& m, double from, double to, std::initial
             sum += double(m[i].shapes[s]);
     return count ? sum / count : 0;
 }
-// How far the mouth is open, for a sum of all shapes.
+// Opening of the mouth, 0 to 1, as a weighted sum of all shapes.
 double open(const Mouth& m) {
     constexpr double by[]{0, 0, .1, .2, .2, .25, .2, .1, .2, .25, 1, .6, .35, .7, .35};
     double sum = 0;
@@ -85,16 +85,16 @@ double open(const Mouth& m) {
     return sum;
 }
 
-struct Dice { // The same on every platform.
+struct Dice { // Gives the same sequence on every platform.
     std::uint32_t state = 1;
     double next() { return double((state = state * 1664525 + 1013904223) >> 8) / 8388608 - 1; }
 };
 
-// A simple voice: pulses through the resonances of a throat.
-struct Sound { // Part of what is said.
-    double seconds, voice, noise;          // How loud the voice and the hiss are.
-    std::array<double, 4> tones{};         // Hertz of the resonances.
-    double low = 0;                        // Above zero: only what is below this comes out, as through closed lips.
+// A simple formant synthesizer: glottal pulses and noise through four resonators.
+struct Sound { // One segment of an utterance.
+    double seconds, voice, noise;          // Duration, amplitude of the pulses and of the noise.
+    std::array<double, 4> tones{};         // Formant frequencies in hertz.
+    double low = 0;                        // Above 0: closed lips, which pass only low frequencies.
 };
 std::vector<float> speak(std::initializer_list<Sound> parts, double rate = 48000, double pitch = 120) {
     std::vector<float> out;
@@ -105,13 +105,13 @@ std::vector<float> speak(std::initializer_list<Sound> parts, double rate = 48000
     for (const auto& part : parts) {
         const auto count = std::size_t(std::llround(part.seconds * rate));
         for (std::size_t i = 0; i < count; ++i, time += 1 / rate) {
-            const double near = 1 - std::exp(-1 / (.008 * rate)); // Everything moves within about 10 ms.
+            const double near = 1 - std::exp(-1 / (.008 * rate)); // Smooths all parameters with a time constant of 8 ms.
             voice += (part.voice - voice) * near, noise += (part.noise - noise) * near, closed += ((part.low > 0) - closed) * near;
             turn += pitch * (1 + .04 * std::sin(TAU * 5 * time)) / rate;
             turn -= std::floor(turn);
             const double pulse = turn < .6 ? std::sin(TAU * turn / 1.2) * (turn < .5 ? .6 : 1 - (turn - .5) * 10) : 0;
             const double hiss = dice.next();
-            double x = voice * (pulse - std::exchange(last, pulse)) * rate / 8000 + noise * hiss * .3; // Lips let high tones out better.
+            double x = voice * (pulse - std::exchange(last, pulse)) * rate / 8000 + noise * hiss * .3; // The difference models the radiation at the lips.
             for (unsigned t = 0; t < 4; ++t) {
                 if (part.tones[t] > 0)
                     tones[t] += (part.tones[t] - tones[t]) * near;
@@ -123,7 +123,7 @@ std::vector<float> speak(std::initializer_list<Sound> parts, double rate = 48000
                 x = y;
             }
             soft += (x - soft) * (1 - std::exp(-TAU * 250 / rate));
-            out.push_back(float(x + (soft * .6 - x) * closed + dice.next() * .0003)); // Every recording has a little hiss.
+            out.push_back(float(x + (soft * .6 - x) * closed + dice.next() * .0003)); // Recording noise.
         }
     }
     float most = 1e-9f;
@@ -208,7 +208,7 @@ void broken() {
     for (std::size_t i = 0; i < holes.size(); i += 4801)
         holes[i] = nan;
     check(largest(read(good, 48000), read(holes, 48000)) < .5, "A few broken samples do not matter much");
-    // finish() twice and push() after it do nothing.
+    // A second finish() and a push() after it have no effect.
     MouthReader reader(48000);
     check(reader.push(std::span(good).first(9600)) == 9600, "All samples are taken");
     reader.finish(), reader.finish();
@@ -218,7 +218,7 @@ void broken() {
     while (reader.next(mouth))
         ++count;
     check(count == 10, "All shapes are there after the end");
-    // Shapes that nobody takes hold up the sound, and none is lost.
+    // A full output queue stops push(). No shape is lost.
     const std::vector<float> minute(48000 * 60);
     MouthReader slow(48000);
     count = 0;
@@ -239,7 +239,7 @@ void voices() {
         const auto name = " at " + std::to_string(int(pitch)) + " Hz";
         const auto say = [&](std::array<double, 4> tones) {
             for (auto& t : tones)
-                t *= pitch > 200 ? 1.15 : 1; // A smaller head.
+                t *= pitch > 200 ? 1.15 : 1; // Formants of a shorter vocal tract.
             return read(speak({{.3, 0, 0, tones}, {.4, 1, 0, tones}, {.3, 0, 0, tones}}, 48000, pitch), 48000);
         };
         const auto ah = say(AH), ee = say(EE), oo = say(OO);
@@ -247,13 +247,13 @@ void voices() {
         check(average(ee, .4, .65, {ih, E}) > .6, "ee makes it wide" + name + ": " + std::to_string(average(ee, .4, .65, {ih, E})));
         check(average(oo, .4, .65, {ou, oh}) > .5, "oo makes it round" + name + ": " + std::to_string(average(oo, .4, .65, {ou, oh})));
         check(average(ah, 0, .25, {sil}) > .9 && average(ah, .78, 1, {sil}) > .8, "It is shut before and after" + name);
-        // The moment it opens.
+        // Time of the opening.
         std::size_t i = 0;
         while (i < ah.size() && open(ah[i]) < .4)
             ++i;
         near(double(i) * double(Mouth::STEP), .3, .045, "It opens with the sound" + name);
     }
-    // With shut lips the sound goes through the nose, which has its own resonances, the lowest near 250 Hz.
+    // Nasal formants, for a voice with closed lips. The lowest is near 250 Hz.
     constexpr std::array<double, 4> NOSE{250, 850, 2200, 3300};
     const auto mama = read(speak({{.3, 0, 0, AH}, {.25, 1, 0, AH}, {.1, .5, 0, NOSE, 1}, {.25, 1, 0, AH}, {.1, .5, 0, NOSE, 1}, {.25, 1, 0, AH}, {.3, 0, 0, AH}}), 48000);
     double first = 0, second = 0;
@@ -264,7 +264,7 @@ void voices() {
     check(first > .5 && second > .5, "The lips close in amama: " + std::to_string(first) + ", " + std::to_string(second));
 }
 void tight() {
-    // Files are often cut right where the first word starts. Nothing quiet tells then that this is a voice and not a noise.
+    // The sound starts with a voice, as in tightly cut files, without a silence that would give the background level.
     for (const double pitch : {100., 160., 230.}) {
         const auto m = read(speak({{.2, 1, 0, AH}, {.2, 0, 0, AH}, {.2, 1, 0, AH}, {.2, 0, 0, AH}}, 48000, pitch), 48000);
         double opened = 0;
@@ -274,7 +274,7 @@ void tight() {
     }
 }
 void pauses() {
-    // "Ah" for 0.2 s and silence for 0.2 s, again and again. The mouth opens and shuts each time, with the sound.
+    // Alternates 0.2 s of silence and 0.2 s of "ah". The mouth has to close and open each time.
     std::vector<float> sound;
     const auto one = speak({{.2, 1, 0, AH}});
     for (unsigned i = 0; i < 10; ++i) {
@@ -294,7 +294,7 @@ void pauses() {
     check(right > 170, "It follows short pauses: " + std::to_string(right / 2) + "%");
 }
 void agreement() {
-    // Some shapes of the sentence, as clang on a Mac has them. Other compilers and WebAssembly are as good as equal.
+    // Reference values from Clang on macOS. Other compilers and WebAssembly have to match within the tolerance.
     const auto m = read(sentence(), 48000);
 #include "mouth-expected.inc"
     for (const auto& e : expected)
@@ -318,7 +318,7 @@ void cost() {
     while (reader.next(mouth))
         used += mouth.shapes[0];
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    const auto taken = allocations - before; // Counted first, because the text of the check takes memory itself.
+    const auto taken = allocations - before; // Read before check(), because its message allocates.
     check(taken == 0, "No memory is taken while it reads: " + std::to_string(taken));
     std::printf("100 s of sound in %.3f s, %.2f%% of a core. Behind by %.0f ms. (%.0f)\n", seconds, seconds, double(reader.behind()) * 1000, double(used));
 #ifdef NDEBUG

@@ -73,4 +73,4 @@ Nothing while the finished picture shows. The programs of a layer are made when 
 | `Enable Quality::layerInspection when creating the raster pipeline` | Set it in `raster.hpp`, or go through the layers with `layerAfter` |
 | `A layer of the surfaces requires raster without Effects::measurement` | Turn off the measurement or ray tracing first |
 | `Use a perspective camera without surface inspection for custom shading` | Turn off your own resolve or field while you look at a layer |
-| `Invalid display finish parameters` | `debug` has a number that no layer has. Use `layer` |
+| `Finish::debug is ..., and no PictureLayer has this number` | Set `layer` instead of `debug` |

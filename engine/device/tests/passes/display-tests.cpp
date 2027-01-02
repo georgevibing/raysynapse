@@ -182,7 +182,7 @@ void readings() {
     require(next.latest(gpu, 0)->gain == 12 && !next.latest(gpu, 2), "Only the window goes on");
     require(next.begin(gpu, 0, .5f, false, true) == 10, "A window lost its exposure");
 
-    // A graphics card that does not answer. The view draws on and asks for no more memory.
+    // A GPU that returns no readback. The view keeps drawing and requests no more memory.
     long alive = 0;
     for (unsigned n = 0; n < 12; ++n) {
         for (auto& [id, item] : gpu.world->items)

@@ -179,7 +179,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #endif
 #ifdef BEHIND
-    // No copy of the scene stands behind the passes for reflections.
+    // The passes for reflections have no copy of the scene.
     behindPlace=i.position;
     behindFacing=unit(i.normal)*(front?1:-1);
     behindPixel=cameraPixel;
@@ -216,7 +216,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                 && s.lobe.hair<=0. && s.lobe.iris<=0.
 #endif
                 && weathers(a) && airHas(AIR_GROUND))
-        weatherSurface(s,a,i.position,unit(i.normal)*(front?1.:-1.),i.uv,tint.rgb*a.base.rgb,footprint);
+        weatherSurface(s,a,i.position,unit(i.normal)*(front?1.:-1.),footprint);
 #endif
 #ifdef REFLECT
     bool currentReflection=false;
@@ -226,7 +226,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // Capture the nearest layer drawn before the colour copy, including host normals.
     if(holds(PART_REFLECT) && frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
 #endif
-    // A blended surface too rough to reflect leaves the pixel to what stands behind it.
+    // A blended surface too rough to reflect leaves the pixel to the surface behind it.
     if(holds(PART_REFLECT) && frame.occlusion.y==-1. && a.surface.w<0. && mirrorRough(s)>=f16tof32(asuint(frame.clear.w)>>16)) discard;
     // Carry both halves of each position coordinate to the trace. An error along
     // the receiver plane shifts the reflected edge even on a perfectly flat floor.
@@ -236,7 +236,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // so what stands behind smoke or a pane is not replaced by a solid sheet.
     if(holds(PART_REFLECT) && frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
 #ifdef BEHIND
-    if(holds(PART_REFLECT) && frame.occlusion.y==-2. && a.surface.w<0.) discard; // It would hide what stands there.
+    if(holds(PART_REFLECT) && frame.occlusion.y==-2. && a.surface.w<0.) discard; // It would hide the surface behind it.
 #endif
     [branch] if((holds(PART_SURFACE) && !holds(PART_LAYERS)) || (holds(PART_REFLECT) && frame.occlusion.y==-1.)) {
         Result surface;
@@ -288,7 +288,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float2 directEntry=irisEntry, localEntry=0;
 #endif
 #ifdef SCATTER
-    // Every term of the light once more, diffuse and without the colour of the surface.
+    // All light terms again, diffuse and without the colour of the surface.
     float3 directLit=key*scatterLit, localLit=0, lit=0;
     scatterLamps=0;
 #endif
@@ -392,7 +392,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     diffuse*=baked.sky;
 #endif
 #ifdef DIFFUSE_GRID
-    // Probes know how much of the distant light reaches this place, and what others return.
+    // The probes provide the share of distant light that reaches this place, and the bounced light.
     bool useField=fieldOn();
     FieldLight field;
     bool search=cameraField(field,useField,pointView,a,i.position,s,v);
@@ -489,7 +489,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                 local=frame.pointIntensity.rgb*hairLight(s.lobe,s.rough,s.n,v,toward,deep)/max(.001,dot(d,d));
             }
         } else {
-        // What the map and the picture both see darkens once.
+        // The shadow map and the screen trace can find the same occluder. It counts once.
         float open=sunRays(i.clip.xyz,depthSteep,facePlane,unit(i.normal)*(front?1:-1));
         [branch] if(open<0. || frame.rays.z>0.)
             open=min(lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false),open<0.?sunContact(i.clip.xyz,depthSteep):open);
@@ -529,7 +529,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         if(!holds(PART_RARE) || shadowTable[4]!=0u) {
             float3 at=i.position;
 #ifdef SUN_AT_SAMPLES
-            // Found here and not at the top, so that a picture without samples keeps nothing in registers for it.
+            // Computed here and not at the top, so the path without samples holds no registers for it.
             [branch] if(frame.scene.x==4. && covered!=15u) at=coveredPosition(covered,cameraPixel,i.position,plane);
 #endif
             open=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,at,plane,frame.direction.xyz)
@@ -550,7 +550,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         open=surfaceSun(s,a.detail.z,i.position,i.normal,front);
 #endif
 #ifdef PHOTOMETRIC
-        // What the map and the picture, or rays, both see darkens once.
+        // The shadow map and the screen trace, or rays, can find the same occluder. It counts once.
         open=min(open,traced<0.?sunContact(i.clip.xyz,depthSteep):traced);
         }
 #endif
@@ -625,7 +625,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     [branch] if(nearBody) occluded=shadeSky(i.position,unit(i.normal)*(front?1:-1));
     float3 bodySky=occluded,screenOpen=1.;
 #ifdef OCCLUSION_APPLY
-    // The screen and the capsules can find the same contact. It darkens once.
+    // The screen and the capsules can find the same contact. It counts once.
     [branch] if(holds(PART_EFFECTS) && frame.occlusion.x>0. && ownsOcclusion(s))
     {
         // 8 and more: this frame's light points hold it. occlusion.zw say where they are.
@@ -661,8 +661,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         if(savedPair && (!paired || !found)) scale=1.;
 #endif
         [branch] if(relit && useField) {
-            // The ratio says how bright the light is. What a shadow takes away first has the colour
-            // of the lamps, then the rest fades as a whole.
+            // The ratio gives the brightness of the light. A shadow first removes light with the colour of the lamps,
+            // then the rest as a whole.
             float3 grey=float3(.2126,.7152,.0722);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_PANEL_GI
             float whole=dot(diffuse,grey),amount=frame.occlusion.x-4.;
@@ -713,8 +713,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #if defined(DIFFUSE_GRID) && defined(FIELD_SPLIT)
     [branch] if(nearBody && useField) {
-        // A body hides an emitter from one side only. The rest of the light takes the shade from
-        // all around. BodySky is without the screen's share where that is in the light already.
+        // A body hides an emitter from one side only. The rest of the light uses the occlusion from all directions.
+        // BodySky excludes the share of the screen where the light already contains it.
         float3 grey=float3(.2126,.7152,.0722),screen=split?float3(1.):screenOpen,body=split?bodySky:occluded;
         float whole=dot(diffuse,grey);
         if(!split) lampless=whole-frame.bounce.x*s.ao*(dot(field.bounce,grey)-field.rest);
@@ -1062,7 +1062,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     );
     // The main opaque draw is also the input pass for the temporal resolve.
     // Store a positive normal half in the otherwise unused coverage lane.
-    // The provoking vertex works on both APIs, including indexed WebGPU.
+    // The provoking vertex works on every API, including indexed WebGPU.
     if(holds(PART_DETAIL) && frame.finishBloom.w>=28. && frame.occlusion.y>=0. && o.motion.w>0. && i.leadingVertex!=0xffffffffu) {
         uint key=(i.id*2654435761u)^(i.leadingVertex*2246822519u);
         key^=key>>16u;

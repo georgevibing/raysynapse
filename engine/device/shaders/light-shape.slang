@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// How a light probe remembers its light and turns it to a surface, diffuse-grid.slang.
-// tools/light-shape runs this file on the CPU against the exact answer.
+// Storage of the light of a probe and its evaluation for a surface, diffuse-grid.slang. tools/light-shape runs this
+// file on the CPU against the exact result.
 #pragma once
 static const float3 fieldGrey=float3(.2126,.7152,.0722);
 // A first hit in a fresh probe sweep. The low 20 bits hold the word
@@ -119,8 +119,8 @@ float fieldThrough(float nearby,float agreement) {
 float fieldRefill(float weight) {
     return 1.-smoothstep(.04,.16,weight);
 }
-// What a place gets that no probe sees, as in a gap narrower than their spacing: a share of the light
-// around it. In a slot of 0.5 m between tall blocks a wall gets 4 to 12% of the light outside from 1 m in.
+// Light of a place that no probe sees, as in a gap narrower than their spacing: a share of the light around it. In a
+// slot of 0.5 m between tall blocks a wall receives 4 to 12% of the light outside from 1 m in.
 static const float fieldUnseen=.1;
 // Fade uncertain light once, even when several levels see the same wall.
 // The last level has no coarser donor to screen. Keep its ordinary fallback.
@@ -176,16 +176,16 @@ float fieldRangeGain(float3 toProbe,float3 slope,float mean,float fit,float conc
     float ratio=axis*axis+side2*k*patch*smoothstep(0.,.375,concentration);
     return rcp(clamp(ratio,1.,2.));
 }
-// How a light spreads over directions: the products of a direction with itself and with its next axis.
+// Second moments of the directions of a light: the products of a direction with itself and with its next axis.
 struct FieldMoments {
     float3 squares,mixed;
     [mutating] void add(float3 d,float power) {
         squares+=power*d*d;
         mixed+=power*d*d.yzx;
     }
-    // How narrow the light is around the direction of its slope, from 1 for a single ray through 0 for
-    // even light to -.5 for a ring around it. Light from two opposite sides has no main direction. It
-    // fades there, or a small change would turn it.
+    // Concentration of the light around the direction of its slope, from 1 for a single ray through 0 for uniform light
+    // to -.5 for a ring around it. Light from two opposite sides has no main direction. It fades there, because the
+    // direction would be unstable.
     float narrow(float mean,float3 slope) {
         float size=length(slope);
         float3 axis=slope/max(size,1.e-9);
@@ -193,9 +193,9 @@ struct FieldMoments {
         return clamp((1.5*along-.5*dot(squares,1.))/max(mean,1.e-7),-.5,1.)*saturate(10.*size/max(mean,1.e-7));
     }
 };
-// What a probe keeps beside a mean and three slopes, which cannot tell an open sky from a lamp in a grey
-// room: how narrow all light is, the light without what comes straight from emitters and the open sky,
-// then the emitters' share of all light. A byte each.
+// Data of a probe beside a mean and three slopes, which cannot distinguish an open sky from a lamp in a grey room: the
+// concentration of all light, of the light without the direct light of emitters and of the open sky, then the emitters'
+// share of all light. A byte each.
 uint fieldShapePack(float3 narrow,float lamps) {
     uint4 code=uint4(saturate(float4((narrow+.5)/1.5,lamps))*255.+.5);
     return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);
@@ -204,10 +204,9 @@ float4 fieldShape(uint word) {
     float4 code=float4(uint4(word,word>>8u,word>>16u,word>>24u)&255u)/255.;
     return float4(code.xyz*1.5-.5,code.w);
 }
-// Irradiance over pi from a mean, three slopes and that shape: the first three bands of a light that is
-// the same all around its main direction, exact for even light and for half a sky. A lamp nearby shines
-// at another angle on the probe than on the surface. Its share takes a wider curve with the same mean and
-// slope, which forgives that.
+// Irradiance over pi from a mean, three slopes and that shape: the first three bands of a light that is symmetric
+// around its main direction, exact for uniform light and for half a sky. A lamp nearby has another direction at the
+// probe than at the surface. Its share uses a wider lobe with the same mean and slope, which reduces that error.
 float4 fieldBend(float4 mean,float4 x,float4 y,float4 z,float4 narrow,float lamps,float3 n) {
     float4 slope=sqrt(x*x+y*y+z*z);
     float4 along=clamp((x*n.x+y*n.y+z*n.z)/max(slope,1.e-9),-1.,1.);

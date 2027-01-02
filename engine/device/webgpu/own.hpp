@@ -5,9 +5,9 @@
 #include <utility>
 #include <webgpu/webgpu_cpp.h>
 
-// A browser frees the card memory of a buffer or texture that nobody holds when it next collects its garbage. That can be
-// gigabytes later. So a pipeline destroys what it made. The page keeps the list weakly: it never holds memory back, and
-// what the browser collected before is gone from it.
+// A browser frees the memory of an unreferenced buffer or texture only at its next garbage collection, which can be
+// gigabytes later. Therefore a pipeline destroys its resources explicitly. The page tracks them with weak references,
+// so the list does not keep memory alive.
 extern "C" {
 int engine_gpu_own_open();
 void engine_gpu_own_add(int list, const void* thing);
@@ -16,9 +16,11 @@ void engine_gpu_own_close(int list, const void* queue);
 }
 
 namespace engine::webgpu {
-// The device of the page, for one pipeline and its passes. Copies share the list of what they made.
+// The device of the page, for one pipeline and its passes. Copies share the list of created resources.
 class Device : public wgpu::Device {
   public:
+    unsigned anisotropy = 16; // Of every sampler with rhi::Filter::anisotropic. The browser lowers it to what the GPU allows.
+
     Device() = default;
     explicit Device(wgpu::Device from) : wgpu::Device(std::move(from)), list(std::make_shared<Owner>(engine_gpu_own_open())) {}
 
@@ -30,18 +32,18 @@ class Device : public wgpu::Device {
 
     [[nodiscard]] wgpu::Buffer CreateBuffer(const wgpu::BufferDescriptor* desc) const { return add(wgpu::Device::CreateBuffer(desc)); }
     [[nodiscard]] wgpu::Texture CreateTexture(const wgpu::TextureDescriptor* desc) const { return add(wgpu::Device::CreateTexture(desc)); }
-    // Puts something new in the place of what a running pipeline uses. The new one is made first. So when that throws, the
-    // pipeline still has the old one and can draw with it.
+    // Replaces a resource of a running pipeline. The new one is created first, so when that throws the pipeline keeps
+    // the old one and can still draw.
     template <class T> void replace(T& held, T next) const {
         retire(held);
         held = std::move(next);
     }
-    // For something that nothing recorded later will use. Null does nothing.
+    // Destroys a resource that no later command uses. Null is ignored.
     template <class T> void retire(const T& old) const {
         if (old)
             engine_gpu_own_retire(old.Get(), GetQueue().Get());
     }
-    // Destroys whatever is left. Nothing of it may be used again.
+    // Destroys all remaining resources. None of them may be used afterwards.
     void close() {
         if (list) {
             list->programs.cancel();

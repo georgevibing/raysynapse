@@ -1,5 +1,4 @@
-// Saved games and settings on a disk: what is there after a crash at any moment, after damage, and when somebody
-// else writes to the same place.
+// Saved games and settings on a disk: crashes at any point, damaged files and concurrent writers.
 #include "save.hpp"
 #include "storage.hpp"
 
@@ -121,7 +120,7 @@ void ordinary() {
     CHECK(all[0].picture.pixels == facts.picture.pixels && all[0].picture.width == 64 && all[0].more.find("chapter")->get<int>() == 3);
     CHECK(all[0].status == Status::good && all[0].bytes == fs::file_size(folder / "slot-1.save") && all[0].at > 1700000000000);
     CHECK(fs::exists(folder / "slot-1.old") && !fs::exists(folder / "slot-1.new"));
-    // Nonsense is refused with words.
+    // Invalid input is rejected with a message.
     for (const char* name : {"", "Slot", "../up", "con", "com1", "a b"})
         CHECK(save(saves, name, parts(1)).status == Status::unavailable);
     // A part of a save, streamed in later, and one that did not change.
@@ -187,7 +186,7 @@ void somebodyElse() {
     CHECK(dayOf(load(two, "slot-1").parts) == 1 && save(two, "slot-1", parts(2)).status == Status::good);
     CHECK(save(one, "slot-1", parts(3)).status == Status::changed && dayOf(load(two, "slot-1").parts) == 2);
     CHECK(save(one, "slot-1", parts(3), {}, true).status == Status::good && dayOf(load(two, "slot-1").parts) == 3);
-    // Both save by themselves, and nobody loses anything.
+    // Both use autosaves and no save is lost.
     for (int day = 1; day <= 4; ++day)
         CHECK(autosave(one, parts(day)).status == Status::good && autosave(two, parts(day + 10)).status == Status::good);
     // A newer version of the game.
@@ -197,7 +196,7 @@ void somebodyElse() {
     CHECK(std::ranges::find(all, "slot-1", &Entry::slot)->status == Status::newer);
 }
 
-// The program ends after every possible step on the disk. The save before or the new one is there, whole.
+// Simulates a crash at every disk operation. Afterwards either the previous or the new save is complete.
 void crashes() {
     int newer = 0, steps = 0;
     for (int stop = 1; stop < 60; ++stop) {
@@ -307,7 +306,7 @@ void settings() {
     {
         Settings s(where);
         CHECK(s.get("volume", 0.f) == .2f && s.get("fov", 0) == 90 && !s.has("loud") && s.has("name"));
-        // By hand, with one wrong value and one that nobody knows.
+        // Edited by hand, with an invalid and an unknown value.
         const auto text = s.json();
         CHECK(!s.json("[1]") && s.json("{\"volume\": \"loud\", \"fov\": 70, \"later\": {\"a\": 1}}") && s.get("volume", .8f) == .8f && s.get("fov", 0) == 70);
         CHECK(s.json(text) && s.get("fov", 0) == 90 && !s.has("later"));

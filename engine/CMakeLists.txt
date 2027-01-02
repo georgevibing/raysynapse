@@ -4,8 +4,8 @@ if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
 endif()
 if(MSVC)
-    # MSVC lets a program call a constant 0 like a function, and then nothing runs. An enumerator can hide a step of the
-    # renderer that way. Clang and GCC refuse it. This holds for the targets below, not for those that link them.
+    # C4353: MSVC accepts a call of the constant 0 as a function that does nothing, so an enumerator can silently hide a
+    # function of the same name. Clang and GCC reject it. Applies to the targets below, not to those that link them.
     add_compile_options(/we4353)
 endif()
 # Emscripten's Node test executables use require(). An out-of-tree build under
@@ -258,7 +258,7 @@ if(BUILD_TESTING)
     target_sources(engine-reconstruction-schedule-tests PRIVATE device/upscaling/plan.cpp)
     target_sources(engine-fsr31-schedule-tests PRIVATE device/upscaling/plan.cpp)
     target_sources(engine-upscale-view-schedule-tests PRIVATE device/upscaling/plan.cpp)
-    add_executable(engine-upscale-policy-tests device/upscaling/plan.cpp device/upscaling/policy.cpp
+    add_executable(engine-upscale-policy-tests device/temporal.cpp device/upscaling/plan.cpp device/upscaling/policy.cpp
                    device/tests/passes/upscale-policy-tests.cpp)
     target_link_libraries(engine-upscale-policy-tests PRIVATE engine::render)
     add_executable(engine-terrain-layers-tests device/transcode.cpp device/tests/passes/terrain-layers-tests.cpp)
@@ -295,7 +295,8 @@ if(BUILD_TESTING)
         add_test(NAME engine-dispatch-mirrors COMMAND engine-dispatch-mirrors
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
     endif()
-    # The handles and the frame of the standalone hardware check, which a copy of the engine alone does not have.
+    # Handles and the offscreen frame of the standalone hardware check, which a separate copy of the engine does not
+    # include.
     set(offscreen)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/staging/hardware/offscreen-tests.cpp")
         set(offscreen engine-rhi-offscreen-tests)
@@ -371,7 +372,7 @@ if(BUILD_TESTING)
     add_executable(engine-pipeline-cache-tests device/d3d12/cache-tests.cpp)
     target_link_libraries(engine-pipeline-cache-tests PRIVATE engine::render)
     add_test(NAME engine-pipeline-cache-tests COMMAND engine-pipeline-cache-tests)
-    if(NOT EMSCRIPTEN) # A header of its own takes the place of the browser's.
+    if(NOT EMSCRIPTEN) # Browser builds use another header.
         add_executable(engine-webgpu-draws-tests device/webgpu/draws-tests.cpp)
         target_include_directories(engine-webgpu-draws-tests BEFORE PRIVATE device/tests/stand-in)
         target_link_libraries(engine-webgpu-draws-tests PRIVATE engine::render)

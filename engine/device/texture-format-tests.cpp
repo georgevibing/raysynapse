@@ -4,8 +4,10 @@
 #include "../render/stream.hpp"
 #include "device.hpp"
 #include "hud.hpp"
+#include "map-budget.hpp"
 
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -74,14 +76,14 @@ void testSelection() {
     check(selectTextureFormat(Format::uastcsrgb, bcAndAstc) == Format::astc4x4srgb, "BC+ASTC sRGB -> astc4x4srgb");
     check(compressionSummary(bcAndAstc) == "astc4x4", "BC+ASTC summary");
 
-    // 5. None -> uncompressed fallback and says so
+    // 5. None -> uncompressed fallback, with the reason
     const CompressionSupport none{};
     check(selectTextureFormat(Format::uastc, none) == Format::rgba8, "None linear -> rgba8");
     check(selectTextureFormat(Format::uastcsrgb, none) == Format::srgb8, "None sRGB -> srgb8");
     check(compressionSummary(none).find("no hardware compression") != std::string::npos,
           "None summary explains uncompressed fallback");
 
-    // 6. Forced uncompressed overrides BC/ASTC/ETC2 and says so
+    // 6. Forced uncompressed overrides BC/ASTC/ETC2, with the reason
     const CompressionSupport forced{.bc = true, .astc = true, .etc2 = true, .forceUncompressed = true};
     check(selectTextureFormat(Format::uastc, forced) == Format::rgba8, "Forced linear -> rgba8");
     check(selectTextureFormat(Format::uastcsrgb, forced) == Format::srgb8, "Forced sRGB -> srgb8");
@@ -98,7 +100,7 @@ void testSelection() {
     check(supportsNativeFormat(Format::etc2, etc2Only) && !supportsNativeFormat(Format::uastc, bcAndAstc),
           "Universal format requires transcoding");
 
-    // Uploaded format mask formatting (I4)
+    // Formatting of the uploaded format mask.
     check(formatListFromMask(0) == "none", "Empty format mask -> none");
     check(formatListFromMask((1u << static_cast<unsigned>(Format::rgba8)) |
                              (1u << static_cast<unsigned>(Format::srgb8))) == "rgba8, srgb8",
@@ -130,6 +132,53 @@ void testSizesAndCharges() {
     Texture bad{"bad", 4, 4, 1, bogus, std::vector<std::uint8_t>(16)};
     rejectsContaining<std::invalid_argument>([&] { (void)map_detail::charge(bad); }, "unknown(99)", "format",
                                              "charge rejects unknown format by name");
+}
+
+// A device that reports free memory limits a set of maps by it. Without a report, mapBudget covers every set in use.
+void testMapRoom() {
+    using engine::gpu::detail::MapBudget;
+    using engine::gpu::detail::MapCharge;
+    constexpr std::uint64_t MiB = 1 << 20;
+    const auto charge = [](std::uint64_t textures) {
+        auto next = MapCharge::table(4, 64);
+        next.image(textures * MiB, textures * MiB);
+        return next;
+    };
+    const auto make = [](std::shared_ptr<int> spare) { return spare ? std::move(spare) : std::make_shared<int>(1); };
+    MapBudget<int, 2> reported;
+    reported.replace(charge(200), 400 * MiB, make);
+    const auto* kept = reported.active();
+    check(kept && reported.usage().textures == 200 * MiB, "A large card takes a set above 96 MiB");
+    rejectsContaining<std::length_error>([&] { reported.replace(charge(400), 400 * MiB, make); }, "needs 401 MiB", "300 MiB are available",
+                                         "A refusal names the need and the free amount");
+    check(reported.active() == kept && !reported.failed(), "A refusal keeps the accepted maps");
+    rejectsContaining<std::invalid_argument>([&] { (void)charge(0); }, "cannot create", "size and format", "An image without memory is refused");
+    bool spared = false;
+    const auto watched = [&](std::shared_ptr<int> spare) {
+        spared = spare != nullptr;
+        return make(std::move(spare));
+    };
+    const auto retire = [&] { // The first frame holds the new set afterwards, and the one before it is the spare.
+        reported.submitted(0);
+        reported.replace(charge(50), 400 * MiB, make);
+        reported.submitted(0);
+    };
+    retire();
+    reported.replace(charge(200), 100 * MiB, watched);
+    check(spared, "A spare of the same size is used again when little is free");
+    retire();
+    reported.replace(charge(250), 100 * MiB, watched);
+    check(!spared, "A spare of another size is released before a set that needs its memory");
+
+    MapBudget<int, 2> unknown;
+    unknown.replace(charge(200), {}, make);
+    unknown.submitted(0); // A frame in flight holds the first set.
+    rejectsContaining<std::length_error>([&] { unknown.replace(charge(200), {}, make); }, "needs 401 MiB", "111 MiB are available",
+                                         "Without a report the sets in flight count");
+    unknown.replace(charge(50), {}, make);
+    unknown.submitted(0);
+    unknown.replace(charge(200), {}, make);
+    check(unknown.active() != nullptr, "A retired set returns its memory");
 }
 
 void testPaths() {
@@ -192,6 +241,7 @@ void testPaths() {
 int main() {
     testSelection();
     testSizesAndCharges();
+    testMapRoom();
     testPaths();
     if (failures) {
         std::cerr << failures << " texture format check(s) failed\n";

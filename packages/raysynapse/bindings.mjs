@@ -314,7 +314,7 @@ export const classes = [
   },
   {
     cpp: 'engine::animation::Swing', file: swings,
-    methods: { Swing: { to: 'SceneObject.swing', overloads: 2 }, wind: { to: 'Swing.wind', overloads: 2 }, rest: 'Swing.rest', chains: 'Swing.chains', apply: skipped('inside the frame loop') },
+    methods: { Swing: { to: 'SceneObject.swing', overloads: 2 }, wind: { to: 'Swing.wind', overloads: 2 }, air: { to: 'Swing.air', overloads: 2 }, rest: 'Swing.rest', chains: 'Swing.chains', apply: skipped('inside the frame loop') },
   },
 ];
 
@@ -403,7 +403,7 @@ const inputs = {
         Devices: { to: 'createDevices', overloads: 2 }, poll: 'Devices.poll', advance: 'Devices.advance', now: 'Devices.now', events: 'Devices.events', list: 'Devices.list', find: 'Devices.find',
         keyboard: 'Devices.keyboard', mouse: 'Devices.mouse', touch: 'Devices.touch', connect: 'Devices.connect', disconnect: 'Devices.disconnect', post: { to: 'Devices.post', overloads: 2 },
         focusLost: 'Devices.focusLost', capture: 'Devices.capture', captured: 'Devices.captured', pointer: 'Devices.pointer', contacts: 'Devices.contacts', rumble: 'Devices.rumble', stopRumble: 'Devices.stopRumble',
-        pressed: 'Devices.pressed', record: 'Devices.record', recording: 'Devices.recording', play: 'Devices.play', stop: 'Devices.stop', playing: 'Devices.playing', interrupted: 'Devices.interrupted', label: 'Devices.label',
+        pressed: 'Devices.pressed', record: 'Devices.record', recordingFull: 'Devices.recordingFull', recording: 'Devices.recording', play: 'Devices.play', stop: 'Devices.stop', playing: 'Devices.playing', interrupted: 'Devices.interrupted', label: 'Devices.label',
         write: skipped('a page has text fields'), writing: skipped('a page has text fields'), typed: skipped('a page has text fields'), use: skipped('a page prevents the default itself'),
       },
     },
@@ -646,7 +646,7 @@ const animations = {
       methods: {
         Animator: 'Graph.animator', bind: 'Animator.bind', graph: 'Animator.graph', set: { to: 'Animator.set', overloads: 8 }, trigger: { to: 'Animator.trigger', overloads: 2 }, reset: { to: 'Animator.reset', overloads: 2 }, get: 'Animator.get',
         reverseEvents: 'Animator.reverseEvents', reach: 'Animator.reach', look: 'Animator.look', update: 'Animator.update', solve: 'Animator.solve', apply: 'Animator.apply', locals: 'Animator.joints', weights: 'Animator.weights',
-        rootMotion: 'Animator.rootMotion', events: 'Animator.events', state: 'Animator.state', phase: 'Animator.phase', transitioning: 'Animator.transitioning',
+        rootMotion: 'Animator.rootMotion', events: 'Animator.events', droppedEvents: 'Animator.droppedEvents', state: 'Animator.state', phase: 'Animator.phase', transitioning: 'Animator.transitioning',
       },
     },
   ],

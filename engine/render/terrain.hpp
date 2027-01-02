@@ -2,7 +2,7 @@
 // Heightfield terrain from caller heights. Chunks at levels of detail chosen by screen error,
 // skirts against cracks, CPU height, normal and ray queries, and edits of a rectangle. The
 // terrain holds a copy of the heights and a fixed number of chunk slots. It draws through
-// ordinary static draws: TerrainScene puts the slots in a scene you own, and
+// ordinary static draws: TerrainScene puts the slots in a caller-owned scene, and
 // stage::TerrainModel (engine/stage/terrain.hpp) puts them on a Stage. See docs/terrain.md.
 //
 // Needs GLM only. Nothing allocates after construction: update(), edit() and the queries
@@ -1007,7 +1007,7 @@ template <class Device> void checkTerrainDevice(const Device& device) {
                                         "Quality::computeBend = false and Quality::materialMaps = false");
 }
 
-// Terrain slots in a scene you own: one node, one draw and one block of vertices and indices
+// Terrain slots in a caller-owned scene: one node, one draw and one block of vertices and indices
 // for each slot, appended at construction. Create it before the renderer or device that draws
 // the scene. Keep the scene and the terrain alive and at the same address while it is used.
 // Hidden slots have their node made invisible. Do not move the nodes: the terrain is placed by

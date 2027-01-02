@@ -136,9 +136,9 @@ export function squeeze(text) {
   return out;
 }
 
-// What the compiler or tidy made up ends in a number like this. No word of WGSL does.
+// Generated names end in such a number. No keyword of WGSL does.
 const made = /^[A-Za-z_]\w*(?:_|q)\d+$/, letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-// The short words that WGSL keeps for itself.
+// Short reserved words of WGSL.
 const kept = 'as asm do fn for get if let mod mut new nil of pub ref set std try use var'.split(' ');
 const nth = (i) => (i < 52 ? '' : nth(Math.floor(i / 52) - 1)) + letters[i % 52];
 

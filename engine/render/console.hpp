@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-// A log and a console for whoever makes the game. See docs/console.md.
+// In-game log and developer console. See docs/console.md.
 namespace engine::render {
 
 enum class LogLevel : std::uint8_t { detail, info, warning, error };
@@ -31,15 +31,15 @@ enum class LogLevel : std::uint8_t { detail, info, warning, error };
 }
 
 struct LogLine {
-    std::uint64_t number = 0; // Counts all lines since the log began.
-    double seconds = 0;       // Since the log began.
+    std::uint64_t number = 0; // Counts all lines since the log was created.
+    double seconds = 0;       // Since the log was created.
     LogLevel level = LogLevel::info;
     std::string topic, text;
-    unsigned repeats = 1; // How often it came in a row.
+    unsigned repeats = 1; // Number of consecutive occurrences.
 };
 
 namespace detail {
-inline void appendQuoted(std::string& out, std::string_view text) { // As JSON.
+inline void appendQuoted(std::string& out, std::string_view text) { // As a JSON string.
     out += '"';
     for (const char c : text)
         if (c == '"' || c == '\\')
@@ -54,8 +54,8 @@ inline void appendQuoted(std::string& out, std::string_view text) { // As JSON.
 }
 } // namespace detail
 
-// Keeps the last lines in memory and passes each one on. Any thread may write. The renderer writes to the
-// active log. Warnings and errors that nobody takes with pass() go to the standard error output.
+// Keeps the most recent lines and forwards each new one to a sink. Thread-safe. The renderer writes to the
+// active log. Without a sink, warnings and errors go to stderr.
 class Log {
   public:
     using Sink = std::function<void(const LogLine&)>;
@@ -64,7 +64,7 @@ class Log {
     Log(const Log&) = delete;
     Log& operator=(const Log&) = delete;
 
-    void start() { current().store(this); } // The renderer writes here from now on.
+    void start() { current().store(this); } // Makes this the active log.
     void stop() {
         Log* own = this;
         current().compare_exchange_strong(own, nullptr);
@@ -80,7 +80,7 @@ class Log {
         if (!lines.empty() && lines.back().level == level && lines.back().topic == topic && lines.back().text == text) {
             ++lines.back().repeats;
             lines.back().seconds = seconds;
-            return; // The sink has heard it.
+            return; // Repeats are not forwarded.
         }
         if (lines.size() == room)
             lines.pop_front();
@@ -90,7 +90,7 @@ class Log {
         else if (level >= LogLevel::warning)
             print(topic, text);
     }
-    // Takes lines of a topic from this level on. Without a topic it holds for all that have no level of their own.
+    // Minimum level for a topic. Without a topic it applies to all topics that have no level of their own.
     void show(LogLevel from, std::string_view topic = {}) {
         const std::lock_guard guard(mutex);
         if (topic.empty())
@@ -98,13 +98,13 @@ class Log {
         else
             least.insert_or_assign(std::string(topic), from);
     }
-    // Hears each new line, on the thread that writes it and one after another. It must not write to this log.
-    // A repeated line is told once. Send them to your own file or crash report from here.
+    // Sink for new lines, for example a file or a crash reporter. Calls are serialized and run on the writing
+    // thread. The sink must not write to this log. A repeated line is forwarded once.
     void pass(Sink to) {
         const std::lock_guard guard(mutex);
         sink = std::move(to);
     }
-    // The newest lines, oldest first.
+    // The most recent lines, oldest first.
     [[nodiscard]] std::vector<LogLine> last(std::size_t most = SIZE_MAX, LogLevel from = LogLevel::detail) const {
         const std::lock_guard guard(mutex);
         std::vector<LogLine> out;
@@ -163,18 +163,18 @@ inline void writeLog(LogLevel level, std::string_view topic, std::string_view te
 struct ConsoleRange {
     double low = -INFINITY, high = INFINITY;
 };
-// Settings and commands with names, for a line on the screen, a file, a script or a tool:
-//   fog.density 0.02     sets it          fog.density      says what it is
-//   spawn crate 3        runs a command   help fog         lists what has these letters
-// One thread uses it. What it names must outlive its entry.
+// Named settings and commands for a console line, a file, a script or a tool:
+//   fog.density 0.02     sets a value     fog.density      prints value and help
+//   spawn crate 3        runs a command   help fog         searches the entries
+// Not thread-safe. Referenced variables must outlive their entries.
 class Console {
   public:
     using Words = std::span<const std::string>;
     struct Entry {
         std::string help;
-        std::function<std::string()> read;          // Of a setting. Commands have none.
-        std::function<std::string(Words)> run;      // Changes the setting or does the work. Answers in words.
-        std::function<std::vector<std::string>()> choices; // For suggestions. May be empty.
+        std::function<std::string()> read;          // Current value. Empty for commands.
+        std::function<std::string(Words)> run;      // Sets the value or runs the command. Returns the reply.
+        std::function<std::vector<std::string>()> choices; // Completion candidates. May be empty.
         std::string kind, first;                    // "number", "switch", "text", "choice" or "command".
         ConsoleRange range;
     };
@@ -184,7 +184,7 @@ class Console {
     Console(const Console&) = delete;
     Console& operator=(const Console&) = delete;
 
-    // Lets tools outside the game reach it, such as window.game.console in the starter's page.
+    // Makes this the active console for external tools, such as window.game.console in the starter's page.
     void start() { current() = this; }
     void stop() {
         if (current() == this)
@@ -192,28 +192,30 @@ class Console {
     }
     [[nodiscard]] static Console* active() { return current(); }
 
-    // A setting is a variable of yours. `changed` runs after each change. A name may have dots: "sun.height".
+    // Registers a variable as a setting. `changed` is called after each change. Names may contain dots:
+    // "sun.height".
     void add(std::string name, bool& value, std::string help = {}, std::function<void()> changed = {});
     void add(std::string name, float& value, std::string help = {}, ConsoleRange range = {}, std::function<void()> changed = {});
     void add(std::string name, int& value, std::string help = {}, ConsoleRange range = {}, std::function<void()> changed = {});
     void add(std::string name, std::string& value, std::string help = {}, std::function<void()> changed = {});
-    // One of several, by name. Works with any enum.
+    // A setting with named values, for example an enum.
     template <class T>
     void add(std::string name, T& value, std::vector<std::pair<std::string, T>> names, std::string help = {}, std::function<void()> changed = {});
-    // Does something and answers in words. An exception becomes its answer.
+    // Registers a command. The returned text is the reply. An exception is reported as the reply.
     void command(std::string name, std::string help, std::function<std::string(Words)> work,
                  std::function<std::vector<std::string>()> choices = {});
-    void remove(std::string_view name); // Before what it names goes away.
+    void remove(std::string_view name); // Required before the referenced variable is destroyed.
 
-    // Runs a line. Several may follow each other after ';' or on lines of their own. '#' begins a comment.
-    // `good` tells whether all of them worked.
+    // Runs one or more commands, separated by ';' or line breaks. '#' starts a comment. `good` receives
+    // whether all succeeded.
     std::string run(std::string_view line, bool* good = nullptr);
-    // What the last word could become, best first.
+    // Completions for the last word, best match first.
     [[nodiscard]] std::vector<std::string> suggest(std::string_view line, std::size_t most = 8) const;
-    // Lines that bring back every setting that is no longer as it was added. Keep them in a file for run().
+    // Commands that restore every setting that differs from its initial value. Can be saved and passed to
+    // run().
     [[nodiscard]] std::string changes() const;
     [[nodiscard]] const std::map<std::string, Entry, std::less<>>& entries() const { return all; }
-    [[nodiscard]] std::string json() const; // All settings and commands, for a tool.
+    [[nodiscard]] std::string json() const; // All settings and commands.
 
   private:
     struct Bad : std::runtime_error {
@@ -238,7 +240,7 @@ class Console {
     }
 };
 
-// ---- The rest is how it works ----
+// ---- Implementation ----
 
 inline Console::Console() {
     command("help", "Lists settings and commands. help WORD lists those with the word", [this](Words words) {
@@ -248,9 +250,9 @@ inline Console::Console() {
                 out += (out.empty() ? "" : "\n") + describe(name, entry);
         return out.empty() ? "Nothing has \"" + words[0] + "\"" : out;
     });
-    command("reset", "Brings back the first value: reset NAME, or reset all", [this](Words words) -> std::string {
+    command("reset", "Restores the initial value: reset NAME, or reset all", [this](Words words) -> std::string {
         if (words.empty())
-            throw Bad("Say which: reset NAME, or reset all");
+            throw Bad("Name a setting: reset NAME, or reset all");
         std::vector<std::string> names;
         for (const auto& [name, entry] : all)
             if (entry.read && (words[0] == "all" || words[0] == name))
@@ -260,21 +262,21 @@ inline Console::Console() {
         for (const auto& name : names)
             if (const auto& entry = all.at(name); entry.read() != entry.first)
                 entry.run(std::array{entry.first});
-        return words[0] == "all" ? "All settings are as they were at first" : describe(names[0], all.at(names[0]));
+        return words[0] == "all" ? "All settings have their initial values" : describe(names[0], all.at(names[0]));
     });
     command("toggle", "Turns a switch on or off: toggle NAME", [this](Words words) -> std::string {
         const auto found = words.empty() ? all.end() : all.find(words[0]);
         if (found == all.end() || found->second.kind != "switch")
-            throw Bad(words.empty() ? "Say which: toggle NAME" : "\"" + words[0] + "\" is no switch");
+            throw Bad(words.empty() ? "Name a setting: toggle NAME" : "\"" + words[0] + "\" is not an on/off setting");
         return found->second.run(std::array<std::string, 1>{found->second.read() == "on" ? "off" : "on"});
     });
-    command("changes", "Lists every setting that is not as it was at first", [this](Words) {
+    command("changes", "Lists the settings that differ from their initial values", [this](Words) {
         auto out = changes();
         if (!out.empty())
             out.pop_back();
-        return out.empty() ? "Nothing has changed" : out;
+        return out.empty() ? "All settings have their initial values" : out;
     });
-    command("log", "Shows the last lines. log TOPIC LEVEL takes a topic from detail, info, warning or error on", [](Words words) -> std::string {
+    command("log", "Shows the latest messages. log TOPIC LEVEL sets the lowest level to keep for a topic: detail, info, warning or error", [](Words words) -> std::string {
         auto* const active = Log::active();
         if (!active)
             throw Bad("No log is running");
@@ -331,7 +333,7 @@ void Console::number(std::string name, T& value, std::string help, ConsoleRange 
                                   const auto* const end = word.data() + word.size();
                                   const auto [stopped, problem] = std::from_chars(word.data() + (word.starts_with('+') ? 1 : 0), end, next);
                                   if (problem != std::errc() || stopped != end || !std::isfinite(double(next)))
-                                      throw Bad("\"" + word + "\" is no " + (std::is_integral_v<T> ? "whole number" : "number") + " that fits");
+                                      throw Bad("\"" + word + "\" is not a valid " + (std::is_integral_v<T> ? "whole number" : "number"));
                                   if (double(next) < range.low || double(next) > range.high)
                                       throw Bad(word + " is outside " + text(range.low) + " to " + text(range.high));
                                   value = next;
@@ -388,7 +390,7 @@ void Console::add(std::string name, T& value, std::vector<std::pair<std::string,
                                       }
                                       known += (known.empty() ? "" : ", ") + word;
                                   }
-                                  throw Bad("\"" + words[0] + "\" is none of " + known);
+                                  throw Bad("\"" + words[0] + "\" is not valid. Use one of: " + known);
                               },
                               .choices = choices, .kind = "choice", .first = {}, .range = {}});
 }
@@ -415,7 +417,7 @@ inline std::string Console::describe(const std::string& name, const Entry& entry
 inline std::string Console::one(const std::vector<std::string>& words) {
     const auto found = all.find(words[0]);
     if (found == all.end())
-        throw Bad("Nothing is called \"" + words[0] + "\"" + nearest(words[0]));
+        throw Bad("There is no setting or command \"" + words[0] + "\"" + nearest(words[0]));
     const auto& [name, entry] = *found;
     if (entry.read && words.size() == 1)
         return describe(name, entry);
@@ -494,7 +496,7 @@ inline std::string Console::quoted(const std::string& word) {
         out += c == '"' || c == '\\' ? std::string{'\\', c} : std::string{c};
     return out + '"';
 }
-// The name with the fewest letters to change, if it is close.
+// The name with the smallest edit distance, if it is close.
 inline std::string Console::nearest(std::string_view name) const {
     std::string best;
     std::size_t fewest = std::max<std::size_t>(2, name.size() / 3) + 1;
@@ -535,7 +537,7 @@ inline std::vector<std::string> Console::suggest(std::string_view line, std::siz
                 if (name == "help" || (name == "reset" && entry.read) || entry.kind == "switch")
                     pool.push_back(other);
     }
-    // Those that begin with the letters come first, then those that have them somewhere.
+    // Prefix matches first, then matches elsewhere in the word.
     for (const bool front : {true, false})
         for (const auto& word : pool)
             if (const auto at = word.find(begun); out.size() < most && at != std::string::npos && (at == 0) == front)
@@ -560,7 +562,7 @@ inline std::string Console::json() const {
             out += ",\"value\":";
             const auto value = entry.read();
             if (entry.kind == "number")
-                out += value.find_first_of("ni") == std::string::npos ? value : "null"; // JSON has no nan and inf.
+                out += value.find_first_of("ni") == std::string::npos ? value : "null"; // JSON has no NaN or infinity.
             else if (entry.kind == "switch")
                 out += value == "on" ? "true" : "false";
             else

@@ -17,16 +17,16 @@
 namespace engine::gpu {
 // Directions and steps on each side: low 4 x 9, medium 6 x 10, high 8 x 20 per light point, or
 // low 2 x 4, medium 3 x 6, high 4 x 10 per pixel where a view has no light points.
-// Traced follows rays through the meshes instead, for contact and lamp shadows in bounce light.
-// It needs DiffuseLight::probes. Without them it draws as high. Pipeline::occlusionTraced tells.
+// Traced casts rays through the meshes instead, for contact and lamp shadows in bounce light. It needs
+// DiffuseLight::probes and falls back to high without them. Pipeline::occlusionTraced reports the result.
 enum class OcclusionQuality { low, medium, high, traced };
 
 // Darkens ambient, environment, probe and bounce light where nearby geometry hides the
 // sky. Never darkens the sun, local lights or emission. Photometric raster only.
 struct AmbientOcclusion {
     bool enabled = false;
-    float radius = .5f;   // Metres in the world. Geometry further than this does not occlude. (0, 16].
-    float strength = 1;   // 1 applies the whole term, 0 none. [0, 1].
+    float radius = .5f;   // World-space radius in metres. Geometry beyond it does not occlude. (0, 16].
+    float strength = 1;   // 1 applies the full term, 0 none. [0, 1].
     OcclusionQuality quality = OcclusionQuality::medium;
     bool operator==(const AmbientOcclusion&) const = default;
 };
@@ -48,7 +48,7 @@ inline void validateOcclusion(const AmbientOcclusion& o) {
     if (o.quality < OcclusionQuality::low || o.quality > OcclusionQuality::traced)
         throw std::invalid_argument("AmbientOcclusion::quality must be low, medium, high or traced");
 }
-// What this view can draw. The rays need the mesh trees and the probes.
+// The quality this view can draw. Traced needs the mesh trees and the probes.
 inline AmbientOcclusion supportedOcclusion(AmbientOcclusion o, bool probes) {
     if (o.quality == OcclusionQuality::traced && !probes)
         o.quality = OcclusionQuality::high;
@@ -58,7 +58,7 @@ inline AmbientOcclusion supportedOcclusion(AmbientOcclusion o, bool probes) {
 // An occluder fades out from 0.9 to 1.1 times the radius, so one crossing the radius does
 // not pop. The reference has a hard edge at the radius; the fade is centred on it.
 inline constexpr double occlusionFalloff = .2;
-// The farthest sample from a pixel, as a fraction of the view height.
+// Maximum sample distance from a pixel, as a fraction of the view height.
 inline constexpr double occlusionReach = .25;
 
 // Constants of shaders/ambient-occlusion.slang, one block per view and frame.
@@ -122,7 +122,7 @@ inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 
     return f;
 }
 
-// Where a view looks from, to tell a jump of the camera from ordinary motion.
+// Camera pose of a view, used to separate a camera cut from ordinary motion.
 struct OcclusionCamera {
     glm::vec3 eye{0}, forward{0};
 };
@@ -165,13 +165,14 @@ inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcc
                                    bool accumulate, bool earlyPoints = false) {
     if (!settings.enabled)
         return {};
-    // A reset hides whether the camera jumped or only the lens or an effect changed.
+    // After a reset a camera jump cannot be told apart from a change of lens or effects.
     constexpr float translation = .25f, directionCosine = .94f;
     const bool still = !reset || (glm::length(camera.eye - track.camera.eye) <= translation &&
                                   glm::dot(camera.forward, track.camera.forward) >= directionCosine);
     const bool same = track.valid && track.settings == settings && track.width == width &&
                       track.height == height && !cut && still;
-    // A few rays a pixel need the frames before, also in a view that itself keeps none.
+    // At a few rays per pixel the traced term needs temporal accumulation, also in a view without its
+    // own history.
     accumulate = accumulate || settings.quality == OcclusionQuality::traced;
     // No motion or history is needed to filter a new field. At light points the
     // complete camera depth already exists, so shade from this field on a cut.
@@ -179,7 +180,7 @@ inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcc
     return {true, same, same && accumulate && !reset, same && reset, track.parity, 1 - track.parity,
             unsigned(track.frames % 1024), camera, current};
 }
-// After the passes are recorded.
+// Call after the passes are recorded.
 inline void occlusionRecorded(OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
                               unsigned height, const OcclusionStep& step) {
     track = {settings, step.camera, width, height, step.write, track.frames + 1, true};
@@ -287,7 +288,7 @@ struct OcclusionImage {
     // interpolation is exact there. Where the four pixels around do not lie on one plane,
     // at an edge or a crease, the nearest pixel decides. Off its centre that depth puts the
     // point above or below a grazing surface: see docs/ambient-occlusion.md, limits. Where
-    // one of the four is the sky nothing is known, as off the screen: on a grazing floor
+    // one of the four is the sky the depth is undefined, as outside the screen: on a grazing floor
     // the nearest depth would lift the point above the floor beside the horizon.
     [[nodiscard]] std::optional<double> surface(glm::dvec2 pixel) const {
         const glm::dvec2 t = pixel - .5, base = glm::floor(t), f = t - base;
@@ -310,7 +311,7 @@ struct OcclusionImage {
     // The surface point at continuous pixel coordinates, as the shader reconstructs it.
     [[nodiscard]] std::optional<glm::dvec3> position(glm::dvec2 pixel) const {
         if (!(pixel.x >= 0 && pixel.y >= 0 && pixel.x < width && pixel.y < height))
-            return std::nullopt; // Off the screen nothing is known.
+            return std::nullopt; // Undefined outside the screen.
         const auto depth = surface(pixel);
         if (!depth)
             return std::nullopt;

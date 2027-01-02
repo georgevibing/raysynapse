@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TIERS, computer, pickQuality, qualityLabel, renderSize, startTier } from './template/host/web/support.js';
+import { TIERS, computer, pickQuality, progress, qualityLabel, renderSize, startTier } from './template/host/web/support.js';
 
 const web = join(import.meta.dirname, 'template/host/web');
 const order = Object.keys(TIERS);
@@ -149,4 +149,14 @@ test('the page keeps its controls out of the way until play and loads nothing fr
   assert.deepEqual([...page.matchAll(/(?:src|href)="([^"]*)"/g)].map((found) => found[1]), ['data:,', '@GAME_DOWNLOAD@', './host.js']);
   assert.deepEqual([...host.matchAll(/from '([^']+)'|import\('([^']+)'\)/g)].map((found) => found[1] ?? found[2]), ['./support.js', './game.js']);
   assert.doesNotMatch(host, /webgl|experimental-webgl/i);
+});
+
+test('the page waits while programs become ready, then ten seconds without one', () => {
+  const waits = progress();
+  // A slow browser: one program every four seconds, for a minute.
+  for (let time = 0, left = 15; left; time += 4000, --left) assert(waits(left, time), `${left} left`);
+  assert.equal(waits(0, 60000), false);
+  assert(waits(3, 70000) && waits(3, 79999), 'the next change of quality');
+  assert.equal(waits(3, 80000), false, 'nothing finished for ten seconds');
+  assert(waits(2, 90000), 'one more is ready');
 });

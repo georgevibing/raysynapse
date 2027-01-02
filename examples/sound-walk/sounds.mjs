@@ -71,7 +71,7 @@ export const sounds = {
   'clap': () => { const random = noise(31); return make(0.2, (t) => 0.8 * random() * (Math.exp(-90 * t) + 0.5 * Math.exp(-70 * Math.abs(t - 0.012)) * (t > 0.012)) * Math.min(1, (0.2 - t) * 50)) },
   'drone-low': rotor(82, 0.72), 'drone-high': rotor(164, 0.84),
   'beacon': () => make(2, (t) => 0.35 * (Math.sin(TAU * 110 * t) + 0.5 * Math.sin(TAU * 165 * t)) * (0.55 + 0.45 * Math.sin(TAU * 1.5 * t))),
-  // A small robot talks: a buzz through two bands that move with each syllable. Nobody's voice.
+  // Synthetic robot speech: a buzz through two formants that change with each syllable.
   'message': () => {
     const vowels = [[730, 1090], [270, 2290], [300, 870], [530, 1840], [660, 1720], [440, 1020]], order = [3, 0, 1, 4, 2, 0, 5, 1, 3, 0]
     const state = [[0, 0], [0, 0]], random = noise(41)

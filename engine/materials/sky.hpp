@@ -7,25 +7,24 @@
 #include <glm/gtc/packing.hpp>
 #include <charconv>
 #include <filesystem>
-#include <fstream> // For games that rely on it. Nothing here uses it.
+#include <fstream> // Kept for applications that include it through this header. Not used here.
 #include <iterator>
 
-// One panorama as the sky behind the scene. The same picture bakes the light and the reflections
-// with bakeEnvironment. See docs/sky.md. Longitude and latitude follow environment.hpp: +Y is up,
-// the middle of the picture is +X and three quarters across is +Z.
+// A panorama as the visible sky. The same image is the input of bakeEnvironment for lighting and reflections. See
+// docs/sky.md. Equirectangular, as in environment.hpp: +Y is up, the centre is +X and three quarters across is +Z.
 namespace engine::materials {
 
-// Scene-linear RGB, row by row from the top.
+// Scene-linear RGB in rows from the top.
 struct Panorama {
     uint32_t width = 0, height = 0;
     std::vector<glm::vec3> pixels;
 };
 
-// What Quality::sky takes: shared-exponent texels, four bytes each, with every smaller level.
+// Input of Quality::sky: RGB9E5 texels with a complete mip chain.
 struct SkyPicture {
     static constexpr uint32_t maxWidth = 8192, maxHeight = 4096;
     uint32_t width = 0, height = 0, levels = 0;
-    std::vector<uint32_t> rgb9e5; // Tightly packed levels, largest first.
+    std::vector<uint32_t> rgb9e5; // Tightly packed mip levels, largest first.
 };
 
 inline void validateSkyPicture(const SkyPicture& sky) {
@@ -43,7 +42,7 @@ inline void validateSkyPicture(const SkyPicture& sky) {
         throw std::invalid_argument("A sky picture needs all its levels. Make it with makeSkyPicture");
 }
 
-// Give the picture and the baked light the same panorama and the same turn.
+// Use the same panorama and rotation for the sky picture and the baked light.
 inline SkyPicture makeSkyPicture(uint32_t width, uint32_t height, std::span<const glm::vec3> radiance) {
     if (width < 4 || height < 2 || width > SkyPicture::maxWidth || height > SkyPicture::maxHeight)
         throw std::invalid_argument("A sky picture has 4 to 8192 columns and 2 to 4096 rows. Make this one smaller");
@@ -68,8 +67,8 @@ inline SkyPicture makeSkyPicture(uint32_t width, uint32_t height, std::span<cons
 }
 inline SkyPicture makeSkyPicture(const Panorama& p) { return makeSkyPicture(p.width, p.height, p.pixels); }
 
-// Turn the picture about the vertical axis, in whole columns. A quarter turn (pi / 2) moves what
-// stood at +X to +Z. Do this before makeSkyPicture and bakeEnvironment, so both agree.
+// Rotates the panorama about the vertical axis in whole columns. A rotation by pi / 2 moves the content at +X to +Z.
+// Apply it before makeSkyPicture and bakeEnvironment.
 inline void turnPanorama(Panorama& p, float radians) {
     if (!p.width || p.pixels.size() != size_t(p.width) * p.height || !std::isfinite(radians))
         throw std::invalid_argument("turnPanorama needs a whole panorama and a finite angle");
@@ -81,8 +80,7 @@ inline void turnPanorama(Panorama& p, float radians) {
     }
 }
 
-// Read a Radiance .hdr panorama, the format most sky libraries offer. Rows run from the top and
-// columns from the left (-Y H +X W), which is how tools write them.
+// Reads a Radiance .hdr panorama with rows from the top and columns from the left (-Y H +X W).
 inline Panorama readRadianceHdr(std::span<const std::byte> bytes, std::string_view name = "sky.hdr") {
     const auto fail = [&](const std::string& why) -> void {
         throw std::runtime_error(std::string(name) + ": " + why + ". Export it again as a Radiance .hdr panorama");
@@ -105,7 +103,7 @@ inline Panorama readRadianceHdr(std::span<const std::byte> bytes, std::string_vi
     for (std::string text = line(); !text.empty(); text = line()) {
         if (text.starts_with("FORMAT=") && text != "FORMAT=32-bit_rle_rgbe")
             fail("the colours are stored as " + text.substr(7) + ", not as RGB");
-        if (text.starts_with("EXPOSURE=")) { // Files hold radiance times each exposure in turn.
+        if (text.starts_with("EXPOSURE=")) { // The stored values are the radiance multiplied by every EXPOSURE entry.
             float value = 0;
             const auto* first = text.data() + 9;
             const auto* last = text.data() + text.size();
@@ -182,7 +180,7 @@ inline Panorama readRadianceHdr(std::span<const std::byte> bytes, std::string_vi
                 fail("a colour is too bright to read");
     return out;
 }
-// The same from a file.
+// Reads the panorama from a file.
 inline Panorama loadRadianceHdr(const std::filesystem::path& path) {
     const auto name = path.filename().string();
     render::detail::InputFile file(path);

@@ -261,7 +261,8 @@ void reflections() {
             place(again.begun, fo::surfaces) < place(again.begun, fo::reflections) && again.trace.got.size() == 1, "The capture misses what clusters find again");
 }
 
-// An adapter with hardware rays builds their trees in this frame, so before() lends them just in time.
+// An adapter with hardware ray tracing builds its acceleration structures in this frame, so before() provides them
+// immediately before use.
 void rays() {
     Frame frame;
     auto& light = frame.parts.bounce;

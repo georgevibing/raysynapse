@@ -17,5 +17,5 @@ export const tangents = {
 export function generateTangents(...lists) {
   if (ready) return glue.generateTangents(...lists);
   tangents.missed = true;
-  throw Error('The tool for tangents is not there yet');
+  throw Error('The tangent generator has not loaded yet');
 }

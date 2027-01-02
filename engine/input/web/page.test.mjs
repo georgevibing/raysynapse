@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Plays with the test page in real browsers: keys, mouse and touch by the browser's own test commands, gamepads
-// by a stand-in for navigator.getGamepads, because no browser can pretend to have one.
+// Tests the page in real browsers. Keys, mouse and touch use the automation protocol of the browser. Gamepads use a
+// mock of navigator.getGamepads.
 //   emcmake cmake -S . -B out/input-web -DENGINE_BUILD_INPUT=ON -DBUILD_TESTING=ON && cmake --build out/input-web
 //   PLAYWRIGHT_PATH=<folder of playwright-core> ENGINE_INPUT_PAGE=out/input-web/engine/input node --test engine/input/web/page.test.mjs
 // ENGINE_INPUT_BROWSERS names others than chromium, such as chromium,webkit. ENGINE_INPUT_WEBKIT is the program of

@@ -60,7 +60,7 @@ class LightingStudio {
                            .canvas = "#proof",
                            .debug = debug,
                            .softwareAdapter = software,
-                           .repeatable = true}; // The pictures are compared, also the first one after a change of size.
+                           .repeatable = true}; // The images are compared, including the first one after a resize.
         quality.shadowResolution = 512;
         quality.tracing = tracing;
         quality.computeBend = compute;

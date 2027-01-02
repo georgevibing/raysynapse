@@ -370,6 +370,8 @@ void Context::createDevice(const Config& config) {
         }
     }
 #endif
+    if (features.samplerAnisotropy)
+        anisotropy = std::min(16.f, properties.limits.maxSamplerAnisotropy);
 
     const float priority = 1;
     VkDeviceQueueCreateInfo queues{};
@@ -463,6 +465,7 @@ void Context::bindVertex(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer, Vk
 }
 
 Context::Context(const Config& config, bool requestRays) : requested{config.width, config.height}, vsync(config.vsync) {
+    reserved = std::uint64_t(config.reservedMiB) << 20;
     rays.requested = requestRays;
     try {
         if (config.trackMemory) memory.emplace();
@@ -791,9 +794,9 @@ void Context::reserveSplit() {
         return;
     const VkCommandBufferAllocateInfo allocation{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
                                                   flight.pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-    VkCommandBuffer spare{};
-    verify(vkAllocateCommandBuffers(device, &allocation, &spare), "Allocate Vulkan continuation");
-    flight.spare = spare;
+    VkCommandBuffer continuation{};
+    verify(vkAllocateCommandBuffers(device, &allocation, &continuation), "Allocate Vulkan continuation");
+    flight.spare = continuation;
 }
 
 VkCommandBuffer Context::split(VkCommandBuffer middle) {
@@ -947,7 +950,11 @@ void Context::submit() {
     if (diagnostics && diagnostics->faulted())
         wait(); // Do not unwind a transient upload while its buffers are in use.
 }
-std::optional<uint64_t> Context::headroom() const noexcept {
+std::optional<std::uint64_t> Context::headroom() const noexcept {
+    const auto local = localMemory();
+    return local ? std::optional(local->budget - std::min(local->budget, local->used)) : std::nullopt;
+}
+std::optional<Context::LocalMemory> Context::localMemory() const noexcept {
     if (!memoryBudget)
         return std::nullopt;
     VkPhysicalDeviceMemoryBudgetPropertiesEXT usage{
@@ -955,17 +962,16 @@ std::optional<uint64_t> Context::headroom() const noexcept {
     VkPhysicalDeviceMemoryProperties2 heaps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &usage};
     vkGetPhysicalDeviceMemoryProperties2(physical, &heaps);
     // Heaps are not interchangeable. Use the largest local heap, including
-    // shared device-local memory on unified-memory systems. Saturate at zero
-    // when the driver lowers a budget below the process's current usage.
-    std::optional<uint64_t> headroomBytes;
+    // shared device-local memory on unified-memory systems.
+    std::optional<LocalMemory> local;
     VkDeviceSize largest = 0;
     for (unsigned i = 0; i < heaps.memoryProperties.memoryHeapCount; ++i) {
         const auto& heap = heaps.memoryProperties.memoryHeaps[i];
         if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.size > largest && usage.heapBudget[i]) {
             largest = heap.size;
-            headroomBytes = usage.heapBudget[i] - std::min(usage.heapBudget[i], usage.heapUsage[i]);
+            local = {usage.heapBudget[i], usage.heapUsage[i] + reserved};
         }
     }
-    return headroomBytes;
+    return local;
 }
 } // namespace engine::gpu::vk

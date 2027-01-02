@@ -43,11 +43,11 @@ inline std::vector<MaterialMaps> bindMaterials(Scene& scene) {
     return maps;
 }
 
-// Where a device appended the two fallback maps. Anywhere until somebody has looked.
+// Indices of the two fallback maps in the scene. UINT32_MAX until they have been located.
 struct FallbackMaps {
     unsigned white = UINT32_MAX, flat = UINT32_MAX;
 };
-// Looks first where they were, so an edit does not search the images of the scene again.
+// Checks the previous indices first, which avoids a search through all images on every edit.
 inline FallbackMaps fallbackMaps(const Scene& scene, FallbackMaps last = {}) {
     const auto& images = scene.textures;
     const auto find = [&](unsigned at, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
@@ -82,8 +82,8 @@ inline std::vector<MaterialMaps> boundMaterials(const Scene& scene) {
         maps.push_back(boundMaterial(scene, m, fallback));
     return maps;
 }
-// All of them after an edit, or none when each material binds what `last` says. Most edits only move vertices, and then
-// nothing is allocated. A scene grows under its device, so there are never fewer materials than before.
+// The bindings of all materials after an edit, or an empty list if they equal `last`. Edits that only move vertices
+// therefore do not allocate. The number of materials never decreases.
 inline std::vector<MaterialMaps> reboundMaterials(const Scene& scene, std::span<const MaterialMaps> last,
                                                   const FallbackMaps& fallback) {
     std::vector<MaterialMaps> maps;

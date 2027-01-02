@@ -204,10 +204,17 @@ No adapter records a command for the effect. If the interface lacks an operation
 
 ### An effect on the finished picture
 
-Two to copy: `focus.hpp` changes the picture, and `outline.hpp` lies over it.
+**First ask whether it needs a pass of its own.** What changes each pixel after the exposure, such as a tint or a darker edge, does not. Write it into `psOutput` of the display step, in [output.slang](engine/device/shaders/output.slang):
 
-1. Write, hold and create the effect as in steps 1 to 5 above. It needs no step in `frame-order.hpp`.
-2. Decide its place in `output.hpp`. `Composition` holds what happens before the exposure is measured and the colours are mapped. An effect there needs the linear picture, so count it in `linear` of `Mapping`. A new member of `Stages` that is not counted throws. What only changes each pixel after the exposure belongs in the program of the display step, [output.slang](engine/device/shaders/output.slang), and counts in `linear` too. In `output.cpp`, `validateFinish` refuses wrong values of a new field of `Finish`, `finishEnabled` counts it if it sets the colours, and `revealLayer` clears it, or it stains the debug layers. `Overlays` holds what lies on top and never changes the next frame.
+1. Add a field to `Finish`. `validateFinish` in `transport.cpp` refuses wrong values.
+2. Take the value to the shader in `OutputFrame`. The comment in [output.hpp](engine/device/output.hpp) says what is free there and what else a larger struct changes.
+3. Count it in `linear` of `Mapping`, in `output.hpp` of `passes`. Otherwise the resolve makes the picture and the display step does not run.
+4. In [output.cpp](engine/device/output.cpp), `finishEnabled` counts it if it sets the colours, and `revealLayer` clears it, or it stains the debug layers.
+
+No adapter changes. Anything else is an effect with programs and images of its own. Two to copy: `focus.hpp` changes the picture, and `outline.hpp` lies over it.
+
+1. Write, hold and create it as in steps 1 to 5 of [an effect on the scene](#an-effect-on-the-scene). It needs no step in `frame-order.hpp`. If a field of `Finish` controls it, points 1 and 4 above hold too.
+2. Decide its place in `output.hpp` of `passes`. `Composition` holds what happens before the exposure is measured and the colours are mapped. An effect there needs the linear picture, so count it in `linear` of `Mapping`. A new member of `Stages` that is not counted throws. `Overlays` holds what lies on top and never changes the next frame.
 3. Each adapter constructs its `Composition` and its `Overlays` and says there which effects run. Change these calls.
 4. Record it in the same place of `output::picture` in `picture-steps.hpp`. If it needs something new from an adapter, add a field to `Screen`.
 
@@ -225,7 +232,7 @@ Two to copy: `focus.hpp` changes the picture, and `outline.hpp` lies over it.
 
 Look at the [limits](#limits-that-are-nearly-reached) first. There is no room for another texture, and little for a value.
 
-- **A value of a material**, such as a second roughness. Add it to [material.hpp](engine/render/material.hpp), or to [lobes.hpp](engine/render/lobes.hpp) if it belongs to a **lobe**, an extra layer of light such as clear coat, sheen, glass or hair. `renderer.hpp` packs it into the `Instance` of a draw. That struct stands in [frame.hpp](engine/render/frame.hpp) and again in [types.slang](engine/device/shaders/types.slang), and both must agree. It is full. Free are the first three of `inverseTranspose[3]` for a draw without lobes or a shader of the game, and four bits in `packLayers` for every draw. `detail` only looks free. Compare your value beside `unchangedSurfaces` in `renderer.hpp`, or a still picture keeps the old one. For a shader of a game the lobes travel behind the lamps instead, see `appendLobes` in [transport.hpp](engine/device/transport.hpp). No adapter changes. The [pack](engine/assets/pack.cpp) and the [material files](engine/materials) need the value too if it can come from a file.
+- **A value of a material**, such as a second roughness. Add it to [material.hpp](engine/render/material.hpp), or to [lobes.hpp](engine/render/lobes.hpp) if it belongs to a **lobe**, an extra layer of light such as clear coat, sheen, glass or hair. `renderer.hpp` packs it into the `Instance` of a draw. That struct stands in [frame.hpp](engine/render/frame.hpp) and again in [types.slang](engine/device/shaders/types.slang), and both must agree. It is full. Free are the first three of `inverseTranspose[3]` for a draw without lobes or a shader of the game, and two bits in `packLayers`, 2^21 and 2^22, for every draw. `detail` only looks free. Compare your value beside `unchangedSurfaces` in `renderer.hpp`, or a still picture keeps the old one. For a shader of a game the lobes travel behind the lamps instead, see `appendLobes` in [transport.hpp](engine/device/transport.hpp). No adapter changes. The [pack](engine/assets/pack.cpp) and the [material files](engine/materials) need the value too if it can come from a file.
 - **A map of a material.** Add its place in [bindings.hpp](engine/render/bindings.hpp) and in the shader. Each adapter binds it in its table of materials.
 - **A value that all surfaces read.** Add it to `Constants` in `transport.hpp` and in [constants.slang](engine/device/shaders/constants.slang). Programs of a shadow page do not get it. They read the few values of the page.
 - **An image or a buffer that all surfaces read.** Add a row to `scene-table.hpp`, with `corners` if vertex programs read it. A row reaches the programs of the camera only. If shadows read it, add it to `depthTable` and `sunTable` at the end of that file as well. Declare it in the shader under the same name. Make and fill it in shared code, as `light-buffer.hpp` does, and bind it by its name in each adapter. On Direct3D 12 it also needs an argument in `SceneRoot`. If its content changes by itself, count that in `unchangedSurfaces`, as [an effect](#an-effect-on-the-scene) does.
@@ -252,10 +259,13 @@ Targets beyond the budget are refused before anything is made. When the device r
 | A browser gives a program 16 textures | None in the programs of the camera, because a surface with lobes uses all. The [binding test](tools/sky-bindings.test.mjs) counts them | Use a buffer, or a part of an image that is there |
 | `Instance` has 256 bytes for each draw | No field, and few components | See [a value of a material](#a-material-input-or-a-resource), or write behind the lamps in the light buffer |
 | `Constants` has 1,024 bytes for each view | Two `vec4`, `spare[1]` and `spare[2]`. The first belongs to the upscaler | Take one and name it in the shader |
+| `OutputFrame` has 112 bytes for the display step | Bits 1 to 31 of `frame.w` | Mask bit 0 where `output.slang` compares the whole word, or enlarge the struct with the copies that its comment names |
 | A view has one mirrored view | None. The packet, the plan and the images hold one | Let the trace show other reflections |
 | On Direct3D 12 one heap holds the images in all tables of the effects | A fifth. `tables-tests.cpp` adds them up | Raise `heapPlaces` in `rhi/effects.hpp` |
 
 ### A setting with its fallback
+
+**Search first.** The setting may exist under another name: mist on the ground is `layerExtinction` of `Effects::fog`. Look at the [feature matrix](docs/features.md) and the [public options](docs/api/index.md). If something close is there, extend it.
 
 A game reserves a feature once in `Quality` and controls it for each draw in `Effects`. Both are in `pipeline.hpp`.
 
@@ -263,19 +273,19 @@ A game reserves a feature once in `Quality` and controls it for each draw in `Ef
 2. Add its row to [raster-options.def](engine/device/raster-options.def), with what it needs and what it excludes. `validateQuality` in `transport.cpp` refuses wrong values of `Quality`, and `checkProfile` those of `Effects`. A field of `Finish` needs no row. The message names the setting and says what to do. A field of `Effects` that changes from frame to frame restarts the history of the picture, unless `sharesHistory` in `pipeline.hpp` leaves it out.
 3. Choose the technique in shared code, from what the adapter can do: `effect-plan.cpp` when the pipeline is made, `view-plan.hpp` for each view, and `charge` and `divide` in `view-images.cpp` where memory decides. An effect asks with `request` for memory that it can do without, and with `buffer` or `image` for the rest, which throws. After a refusal it rests: `MemoryWait`, or `ViewWaits` for each view, in [visibility.hpp](engine/device/passes/visibility.hpp).
 4. Where the device cannot run it, the nearest technique that runs everywhere draws. Report what drew, and why, in [a call](#a-public-call) that the game can read, such as `rayShadows()`.
-5. Write its [guide](AGENTS.md#guides-have-one-shape), with a row in the [feature matrix](tools/features.mjs) and the [map](docs/map.mjs), and the lines that turn it on in [choose](docs/choose.md). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
+5. Write its [guide](docs/engineering/documentation.md#guides), with a row in the [feature matrix](tools/features.mjs) and the [map](docs/map.mjs), and the lines that turn it on in [choose](docs/choose.md). If it has shaders of its own, add their group for the npm package to [shader-groups.cmake](packages/raysynapse/native/shader-groups.cmake) and [shaders.ts](packages/raysynapse/src/shaders.ts). Then [update the generated files](CONTRIBUTING.md#update-the-generated-files).
 
 **Tests.** [raster-options-tests.cpp](engine/device/raster-options-tests.cpp) for the pairs, `effect-plan-tests.cpp` for each ability that is missing, and a picture test with the setting off, on and off again. Force the fallback on a device that could do better, as `ReflectionTechnique::screen` in `Quality` does for reflections.
 
 ### A public call
 
-Extend an existing call before you add one. A new one is declared in `pipeline.hpp` with its units, its defaults, how long it borrows and what it throws.
+Extend an existing call before you add one. A new one is declared in `pipeline.hpp` with its units, its defaults, how long it borrows, what makes a handle invalid, which call comes first, what it throws, and whether it allocates, uploads, compiles or waits.
 
-- **It only reads a value.** Its body stays in the header. If it says what the last view drew, as `contactLamps()` does, add a field to `Submission::Picture` in [submission.hpp](engine/device/passes/submission.hpp). `encodeView` of each adapter fills it, and `submit` publishes it. If the packet holds the value already, `acceptView` in `view.cpp` takes it from there, as `activeOutline` shows.
+- **It only reads a value.** Its body stays in the header. If it says what the last view drew, as `contactLamps()` does, add a field to `Submission::Picture` in [submission.hpp](engine/device/passes/submission.hpp). `encodeView` of each adapter fills it, and `submit` publishes it. If the packet holds the value already, `acceptView` in `view.cpp` takes it from there, as `activeDebug` shows.
 - **It decides something without the graphics card.** Its body goes into `transport.cpp` or `view.cpp`.
 - **It asks the graphics card.** Its body goes into [pipeline-calls.hpp](engine/device/pipeline-calls.hpp), once for all APIs. The top of that file lists what the `Pipeline::Impl` of each adapter answers. Add to that list if you must.
 
-Then [update the generated files](CONTRIBUTING.md#update-the-generated-files), and decide in [bindings.mjs](packages/raysynapse/bindings.mjs) what TypeScript does with the call. If TypeScript offers it, write its two sides in [bridge.cpp](packages/raysynapse/native/bridge.cpp) and [src](packages/raysynapse/src).
+Then [update the generated files](CONTRIBUTING.md#update-the-generated-files), and decide in [bindings.mjs](packages/raysynapse/bindings.mjs) what TypeScript does with the call. The package has no renderer feature that C++ lacks. If TypeScript offers the call, write its two sides in [bridge.cpp](packages/raysynapse/native/bridge.cpp) and [src](packages/raysynapse/src).
 
 **Tests.** The [architecture test](tools/architecture.test.mjs) refuses a second body of a call that stands in `pipeline-calls.hpp`. It does not see a new call that every adapter writes for itself. `node --test "packages/raysynapse/*.test.mjs"` names a call without a decision.
 
@@ -317,11 +327,15 @@ ctest --test-dir out/core -R engine-frame-steps --output-on-failure
 node --test tools/architecture.test.mjs tools/boundary.test.mjs
 ```
 
-[Compare the pictures](CONTRIBUTING.md#compare-pictures-between-the-apis) has the commands for a picture test. At the end run `pnpm lint` and `make check`.
+These commands build Release, where `assert` does nothing. So run your test in Debug too: the first three commands again, with the folder `out/debug` and `-DCMAKE_BUILD_TYPE=Debug`.
+
+[Compare the pictures](CONTRIBUTING.md#compare-pictures-between-the-apis) has the commands for a picture test. At the end run `pnpm lint` and `make check`, and `make portable` for an optional module.
 
 ## Find a fault
 
-**First find the side.** Draw the same scene on two APIs. A fault on all of them is in shared code or in a shader. A fault on one is in its adapter, or in what the compiler made of a shader. The [hardware checks](tools/staging/hardware/README.md) draw a triangle through the effect interface alone. If that fails too, the fault is below every effect.
+**First make sure that both APIs draw the same technique.** At High the sun can use tiles on Direct3D 12 and cascades in a browser, and then two right pictures differ. Read what drew, for example in `shadowStats()`, and choose the same technique on both, here with `Quality::sunCache` off.
+
+**Then find the side.** Draw the same scene on two APIs. A fault on all of them is in shared code or in a shader. A fault on one is in its adapter, or in what the compiler made of a shader. The [hardware checks](tools/staging/hardware/README.md) draw a triangle through the effect interface alone. If that fails too, the fault is below every effect.
 
 - **A wrong picture.** If only one view is wrong, compare what the adapter does for slot 0 and for the others: `lend`, `sceneView` and the calls of `released`. If not, turn the effects off one by one. `Finish::layer` shows a part of the picture alone, such as motion or depth. `config.debug` lets the driver check each call, and you can [record a frame](docs/frame-capture.md). If the fault comes and goes, look for a missing [order](#arc-03--declare-what-a-pass-does) or a resource that [went too early](#arc-04--own-every-lifetime). Hold the repair with a test on the stand-in that fails without it, or with a picture test.
 - **A lost graphics card.** [The guide](docs/graphics-failures.md) shows how to get the name of the step, from the report in `lost-device.hpp`. Direct3D 12 notices the loss in `lost` of its `context.cpp`, Vulkan in `device-watch.hpp`, WebGPU in `watch.hpp`. A browser can also refuse commands after the call has returned, which `submission-check.hpp` hears.
@@ -339,8 +353,10 @@ A layer uses only what [the table](#the-layers) allows, and a public header incl
 
 **Why.** A game can use the processor part alone or an installed SDK. Neither may ask for a graphics API, a shader compiler, Node or files of ours that the game never chose.
 
+- `engine/` knows no game. The caller brings every scene, asset, palette, count and object ID. What only one game or example can use stays with it. A flag or a neutral name does not change that.
+- A playable example uses only what a game can use. What is missing there is a gap of the renderer.
 - Include a private header from a source file, never from an installed one. [install.cmake](engine/cmake/install.cmake) lists what the SDK leaves out.
-- Optional modules stay optional. Game assets, tools and test files stay outside what a game links.
+- An optional module costs nothing until a game links it: no download, no build time and no work in a frame. Game assets, tools and test files stay outside what a game links.
 
 **Checked by** the architecture test, which follows the includes, the [boundary test](tools/boundary.test.mjs) and the [installed SDK](packaging/test.cmake), which is moved and then used by a fresh project.
 
@@ -390,10 +406,11 @@ Every image, buffer and handle has one owner, and it stays until the last frame 
 
 A feature works on all three APIs where it applies. Native code and the libraries of a vendor stay in the adapters.
 
-**Why.** One build of a game runs everywhere, and a player must never meet a black frame or a silent downgrade.
+**Why.** The same game source runs everywhere, and a player must never meet a black frame or a silent downgrade.
 
+- Every game is playable and looks finished with techniques that run on all three. They cover the defaults of the starter and all that a player needs to read the game: silhouettes, contact and the direction of light. One that needs more, such as ray tracing, is a tier above them. Prefer a technique that runs everywhere when it looks as good, and never weaken the better one to match its fallback.
 - Ask the device for its limits, formats and sample counts, and keep the lowest device that works today. When a choice falls back, report the technique and the reason. When a game requires what is missing, refuse with a message that says what to do.
-- A browser uses WebGPU only. Check for it before the game downloads.
+- A browser uses WebGPU only, also for a fallback. Check for it before the game downloads.
 - A game can borrow native handles for one declared operation, as `LastPass` does. The contract states what is borrowed, for how long, which calls are allowed and in which state it comes back. Do not widen it.
 - The native register and the native groups list what an adapter calls and why. An entry without a call fails.
 
@@ -416,8 +433,8 @@ What a shader reads and what the engine binds agree in place, type, size and for
 Every change shows an ordinary case, a refusal or failure, and the recovery.
 
 - Use two inputs that really differ, and an empty or disabled case. A test states what it expects and never takes it from the code that it tests.
-- Compare each changed path on hardware with a run without the change. Name the graphics card, the settings and what was not tested. A skipped check stays open.
-- Limits for picture, time and memory stay fixed while you work. Explain every change in the number of passes.
+- Compare each changed path on hardware with a run without the change. Name the graphics card, the settings and what could not run. A reviewer runs that before the merge. It stays open only if no contributor has the hardware.
+- Limits for picture, time and memory stay fixed while you tune. A limit that is wrong [is corrected openly](docs/qualification.md#what-a-limit-asks-for). Explain every change in the number of passes.
 
 **Checked by** the tests that come with the change, [pictures compared between the APIs](#a-test) and [qualification](docs/qualification.md).
 
@@ -426,7 +443,7 @@ Every change shows an ordinary case, a refusal or failure, and the recovery.
 Whoever changes a rule or a boundary writes down why, and changes the documents and checks with it.
 
 - Write a short decision under `docs/engineering`: the old limit, the problem, the alternatives, the effect on games, the proof and the way back.
-- Change this page, the guide, the example, the tests and the exported headers with it, and let somebody else review it. Only the owner changes a decision of the owner.
+- Change this page, the guide, the example, the tests and the exported headers with it, and let somebody else review it. Only the maintainers change a [project decision](docs/engineering/decisions.md).
 - An exception goes into the [exception register](tools/architecture-exceptions.json) by exact file, symbol and operation, with owner, reason, safety, test and a date or event to look again. Never exempt a folder or widen an old entry. Remove it when its reason is gone.
 
 **Checked by** the architecture test and by CI, which compares the exceptions with the accepted ones. It refuses every changed entry, even one whose test only moved, until somebody else has read it.

@@ -1,6 +1,6 @@
 #pragma once
-// Which part of the light volume of the clouds a frame renews, and where the rays of a frame stand. Mirrors the
-// constants of open-sky-cloud-light.slang. GPU-free. See docs/open-sky.md.
+// Selects the part of the cloud light volume that a frame updates and the sample positions of its rays. Mirrors
+// the constants of open-sky-cloud-light.slang. GPU-free. See docs/open-sky.md.
 
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -11,15 +11,15 @@
 
 namespace engine::gpu::detail {
 
-// Three levels around the camera. The texels rest in the moving air, and what leaves a level on one side comes in on
-// the other, so nothing moves in it when the camera does.
+// Three levels around the camera. The texels are fixed in the moving air and addressed toroidally, so camera motion
+// does not shift the content.
 struct CloudDepths {
-    static constexpr unsigned wide = 128, high = 32, levels = 3; // Texels of a level. The levels stand on each other.
-    static constexpr unsigned side = 32;                         // Texels along a block of columns, the work of one pass.
+    static constexpr unsigned wide = 128, high = 32, levels = 3; // Texels of a level. The levels are stacked vertically.
+    static constexpr unsigned side = 32;                         // Texels along a block of columns, the unit of one pass.
     static constexpr unsigned across = wide / side, blocks = across * across * levels;
     static constexpr std::array<float, levels> widths{12, 48, 192}; // Kilometres.
 
-    // CloudLamp::place. `origin`: kilometres from the start of the world to the start of the air frame, x and z.
+    // CloudLamp::place. `origin`: kilometres from the world origin to the origin of the air frame, x and z.
     static std::array<glm::vec4, levels> place(glm::dvec2 origin) {
         std::array<glm::vec4, levels> all;
         for (unsigned i = 0; i < levels; ++i) {
@@ -28,8 +28,9 @@ struct CloudDepths {
         }
         return all;
     }
-    // CloudLamp::block for the passes of a frame, side x side columns each, from number `first` of all turns on. They come
-    // in an order that jumps, so no edge travels through the sky. The first frame and one after a cut want them all.
+    // CloudLamp::block for the passes of a frame, side x side columns each, starting at update number `first`. The
+    // order is scattered, so that no update front moves through the sky. The first frame and one after a cut update all
+    // of them.
     static std::vector<glm::vec4> due(unsigned first, unsigned count = 1) {
         std::vector<glm::vec4> some;
         for (unsigned i = 0; i < std::min(count, blocks); ++i) {
@@ -39,28 +40,28 @@ struct CloudDepths {
         return some;
     }
     static std::vector<glm::vec4> everything() { return due(0, blocks); }
-    static constexpr float behind = 1.5;  // Degrees that the light may turn in the time that all blocks take.
-    static constexpr unsigned most = 12;  // Blocks in a frame, when it turns fast or jumps.
+    static constexpr float behind = 1.5;  // Maximum rotation of the light in degrees during one update of all blocks.
+    static constexpr unsigned most = 12;  // Maximum blocks in a frame, for a light that turns fast or jumps.
 };
 
-// How a tier draws clouds.
+// Cloud rendering parameters of a quality tier.
 struct CloudTier {
-    unsigned ratio;   // Pixels of the view that share a ray, along each axis.
-    unsigned rebuilt; // Pixels of the view that a place, which keeps one ray, is wide.
+    unsigned ratio;   // View pixels that share a ray, along each axis.
+    unsigned rebuilt; // Width in view pixels of a history texel, which keeps one ray.
     glm::vec4 march;  // CloudLamp::march.
     float kept;       // CloudLamp::rebuilt.w once history is there.
-    unsigned blocks;  // Of the light volume in each frame.
-    unsigned tall = 1; // How many times a place is as high as it is wide. Half the memory for 2.
-    // Frames from turn to turn of a group of 8 x 8 rays. Groups wait only where the picture that lasts knows every cloud.
-    // With 1 every ray works in every frame.
+    unsigned blocks;  // Blocks of the light volume updated in each frame.
+    unsigned tall = 1; // Height of a history texel relative to its width. 2 halves the memory.
+    // Period in frames of the update of a group of 8 x 8 rays. Groups are skipped only where the history covers every
+    // cloud. With 1 every ray is traced in every frame.
     unsigned turns = 1;
 
-    // Places of a view: CloudLamp::rebuilt.xy.
+    // Resolution of the history for a view: CloudLamp::rebuilt.xy.
     glm::uvec2 places(glm::uvec2 view) const { return (view + glm::uvec2(rebuilt, rebuilt * tall) - 1u) / glm::uvec2(rebuilt, rebuilt * tall); }
 };
 
-// Which of the places under a ray it stands for in this frame, from 0 to 1 in both directions: CloudLamp::trace.zw.
-// Rays that follow each other lie far apart.
+// Position within a ray's footprint that the ray samples in this frame, from 0 to 1 on both axes:
+// CloudLamp::trace.zw. The order keeps consecutive samples far apart.
 inline glm::vec2 cloudRay(const CloudTier& tier, unsigned frame) {
     static constexpr std::array<unsigned, 1> one{0};
     static constexpr std::array<unsigned, 2> two{0, 1};

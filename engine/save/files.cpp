@@ -1,7 +1,6 @@
-// Saves on a disk. "slot.save" is the save, "slot.old" the one before it, "slot.new" one that is being written
-// and "slot.gone" one that the player deleted. No system promises to replace a file in one step whatever happens,
-// so nothing here relies on it: a new file is complete and on the disk before it takes the name of the old one,
-// and loading takes the newest copy that is whole.
+// Saves on a disk. "slot.save" is the current save, "slot.old" the previous one, "slot.new" one that is being written
+// and "slot.gone" a removed one. Replacing a file is not guaranteed to be atomic on every file system. Therefore a new
+// file is complete and flushed before it is renamed, and loading uses the newest valid copy.
 #include "storage.hpp"
 
 #include <algorithm>
@@ -30,7 +29,7 @@ int stepsLeft = -1;
 namespace {
 namespace fs = std::filesystem;
 
-// For tests of a crash. False from the moment at which the program would be gone.
+// For crash tests. Returns false once the simulated crash has happened.
 bool alive() {
     if (stepsLeft > 0)
         --stepsLeft;
@@ -46,7 +45,7 @@ struct Problem {
 using Code = DWORD;
 Code lastCode() { return GetLastError(); }
 bool full(Code code) { return code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL || code == ERROR_DISK_QUOTA_EXCEEDED; }
-bool busy(Code code) { // A virus scanner or a cloud service has the file open for a moment.
+bool busy(Code code) { // Temporarily locked by another process, such as a virus scanner or a cloud service.
     return code == ERROR_SHARING_VIOLATION || code == ERROR_ACCESS_DENIED || code == ERROR_LOCK_VIOLATION || code == ERROR_USER_MAPPED_FILE ||
            code == ERROR_UNABLE_TO_REMOVE_REPLACED || code == ERROR_UNABLE_TO_MOVE_REPLACEMENT;
 }
@@ -55,11 +54,11 @@ using Code = int;
 Code lastCode() { return errno; }
 bool full(Code code) { return code == ENOSPC || code == EDQUOT; }
 #endif
-Problem problem(Code code, const char* what) { // Without the path, which has the name of the player in it.
+Problem problem(Code code, const char* what) { // The path is left out because it contains the user name.
     return {full(code) ? Status::noSpace : Status::unavailable, std::string("The system refused to ") + what + " (" + std::to_string(code) + ")"};
 }
 #ifdef _WIN32
-// Once more for up to a second while somebody else has the file.
+// Retries for up to one second while another process locks the file.
 template <class F> Code patiently(F call) {
     for (int i = 0;; ++i) {
         const Code code = call();
@@ -70,7 +69,7 @@ template <class F> Code patiently(F call) {
 }
 #endif
 
-// Writes a whole file and does not return before the disk has it.
+// Writes a whole file and flushes it to the disk.
 Problem create(const fs::path& path, std::span<const std::span<const std::byte>> pieces) {
 #ifdef _WIN32
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -134,16 +133,16 @@ bool there(const fs::path& path) {
     std::error_code ignored;
     return fs::is_regular_file(path, ignored);
 }
-// Puts `fresh` in the place of `path`, whose file becomes `old`.
+// Replaces `path` with `fresh` and keeps the previous file as `old`.
 Code swap(const fs::path& fresh, const fs::path& path, const fs::path& old) {
 #ifdef _WIN32
     if (!alive())
         return 0;
-    // With a name for the old file every failure of this call leaves it somewhere. Without one it can be lost.
+    // With a backup name, no failure of ReplaceFile loses the previous file.
     const auto code = patiently([&]() -> Code { return ReplaceFileW(path.c_str(), fresh.c_str(), old.c_str(), 0, nullptr, nullptr) ? 0 : lastCode(); });
     if (!code)
         return 0;
-    if (code != ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) // Otherwise the old one has moved already.
+    if (code != ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) // For this error the previous file was renamed already.
         if (const auto first = move(path, old))
             return first;
     return move(fresh, path);
@@ -154,7 +153,7 @@ Code swap(const fs::path& fresh, const fs::path& path, const fs::path& old) {
 #endif
 }
 #ifndef _WIN32
-void settle(const fs::path& folder) { // The names are on the disk after this.
+void settle(const fs::path& folder) { // Flushes the directory entries.
     if (!alive())
         return;
     if (const int file = ::open(folder.c_str(), O_RDONLY); file >= 0) {
@@ -165,11 +164,11 @@ void settle(const fs::path& folder) { // The names are on the disk after this.
 #else
 void settle(const fs::path&) {}
 #endif
-// Up to `most` bytes from the start.
+// Reads at most `most` bytes from the start.
 std::optional<Bytes> readFile(const fs::path& path, std::uint64_t most, std::uint64_t* size = nullptr) {
 #ifdef _WIN32
     HANDLE file = INVALID_HANDLE_VALUE;
-    patiently([&]() -> Code { // Others may read and even delete it in the meantime.
+    patiently([&]() -> Code { // Other processes may read and delete the file at the same time.
         file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         return file == INVALID_HANDLE_VALUE ? lastCode() : 0;
     });
@@ -213,7 +212,7 @@ std::optional<Bytes> readFile(const fs::path& path, std::uint64_t most, std::uin
     return out;
 }
 
-fs::path named(std::string_view text) { // A title such as "Who?" is no name of a folder.
+fs::path named(std::string_view text) { // Removes characters that are not valid in a folder name.
     std::u8string out(text.begin(), text.end());
     for (auto& c : out)
         if (c < 32 || std::u8string_view(u8"\\/:*?\"<>|").contains(c))
@@ -292,7 +291,7 @@ class Files final : public Storage {
     void look(std::string_view slot) {
         for (const auto copy : {Copy::fresh, Copy::current, Copy::before})
             if (auto found = look(slot, copy)) {
-                // One that was being written when the program ended is no damaged save. It never was one.
+                // An incomplete new file is the result of an interrupted write, not a damaged save.
                 if (copy == Copy::fresh && !readHead(found->head, found->size))
                     continue;
                 answer.found.push_back(std::move(*found));
@@ -327,7 +326,7 @@ class Files final : public Storage {
             return found ? readHead(found->head, found->size) : std::nullopt;
         };
         auto head = headOf(Copy::current);
-        // When the program ended after a new file was whole and before it had its name, it gets it now.
+        // Completes an earlier write that was interrupted between the flush and the rename.
         if (auto left = headOf(Copy::fresh); left && (!head || left->turn > head->turn))
             if (!(head ? swap(fresh, path, old) : move(fresh, path)))
                 head = std::move(left);
@@ -336,11 +335,11 @@ class Files final : public Storage {
             if (head->entry.version > ask.version)
                 return refuse({Status::newer, "A newer version of the game made the save \"" + ask.slot + "\", so it is not overwritten"});
             if (ask.seen && *ask.seen != head->turn)
-                return refuse({Status::changed, "Somebody else saved in \"" + ask.slot + "\" in the meantime, so it is not overwritten"});
+                return refuse({Status::changed, "Another copy of the game saved in \"" + ask.slot + "\" in the meantime, so it is not overwritten"});
         }
         if (const auto wrong = create(fresh, ask.pieces))
             return refuse(wrong);
-        // The copy before stays when the current one is of no use.
+        // A damaged current copy does not replace the previous one.
         const auto code = head && !ask.damaged ? swap(fresh, path, old) : move(fresh, path);
         settle(home);
         if (code)
@@ -366,7 +365,7 @@ class Files final : public Storage {
         if (const auto code = move(at(slot, ".gone"), at(slot, Copy::current)))
             refuse(problem(code, "bring the save back"));
     }
-    void removeAll() { // Only what this library wrote. The folder may have other files of the game.
+    void removeAll() { // Deletes only files of this library. The folder can contain other files of the application.
         std::error_code error;
         std::vector<fs::path> files;
         for (fs::directory_iterator file(home, error), end; !error && file != end; file.increment(error))
@@ -414,7 +413,7 @@ bool writeText(const Place& place, const std::string& text) {
 namespace engine::save {
 #ifdef _WIN32
 namespace {
-// The dialog of Windows. It stops the game while it is open, as the player expects.
+// The system file dialog. It blocks the calling thread while it is open.
 std::filesystem::path choose(std::string_view name, bool toSave) {
     std::array<wchar_t, 1024> path{};
     if (!name.empty())

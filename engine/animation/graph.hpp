@@ -263,7 +263,8 @@ class Graph {
     std::vector<RootClip> rootClips_; // Per clip when root motion is on.
     std::vector<Limb> limbs_;
     std::vector<Look> looks_;
-    std::size_t mostMarks_ = 0; // Most markers of any state.
+    std::size_t mostMarks_ = 0;   // Most markers of any state.
+    std::size_t mostSamples_ = 1; // Most samples of any state, and 1 for a clip.
 
     void blendWeights(const State& state, glm::vec2 at, std::span<float> out) const;
     float rootYaw(int clip, float seconds) const;
@@ -323,6 +324,8 @@ class Animator {
     [[nodiscard]] std::span<const float> weights() const { return final_.weights; }
     [[nodiscard]] RootMotion rootMotion() const { return motion_; }
     [[nodiscard]] std::span<const Event> events() const { return events_; }
+    // Markers that the last update() passed and left out of events(), because it reports at most five passes over a loop.
+    [[nodiscard]] std::uint64_t droppedEvents() const { return dropped_; }
     [[nodiscard]] int state(int layer) const;
     [[nodiscard]] double phase(int layer) const; // Normalized, in [0, 1).
     [[nodiscard]] bool transitioning(int layer) const;
@@ -344,7 +347,7 @@ class Animator {
         graph::Ease ease = graph::Ease::linear;
         int priority = 0;
         Pose snapshot, out;
-        std::array<float, 64> currentWeights{}, sourceWeights{};
+        std::vector<float> currentWeights, sourceWeights; // One per sample of the largest blend space.
         // Root travel per second shown last update, and the rate the frozen snapshot keeps.
         RootMotion velocity, frozenVelocity;
     };
@@ -368,6 +371,7 @@ class Animator {
     std::vector<glm::mat4> world_;
     std::vector<Transform> original_;
     std::vector<Event> events_;
+    std::uint64_t dropped_ = 0;
     RootMotion motion_;
     bool reverse_ = false, solved_ = false;
 

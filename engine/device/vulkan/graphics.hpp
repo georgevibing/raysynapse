@@ -72,7 +72,7 @@ void bindTexture(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView,
                  VkImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 void bindStorageImage(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView);
 void bindSampler(VkDevice, VkDescriptorSet, uint32_t binding, VkSampler);
-// What one graphics pipeline is made of. Everything else is the same for all of them.
+// State of a graphics pipeline that varies. All other state is the same for every pipeline.
 struct PipelineParts {
     VkRenderPass pass{};
     VkPipelineLayout layout{};
@@ -85,12 +85,12 @@ struct PipelineParts {
     VkSampleMask mask = ~0u;
     bool twoSided = false;
     bool each = false;        // Shades every sample by itself.
-    bool strip = false;       // Each vertex after the third makes a triangle with the two before it.
-    bool setsDepth = false;   // Commands say whether depth is written.
+    bool strip = false;       // Triangle strip.
+    bool setsDepth = false;   // Dynamic depth write.
 };
 Program graphics(const Context&, const PipelineParts&);
 [[nodiscard]] VkPipelineShaderStageCreateInfo stage(VkShaderStageFlagBits, VkShaderModule, const VkSpecializationInfo* = nullptr);
-// The stream 0 of a mesh. The corners of a program without streams come from the program itself.
+// Binding 0 of a mesh. A shader without vertex streams generates its vertices.
 inline constexpr VkVertexInputBindingDescription meshStream{0, sizeof(render::Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
 inline constexpr std::array<VkVertexInputAttributeDescription, 5> meshAttributes{{
     {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(render::Vertex, position)},
@@ -99,7 +99,7 @@ inline constexpr std::array<VkVertexInputAttributeDescription, 5> meshAttributes
     {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(render::Vertex, tangent)},
     {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(render::Vertex, color)}}};
 
-// A screen, an effect or a small forward draw. What draws the scene has its state from scene-programs.hpp.
+// Pipeline of a screen pass, an effect or a small forward draw. Scene pipelines get their state from scene-programs.hpp.
 struct Graphics {
     VkRenderPass pass;
     VkPipelineLayout layout;
@@ -110,10 +110,10 @@ struct Graphics {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkCompareOp compare = VK_COMPARE_OP_LESS;
     bool preserveAlpha = false;
-    bool through = false; // What is drawn first lies in front, and the second target adds up.
+    bool through = false; // Front-to-back blending. The second target accumulates.
     bool additive = false, cloud = false, cloudMotion = false;
     bool strip = false;       // See PipelineParts.
-    bool maskMaximum = false; // The larger number of each channel stays, as for the masks of an upscaler.
+    bool maskMaximum = false; // MAX blending per channel, for upscaler masks.
 };
 Program graphics(const Context& context, const Graphics& g);
 Program computePipeline(const Context&, VkPipelineLayout, VkShaderModule);
@@ -139,7 +139,7 @@ Pass overlayPass(VkDevice, VkFormat, VkImageLayout layout = VK_IMAGE_LAYOUT_SHAD
 Framebuffer framebuffer(VkDevice, VkRenderPass, VkExtent2D, std::span<const VkImageView>);
 void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, const glm::vec4& clear,
                bool dual = false, float clearDepth = 1);
-// One value for each attachment that the pass clears, and those before it. Draws cover `part`, from the upper left corner.
+// Clear values for all attachments up to the last cleared one. Draws cover `part`, from the upper left corner.
 void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, std::span<const VkClearValue>, VkExtent2D part);
 
 // Stack-local graphics bind tracker scoped strictly to a single render pass or

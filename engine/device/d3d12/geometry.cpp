@@ -31,8 +31,8 @@ class Upload {
         : context(ctx), allocator(ctx.allocator()), list(ctx.commandList(*allocator.Get())), deferred(defer) {
     }
 
-    // Into commands that the next submission runs. The caller keeps the staging until then.
-    Upload(Context& ctx, List& ahead) : context(ctx), list(&ahead), deferred(true), unbounded(true) {}
+    // Records into the commands of the next submission. The caller keeps the staging memory until it has completed.
+    Upload(Context& ctx, List& ahead) : context(ctx), list(&ahead), deferred(true) {}
 
     Upload(Context& ctx, std::unique_ptr<UploadBatch> completed)
         : context(ctx), allocator(std::move(completed->allocator)), list(std::move(completed->list)),
@@ -50,7 +50,7 @@ class Upload {
             UploadBatch{std::move(allocator), std::move(list), std::move(staging)});
     }
 
-    // Take the memory of images from here. The memory of the last one is in `place`.
+    // Places images in recycled heaps. `place` receives the heap of the last image.
     void reuse(ImageMemory& memory) { spare = &memory; }
     ComPtr<ID3D12Heap> place;
 
@@ -70,9 +70,10 @@ class Upload {
     Resource geometry(size_t bytes, D3D12_RESOURCE_STATES state, std::wstring_view label, const auto& fill,
                       D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
         if (!bytes || bytes > UINT32_MAX)
-            throw std::invalid_argument("Bad geometry size");
+            throw std::length_error("A buffer of the scene needs " + std::to_string(bytes) +
+                                    " bytes. A Direct3D 12 buffer view holds 1 to 4294967295. Reduce the vertices of the scene");
         auto target = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, label, flags);
-        const auto capacity = std::min<size_t>(bytes, detail::MapSet::limit);
+        const auto capacity = std::min(bytes, uploadPiece);
         auto& host = stage(capacity);
         for (size_t offset = 0; offset < bytes;) {
             if (offset)
@@ -113,12 +114,15 @@ class Upload {
         }
         const Texture& source = resolved ? resolved->texture() : inputSource;
         const bool block = render::isBlockFormat(source.format);
+        const auto levels = static_cast<unsigned>(std::bit_width(std::max(source.width, source.height)));
         if (source.width == 0 || source.height == 0 || source.levels == 0 ||
             (block && (source.width % 4 != 0 || source.height % 4 != 0)) ||
             source.width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-            source.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-            source.levels > static_cast<unsigned>(std::bit_width(std::max(source.width, source.height))))
-            throw std::runtime_error("Bad texture: " + source.name);
+            source.height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || source.levels > levels)
+            throw std::runtime_error("The texture " + source.name + " is " + std::to_string(source.width) + " x " + std::to_string(source.height) +
+                                     " with " + std::to_string(source.levels) + " mip levels. Each side must be 1 to " +
+                                     std::to_string(D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION) + (block ? " and a multiple of 4" : "") +
+                                     ", with 1 to " + std::to_string(std::max(levels, 1u)) + " levels");
         auto desc = imageDesc(source.width, source.height, mapFormat(source.format), D3D12_RESOURCE_FLAG_NONE,
                               static_cast<UINT16>(source.levels));
         auto pixels = external.empty() ? std::as_bytes(std::span(source.bytes)) : external;
@@ -163,7 +167,7 @@ class Upload {
         return target;
     }
 
-    // The last of `pixels` counts for the layers that have none.
+    // Layers without data repeat the last entry of `pixels`.
     Resource levels(unsigned width, unsigned height, unsigned count, unsigned layers, DXGI_FORMAT format,
                     std::span<const std::span<const std::byte>> pixels, const char* name) {
         if (pixels.empty() || pixels.size() > layers)
@@ -242,11 +246,8 @@ class Upload {
     }
 
     ID3D12Resource& stage(UINT64 bytes) {
-        if (!unbounded && stagedBytes + bytes > detail::MapSet::limit) {
-            if (deferred)
-                throw std::invalid_argument("Replacement staging overflow");
+        if (!deferred && stagedBytes + bytes > uploadPiece)
             flush();
-        }
         stagedBytes += bytes;
         if (spare) {
             auto host = ImageMemory::take(spare->staging, bytes, bytes * 8);
@@ -268,10 +269,10 @@ class Upload {
     std::vector<Resource> staging, reusable;
     UINT64 stagedBytes = 0;
     ImageMemory* spare = nullptr;
-    bool deferred, unbounded = false;
+    bool deferred; // Another owner submits the commands, so nothing can be flushed here.
 };
 
-// Twice what is needed, so repeated appends replace a buffer only now and then.
+// Power-of-two growth, so repeated appends rarely reallocate. Buffer views hold 32-bit sizes.
 UINT64 roomFor(UINT64 bytes) {
     return bytes > (UINT64(1) << 31) ? UINT32_MAX : std::bit_ceil(bytes);
 }
@@ -336,7 +337,7 @@ Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigne
     return image;
 }
 
-// For at least this many draws, with room so that a growing scene seldom needs more.
+// Capacity for at least this many draws, with room for growth.
 static std::vector<uint32_t> objectNumbers(size_t draws) {
     std::vector<uint32_t> out(std::bit_ceil(std::max<size_t>(draws, 256)));
     for (size_t i = 0; i < out.size(); ++i)
@@ -350,7 +351,7 @@ void Geometry::lightViews(UINT count, bool varying) {
     const UINT sky = lamps ? offsetof(baked_light::BounceSky, sky) : offsetof(render::BakedLight, sky);
     constexpr UINT mask = offsetof(render::BakedLight, lamps);
     bakedCapacity = baked->GetDesc().Width;
-    // From a value of the first row to the end of the last one. Without vertices there is no first row.
+    // From the first value of the first row to the end of the last row.
     const auto from = [&](UINT value) -> D3D12_VERTEX_BUFFER_VIEW { return {address + value, count ? count * step - value : 0, step}; };
     bakedView = from(0);
     skyView = from(sky);
@@ -381,10 +382,10 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     bool split = false;
     const auto load = [&](Stream s, size_t rows, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
         static_assert(std::ranges::none_of(scene_data::streams, [](Stream each) {
-            return detail::MapSet::limit % scene_data::stride(each, false) || detail::MapSet::limit % scene_data::stride(each, true);
+            return uploadPiece % scene_data::stride(each, false) || uploadPiece % scene_data::stride(each, true);
         }));
         const auto step = scene_data::stride(s, split);
-        // An empty scene gets room for one row that nothing reads. The first edit grows from there.
+        // An empty scene allocates one unused row. The first edit grows it.
         return uploader.geometry(std::max<size_t>(rows, 1) * step, state, label(s), [&](std::byte* to, size_t offset, size_t count) {
             if (rows)
                 scene_data::write(scene, s, split, offset / step, count / step, scene_data::into(to));
@@ -486,7 +487,7 @@ UINT64 Geometry::collect(const Context& context) {
         }
         if (item.table != UINT32_MAX)
             spareTables.push_back(item.table);
-        // Only when nobody else holds the image that was there.
+        // Recycle the heap only after the last reference to its image is released.
         if (item.place && item.object.Reset() == 0)
             ImageMemory::keep(spareImages.places, std::move(item.place), item.bytes);
         if (item.staging) {
@@ -496,7 +497,7 @@ UINT64 Geometry::collect(const Context& context) {
         return true;
     });
     if (spareImages.held() && std::ranges::none_of(places, [](const auto& p) { return p != nullptr; }))
-        spareImages = {}; // Nothing streams any more.
+        spareImages = {}; // No texture is streamed.
     return held + spareImages.held();
 }
 
@@ -504,7 +505,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
                            const render::SceneEdit& change, size_t views) {
     constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
     const auto width = [](const Resource& buffer) { return buffer ? buffer->GetDesc().Width : 0; };
-    // The & of a ComPtr would empty it.
+    // ComPtr::operator& releases the pointer.
     const scene_data::Each<Resource*> live{{std::addressof(vertices), std::addressof(indices), std::addressof(baked), std::addressof(lamps)}};
     std::vector<uint32_t> all;
     if (scene.draws.size() * sizeof(uint32_t) > numbersView.SizeInBytes)
@@ -522,19 +523,19 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     if (scene.materials.size() > (limit - tableFirst) / stride)
         throw std::length_error("Scene materials exceed the descriptor limit of this device");
     const auto nextFallback = render::fallbackMaps(scene, fallback);
-    auto nextMaps = render::reboundMaterials(scene, maps, nextFallback); // None when every material binds what it did.
+    auto nextMaps = render::reboundMaterials(scene, maps, nextFallback); // Empty when no binding changes.
     const std::span<const render::MaterialMaps> bindings = nextMaps.empty() ? maps : nextMaps;
     auto lobeBindings = stride == LOBED_STRIDE ? render::boundLobeMaps(scene) : std::vector<render::LobeMaps>{};
     const auto texture = [&](UINT m, UINT j) { return j < 3 ? bindings[m][j] : lobeBindings[m][j - 3]; };
 
-    // Allocate everything that can fail first. Nothing the frames read has changed yet.
+    // Allocate everything that can fail first. State that frames read is still unchanged.
     draws.reserve(scene.draws.size());
     twoSided.reserve(scene.materials.size());
-    context.wait(0); // Throws when the graphics card has stopped. Most edits ask it for nothing new.
+    context.wait(0); // Throws on a removed device. Most edits allocate nothing and would not notice it.
     SceneChange result;
     const bool pictures = !change.textures.empty();
     if (pictures)
-        context.flush(); // An image can still be refused below. Its copies then go alone.
+        context.flush(); // A texture can still fail below. Its copies then form a batch of their own.
     struct Undo {
         Context* context;
         ~Undo() {
@@ -542,8 +543,8 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
                 context->forget();
         }
     } undo{pictures ? &context : nullptr};
-    const UINT64 latest = context.latest(); // Frames up to this one read what the edit replaces.
-    const UINT64 serial = latest + 1;       // Its own copies are done with the next submission.
+    const UINT64 latest = context.latest(); // Frames up to this one read the replaced resources.
+    const UINT64 serial = latest + 1;       // The copies of this edit complete with the next submission.
     std::vector<Retired> leaving;
     scene_data::Each<Resource> next;
     scene_data::Each<UINT64> prefix;
@@ -597,8 +598,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         result.uploaded = upload.staged();
         staging = upload.takeStaging();
     }
-    // Materials that are new, bound differently or showing a replaced image get a table
-    // no submitted frame refers to.
+    // Materials that are new, rebound or use a replaced image get a descriptor table that no submitted frame references.
     std::vector<UINT> offsets(materialOffset);
     offsets.resize(bindings.size(), UINT32_MAX);
     std::vector<UINT> spare(spareTables);
@@ -617,7 +617,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         }
         result.materials.push_back(m);
     }
-    if (end > limit) // Tables of replaced materials stay reserved until their frames are done.
+    if (end > limit) // Tables of replaced materials stay reserved until their frames have completed.
         throw std::length_error("Scene materials exceed the descriptor limit of this device");
     Descriptors nextHeap;
     if (end > heap.count()) {
@@ -634,10 +634,10 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     leaving.reserve(leaving.size() + 8 + staging.size());
     retired.reserve(retired.size() + leaving.capacity());
 
-    // Record the copies. From here on nothing throws until all of them are in place.
+    // Record the copies. No statement throws until all of them are recorded.
     std::array<D3D12_RESOURCE_BARRIER, 5> settled{};
     UINT settling = 0;
-    // A buffer is in COMMON here and the copy moves it to COPY_DEST. Afterwards every buffer goes back at once.
+    // Copies promote a buffer from COMMON to COPY_DEST. All buffers return to COMMON in one barrier call.
     const auto settle = [&](Resource& target) {
         auto& barrier = settled[settling++];
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;

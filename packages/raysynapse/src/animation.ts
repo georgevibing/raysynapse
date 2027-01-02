@@ -1,5 +1,5 @@
-// Characters that move by states and blends: engine/animation/graph.hpp under the same names. Import it from
-// 'raysynapse/animation'. It downloads its own small module.
+// Animation graphs for characters, with states and blends: engine/animation/graph.hpp under the same names. Import it
+// from 'raysynapse/animation'. It downloads its own small module.
 import { structs, enums, type Description, type Sample, type State, type Layer } from './animation.gen.js';
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';
@@ -26,20 +26,20 @@ export interface Rigged {
   readonly name: string;
   skeleton(): Uint8Array;
 }
-/** A marker that the last update went past. */
+/** A marker that the last update passed. */
 export interface AnimationEvent {
   readonly name: string;
   readonly layer: string;
   readonly state: string;
   readonly clip: string;
-  /** How much of the state shows, times that of the clip in it. Leave out steps with little weight. */
+  /** Weight of the state times the weight of its clip. Ignore events with a low weight. */
   readonly weight: number;
   /** Seconds into the clip. */
   readonly time: number;
   /** When in the update it was, from 0 to 1. */
   readonly at: number;
 }
-/** How far the clips would have carried the character in the last update, as seen from where it stood. Move first, then turn. */
+/** Displacement of the clips in the last update, in the space of the character before the update. Translate first, then rotate. */
 export interface RootMotion {
   readonly translation: Vector3Tuple;
   /** Radians around +Y. */
@@ -71,6 +71,7 @@ export interface NativeActor extends Owned {
   state(): number;
   stateName(layer: number): string;
   events(): AnimationEvent[];
+  dropped(): number;
   joints(): number;
   jointCount(): number;
   weights(): number;
@@ -83,7 +84,7 @@ interface Module extends DeskModule {
 }
 
 const desks = new Map<string, Promise<Desk<Module>>>(), skeletons = new WeakMap<object, NativeBones>();
-// C++ memory of what the page no longer has.
+// Frees C++ objects whose wrappers were garbage collected.
 const forgotten = new FinalizationRegistry<Owned>((own) => own.delete());
 const three = (value: Vec3, name: string): [number, number, number] => components(value, 3, name) as [number, number, number];
 const share = (weight: number, name: string): number => (typeof weight === 'number' && weight >= 0 && weight <= 1 ? weight : fail('option', `${name} takes a weight from 0 to 1, not ${String(weight)}`));
@@ -155,7 +156,7 @@ export class Graph {
   _layer(name: string): number { return guard(this._desk.module, 'The animation', () => this._moves.layer(name)); }
 }
 
-/** One character and what it does now. Make it with {@link Graph.animator}. Each frame: set, {@link update}, {@link solve} and {@link apply}. */
+/** One character and its current state. Make it with {@link Graph.animator}. Each frame: set, {@link update}, {@link solve} and {@link apply}. */
 export class Animator {
   #graph: Graph;
   readonly #own: NativeActor;
@@ -168,7 +169,7 @@ export class Animator {
     forgotten.register(this, this.#own);
   }
   get graph(): Graph { return this.#graph; }
-  /** Go on by another graph for the same model, for example after an edit. What has the same name keeps its value, and the pose blends over. */
+  /** Switch to another graph for the same model, for example after an edit. Parameters with the same name keep their values, and the pose blends over. */
   bind(graph: Graph, blendSeconds = 0.2): this {
     if (!(graph instanceof Graph) || graph.model !== this.#graph.model) fail('option', 'bind takes a graph for the same model');
     this.#run((own) => own.bind(graph._moves, blendSeconds));
@@ -176,11 +177,11 @@ export class Animator {
     return this;
   }
 
-  /** Set a number or a flag. It stays until you change it. */
+  /** Set a number or a flag. The value persists until it is changed. */
   set(parameter: string, value: number | boolean): this { this.#run((own) => own.set(this.#id('parameter', parameter), Number(value))); return this; }
-  /** Ask for something once, such as a jump. It waits a moment for a transition that tests it. */
+  /** Fire a trigger, such as a jump. It stays pending for a short time until a transition consumes it. */
   trigger(parameter: string): this { this.#run((own) => own.trigger(this.#id('parameter', parameter))); return this; }
-  /** Take a trigger back that nothing has answered yet. */
+  /** Cancel a pending trigger. */
   reset(trigger: string): this { this.#run((own) => own.reset(this.#id('parameter', trigger))); return this; }
   get(parameter: string): number { return this.#run((own) => own.get(this.#id('parameter', parameter))); }
   /** Also give events for states that play backward. */
@@ -201,13 +202,13 @@ export class Animator {
     return this;
   }
 
-  /** Go on by this many seconds: transitions, blends and events. */
+  /** Advance by this many seconds: transitions, blends and events. */
   update(seconds: number): this {
     this.#events = null;
     if (!this.#run((own) => own.update(seconds))) fail('option', `update takes seconds from 0, not ${String(seconds)}`);
     return this;
   }
-  /** Bend the limbs and turn the looks. After {@link update}, when the graph has any. */
+  /** Solve limb and look targets. Call it after {@link update} when the graph has any. */
   solve(): this { this.#run((own) => own.solve()); return this; }
   /** Show the pose on a copy of the model in the scene, or give it to a ragdoll. */
   apply(target: { pose(joints: Float32Array, weights?: Float32Array): unknown }): this {
@@ -220,10 +221,12 @@ export class Animator {
   get joints(): Float32Array { return this.#floats(this.#own.joints(), this.#own.jointCount() * 10); }
   /** One for each morph target. A copy. */
   get weights(): Float32Array { return this.#floats(this.#own.weights(), this.#own.weightCount()); }
-  /** Markers that the last update went past, in order: footsteps, the moment a sword hits. */
+  /** Markers that the last update passed, in order, for example footsteps or the contact of a hit. */
   get events(): readonly AnimationEvent[] {
     return (this.#events ??= this.#row(0) ? Object.freeze(this.#own.events().map((one) => Object.freeze({ ...one, layer: this.#graph.layers[one.layer as unknown as number]! }))) : Object.freeze([]));
   }
+  /** Markers that the last update passed and left out of {@link events}, because it reports at most five passes over a loop. */
+  get droppedEvents(): number { return this.#own.dropped(); }
   /** With `rootMotion` in the graph. Else it stays 0. */
   get rootMotion(): RootMotion { return Object.freeze({ translation: Object.freeze([this.#row(1), this.#row(2), this.#row(3)] as const), yaw: this.#row(4) }); }
   /** Name of the state that a layer is in or goes to. Without a name the base. */

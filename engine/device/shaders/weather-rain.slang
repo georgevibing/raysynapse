@@ -1,11 +1,11 @@
 // The programs of Quality::weather. See engine/device/weather.hpp.
-//   csShelter  packs the map of what keeps rain away, drawn as depth from above
+//   csShelter  packs the height map of the shelter, drawn as depth from above
 //   csSquares  finds the highest and the lowest around each of its squares
-//   csMask     works out how open the lowest ground of each square is
-//   csShade    finds what a bolt of lightning lights, in the frames in which one shines
+//   csMask     computes the open share of the lowest ground of each square
+//   csShade    computes the places that a bolt of lightning lights, in the frames in which one is active
 //   csBehind, csDrops, vsDrop, psDrop  are those of weather-drops.slang, lit like the fog of the view
 #if defined(SHELTER_PACK)
-[[vk::binding(3,0)]] Texture2D<float> above : register(t3); // 1 at the top of the map, 0 where nothing is.
+[[vk::binding(3,0)]] Texture2D<float> above : register(t3); // 1 at the top of the map, 0 where it is empty.
 [[vk::binding(21,0)]] RWStructuredBuffer<uint2> packed : register(u0);
 static const uint SHELTER_ACROSS=768u, SHELTER_HEADER=8u, SHELTER_SQUARE=8u; // detail::shelterAcross, shelterSquare.
 static const float SHELTER_LEVEL=.4; // As in weather-shelter.slang.
@@ -51,7 +51,7 @@ void csMask(uint3 id:SV_DispatchThreadID) {
     float range=asfloat(packed[4].x), low=float(max(both&0xffffu,1u)-1u)/65534.+SHELTER_LEVEL/range;
     float above=(float(max(both>>16u,1u)-1u)/65534.-low)*range;
     if(above>0. && (both&0xffffu)!=0u) {
-        // As in shelterOpen, with an edge of its own for what is low.
+        // As in shelterOpen, with a separate transition for low covers.
         float metre=asfloat(packed[1].y)*float(SHELTER_ACROSS), stirred=metre*(1.+2.*length(asfloat(packed[2])));
         float far=clamp(stirred*(.2+.12*above),1.,7.), close=clamp(stirred*(.2+.12*min(above,1.5)),1.,7.);
         mask=0u;
@@ -71,7 +71,8 @@ void csMask(uint3 id:SV_DispatchThreadID) {
     packed[squares+n*n/2u+id.x+SHELTER_ACROSS/8u*id.y]=mask;
 }
 static const uint FLASH_SHADE=225800u, SHADE_ACROSS=192u, SHADE_HEADER=6u; // As in weather-shelter.slang.
-// Height of what stands at a place. The map looks along falling drops, so a guess of that height says where to look.
+// Height of the surface at a place. The map is projected along falling drops, so an estimate of that height gives the
+// lookup position.
 struct Heights { float2 middle, level, lean, low; };
 float stands(Heights h,float2 xz,float guess) {
     [unroll] for(int k=0;k<2;++k) {
@@ -84,9 +85,9 @@ float stands(Heights h,float2 xz,float guess) {
     }
     return guess;
 }
-// One line of the map of shade, from the side of the channel on. It takes along what stands highest over the line of sight,
-// for each of the three places of the channel, so all that stands in the way counts and no texel has to search. A kerb
-// counts for nothing.
+// One line of the map of shade, starting at the channel. It carries the highest occluder over the line of sight for
+// each of the three places of the channel, so every occluder on the way counts and no texel has to search. Occluders as
+// low as a kerb are ignored.
 [numthreads(64,1,1)]
 void csShade(uint3 id:SV_DispatchThreadID) {
     if(id.x>=SHADE_ACROSS) return;
@@ -128,7 +129,7 @@ float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g);
 #include "weather-drops.slang"
 #ifdef DROPS_COMPUTE
 float dropOpen(float3 p) { return airHas(AIR_SHELTER)?shelterDrop(shelterRead(airPart(AIR_SHELTER)),p):1.; }
-// Where what falls through a place on the level of the map ends.
+// Position where a drop that passes a place on the level of the map hits the ground.
 float3 dropGround(float2 xz) {
     if(!airHas(AIR_SHELTER)) return float3(xz.x,-1e6,xz.y);
     Shelter s=shelterRead(airPart(AIR_SHELTER));
@@ -137,11 +138,11 @@ float3 dropGround(float2 xz) {
     float y=shelterHeight(s,int2(q));
     return float3(xz.x-s.lean.x*(y-s.level),y,xz.y-s.lean.y*(y-s.level));
 }
-// What comes from around a direction, over pi and exposed.
+// Ambient light around a direction, over pi and exposed.
 float3 dropAround(float3 n) {
     return max(0.,drops.around[0].rgb+drops.around[1].rgb*n.x+drops.around[2].rgb*n.y+drops.around[3].rgb*n.z)*drops.ambient.w+drops.ambient.rgb;
 }
-// Sun and lamps on their way through a drop toward the eye.
+// Light of sun and lamps that a drop scatters to the eye.
 float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g) {
     float3 sun=airSun(), sum=0.;
     [branch] if(any(sun>0.) && airHas(AIR_CLOUDS)) sun*=cloudSun(p,airPart(AIR_CLOUDS));

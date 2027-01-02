@@ -7,8 +7,8 @@
 #include <new>
 
 namespace engine::gpu::vk {
-// One try to replace the passes of a raster profile. For an upscaling view a refusal is an answer. Any other view, a
-// lost device and a lost surface throw.
+// One attempt to replace the passes of a raster profile. For an upscaled view a failure is reported and returns false.
+// Without a view it throws, as do a lost device and a lost surface.
 template <class Replace>
 bool replaceRaster(passes::temporal::SampleSwitch& memory, upscaling::View* view, Replace&& replace) {
     if (!view) {

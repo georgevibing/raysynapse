@@ -1,5 +1,5 @@
 #pragma once
-// Finds the mouth shapes of a file that was read, a part at a time. Runs beside the game like decode.hpp.
+// Finds the mouth shapes of a file that was read, a part at a time. Runs on the threads of decode.hpp.
 
 #include "core.hpp"
 #include "decode.hpp"
@@ -11,8 +11,8 @@
 #include <vector>
 
 namespace engine::sound {
-// Filled by speak.cpp, which is linked only into a program that calls Mixer::mouth. In any other nobody listens to
-// speech, and a browser game does not carry the reader and its table.
+// Filled by speak.cpp, which is linked only into a program that calls Mixer::mouth. Other programs do not carry the
+// speech model.
 struct Speaking {
     bool wanted = false;
     std::span<const unsigned char> module{}; // For the worker of a browser: web/mouth.cpp.
@@ -27,15 +27,15 @@ class Mono {
   public:
     static constexpr std::uint32_t PART = core::RATE / 4;
 
-    // False: these are the last ones.
+    // False: these are the last samples.
     bool step(Track& track, std::vector<float>& mono) {
         const auto& pcm = track.pcm;
         const auto count = std::min(PART, pcm.frames - at);
         const std::size_t channels = pcm.channels;
         const std::int16_t* from = pcm.samples.data() + std::size_t(at) * channels;
-        if (pcm.head) { // A long file. Voices use the copies below this one.
+        if (pcm.head) { // A streamed file.
             piece.resize(std::size_t(count) * channels);
-            track.piece(core::STREAMS, at, false, piece.data(), count);
+            track.piece(Track::SPEECH, at, false, piece.data(), count);
             from = piece.data();
         }
         mono.resize(count);
@@ -49,12 +49,12 @@ class Mono {
         if (at < pcm.frames)
             return true;
         if (pcm.head)
-            track.leave(core::STREAMS);
+            track.leave(Track::SPEECH);
         return false;
     }
 };
 
-// Adds the steps that are clear after these samples, a byte for each shape.
+// Appends the steps that are final after these samples, a byte for each shape.
 class Lips {
     MouthReader reader{core::RATE};
 
@@ -75,7 +75,7 @@ class Hearing {
     std::vector<float> samples;
 
   public:
-    // Listens to the next quarter of a second. False when nothing is left.
+    // Processes the next quarter of a second. False at the end.
     bool step(Track& track, std::vector<std::uint8_t>& shapes) {
         const bool more = mono.step(track, samples);
         lips.read(samples, !more, shapes);

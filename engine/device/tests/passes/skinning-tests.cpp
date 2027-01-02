@@ -201,7 +201,7 @@ void calls() {
     }
 }
 
-// What a frame sends, and sends again when nobody submitted it.
+// What a frame uploads, and uploads again if it was not submitted.
 void uploads(Skin::Weights format, bool browser) {
     Tail tail(3);
     const auto weights = stiff(3);
@@ -280,7 +280,7 @@ void growing(bool browser) {
             const auto count = 16 + any(300), joints = 1 + any(4);
             if (tail.scene.vertices.size() == Tail::FIRST)
                 tail.scene.deform.firstVertex = Tail::FIRST;
-            const auto first = unsigned(tail.scene.vertices.size() + any(3) * 8); // Some vertices belong to nobody.
+            const auto first = unsigned(tail.scene.vertices.size() + any(3) * 8); // Some vertices are outside every range.
             while (tail.scene.vertices.size() < first + count)
                 tail.scene.vertices.push_back(at(float(random() % 1000)));
             setup.follow();

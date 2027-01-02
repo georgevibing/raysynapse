@@ -8,17 +8,18 @@
 
 namespace engine::gpu::vk {
 
-// Quality::openSky of the Vulkan Pipeline: what passes/open-sky.hpp needs of this API. One frame is on its way at a time.
+// Quality::openSky of the Vulkan Pipeline: the Vulkan parts of passes/open-sky.hpp. Only one frame is in flight at a
+// time.
 class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     using Shared = passes::sky::OpenSky<EffectContext>;
 
   public:
     OpenSkyPass(Context&, EffectContext&, const Quality&, const EffectContext::SceneLayout& scene);
-    // Goes on with the raster attachments of a new camera, whose own sky gets the old ones. Requires an idle queue.
+    // Takes over the attachments of a new camera, whose own sky gets the old ones. Requires an idle queue.
     void adopt(OpenSkyPass& camera) noexcept;
     void plan(unsigned slot, const render::OpenSky&, const render::Perspective&, detail::SkyWork::Inputs,
               const vk::Image& colour, const vk::Image& motion, const vk::Image& depth);
-    // As passes::sky::OpenSky, after which any stage can read the tables and the light.
+    // Same as passes::sky::OpenSky. Afterwards every stage can read the tables and the light.
     void record(EffectContext&, EffectContext::Recorder&);
     void farAir(EffectContext&, EffectContext::Recorder&, const EffectContext::Lent& air, const detail::AirTable&);
     // Bind scene set 0 before drawing the sky, including in the mirror.
@@ -34,6 +35,6 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     Pass overlay;
     Framebuffer frame;
     VkExtent2D viewport{};
-    EffectContext::Source depth, tested; // Of this frame. Both end the clouds, which pixels do while their pass tests it.
+    EffectContext::Source depth, tested; // Depth of this frame, where clouds end: `depth` for shaders, `tested` for shaders while the pass also tests against it.
 };
 } // namespace engine::gpu::vk

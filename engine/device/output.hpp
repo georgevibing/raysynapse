@@ -64,9 +64,9 @@ struct OutputState {
     float peak = 0;         // Nits the curve reaches, zero in SDR.
     float displayPeak = 0;  // Nits the display reported, zero if it reported none.
     std::string reason;     // Why HDR was requested and not used. Empty otherwise.
-    // The size the scene is drawn at before it is shown, in pixels. A browser says a frame or two after a resize whether
-    // it has the memory. Until then, and after a refusal, the window shows the scene of the earlier size, scaled. Without
-    // memory for that picture too it is empty.
+    // Size in pixels at which the scene is drawn before presentation. In a browser the result of an allocation arrives
+    // a frame or two after a resize. Until then, and after a refusal, the scene keeps the earlier size and is scaled. The
+    // window is empty when the image for that is refused too.
     unsigned width = 0, height = 0;
     // Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an earlier size or
     // with the render targets of an earlier setTargets, or why its window is empty. Empty otherwise.
@@ -125,8 +125,9 @@ inline double evOf(double gain) {
 // - shaders/output.slang
 // - examples/kit-check/record: `fixedBytes` in format.mjs, `Prefix` in observe.hpp and the table in the kit-check README
 // - examples/model-viewer/finish-probe: `frameData` in pyramid/native.cpp and the uniform buffer in pyramid.mjs
-// Room for an option without a larger struct: bits 1 to 31 of frame.w are free. The shader compares the whole word with
-// zero, so mask bit 0 there first. `revisit` in d3d12/adaptive-resolve.hpp does too, and is right: its program draws no option.
+// Bits 1 to 31 of frame.w are free for an option without a larger struct. The shader compares the whole word with zero,
+// so mask bit 0 there first. `revisit` in d3d12/adaptive-resolve.hpp also compares the whole word, which is correct:
+// its program has no options.
 struct alignas(16) OutputFrame {
     glm::vec4 exposure; // x pre-exposure gain, y automatic, z cut, w seconds
     glm::vec4 adapt;    // x brighter, y darker, z compensation, w EV100 to start from without votes
@@ -204,7 +205,7 @@ struct OutputTrack {
         const auto& v = views.at(slot);
         return v.hasReading ? std::optional(v.latest) : std::nullopt;
     }
-    // The slot shows another view from now on. The owner drops the readings that are still on their way.
+    // The slot belongs to another view from now on. The caller discards the readings still in flight.
     void forget(unsigned slot) {
         auto& v = views.at(slot);
         const auto next = v.generation + 1;

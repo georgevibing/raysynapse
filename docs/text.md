@@ -37,7 +37,7 @@ text::draw(hud, fonts, body, message, at, style);
 
 | `Style` field | Meaning | Default |
 |---|---|---|
-| `size` | Em height in pixels, 4 to 512 | 24 |
+| `size` | Em height in pixels, up to 4094 | 24 |
 | `width` | Wrap lines at this many pixels. Zero breaks only at `\n` | 0 |
 | `lineHeight` | Scales the font's own line distance | 1 |
 | `spacing` | Extra pixels after every character | 0 |
@@ -100,7 +100,7 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 | Colour emoji, vertical text | Not supported |
 | Variable fonts | Default instance only. In some fonts that is the thinnest weight, so take a static file |
 
-- **Sizes run from 4 to 512 pixels.** Scaling text with a transform softens it, so ask for the final size.
+- **Up to 4094 pixels high,** as the largest glyph sheet allows. Large sizes fill it quickly, so few different characters fit at once. Scaling text with a transform softens it, so ask for the final size.
 - **Fonts you ship only.** The parser is not a sandbox for files from players. Check each font's licence before you include it.
 - **Tall scripts.** The distance between lines comes from the first font. Raise `lineHeight` for Urdu, Tibetan or Burmese beside a Latin font.
 - **Fallback faces.** Include glyphs for each script you support and check the fallback face.
@@ -111,7 +111,7 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 - **A font is rejected.** `add` throws `std::invalid_argument` for a damaged file.
 - **Boxes appear.** `layout` counts them in `missing`. Add a fallback font with `fonts.fallback`.
 - **Letters stand apart or in the wrong order.** `unshaped` counts characters that need `fonts.shape(text::shaper())`.
-- **A feature is refused.** `layout` throws `std::invalid_argument` and names it. Write `"tnum,-liga"`.
+- **A style is refused.** `layout` throws `std::invalid_argument` and names the field, its value and the range. Write features as `"tnum,-liga"`.
 - **Glyphs are absent for a frame.** `deferred` glyphs did not fit the sheet. It clears and grows over the next few frames until they fit. If `deferred` stays above zero, one frame needs more than a 4096 pixel sheet holds. Use fewer different sizes or smaller text.
 - **A kept label vanishes.** `beginFrame` returned true and started an empty sheet. Build the layout again.
 - **A replacement mark appears.** A malformed UTF-8 sequence becomes U+FFFD.

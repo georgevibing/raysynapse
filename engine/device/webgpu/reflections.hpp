@@ -1,5 +1,5 @@
 #pragma once
-// What the reflections of the WebGPU Pipeline keep for one view (Quality::screenReflections).
+// Per-view resources of Quality::screenReflections in the WebGPU Pipeline.
 // ../passes/reflection-trace.hpp traces them. Only the result is visible to the scene pass.
 
 #include "../passes/reflection-trace.hpp"
@@ -14,21 +14,21 @@ using ReflectionPass = engine::gpu::passes::reflection::TracePass<EffectContext>
 // New views, including replacements at the same size, start without a source.
 struct ReflectionImages {
     ReflectionPass::View trace;
-    Image radiance, motion, depth; // Of a mirrored camera, if there is one.
-    unsigned frontRow = 0;         // Where the front surfaces start below it, or zero when they have images of their own.
+    Image radiance, motion, depth; // Of the mirrored camera, when there is one.
+    unsigned frontRow = 0;         // First row of the front surfaces below it, or zero when they have separate images.
     std::uint64_t extraBytes = 0;
     wgpu::TextureView upscaleHistory;
     // Opaque and glass groups for each AO field (or the empty binding).
     struct Binding {
         unsigned generation{};
         wgpu::Buffer field;
-        wgpu::TextureView reflected; // None while the view draws no reflections.
+        wgpu::TextureView reflected; // Null while the view draws no reflections.
         wgpu::BindGroup group;
     };
     std::array<std::array<Binding, 3>, 2> samples;
 
-    // Only at provider and size edits. The sharp result is read before this frame overwrites it. Without one the
-    // ordinary pair is back.
+    // Called only when the provider or the size changes. The sharp result is read before this frame overwrites
+    // it. Without a result the default pair is restored.
     void history(const wgpu::TextureView& upscaled) {
         trace.release();
         upscaleHistory = upscaled;

@@ -363,7 +363,7 @@ void drawn(const std::filesystem::path& dir, stage::Skin skin) {
     const auto all = std::uint32_t(plain.indices.size() / 3), close = triangles(0), away = triangles(-8), tiny = triangles(-8.5f);
     check(close > all / 2 && away < all / 3 && tiny < away, "The nearer and larger, the more triangles: " + std::to_string(close) + ", " +
                                                                 std::to_string(away) + " and " + std::to_string(tiny) + " of " + std::to_string(all));
-    // Shadows judge by the same error, and choose for themselves.
+    // Shadows use the same error and select their clusters separately.
     unsigned offered = 0, clustered = 0, shaped = 0;
     float turned = 0;
     for (unsigned id = 0; id < stage.scene().draws.size(); ++id) {
@@ -477,7 +477,7 @@ void drawn(const std::filesystem::path& dir, stage::Skin skin) {
         tight.policy().configure(id, {}, style);
         found += !style.joints.empty() && style.levels.empty();
     }
-    // A model without them draws as it always did.
+    // A model without them draws its full triangles.
     stage::Stage old({}, skin);
     (void)old.spawn(old.load(read(dir / "body-plain.rig"), "body"), at(-60));
     render::Renderer<1> fourth(old.scene());

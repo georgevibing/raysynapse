@@ -1,12 +1,13 @@
 #pragma once
 
-// The weather near the ground as numbers with units: what a game states, what follows from it, one wind for
-// everything that moves, and what the ground remembers.
+// Ground-level weather in physical units: the input state, the quantities derived from it, a shared wind field and the
+// surface water, snow and dust that accumulate over time.
 //
-// Every result is a pure function of its inputs and the time in seconds. Seeking backwards, a replay, a saved game
-// and a network game agree without any saved state. Presets with names, seasons and probabilities belong to the
-// game. engine/device/shaders/weather.slang has the same wind and the same laws for the graphics card. See
-// docs/rain-and-snow.md.
+// Every result is a pure function of its inputs and the time in seconds, so seeking, replays, saved games and network
+// sessions agree without stored state. Named presets, seasons and probabilities belong to the caller.
+// engine/device/shaders/weather.slang implements the same wind field and formulas. See docs/rain-and-snow.md.
+
+#include "lightning-look.hpp"
 
 #include <glm/glm.hpp>
 
@@ -21,62 +22,62 @@
 
 namespace engine::render {
 
-// The air near the ground and what falls through it. The default is dry, still and clear, and draws nothing.
+// State of the air near the ground and its precipitation. The default is dry, calm and clear, and draws nothing.
 struct Weather {
-    float temperature = 15;  // Degrees Celsius near the ground. Decides rain or snow. [-60, 60].
-    float humidity = .5f;    // Relative. The ground dries slowly near 1. [0, 1].
-    // Metres at which a black object keeps 5 % contrast, without rain, snow, dust or the layer of fog, at the level of
-    // SkyAir::seaLevel. The thicker the air, the lower it lies. 0 leaves the air as the sky has it. Else [10, 300000].
+    float temperature = 15;  // Air temperature near the ground, degrees Celsius. Selects rain or snow. [-60, 60].
+    float humidity = .5f;    // Relative humidity. Evaporation slows toward 1. [0, 1].
+    // Meteorological visibility in metres (5 % contrast threshold) at SkyAir::seaLevel, excluding rain, snow, dust and
+    // the fog layer. Lower values also lower the haze scale height. 0 keeps the air of the sky. Otherwise [10, 300000].
     float visibility = 0;
-    float fog = 0;           // Extinction per metre inside a layer of fog: 3 / the metres you can see in it. [0, 1].
-    float fogTop = 0;        // World Y of the top of that layer.
-    float fogFalloff = 10;   // Metres over which its top thins out. Small is a sharp top. [0.1, 10000].
-    float dust = 0;          // Extinction per metre of sand and dust in the air. [0, 1].
-    glm::vec3 dustColor{.95f, .8f, .6f}; // Share of light that dust scatters and does not swallow. [0, 1] each.
-    float precipitation = 0; // Rain, or the water in snow, in millimetres an hour: 2 light, 8 heavy, 50 violent. [0, 150].
+    float fog = 0;           // Extinction inside the fog layer, 1/m. Equals 3 / visibility in metres. [0, 1].
+    float fogTop = 0;        // World Y of the top of the fog layer.
+    float fogFalloff = 10;   // Falloff distance at the top of the layer, metres. Smaller is sharper. [0.1, 10000].
+    float dust = 0;          // Extinction of airborne sand and dust, 1/m. [0, 1].
+    glm::vec3 dustColor{.95f, .8f, .6f}; // Single-scattering albedo of the dust. [0, 1] per channel.
+    float precipitation = 0; // Liquid-equivalent rate, mm/h: 2 light, 8 heavy, 50 violent. [0, 300].
     float snowFraction = -1; // 0 is rain and 1 is snow. -1 follows the temperature.
-    glm::vec2 wind{0};       // Metres a second toward world X and Z, 10 m above the ground. At most 100.
-    float gustiness = .17f;  // How far the wind swings around that mean. 0 steady, .17 open land, .4 a town. [0, 0.6].
-    float groundRoughness = .03f; // Metres. Slows the wind near the ground: .0002 water, .03 grass, 1 town or wood. [0.0001, 3].
-    glm::vec2 windAloft{0};  // Metres a second at the height of the clouds. 0, 0 follows `wind`. At most 200.
-    float flashRate = 0;     // Flashes of lightning a minute. [0, 60].
-    double seconds = 0;      // Time of the weather. It stands still when this does. Within 1000000000 of zero.
-    // How far the wind has carried the air since the start, in metres toward X and Z, near the ground and at the
-    // clouds. A schedule fills both in, exact for any time, and sets `carried`. Without it the Pipeline adds up the wind
-    // from frame to frame. That never jumps, and a steady wind shows the same drops at the same time. After a wind that has
-    // changed, a replay that seeks sees other drops.
+    glm::vec2 wind{0};       // Mean wind toward world X and Z, m/s, 10 m above the ground. At most 100.
+    float gustiness = .17f;  // Relative amplitude of the gusts. 0 steady, .17 open land, .4 a town. [0, 0.6].
+    float groundRoughness = .03f; // Roughness length, metres: .0002 water, .03 grass, 1 town or forest. [0.0001, 3].
+    glm::vec2 windAloft{0};  // Wind at cloud height, m/s. 0, 0 derives it from `wind`. At most 200.
+    float flashRate = 0;     // Lightning flashes per minute. [0, mostFlashes].
+    double seconds = 0;      // Weather time. Motion pauses while it is constant. Within 1000000000 of zero.
+    // Accumulated wind displacement in metres toward X and Z, near the ground and at cloud height. A Schedule computes
+    // both exactly for any time and sets `carried`. Otherwise the Pipeline integrates the wind per frame: the result is
+    // continuous and reproducible under a constant wind, but after the wind has changed, seeking does not reproduce the
+    // same particle positions.
     glm::dvec2 drift{0};
     glm::dvec2 driftAloft{0};
     bool carried = false;
     bool operator==(const Weather&) const = default;
-    // Whether anything of it is in the air. Wind alone draws nothing.
+    // True when any medium or precipitation is present. Wind alone draws nothing.
     [[nodiscard]] bool any() const noexcept { return visibility > 0 || fog > 0 || dust > 0 || precipitation > 0; }
 };
 
-// What the ground remembers. It lags behind the weather, and a game may want wet ground without rain.
+// Water, snow and dust on the ground. They lag behind the weather and can also be set directly.
 struct GroundWater {
-    float wetness = 0;   // Water in and on whatever takes it up. 0 dry, 1 soaked. [0, 1].
-    float puddles = 0;   // How far hollows have filled. [0, 1].
-    float snowWater = 0; // Water in the snow that lies, in millimetres. One makes about a centimetre of fresh snow. [0, 1000].
-    float dustCover = 0; // Share of upward faces that dust has covered. [0, 1].
+    float wetness = 0;   // Water on and in absorbing surfaces. 0 dry, 1 saturated. [0, 1].
+    float puddles = 0;   // Fill level of hollows. [0, 1].
+    float snowWater = 0; // Snow water equivalent, mm. 1 mm is about 1 cm of fresh snow. Not negative.
+    float dustCover = 0; // Fraction of upward-facing surface covered by dust. [0, 1].
     bool operator==(const GroundWater&) const = default;
     [[nodiscard]] bool any() const noexcept { return wetness > 0 || puddles > 0 || snowWater > 0 || dustCover > 0; }
     [[nodiscard]] bool shines() const noexcept { return wetness > 0 || puddles > 0; }
 };
 
-// How quickly the ground answers. The defaults suit a game, where a street is wet in a minute and dry again in ten.
-// Real ground takes an hour or a day to dry: set `pace` to 0.1.
+// Response times of the ground. The defaults are faster than nature: wet within a minute, dry within ten. Real surfaces
+// take an hour to a day to dry, about `pace` 0.1.
 struct GroundRates {
-    float pace = 1;       // Scales all but the amount of snow that falls. 0 keeps the ground as it is. [0, 1000].
-    float wetting = 60;   // Seconds in which rain of 1 mm/h soaks the ground to 63 %. Rain of 9 mm/h takes a third.
-    float drying = 300;   // Seconds to lose 63 % at 20 degrees, in half humid air and a wind of 2 m/s.
-    float filling = 900;  // Seconds in which rain of 1 mm/h fills puddles to 63 %. Rain of 9 mm/h takes a ninth.
-    float draining = 900; // Seconds for puddles to lose 63 % under the conditions of `drying`.
-    float melting = 400;  // Seconds in which one degree above zero melts a millimetre of water.
+    float pace = 1;       // Scales every rate except snow accumulation. 0 freezes the state. [0, 1000].
+    float wetting = 60;   // Time constant of wetting under 1 mm/h of rain, s. Scales with 1 / sqrt(rate).
+    float drying = 300;   // Time constant of drying at 20 degrees, 50 % humidity and 2 m/s of wind, s.
+    float filling = 900;  // Time constant of puddle filling under 1 mm/h of rain, s. Scales with 1 / rate.
+    float draining = 900; // Time constant of puddle draining under the conditions of `drying`, s.
+    float melting = 400;  // Seconds to melt 1 mm of water equivalent per degree above zero.
     bool operator==(const GroundRates&) const = default;
 };
 
-// The clouds as far as the weather needs to know them. See weather::derive and weather::inspect.
+// Cloud summary used by weather::derive and weather::inspect.
 struct WeatherClouds {
     float cover = 0;        // Share of the sky, [0, 1].
     float base = 1500;      // Metres above the ground.
@@ -84,30 +85,30 @@ struct WeatherClouds {
     bool operator==(const WeatherClouds&) const = default;
 };
 
-// What follows from a Weather. All extinctions are per metre and add up.
+// Quantities derived from a Weather. All extinctions are in 1/m and add up.
 struct WeatherNumbers {
     float snowFraction = 0;
     float dewPoint = 0; // Degrees Celsius.
     glm::vec2 windAloft{0};
-    float haze = 0;                   // Of the air itself, from `visibility`. 0 when the sky decides.
-    float fog = 0, dust = 0;          // Inside the layer of fog, and of dust.
-    float rain = 0, snow = 0;         // As a camera sees them. See weather::rainLoss.
-    float visibility = 0;             // Metres through all of it at the ground.
-    float fallSpeed = 0;              // Metres a second of what carries most of the water.
-    WeatherClouds clouds{0, 1500, 0}; // Clouds that would bring this weather. `cover` 0 when it needs none.
+    float haze = 0;                   // Background haze, from `visibility`. 0 when the sky defines it.
+    float fog = 0, dust = 0;          // Inside the fog layer, and of the dust.
+    float rain = 0, snow = 0;         // Apparent extinction for a camera. See weather::rainLoss.
+    float visibility = 0;             // Combined visibility at the ground, metres.
+    float fallSpeed = 0;              // Fall speed of the particles that carry most of the water, m/s.
+    WeatherClouds clouds{0, 1500, 0}; // Clouds consistent with this weather. `cover` is 0 when none are needed.
 };
 
 namespace weather {
 
-inline constexpr double clearLoss = 1.8e-5; // Extinction per metre of a clear day.
-inline constexpr double windTile = 2400;    // Metres after which the gusts repeat.
+inline constexpr double clearLoss = 1.8e-5; // Extinction of clear air, 1/m.
+inline constexpr double windTile = 2400;    // Period of the gust pattern, metres.
 
 namespace detail {
 inline void check(bool ok, const char* message) {
     if (!ok)
         throw std::invalid_argument(message);
 }
-// NaN compares false and is refused.
+// False for NaN.
 [[nodiscard]] constexpr bool between(double v, double lo, double hi) noexcept {
     return v >= lo && v <= hi;
 }
@@ -125,21 +126,21 @@ inline void validate(const Weather& w) {
     check(between(w.temperature, -60, 60), "Weather::temperature must be in [-60, 60] degrees Celsius");
     check(between(w.humidity, 0, 1), "Weather::humidity must be in [0, 1]");
     check(w.visibility == 0 || between(w.visibility, 10, 300000),
-          "Weather::visibility must be 0, which leaves the air as the sky has it, or in [10, 300000] metres");
+          "Weather::visibility must be 0, which keeps the air of the sky, or in [10, 300000] metres");
     check(between(w.fog, 0, 1), "Weather::fog must be in [0, 1] per metre");
     check(between(w.fogTop, -1e6, 1e6), "Weather::fogTop must be finite metres within 1000000");
     check(between(w.fogFalloff, .1f, 10000), "Weather::fogFalloff must be in [0.1, 10000] metres");
     check(between(w.dust, 0, 1), "Weather::dust must be in [0, 1] per metre");
     check(between(w.dustColor.x, 0, 1) && between(w.dustColor.y, 0, 1) && between(w.dustColor.z, 0, 1),
           "Weather::dustColor must be in [0, 1] in each channel");
-    check(between(w.precipitation, 0, 150), "Weather::precipitation must be in [0, 150] millimetres an hour");
+    check(between(w.precipitation, 0, 300), "Weather::precipitation must be in [0, 300] millimetres an hour");
     check(w.snowFraction == -1 || between(w.snowFraction, 0, 1),
           "Weather::snowFraction must be in [0, 1], or -1 to follow the temperature");
     check(between(glm::length(w.wind), 0, 100), "Weather::wind must be at most 100 metres a second");
     check(between(w.gustiness, 0, .6f), "Weather::gustiness must be in [0, 0.6]");
     check(between(w.groundRoughness, .0001f, 3), "Weather::groundRoughness must be in [0.0001, 3] metres");
     check(between(glm::length(w.windAloft), 0, 200), "Weather::windAloft must be at most 200 metres a second");
-    check(between(w.flashRate, 0, 60), "Weather::flashRate must be in [0, 60] a minute");
+    check(between(w.flashRate, 0, mostFlashes), "Weather::flashRate must be in [0, 60] a minute, one a second");
     check(between(w.seconds, -1e9, 1e9), "Weather::seconds must be within 1000000000 of zero");
     check(std::isfinite(w.drift.x + w.drift.y), "Weather::drift must be finite metres");
     check(std::isfinite(w.driftAloft.x + w.driftAloft.y), "Weather::driftAloft must be finite metres");
@@ -148,7 +149,7 @@ inline void validate(const GroundWater& g) {
     using namespace detail;
     check(between(g.wetness, 0, 1), "GroundWater::wetness must be in [0, 1]");
     check(between(g.puddles, 0, 1), "GroundWater::puddles must be in [0, 1]");
-    check(between(g.snowWater, 0, 1000), "GroundWater::snowWater must be in [0, 1000] millimetres");
+    check(between(g.snowWater, 0, std::numeric_limits<float>::max()), "GroundWater::snowWater must be finite millimetres and not negative");
     check(between(g.dustCover, 0, 1), "GroundWater::dustCover must be in [0, 1]");
 }
 inline void validate(const GroundRates& r) {
@@ -162,37 +163,38 @@ inline void validate(const GroundRates& r) {
 }
 
 // ---------------------------------------------------------------------------
-// What falls
+// Precipitation
 
-// Marshall and Palmer 1948: a cubic metre holds 8000 exp(-slope D) drops for each millimetre of diameter D.
+// Slope of the drop size distribution after Marshall and Palmer 1948: N(D) = 8000 exp(-slope D) drops per m^3 and mm of
+// diameter D.
 [[nodiscard]] inline double rainSlope(double rate) noexcept {
     return 4.1 * std::pow(std::max(rate, 1e-6), -.21);
 }
-// Drops in a cubic metre that are wider than `above` metres.
+// Number of drops per cubic metre with a diameter above `above` metres.
 [[nodiscard]] inline double rainDrops(double rate, double above = 0) noexcept {
     const double slope = rainSlope(rate);
     return rate > 0 ? 8000 / slope * std::exp(-slope * above * 1000) : 0;
 }
-// Metres a second at which a drop falls, from its diameter in metres. After Atlas, Srivastava and Sekhon 1973.
+// Terminal velocity of a drop, m/s, from its diameter in metres. After Atlas, Srivastava and Sekhon 1973.
 [[nodiscard]] inline double dropSpeed(double diameter) noexcept {
     return std::max(.3, 9.65 - 10.3 * std::exp(-600 * diameter));
 }
-// Extinction per metre of rain in mm/h as a camera sees it. Light that a drop bends by less than a tenth of a degree
-// looks as if it had missed the drop, which halves what instruments give, 0.365 R^0.63 per kilometre.
+// Apparent extinction of rain, 1/m, for a rate in mm/h. Forward scattering below about 0.1 degrees is not resolved by a
+// camera, which halves the measured extinction of 0.365 R^0.63 per kilometre.
 [[nodiscard]] inline double rainLoss(double rate) noexcept {
     return rate > 0 ? 1.825e-4 * std::pow(rate, .63) : 0;
 }
-// The same for snow. Its flakes hide ten times as much as drops of the same water.
+// The same for snow, for a liquid-equivalent rate in mm/h. About ten times that of rain.
 [[nodiscard]] inline double snowLoss(double rate) noexcept {
     return rate > 0 ? 1.9e-3 * std::pow(rate, .78) : 0;
 }
 
 struct Flake {
     float diameter = 0; // Metres.
-    float fall = 0;     // Metres a second in still air.
+    float fall = 0;     // Terminal velocity in still air, m/s.
 };
-// The flake that stands for the snow of a temperature: wet clumps near zero, small mixed ones in light frost, stars
-// around -15 degrees and powder in hard frost.
+// Representative snowflake for a temperature in degrees Celsius, interpolated from a table: aggregates near 0, small
+// mixed crystals around -7, dendrites around -15 and fine crystals below.
 [[nodiscard]] inline Flake flake(double temperature) noexcept {
     struct Row {
         double at, size, fall;
@@ -208,9 +210,9 @@ struct Flake {
 }
 
 // ---------------------------------------------------------------------------
-// What follows from the numbers
+// Derived quantities
 
-// Degrees Celsius at which the water in the air condenses. Magnus formula.
+// Dew point in degrees Celsius, by the Magnus formula.
 [[nodiscard]] inline double dewPoint(double temperature, double humidity) noexcept {
     const double g = std::log(std::max(humidity, .01)) + 17.67 * temperature / (243.5 + temperature);
     return 243.5 * g / (17.67 - g);
@@ -218,12 +220,12 @@ struct Flake {
 [[nodiscard]] inline double snowShare(const Weather& w) noexcept {
     return w.snowFraction >= 0 ? w.snowFraction : 1 - detail::ease(0, 2, w.temperature);
 }
-// The wind at a height above the ground as a share of the wind at 10 m. Logarithmic, and constant above 300 m.
+// Ratio of the wind at a height above the ground to the wind at 10 m. Logarithmic profile, constant above 300 m.
 [[nodiscard]] inline double windProfile(double height, double roughness) noexcept {
     return std::log1p(std::clamp(height, 0., 300.) / roughness) / std::log1p(10 / roughness);
 }
-// The wind at the height of the clouds. Rough ground slows the air near it and turns it, so what is above moves faster
-// and, seen from above, further clockwise.
+// Wind at cloud height. Surface friction slows and turns the wind near the ground, so the wind aloft is faster and
+// veers clockwise seen from above.
 [[nodiscard]] inline glm::vec2 windAloft(const Weather& w) noexcept {
     if (w.windAloft != glm::vec2(0))
         return w.windAloft;
@@ -233,7 +235,7 @@ struct Flake {
     return glm::vec2(c * w.wind.x - s * w.wind.y, s * w.wind.x + c * w.wind.y);
 }
 
-// Fills in what the game left to follow, and works out what every part of the renderer has to agree on.
+// Validates the weather and computes every derived quantity that renderer components share.
 [[nodiscard]] inline WeatherNumbers derive(const Weather& w) {
     validate(w);
     WeatherNumbers n;
@@ -247,11 +249,10 @@ struct Flake {
     n.rain = float(rainLoss(rain));
     n.snow = float(snowLoss(snow));
     n.visibility = float(3 / ((n.haze > 0 ? double(n.haze) : clearLoss) + n.fog + n.dust + n.rain + n.snow));
-    // Half of the water falls in drops wider than the median one.
+    // Median volume diameter: 3.67 / slope.
     n.fallSpeed = float(detail::mixed(dropSpeed(3.67e-3 / rainSlope(std::max(rain, .1))), flake(w.temperature).fall, share));
-    // Rain needs cloud, and much rain a tall one. The base is where rising air reaches its dew point. A closed layer of this
-    // thickness leaves the light of real rain at noon: about 13000 lux at half a millimetre an hour, 3700 at ten and 1300 at
-    // forty.
+    // Cloud base at the lifting condensation level, about 125 m per degree of dew point depression. The thickness of
+    // the overcast reproduces daylight under rain at noon: about 13000 lux at 0.5 mm/h, 3700 at 10 and 1300 at 40.
     n.clouds.base = float(std::clamp(125 * (double(w.temperature) - n.dewPoint), 60., 4000.));
     if (w.precipitation > 0) {
         n.clouds.cover = float(detail::mixed(.9, 1, detail::ease(0, .3, w.precipitation)));
@@ -260,12 +261,12 @@ struct Flake {
     return n;
 }
 
-// Contradictions in plain words, for a tool or a log. Empty when the weather agrees with itself and, if they are given,
-// with the clouds. None of them is an error: a game may want a shower from a blue sky.
+// Describes physically inconsistent settings as text for a tool or a log. Empty when the weather, and the clouds if
+// given, are consistent. The findings are advisory and never prevent drawing.
 [[nodiscard]] inline std::vector<std::string> inspect(const Weather& w, const WeatherClouds* clouds = nullptr) {
     const auto n = derive(w);
     std::vector<std::string> notes;
-    const auto number = [](double v) { // Three digits after the point at most, and no zeros at the end.
+    const auto number = [](double v) { // At most three decimals, without trailing zeros.
         auto s = std::to_string(std::round(v * 1000) / 1000);
         s.erase(s.find_last_not_of('0') + 1);
         if (s.back() == '.')
@@ -281,7 +282,7 @@ struct Flake {
         say(open, "It rains or snows ", number(w.precipitation), " mm/h from a sky with a cloud cover of ", number(clouds->cover),
             ". Raise the cover to ", number(n.clouds.cover), " or more");
         say(!open && w.precipitation > 8 && clouds->thickness < .4f * n.clouds.thickness, "Clouds ", number(std::round(clouds->thickness)),
-            " m thick do not carry ", number(w.precipitation), " mm/h. Make them about ", number(std::round(n.clouds.thickness)), " m thick");
+            " m thick are too thin for ", number(w.precipitation), " mm/h. Make them about ", number(std::round(n.clouds.thickness)), " m thick");
         say(w.fog > 0 && w.fogTop > clouds->base, "The fog reaches ", number(w.fogTop), " m and the clouds begin at ", number(clouds->base),
             " m. Lower Weather::fogTop or lift the clouds");
         say(w.flashRate > 0 && clouds->cover < .5f, "Lightning needs a thick cloud, and the cloud cover is ", number(clouds->cover));
@@ -292,12 +293,12 @@ struct Flake {
     say(w.precipitation > 0 && w.snowFraction >= 0 && w.snowFraction < .5f && w.temperature < -5, "Rain at ", number(w.temperature),
         " degrees would freeze. Set Weather::snowFraction to -1 to follow the temperature");
     say(w.fog > .003f && w.fogFalloff < 20 && speed > 6, "A wind of ", number(speed),
-        " m/s stirs a layer of fog up. Raise Weather::fogFalloff or calm the wind");
-    say(w.fog > .003f && w.humidity < .85f, "Fog forms in air that is almost full of water. Raise Weather::humidity from ",
+        " m/s disperses a shallow layer of fog. Raise Weather::fogFalloff or lower Weather::wind");
+    say(w.fog > .003f && w.humidity < .85f, "Fog needs air close to saturation. Raise Weather::humidity from ",
         number(w.humidity), " to 0.9 or more");
     say(w.dust > .001f && w.precipitation > 1, "Rain washes dust out of the air. Lower Weather::dust or Weather::precipitation");
     say(w.dust > .003f && speed < 5, "A wind of ", number(speed), " m/s does not lift that much dust. Raise Weather::wind to 8 or more");
-    say(w.precipitation > 0 && w.humidity < .4f, "Drops dry up on their way down at a humidity of ", number(w.humidity),
+    say(w.precipitation > 0 && w.humidity < .4f, "Raindrops evaporate before they reach the ground at a humidity of ", number(w.humidity),
         ". Raise Weather::humidity");
     return notes;
 }
@@ -305,8 +306,7 @@ struct Flake {
 // ---------------------------------------------------------------------------
 // Wind
 
-// What is left of a distance after whole tiles, in [0, tile), with the precision of a double. For a pattern that
-// repeats after `tile` metres.
+// Remainder of a displacement in [0, tile), computed in double precision, for a pattern with a period of `tile` metres.
 [[nodiscard]] inline glm::dvec2 wrapped(glm::dvec2 metres, double tile = windTile) noexcept {
     const auto one = [tile](double v) {
         const double r = std::fmod(v, tile);
@@ -316,7 +316,7 @@ struct Flake {
 }
 
 namespace detail {
-// Integer hash, the same on every graphics card. windMix in weather.slang.
+// Integer hash, identical on CPU and GPU. windMix in weather.slang.
 [[nodiscard]] constexpr std::uint32_t scramble(std::uint32_t a) noexcept {
     a ^= a >> 16;
     a *= 0x7feb352du;
@@ -324,7 +324,7 @@ namespace detail {
     a *= 0x846ca68bu;
     return a ^ (a >> 16);
 }
-// Two smooth noises in [-1, 1] that repeat after `cells` steps. windNoise in weather.slang.
+// Two channels of smooth noise in [-1, 1] with a period of `cells`. windNoise in weather.slang.
 [[nodiscard]] inline glm::vec2 windNoise(glm::vec2 p, int cells, std::uint32_t seed) noexcept {
     const glm::vec2 cell = glm::floor(p), f = p - cell, s = f * f * f * (f * (f * 6.f - 15.f) + 10.f);
     const auto turn = [cells](int v) { return std::uint32_t((v % cells + cells) % cells); };
@@ -336,18 +336,17 @@ namespace detail {
 }
 } // namespace detail
 
-// How far the wind swings at a place, along itself and across, for a gustiness of 1. The pattern travels with the air.
-// `carried` is Weather::drift, wrapped at windTile. windGust in weather.slang.
-// The seeds are those with which the mean over a tile is zero.
+// Relative wind fluctuation at a place, along and across the mean, for a gustiness of 1. The pattern is advected by the
+// wind: `carried` is Weather::drift wrapped at windTile. windGust in weather.slang. The seeds give a mean of zero over
+// one tile.
 [[nodiscard]] inline glm::vec2 gust(glm::vec2 place, glm::vec2 carried) noexcept {
     const glm::vec2 p = place - carried;
     const glm::vec2 n = 1.8f * detail::windNoise(p / 200.f, 12, 269u) + 1.25f * detail::windNoise(p / 60.f, 40, 93u) +
                         .85f * detail::windNoise(p / 20.f, 120, 3u);
-    return {n.x + .15f * (n.x * n.x - 1), .6f * n.y}; // Long lulls and short gusts.
+    return {n.x + .15f * (n.x * n.x - 1), .6f * n.y}; // Skewed: longer lulls than gusts.
 }
 
-// The wind at a world place in metres a second, for plants, cloth, boats, smoke and sound. `above` is the height over
-// the ground in metres. windAt in weather.slang.
+// Wind velocity at a world position, m/s. `above` is the height over the ground in metres. windAt in weather.slang.
 [[nodiscard]] inline glm::vec3 windAt(const Weather& w, glm::vec2 place, float above = 10) {
     const float speed = glm::length(w.wind);
     if (!(speed > 0))
@@ -358,17 +357,17 @@ namespace detail {
     return {u.x, 0, u.y};
 }
 
-// How far the air goes while its wind changes from `from` to `to` over `length` seconds, up to the share u of them. The
-// wind follows u * u * (3 - 2 * u), whose integral is exact.
+// Displacement while the wind changes from `from` to `to` over `length` seconds, integrated up to the fraction u. The
+// wind follows u * u * (3 - 2 * u), which has a closed-form integral.
 [[nodiscard]] constexpr glm::dvec2 carriedBetween(glm::dvec2 from, glm::dvec2 to, double length, double u) noexcept {
     return length * (from * u + (to - from) * (u * u * u - .5 * u * u * u * u));
 }
 
 // ---------------------------------------------------------------------------
-// Change
+// Transitions
 
-// From one weather to another. Mixes what is physical: extinction and not visibility, the wind as a vector, and the root
-// of the rain, which looks even. Time and drift are those of `a`.
+// Interpolates two weathers. Mixes extinction instead of visibility, the wind as a vector, and the square root of the
+// precipitation rate for a perceptually even change. Time and drift are those of `a`.
 [[nodiscard]] inline Weather blend(const Weather& a, const Weather& b, float t) {
     detail::check(t >= 0 && t <= 1, "weather::blend needs a share in [0, 1]");
     validate(a);
@@ -385,7 +384,7 @@ namespace detail {
     const auto loss = [](float visibility) { return visibility > 0 ? 3. / visibility : clearLoss; };
     if (a.visibility > 0 || b.visibility > 0)
         w.visibility = std::clamp(float(3 / detail::mixed(loss(a.visibility), loss(b.visibility), t)), 10.f, 300000.f);
-    // What is not there on one side takes its shape from the other, so that a layer thickens where it will lie.
+    // A medium that is absent on one side takes its shape from the other.
     const auto part = [t](double x, double y) { return x * (1 - t) + y * t > 0 ? float(y * t / (x * (1 - t) + y * t)) : t; };
     const float fog = part(a.fog, b.fog), dust = part(a.dust, b.dust);
     w.fog = mix(a.fog, b.fog);
@@ -406,7 +405,7 @@ namespace detail {
     return w;
 }
 
-// The ground after `seconds` of a constant weather. Exact, so one long step equals many short ones.
+// Ground state after `seconds` of constant weather. Closed form, so one long step equals many short ones.
 [[nodiscard]] inline GroundWater settle(GroundWater g, const Weather& w, double seconds, const GroundRates& rates = {}) {
     validate(g);
     validate(w);
@@ -414,25 +413,25 @@ namespace detail {
     detail::check(seconds >= 0 && std::isfinite(seconds), "weather::settle needs a finite time of zero or more seconds");
     if (seconds == 0 || rates.pace == 0)
         return g;
-    // Everything below is per second of the scaled time, in which snow falls as much slower.
+    // The rates below are per second of scaled time. `pace` must not scale snowfall, so divide it out.
     const double time = seconds * rates.pace, share = snowShare(w), rain = w.precipitation * (1 - share);
     const double fall = w.precipitation * share / 3600 / rates.pace;
     const double melt = std::max(0.f, w.temperature) / rates.melting * (1 + .25 * rain);
-    // Dry, warm and moving air takes water up. 1 at 20 degrees, half humid air and 2 m/s.
+    // Relative evaporation rate. 1 at 20 degrees, 50 % humidity and 2 m/s.
     const double thirst = 2 * (1 - w.humidity) * std::exp(.05 * (w.temperature - 20)) * (.6 + .2 * glm::length(w.wind));
-    const auto pass = [&](double span, double water, bool covered) { // `water` comes from snow, in millimetres a second.
+    const auto pass = [&](double span, double water, bool covered) { // `water`: meltwater, mm/s.
         const auto toward = [span](double value, double gain, double lose) { // Solves dv/dt = gain (1 - v) - lose v.
             const double rate = gain + lose, end = rate > 0 ? gain / rate : 0;
             return float(std::clamp(rate > 0 ? end + (value - end) * std::exp(-rate * span) : value, 0., 1.));
         };
-        const double dry = covered ? 0 : thirst; // Snow keeps the ground below it from drying.
+        const double dry = covered ? 0 : thirst; // Snow cover prevents evaporation.
         g.wetness = toward(g.wetness, std::sqrt(rain) / rates.wetting + 4 * std::min(water, .02), dry / rates.drying);
         g.puddles = toward(g.puddles, rain / rates.filling + water / 6, dry / rates.draining);
         g.dustCover = toward(g.dustCover, .2 * w.dust, std::sqrt(w.precipitation) / rates.wetting);
     };
     if (fall >= melt && (fall > 0 || g.snowWater > 0)) {
         pass(time, melt, true);
-        g.snowWater = float(std::min(1000., g.snowWater + (fall - melt) * time));
+        g.snowWater = float(std::min<double>(std::numeric_limits<float>::max(), g.snowWater + (fall - melt) * time));
         return g;
     }
     const double lasts = g.snowWater > 0 ? g.snowWater / (melt - fall) : 0;
@@ -440,21 +439,21 @@ namespace detail {
         pass(std::min(lasts, time), melt, true);
     g.snowWater = float(std::max(0., g.snowWater - (melt - fall) * time));
     if (time > lasts)
-        pass(time - lasts, fall, false); // What falls now melts at once.
+        pass(time - lasts, fall, false); // Without cover, snowfall melts immediately.
     return g;
 }
 
 // ---------------------------------------------------------------------------
-// Over time and place
+// Weather over time and space
 
 struct ScheduleKey {
     double seconds = 0;
-    Weather weather{}; // Its own seconds and drift are not read.
+    Weather weather{}; // Its `seconds` and `drift` are ignored.
 };
 
-// Weather that changes from key to key. Any time can be asked for directly, in any order.
+// Keyframed weather with random access in time.
 struct Schedule {
-    std::vector<ScheduleKey> keys; // With rising seconds. The first holds before it and the last after it.
+    std::vector<ScheduleKey> keys; // In ascending order. Constant before the first and after the last.
 
     void validate() const {
         detail::check(!keys.empty(), "weather::Schedule::keys needs at least one key");
@@ -464,7 +463,7 @@ struct Schedule {
             weather::validate(keys[i].weather);
         }
     }
-    // The weather at a time, with the exact way that the wind has carried the air since the first key.
+    // Weather at a time, including the exact wind displacement since the first key.
     [[nodiscard]] Weather at(double seconds) const {
         validate();
         detail::check(detail::between(seconds, -1e9, 1e9), "weather::Schedule::at needs seconds within 1000000000 of zero");
@@ -485,7 +484,7 @@ struct Schedule {
             const float t = float(u * u * (3 - 2 * u));
             carry(from.weather, to.weather, length, u);
             w = blend(from.weather, to.weather, t);
-            w.windAloft = glm::mix(windAloft(from.weather), windAloft(to.weather), t); // As it was added up.
+            w.windAloft = glm::mix(windAloft(from.weather), windAloft(to.weather), t); // Consistent with `aloft`.
         } else {
             low += glm::dvec2(w.wind) * since;
             aloft += glm::dvec2(windAloft(w)) * since;
@@ -493,8 +492,8 @@ struct Schedule {
         w.seconds = seconds, w.drift = low, w.driftAloft = aloft, w.carried = true;
         return w;
     }
-    // What the ground remembers at a time, when it was `start` at the first key. Between two keys that differ it
-    // works in steps of about five seconds, 64 at most, that always lie at the same times.
+    // Ground state at a time, given the state `start` at the first key. Between two different keys it integrates in
+    // fixed steps of about five seconds, at most 64.
     [[nodiscard]] GroundWater ground(double seconds, GroundWater start = {}, const GroundRates& rates = {}) const {
         validate();
         detail::check(detail::between(seconds, -1e9, 1e9), "weather::Schedule::ground needs seconds within 1000000000 of zero");
@@ -517,15 +516,15 @@ struct Schedule {
     }
 };
 
-// Weather that arrives: a line across the land that moves, with one weather ahead of it and another behind.
+// A weather front: a moving line with one weather ahead of it and another behind.
 struct Front {
-    glm::vec2 origin{0};       // World X and Z of a point on the line at second zero.
-    glm::vec2 direction{1, 0}; // The way it moves, of any length.
-    float speed = 12;          // Metres a second. [0, 200].
-    float width = 2000;        // Metres over which one weather becomes the other. [1, 100000].
+    glm::vec2 origin{0};       // World X and Z of a point on the line at time zero.
+    glm::vec2 direction{1, 0}; // Direction of travel. Any nonzero length.
+    float speed = 12;          // m/s. [0, 200].
+    float width = 2000;        // Width of the transition, metres. [1, 100000].
     bool operator==(const Front&) const = default;
 
-    // 0 ahead of the line and 1 behind it.
+    // Fraction of the weather behind the line: 0 ahead of it, 1 behind it.
     [[nodiscard]] float share(glm::vec2 place, double seconds) const {
         const double length = glm::length(glm::dvec2(direction));
         detail::check(length > 1e-6 && std::isfinite(length), "weather::Front::direction must be finite and not zero");

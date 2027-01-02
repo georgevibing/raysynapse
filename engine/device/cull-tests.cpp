@@ -348,7 +348,7 @@ void scheduling() {
     throws<std::invalid_argument>([&] { prepare({}); }, "Changed topology invalidates the plan");
 }
 
-// The dispatch that all three APIs share, recorded without a graphics card.
+// The dispatch shared by all three APIs, recorded without a GPU.
 void recording() {
     using Gpu = gpu::test::Recorded;
     using Pass = gpu::passes::CullPass<Gpu>;
@@ -371,9 +371,10 @@ void recording() {
     require(std::ranges::equal(host.survivors(vp, instances, ids), ids), "It keeps what shows");
     require(host.reason() == std::string_view("No indirect draws") && !*off.reason(), "It says why");
 
-    // What the graphics card cannot take, or has nothing of, is no refusal. A lack of the card goes first, because it stays.
+    // An unsupported or empty scene is not a failed allocation. A missing GPU capability is reported first,
+    // because it is permanent.
     const auto why = [](std::size_t draws, const cull::Limits& limits) { return std::string_view(cull::obstacle(draws, limits) ? cull::obstacle(draws, limits) : ""); };
-    constexpr auto none = "The scene has no draws", many = "The scene has more draws than the graphics card tests";
+    constexpr auto none = "The scene has no draws", many = "The scene has more draws than the GPU can cull";
     require(why(0, {}) == none && why(1, {}).empty() && why(cull::MAX_COMMANDS, {}).empty() && why(std::size_t(cull::MAX_COMMANDS) + 1, {}) == many,
             "From one draw to the most of a dispatch");
     require(why(128, {.groups = 2}).empty() && why(129, {.groups = 2}) == many, "The groups of a smaller card");
@@ -431,7 +432,7 @@ void recording() {
     (void)frame(ids, -2);
     require(card.fills == fills + 1, "Another upload is bound");
 
-    // Without memory for the bounds, or when the list never gets there, the next frame brings them again.
+    // When the bounds have no memory or the command list is not executed, the next frame uploads them again.
     scene.draws[4].maximum.y = 2;
     card.unstaged = 1;
     throws<std::runtime_error>([&] { (void)frame(ids, -1); }, "No memory for the bounds");

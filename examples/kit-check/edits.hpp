@@ -506,7 +506,7 @@ struct Check {
         lit("wall", [wall](Town& t) { wall(t, false); });
         lit("holes", [wall](Town& t) { wall(t, true); });
 #if !defined(__EMSCRIPTEN__)
-        add("lost", [](Town& t) { // The graphics card goes away with an edit that waits. The next one says so.
+        add("lost", [](Town& t) { // The device is lost while an edit is pending. The next edit reports it.
             (void)t.change(Change::vertices, 3);
             t.pipeline->loseDevice();
             refuse<gpu::DeviceLost>(t, "an edit without a graphics card", {});

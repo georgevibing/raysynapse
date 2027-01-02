@@ -56,8 +56,8 @@ struct VulkanSurface;
 #endif
 
 struct Config {
-    // Initial drawable size in pixels. In a browser the canvas takes this size, also when a second
-    // Pipeline starts on it. Pass its current size there, or a page that watches it sees a new window.
+    // Initial drawable size in pixels. In a browser the canvas is resized to this extent, also when a second
+    // Pipeline is created on it. Pass its current size there, otherwise resize observers on the page fire.
     unsigned width, height;
     std::filesystem::path shaderDirectory;  // Directory containing staged .dxil (Windows), .wgsl (Web) or .spv (Vulkan) shaders.
     void* window = nullptr; // A borrowed HWND on Windows. Null selects offscreen rendering.
@@ -85,20 +85,25 @@ struct Config {
     bool vsync = true;
     // Forward Device::render only. Accept gpuDriven packets and cull their opaque IDs
     // on the GPU with indexed indirect draws. Stage engine_stage_culling. See docs/culling.md.
-    // Where that is not possible the processor does the same, and Device::cullingReason() says why.
+    // Where GPU culling is not possible the CPU culls with the same predicate, and Device::cullingReason() reports
+    // why.
     bool gpuCulling = false;
     // Windows adapter preference only. Check adapter() for the device actually used.
     // On the web the host chooses a GPUAdapter before creating this device.
     bool preferLowPower = false;
+    // GPU memory in MiB that the renderer leaves to the application. Histories, mirrors, upscaling, map edits and shadow
+    // pages are sized from the free memory that the driver reports, and this much of it counts as used. Has no effect in
+    // a browser, which reports none. See docs/memory.md.
+    unsigned reservedMiB = 0;
     // Transcode universal UASTC textures to uncompressed RGBA8/sRGB8 even when the
     // device supports block compression. Default false (off means off).
     bool forceUncompressedTextures = false;
-    // Pipeline on the web only, for tools that compare frames bit by bit. Compile each program when
-    // a frame first needs it, so that no pixel depends on timing. The page stands still meanwhile.
-    // An upscaled view shows no picture before the browser has checked its shaders.
-    // Off, a fuller program, which looks for probe light at every pixel, draws until the leaner one is ready.
-    // It can round a last bit differently.
-    // Leave it off in a game: a shader that the graphics driver refuses on the spot takes the graphics card away.
+    // Web Pipeline only, for tools that compare frames bit by bit. Each program is compiled synchronously when
+    // a frame first needs it, so no pixel depends on compile timing. The page is blocked during compilation.
+    // An upscaled view draws no image until the browser has validated its shaders.
+    // When false, a general program that samples probe light at every pixel draws until the specialized one is
+    // ready. The two can differ in the last bit.
+    // Keep this false in a game: a shader that the driver rejects during synchronous compilation loses the device.
     bool repeatable = false;
     VendorUpscaling vendorUpscaling{};
 #if defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
@@ -108,13 +113,14 @@ struct Config {
 #endif
 };
 
-// How the programs that draw the scene came out. See Pipeline::programState.
+// Compilation state of the scene programs. See Pipeline::programState.
 struct ProgramState {
-    unsigned compiling = 0; // Pipeline::compiling.
-    // Programs that the graphics driver did not take. For most of them a fuller one draws: the picture is right, and slower.
+    unsigned compiling = 0; // Programs still being compiled. Same value as Pipeline::compiling.
+    // Programs rejected by the graphics driver. Most have a general fallback program that draws the same image at a
+    // higher cost.
     unsigned refused = 0;
-    unsigned missing = 0; // Those without such a stand-in. Their surfaces may be missing.
-    std::string reason;   // Which shader, and what draws instead. Empty when none was refused.
+    unsigned missing = 0; // Rejected programs without a fallback. Their surfaces may be missing.
+    std::string reason;   // The rejected shader and what draws instead. Empty when none was rejected.
 };
 
 struct TextureStats {
@@ -127,6 +133,10 @@ struct TextureStats {
     render::CompressionSupport support{};
     // Preferred GPU format family for universal UASTC textures (device capability, not uploaded data).
     render::Format preferredFormat = render::Format::rgba8;
+    // Samples of the anisotropic filter for material textures. 1 is trilinear. A Pipeline uses Quality::anisotropy and a
+    // Device 16, or what the GPU allows. In a browser this is the requested value, because WebGPU does not report the
+    // largest one.
+    std::uint32_t anisotropy = 1;
     std::string fallbackReason; // Empty when hardware BC7 or ASTC 4x4 is selected; explains RGBA8 fallback otherwise.
 
     [[nodiscard]] std::string uploadedFormats() const { return render::formatListFromMask(uploadedMask); }
@@ -141,9 +151,9 @@ struct TextureStats {
                                              std::string_view path = "prepareTexture");
 std::uint32_t prepareSceneTextures(render::Scene& scene, render::CompressionSupport support,
                                    std::string_view path = "prepareSceneTextures");
-// What a Device or Pipeline made with `config` will report, before there is one. A Pipeline transcodes
-// a universal texture every time it is made. Prepare the scene once with this and a new Pipeline, for
-// example for another quality level, uploads the finished blocks. In a browser the host's device must exist.
+// Predicts what a Device or Pipeline created with `config` will report, before one exists. A Pipeline transcodes
+// universal textures each time it is constructed. Preparing the scene once with this result lets later Pipelines,
+// for example for another quality level, upload the finished blocks. In a browser the host's device must exist.
 [[nodiscard]] render::CompressionSupport compressionSupport(const Config& config = {});
 
 void validateLighting(const Lighting& lighting);
@@ -182,9 +192,9 @@ class Device final {
         return gpu::prepareTexture(image, compressionSupport(), "Device::prepareTexture");
     }
     // Render pipelines the browser is still compiling in the background. Zero on Windows,
-    // where they are ready when the constructor returns. Drawing while this is not zero is
-    // correct, and compiles what the frame needs at that moment, which can hold the page for
-    // a second. To avoid that, skip drawing until it is zero.
+    // where they are ready when the constructor returns. Drawing while this is nonzero is correct, but compiles
+    // the programs the frame needs synchronously, which can block the page for about a second. To avoid that,
+    // skip drawing until it is zero.
     [[nodiscard]] unsigned compiling() const noexcept;
     void resize(unsigned width, unsigned height);
     // Replace the hint when changing extent. Same-size requests keep the current surface.
@@ -205,12 +215,12 @@ class Device final {
     // D3D12 records views into one command list that present() submits. WebGPU submits each view.
     // Do not change the scene's skin between the first renderTo() and present() of a frame.
     void renderTo(unsigned target, const render::FramePacket<>& packet, const Lighting& lighting = {});
-    // Clear the window, composite the HUD after tone mapping and present.
+    // Clear the window to an sRGB colour, composite the HUD after tone mapping and present.
     // A HUD validation error keeps the recorded views. Retry with a corrected or empty Hud.
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
     [[nodiscard]] DisplayStats displayStats() const;
-    // Why the processor culls gpuDriven packets although Config::gpuCulling asks the graphics card: a scene without
-    // draws or with too many, or what the card lacks. Empty where the card does it, and without that option.
+    // Why gpuDriven packets are culled on the CPU although Config::gpuCulling is set: the scene has no draws or too
+    // many, or the GPU lacks a capability. Empty while the GPU culls, and when the option is off.
     [[nodiscard]] std::string cullingReason() const;
 #if !defined(__EMSCRIPTEN__) || defined(ENGINE_WEB_PROFILES) // As in pipeline.hpp.
     void capture(const std::filesystem::path& path) const;

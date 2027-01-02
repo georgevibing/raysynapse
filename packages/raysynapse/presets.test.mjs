@@ -41,6 +41,7 @@ test('the levels have the numbers of raster.hpp', () => {
   ['low', 'medium', 'high'].forEach((level, i) => {
     const { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, detail, history, fogTile } = rows[i];
     assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, bounceLight: given(/bool bounceLight = (\w+);/) && level !== 'low', scale: detail, history }, level);
+    assert.equal(Object.fromEntries(presets.effectsOf(level, 2))['finish.bloom'], bloom, level);
     assert.equal(fogTile, 0, 'The starter now has fog. Give presets.ts the same');
   });
 });
@@ -65,7 +66,6 @@ test('the effects of every level are the same', () => {
   for (const level of ['medium', 'high']) assert.deepEqual(effects(level), bounced, level);
   assert.deepEqual(effects('low'), { indirect: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/), diffuseLight: 'off' });
   assert.deepEqual(effects('high', false), { indirect: 0, diffuseLight: 'off' });
-  assert.equal(presets.pyramidBloom, given(/pyramidBloom = ([\w.]+);/));
 });
 
 test('the sun is as wide in the shadow pages', () => {

@@ -51,7 +51,7 @@ const std::vector<std::pair<const char*, std::vector<float>>> clocks(float secon
 void checkSmooth() {
     cam::Smooth<float> s;
     s.snap(0);
-    s.update(0, .5f, 1); // A goal that stands, then a gap that opens within an instant.
+    s.update(0, .5f, 1); // A constant goal, followed by a step.
     s.goal = 1;
     float most = 0;
     for (int i = 0; i < 60; ++i)
@@ -80,7 +80,7 @@ void checkSmooth() {
 }
 
 void checkStates() {
-    // A photographer's reference: 50 mm on full frame sees 26.99 degrees from bottom to top.
+    // Photographic reference: 50 mm on full frame has a vertical field of view of 26.99 degrees.
     close(cam::Lens{.focal = 50}.fov() * 180 / std::numbers::pi_v<float>, 26.99f, .01f, "The angle of a 50 mm lens");
     close(cam::Lens{}.fov(), .75f, 1e-4f, "The angle of the default lens");
     close(cam::Lens{}.fov(1.1f).fov(), 1.1f, 1e-6f, "An angle becomes a focal length and back");
@@ -116,7 +116,7 @@ void checkStates() {
     check(cam::look({0, 5, 0}, {0, 0, 0}).view(1).valid(), "A look straight down is a view");
 }
 
-// A runner on a curve, 7 m/s.
+// A subject on a curve, 7 m/s.
 vec3 runner(float t) { return {7 * t, .9f + .3f * std::sin(5 * t), 3 * std::sin(2 * t)}; }
 
 void checkOrbit() {
@@ -157,7 +157,7 @@ void checkOrbit() {
           "The pitch keeps its limits");
     cam::Orbit head{.distance = 0, .settle = 0};
     close(head.update(hero, {}, 1 / 60.f).eye, hero.position, 1e-5f, "A distance of 0 is a first-person view");
-    // A camera at the shoulder stands to the right, whichever way it looks.
+    // A shoulder camera stays on the right for every view direction.
     cam::Orbit shoulder{.distance = 2, .shoulder = {.5f, 0, 0}, .settle = 0, .yaw = 2, .pitch = 0};
     const auto s = shoulder.update(hero, {}, 0);
     close(glm::dot(s.eye - hero.position, s.axes()[0]), .5f, 1e-5f, "The shoulder is to the right");
@@ -179,7 +179,7 @@ float edge(const cam::State& s, vec3 point, float aspect) {
 }
 
 void checkFraming() {
-    // A fight. Enemies come, die and stand far away while the hero runs in circles.
+    // Additional bodies appear, disappear and move far away while the subject moves in circles.
     const auto company = [](float t) {
         std::vector<cam::Body> all;
         if (t > 1 && t < 6)
@@ -187,7 +187,7 @@ void checkFraming() {
         if (t > 2 && t < 4)
             all.push_back({{-9, 3, 5 - t}, .5f});
         if (t > 5 && t < 8)
-            all.push_back({{0, 1, -70}, 2}); // Too far away for any picture.
+            all.push_back({{0, 1, -70}, 2}); // Too far away to be framed.
         return all;
     };
     for (const auto [aspect, farthest] : {std::pair{16 / 9.f, 20.f}, {1.f, 20.f}, {.6f, 20.f}, {1.f, 60.f}, {.6f, 60.f}}) {
@@ -220,7 +220,7 @@ void checkFraming() {
             close(ends.back(), ends.front(), .003f * farthest, std::string("The same framing at every rate, ") + name);
         }
     }
-    // Alone it is the plain camera, bit for bit, and after a fight it comes back to it.
+    // Without others the result is bit-identical to the plain camera, and it returns to it afterwards.
     cam::Subject hero;
     cam::Orbit plain, fight;
     const cam::Body enemy[] = {{{3, 0, -8}}};
@@ -233,8 +233,16 @@ void checkFraming() {
         if (i > 120 + 2 * 72)
             close(a.eye, b.eye, .02f, "It comes back when the fight is over");
     }
+    // A large subject needs more room beside the others.
+    cam::Orbit person, truck;
+    const cam::Body beside[] = {{{3, 1, 0}}};
+    for (int i = 0; i < 600; ++i) {
+        (void)person.update({.position = {0, 1, 0}}, {}, 1 / 60.f, beside);
+        (void)truck.update({.position = {0, 1, 0}, .radius = 4}, {}, 1 / 60.f, beside);
+    }
+    check(truck.back.value > person.back.value + 2, "Subject::radius widens the framing by " + std::to_string(truck.back.value - person.back.value));
 
-    // A pillar in the middle of the fight does not count. What hides the hero does.
+    // An obstacle that does not hide the subject is ignored. One that hides it is not.
     cam::Director d;
     std::vector<vec3> origins;
     d.walls = [&](const render::Ray& ray) { origins.push_back(ray.origin); return ray.distance; };
@@ -245,7 +253,7 @@ void checkFraming() {
     check(!origins.empty() && origins.front() == *s.sight && *s.sight != *s.pivot, "Walls count from the hero, not from the middle");
     close(s.focusing(), glm::dot(*s.sight - s.eye, s.forward()), 1e-6f, "The hero is sharp, not the middle");
 
-    // A flick of the mouse is not a cut. A hero that is moved far without teleport() is.
+    // A fast turn is not a cut. A large displacement without teleport() is.
     cam::Orbit quick;
     cam::Director eyes;
     hero = {};
@@ -259,7 +267,7 @@ void checkFraming() {
     eyes.step(1 / 60.f);
     check(eyes.changed() == cam::Change::guess, "A forgotten teleport still cuts");
 
-    // Small steps inside `roam` leave the picture alone.
+    // Small steps inside `roam` do not move the camera.
     cam::Orbit calm{.roam = 1};
     hero = {};
     const auto rest = calm.update(hero, {}, (1 / 60.f));
@@ -273,7 +281,7 @@ void checkFraming() {
         check(glm::distance(*now.pivot, hero.position) < 1 + 1.5f + 1e-3f, "Outside it the camera follows");
     }
 
-    // It turns behind a hero that walks, softly and the same at every rate.
+    // Turns behind a moving subject, smoothly and independent of the frame rate.
     std::vector<float> yaws;
     for (const auto& [name, steps] : clocks(4)) {
         cam::Orbit lazy{.recentre = 1};
@@ -337,7 +345,7 @@ void checkChoice() {
     (void)run(play, aim);
     check(d.live(View::aim), "Whatever the order of the offers");
     const auto held = run();
-    check(d.live(View::aim) && held.camera.eye == c.eye && d.why().find("Nothing was offered") != std::string::npos,
+    check(d.live(View::aim) && held.camera.eye == c.eye && d.why().find("No camera was offered") != std::string::npos,
           "Without an offer the last view stays");
     auto broken = b;
     broken.eye.x = NAN;
@@ -375,7 +383,7 @@ void checkJumps() {
     check(play({}) != shot && d.changed() == cam::Change::jump, "A teleport cuts");
     shot = d.frame(16, 9).number;
     check(play({}) == shot, "It cuts once");
-    // A camera of the game's own that forgets to say so.
+    // A custom camera that jumps without changing State::jumps.
     auto own = cam::look({0, 0, 0}, {0, 0, -1});
     const auto mine = [&] {
         d.offer(View::mine, own, {.priority = 1});
@@ -392,8 +400,8 @@ void checkJumps() {
     check(mine() == shot, "Looking around never cuts");
 }
 
-// Blends, watched in tiny steps. `script` offers the cameras of a time. Returns the largest change of
-// speed within a step, for the place in m/s and for the direction in radians/s.
+// Samples blends in small steps. `script` offers the cameras at a given time. Returns the largest change of
+// velocity within a step, in m/s for the position and radians/s for the direction.
 std::pair<float, float> jolt(cam::Director& d, const std::function<void(float, float)>& script, float seconds, float dt) {
     vec3 eye{}, way{}, speed{}, turn{};
     float place = 0, direction = 0;
@@ -415,7 +423,7 @@ std::pair<float, float> jolt(cam::Director& d, const std::function<void(float, f
 
 void checkBlends() {
     const auto smooth = [](const char* what, const std::function<void(cam::Director&, float, float)>& script, float seconds) {
-        // Half a step halves the change that comes from acceleration. A jolt keeps its size.
+        // Halving the step halves the change caused by acceleration, but not a discontinuity.
         std::array<std::pair<float, float>, 2> found;
         for (int i = 0; i < 2; ++i) {
             cam::Director d;
@@ -428,7 +436,7 @@ void checkBlends() {
                                      std::to_string(fine.second) + " rad/s");
     };
     const auto still = [](vec3 eye, vec3 target) { return cam::look(eye, target); };
-    // The first camera rides at 3 m/s when it loses the view.
+    // The first camera moves at 3 m/s when the blend starts.
     const auto ride = [&](float t) { return still({3 * t, 2, 6}, {3 * t, 1, 0}); };
     const auto gate = still({6, 3, -9}, {40, 1, 3});
     smooth("A blend", [&](cam::Director& d, float t, float) {
@@ -523,7 +531,7 @@ void checkBlends() {
     d.offer(View::map, map, {.priority = 3, .enter = 1});
     d.step(tick);
     check(d.changed() == cam::Change::cut && d.why().find("perspective") != std::string::npos, "It cuts and says why");
-    // A blend out of a fast ride does not drift away.
+    // A blend from a fast camera does not overshoot.
     cam::Director fast;
     float far = 0;
     for (int i = 0; i < 240; ++i) {
@@ -540,7 +548,7 @@ void checkBlends() {
     }
     check(far < 5, "A blend out of 40 m/s goes " + std::to_string(far) + " m too far");
 }
-// Boxes, asked with a ray as a game would ask its physics.
+// Boxes with a ray query, in place of a physics engine.
 struct Box {
     vec3 least, most;
 };
@@ -568,7 +576,7 @@ void checkWalls() {
         std::vector<Box> boxes;
         std::function<vec3(float)> walk;
         std::function<float(float)> turn; // Yaw.
-        int most;                         // How often the camera may change its mind between closer and further.
+        int most;                         // Allowed number of changes between moving in and moving out.
     };
     const auto still = [](vec3 p) { return [p](float) { return p; }; };
     const std::vector<Scene> scenes{
@@ -613,7 +621,7 @@ void checkWalls() {
                 throw std::runtime_error(std::string("The camera pumps ") + std::to_string(changes) + " times in " + scene.name);
         }
 
-    // A door opens: the camera waits, then goes all the way back.
+    // When the obstruction disappears, the camera waits and then returns to the full distance.
     std::vector<Box> door{{{-9, -1, 2}, {9, 9, 3}}};
     cam::Director d;
     d.walls = [&](const render::Ray& ray) { return reach(ray, door); };
@@ -631,7 +639,7 @@ void checkWalls() {
     door.clear();
     check(run(.3f) == in, "It waits before it goes back");
     check(run(2) < .03f, "It goes back out");
-    // A film camera behind a wall stays where it was put, and the way back to the follow camera is smooth.
+    // A cinematic camera behind a wall is not moved, and the blend back to the follow camera is smooth.
     door = {{{-9, -1, 2}, {9, 9, 3}}};
     const auto film = cam::look({0, 2, 7}, {0, 0, 0});
     d.offer(View::gate, film, {.priority = 1, .leave = 1});

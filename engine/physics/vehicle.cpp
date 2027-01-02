@@ -31,60 +31,61 @@
 namespace engine::physics {
 using namespace detail;
 
-// Sines come from Jolt, which rounds them the same everywhere. Those of the compilers differ in the last digit.
+// Trigonometric functions come from Jolt because those of the standard library differ between platforms.
 namespace {
 using Type = VehicleSettings::Type;
 constexpr float full = 2 * std::numbers::pi_v<float>;
+constexpr float rubber = 1.1f; // Friction coefficient of a tyre with a grip of 1 on the default material.
 
 const VehicleSettings& checked(const VehicleSettings& s) {
     const auto inside = [](float value, float low, float high, const char* what) {
         if (!(value >= low && value <= high))
-            refuse(std::string(what) + " is " + number(value) + ". It goes from " + number(low) + " to " + number(high));
+            refuse(std::string(what) + " is " + number(value) + ". It can be from " + number(low) + " to " + number(high));
     };
     if (s.wheels.empty() || s.wheels.size() > 64)
         refuse("A vehicle has 1 to 64 wheels, not " + std::to_string(s.wheels.size()) + ". Add them with VehicleSettings::axle");
     if (s.type == Type::bike && s.wheels.size() < 2)
-        refuse("A bike needs a wheel in front and one behind");
+        refuse("A bike needs at least two wheels, one in front and one behind");
     if (s.type == Type::tracks && (std::ranges::none_of(s.wheels, [](const Wheel& w) { return w.at.x > 0; }) || std::ranges::all_of(s.wheels, [](const Wheel& w) { return w.at.x > 0; })))
         refuse("Tracks need wheels on both sides: some with an x above 0 and some below");
     for (std::size_t i = 0; i < s.wheels.size(); ++i) {
         const auto& w = s.wheels[i];
         const auto name = "Wheel " + std::to_string(i) + ": ";
         if (!finite(w.at))
-            refuse(name + "its place is no number");
-        inside(w.radius, .01f, 10, (name + "the radius").c_str());
-        inside(w.width, .005f, 10, (name + "the width").c_str());
+            refuse(name + "the position is not finite");
+        inside(w.radius, .01f, 10, (name + "radius").c_str());
+        inside(w.width, .005f, 10, (name + "width").c_str());
         inside(w.steer, -1.5f, 1.5f, (name + "steer").c_str());
         inside(w.drive, 0, 100, (name + "drive").c_str());
         inside(w.brake, 0, 100, (name + "brake").c_str());
         inside(w.hold, 0, 100, (name + "hold").c_str());
         inside(w.grip, 0, 10, (name + "grip").c_str());
-        inside(w.travel, .005f, 5, (name + "the travel").c_str());
-        inside(w.spring, .3f, 20, (name + "the spring").c_str());
-        inside(w.damping, 0, 5, (name + "the damping").c_str());
+        inside(w.travel, .005f, 5, (name + "travel").c_str());
+        inside(w.spring, .3f, 20, (name + "spring").c_str());
+        inside(w.damping, 0, 5, (name + "damping").c_str());
         inside(w.rake, -1, 1, (name + "rake").c_str());
     }
-    inside(s.torque, 0, 1e6f, "The torque of the engine");
-    inside(s.idle, 1, 1e5f, "The idle speed of the engine");
-    inside(s.most, s.idle * 1.5f, 1e5f, "The most turns of the engine");
+    inside(s.torque, 0, 1e6f, "VehicleSettings::torque");
+    inside(s.idle, 1, 1e5f, "VehicleSettings::idle");
+    inside(s.most, s.idle * 1.5f, 1e5f, "VehicleSettings::most");
     if (s.gears.empty())
-        refuse("A gearbox has at least one gear");
+        refuse("VehicleSettings::gears is empty. A gearbox needs at least one gear");
     for (const float gear : s.gears)
-        inside(gear, .01f, 100, "A gear");
-    inside(s.reverse, .01f, 100, "The reverse gear");
-    inside(s.axleRatio, .01f, 100, "axleRatio");
-    inside(s.shift, 0, 10, "The time to shift");
-    inside(s.drag, 0, 1000, "The drag");
-    inside(s.down, 0, 1000, "The downforce");
-    inside(s.sway, 0, 100, "sway");
-    inside(s.steering, .1f, 1000, "steering");
-    inside(s.lean, .05f, 1.4f, "The lean of a bike");
-    inside(s.tilt, .05f, 10, "The tilt");
+        inside(gear, .01f, 100, "An entry of VehicleSettings::gears");
+    inside(s.reverse, .01f, 100, "VehicleSettings::reverse");
+    inside(s.axleRatio, .01f, 100, "VehicleSettings::axleRatio");
+    inside(s.shift, 0, 10, "VehicleSettings::shift");
+    inside(s.drag, 0, 1000, "VehicleSettings::drag");
+    inside(s.down, 0, 1000, "VehicleSettings::down");
+    inside(s.sway, 0, 100, "VehicleSettings::sway");
+    inside(s.steering, .1f, 1000, "VehicleSettings::steering");
+    inside(s.lean, .05f, 1.4f, "VehicleSettings::lean");
+    inside(s.tilt, .05f, 10, "VehicleSettings::tilt");
     if (s.centre && !finite(*s.centre))
-        refuse("The centre of the weight is no number");
+        refuse("VehicleSettings::centre is not finite");
     return s;
 }
-// A wheel rolls through triggers, through what its vehicle passes through and through what is no road.
+// Ignores triggers, bodies that the vehicle does not collide with, and layers outside of VehicleSettings::roads.
 class Under final : public JPH::BodyFilter {
   public:
     Under(const JPH::Body& own, Layers roads) : own(own), roads(roads.bits) {}
@@ -97,8 +98,8 @@ class Under final : public JPH::BodyFilter {
     const JPH::Body& own;
     std::uint32_t roads;
 };
-// A tyre with round shoulders. Jolt finds what it stands on, but takes any point along its width on flat ground, which
-// pulls to one side. This takes the one that belongs to the slope of the ground.
+// Cylinder cast with rounded edges. On flat ground Jolt's contact point is an arbitrary point along the width of the
+// wheel, which causes a sideways pull. This moves it to the point that matches the slope of the ground.
 class Tyre final : public JPH::VehicleCollisionTesterCastCylinder {
   public:
     explicit Tyre(JPH::ObjectLayer layer) : VehicleCollisionTesterCastCylinder(layer, 1) {}
@@ -108,8 +109,8 @@ class Tyre final : public JPH::VehicleCollisionTesterCastCylinder {
             return false;
         const auto& wheel = *vehicle.GetWheel(index)->GetSettings();
         const auto axis = JPH::Vec3(vehicle.GetWheelWorldTransform(index, JPH::Vec3::sAxisY(), JPH::Vec3::sAxisX()).GetAxisY());
-        // The edge of a curb pushes back as much as up, and a damper would take the speed of the car for that of a bump.
-        // A real tyre folds around it.
+        // Contact with an edge has a large horizontal normal, so the suspension would act as a brake. Tilting the
+        // normal towards the suspension axis approximates the deformation of a tyre.
         const float slope = normal.Dot(-way);
         if (slope < .97f && (slope < .7f || body->GetWorldSpaceSurfaceNormal(part, at).Dot(normal) < .98f))
             normal = (.25f * normal - .75f * way).NormalizedOr(-way);
@@ -129,20 +130,21 @@ struct Vehicle::Rig final : Actor {
     Body body;
     JPH::Ref<JPH::VehicleConstraint> constraint;
     std::unique_ptr<Under> under;
-    // What the driver wants, and what the wheels get.
+    // Driver input, and the values passed to the controller.
     float throttle = 0, steer = 0, brake = 0, handbrake = 0;
     float turned = 0, gas = 0;
     std::optional<int> chosen;
-    bool rolls = false; // Without an engine.
-    float base = 1, mass = 1; // Between the first and the last axle, and of the body.
+    bool rolls = false; // No driven wheels.
+    float base = 1, mass = 1; // Wheelbase, m, and mass of the body, kg.
     struct Place {
-        float droop = 0, steer = 0, spin = 0; // Metres below the top of its spring, and radians.
+        float droop = 0, steer = 0, spin = 0; // Suspension travel from the top, m, and angles in radians.
     };
     std::vector<Place> before, now;
     std::vector<JPH::Ref<JPH::WheelSettingsWV>> tyres;
-    std::vector<float> brakes; // Newton metres of each wheel, at most.
-    std::vector<float> holds;  // What each tyre could hold in the last step.
-    std::vector<glm::vec3> tops, ways; // Where the springs begin, and where they point.
+    std::vector<float> brakes; // Maximum brake torque of each wheel, N m.
+    std::vector<float> holds;  // Torque each tyre could transmit in the last step, N m.
+    std::vector<float> grounds; // Friction of the last ground of each wheel, relative to the default material.
+    std::vector<glm::vec3> tops, ways; // Attachment points and directions of the suspension.
 
     Rig(WorldData& data, Body which, const VehicleSettings& settings) : world(&data), s(checked(settings)), body(which) {
         auto* slot = data.find(body);
@@ -163,7 +165,7 @@ struct Vehicle::Rig final : Actor {
         world = nullptr;
         body = {};
     }
-    void lose() override { // The game removed the body.
+    void lose() override { // The body was removed.
         if (constraint && world->slots[body.slot].leaving)
             unmake();
     }
@@ -187,7 +189,7 @@ struct Vehicle::Rig final : Actor {
         const auto centre = s.centre.value_or(glm::vec3(side, low + (s.type == Type::bike ? .6f : .4f) * radius, .5f * (front + back)));
         world->reshape(slot, slot.shape.balanced(centre));
 
-        slot.body->GetMotionProperties()->SetLinearDamping(0); // It has its own drag.
+        slot.body->GetMotionProperties()->SetLinearDamping(0); // Air drag is applied in act().
 
         JPH::VehicleConstraintSettings v;
         v.mMaxPitchRollAngle = std::min(s.tilt, JPH::JPH_PI);
@@ -196,8 +198,9 @@ struct Vehicle::Rig final : Actor {
         for (const auto& w : s.wheels)
             driven += w.drive;
         const float gravity = weight / mass;
+        grounds.resize(s.wheels.size(), 1);
         tops.clear(), ways.clear(), tyres.clear(), brakes.clear(), holds.clear();
-        // Braking presses the front wheels down and lifts the back ones, so the front ones get more of the brake.
+        // Weight transfer under braking: the front wheels get a larger share of the brake torque.
         float middle = 0, spread = 1e-3f;
         for (const auto& w : s.wheels)
             middle += w.at.z / float(s.wheels.size());
@@ -209,16 +212,16 @@ struct Vehicle::Rig final : Actor {
             if (s.type == Type::tracks) {
                 auto* wheel = new JPH::WheelSettingsTV;
                 wheel->mLongitudinalFriction = 1.5f * w.grip;
-                wheel->mLateralFriction = .8f * w.grip; // Tracks turn by sliding.
+                wheel->mLateralFriction = .8f * w.grip; // Tracks steer by lateral slip.
                 made = wheel;
             } else {
                 auto* wheel = new JPH::WheelSettingsWV;
                 const float size = w.radius * w.radius / .09f;
                 wheel->mInertia = std::max(.01f, .9f * size * size * w.width / .2f);
                 wheel->mMaxSteerAngle = w.steer;
-                // Jolt evens out the wheel and the road in one step. With its own curve, which starts at 0, a tyre would
-                // hold in every other step only.
-                wheel->mLongitudinalFriction.mPoints = {{0, 1.1f}, {.1f, 1.1f}, {.4f, .9f}};
+                // Jolt equalizes the speeds of wheel and ground within one step. A curve that starts at 0 would give
+                // friction in every second step only.
+                wheel->mLongitudinalFriction.mPoints = {{0, rubber}, {.1f, rubber}, {.4f, .9f}};
                 wheel->mMaxBrakeTorque = 1.4f * share * std::max(.3f, 1 + nose * (w.at.z - middle)) * w.radius * w.brake;
                 brakes.push_back(wheel->mMaxBrakeTorque);
                 holds.push_back(0);
@@ -226,7 +229,8 @@ struct Vehicle::Rig final : Actor {
                 wheel->mMaxHandBrakeTorque = 2 * share * w.radius * w.hold;
                 made = wheel;
             }
-            // It stands at `at` when the vehicle rests, so there the spring gives in as much as the weight makes it.
+            // `at` is the position of the wheel at rest, so the compression under the static load is added to the
+            // travel.
             const float turn = full * w.spring;
             const float sag = std::min(gravity / (turn * turn), .6f * w.travel);
             const auto down = JPH::Vec3(0, -JPH::Cos(w.rake), JPH::Sin(w.rake));
@@ -243,7 +247,7 @@ struct Vehicle::Rig final : Actor {
             tops.push_back(to(made->mPosition));
             ways.push_back(to(down));
         }
-        // An engine that fits: this much of the weight pushes in the first gear.
+        // Default: the force in first gear is this fraction of the weight.
         const float torque = s.torque > 0 ? s.torque : (s.type == Type::tracks ? .7f : .6f) * weight * radius / (s.gears[0] * (s.type == Type::tracks ? 6 : s.axleRatio));
         const auto fit = [&](JPH::VehicleEngineSettings& engine, JPH::VehicleTransmissionSettings& box) {
             engine.mMaxTorque = torque;
@@ -287,7 +291,7 @@ struct Vehicle::Rig final : Actor {
                 c = new JPH::WheeledVehicleControllerSettings;
             }
             fit(c->mEngine, c->mTransmission);
-            // Two wheels of the same size, one opposite to the other, are an axle.
+            // Two wheels at the same position along z and on opposite sides form an axle.
             std::vector<bool> used(s.wheels.size());
             for (std::size_t i = 0; i < s.wheels.size(); ++i) {
                 if (used[i])
@@ -313,7 +317,7 @@ struct Vehicle::Rig final : Actor {
                 c->mDifferentials.push_back(d);
             }
             rolls = driven <= 0;
-            if (rolls) // A trailer. Jolt wants an engine, which then idles.
+            if (rolls) // Trailer. Jolt requires a differential; the engine idles.
                 c->mDifferentials.push_back({}), c->mDifferentials[0].mLeftWheel = 0;
             v.mController = c;
         }
@@ -324,9 +328,10 @@ struct Vehicle::Rig final : Actor {
         JPH::Ref<JPH::VehicleCollisionTester> tester = new Tyre(layer);
         tester->SetBodyFilter(under.get());
         constraint->SetVehicleCollisionTester(tester);
-        constraint->SetCombineFriction([this](JPH::uint, float& along, float& across, const JPH::Body& ground, const JPH::SubShapeID& part) {
-            const float friction = std::min(2.f, material(ground, part).second.friction / .6f);
+        constraint->SetCombineFriction([this](JPH::uint wheel, float& along, float& across, const JPH::Body& ground, const JPH::SubShapeID& part) {
+            const float friction = material(ground, part).second.friction / WorldData::Surface{}.friction;
             along *= friction, across *= friction;
+            grounds[wheel] = friction;
         });
         if (s.type != Type::tracks) {
             std::vector<float> grips;
@@ -334,7 +339,8 @@ struct Vehicle::Rig final : Actor {
                 grips.push_back(w.grip);
             static_cast<JPH::WheeledVehicleController*>(constraint->GetController())->SetTireMaxImpulseCallback(
                 [grips](JPH::uint wheel, float& along, float& across, float load, float frictionAlong, float frictionAcross, float slip, float slide, float) {
-                    // A wheel that spins or locks holds against the way it slides, so little is left to the side.
+                    // Friction acts against the direction of slip, so a spinning or locked wheel has little lateral
+                    // force left.
                     const float sideways = JPH::Tan(std::min(slide, 1.5f)), share = sideways / std::sqrt(sideways * sideways + slip * slip + 1e-6f);
                     const float loose = std::clamp((slip - .2f) / .5f, 0.f, 1.f);
                     along = grips[wheel] * frictionAlong * load;
@@ -385,20 +391,20 @@ struct Vehicle::Rig final : Actor {
         const float along = speed();
         const float step = s.steering * tick;
         turned = std::clamp(steer, turned - step, turned + step);
-        // Back is the brake while it still rolls forwards, and the other way round.
+        // Throttle against the direction of motion brakes first.
         float go = throttle, stop = brake;
         if (!chosen && go * along < 0 && std::abs(along) > .5f)
             stop = std::max(stop, std::abs(go)), go = 0;
         if (chosen)
             go = std::max(0.f, go);
         if (handbrake > .5f && s.type != Type::tracks)
-            go = 0; // The clutch.
+            go = 0; // Cuts the throttle.
 
         if (s.type == Type::tracks) {
             auto& c = *static_cast<JPH::TrackedVehicleController*>(constraint->GetController());
             const float bend = std::abs(turned);
             float left = 1, right = 1;
-            if (bend > .01f && std::abs(along) < 1.5f && std::abs(go) < .1f) { // On the spot.
+            if (bend > .01f && std::abs(along) < 1.5f && std::abs(go) < .1f) { // Turning in place.
                 left = turned > 0 ? 1.f : -1.f, right = -left;
                 go = .7f * bend;
             } else if (bend > .01f) {
@@ -409,14 +415,16 @@ struct Vehicle::Rig final : Actor {
             auto& c = *static_cast<JPH::WheeledVehicleController*>(constraint->GetController());
             float bend = turned;
             if (s.help) {
-                // Turns as much as the tyres can hold, and a little more to slide.
+                // Limits the steering angle to the lateral acceleration that the tyres can hold on their ground, plus a
+                // small slip angle.
                 const float fast = along * along;
-                float widest = 0;
-                for (const auto& w : s.wheels)
-                    widest = std::max(widest, std::abs(w.steer));
+                float widest = 0, hold = 0;
+                for (std::size_t i = 0; i < s.wheels.size(); ++i)
+                    widest = std::max(widest, std::abs(s.wheels[i].steer)), hold += rubber * s.wheels[i].grip * grounds[i] / float(s.wheels.size());
+                const float press = world->system.GetGravity().Length() + s.down * fast / mass; // Weight and downforce for each kilogram, m/s^2.
                 if (s.type == Type::car && widest > 0 && fast > 1)
-                    bend *= std::min(1.f, (JPH::ATan(base * 11 / fast) + .06f) / widest);
-                // Brakes and pushes just below what each tyre holds now, on this ground and with this load.
+                    bend *= std::min(1.f, (JPH::ATan(base * hold * press / fast) + .06f) / widest);
+                // Traction control and ABS: limits both torques to the grip of each tyre in the last step.
                 float all = 0;
                 for (std::size_t i = 0; i < tyres.size(); ++i) {
                     tyres[i]->mMaxBrakeTorque = std::min(brakes[i], std::max(holds[i], .05f * brakes[i]));
@@ -426,7 +434,7 @@ struct Vehicle::Rig final : Actor {
                 const float push = c.GetEngine().mMaxTorque * std::abs(c.GetTransmission().GetCurrentRatio()) * s.axleRatio;
                 if (push > 0)
                     go = std::clamp(go, -std::max(.1f, all / push), std::max(.1f, all / push));
-                if (s.type == Type::bike) { // In a curve the brake would throw it over.
+                if (s.type == Type::bike) { // Reduces braking in a lean, which would otherwise make the bike fall.
                     const float upright = std::abs((car.GetRotation() * JPH::Vec3::sAxisX()).GetY());
                     stop *= (1 - .8f * upright) * (1 - .8f * upright);
                 }
@@ -450,7 +458,7 @@ struct Vehicle::Rig final : Actor {
             now[i].droop = wheel.GetSuspensionLength();
             now[i].steer = wheel.GetSteerAngle();
             now[i].spin += wheel.GetAngularVelocity() * tick;
-            if (std::abs(now[i].spin) > 100) { // Small numbers stay exact.
+            if (std::abs(now[i].spin) > 100) { // Wraps the angle to keep its precision.
                 const float away = full * std::floor(now[i].spin / full);
                 now[i].spin -= away, before[i].spin -= away;
             }
@@ -505,6 +513,8 @@ struct Vehicle::Rig final : Actor {
                 out.Write(place.droop), out.Write(place.steer), out.Write(place.spin);
         for (const float value : holds)
             out.Write(value);
+        for (const float value : grounds)
+            out.Write(value);
     }
     void load(JPH::StateRecorder& in) override {
         for (float* value : {&throttle, &steer, &brake, &handbrake, &turned, &gas})
@@ -517,6 +527,11 @@ struct Vehicle::Rig final : Actor {
                 in.Read(place.droop), in.Read(place.steer), in.Read(place.spin);
         for (float& value : holds)
             in.Read(value);
+        for (float& value : grounds) {
+            in.Read(value);
+            if (static_cast<const JPH::StreamIn&>(in).IsFailed()) // The save is from a version without this list.
+                value = 1;
+        }
     }
 };
 
@@ -532,7 +547,7 @@ Vehicle& Vehicle::operator=(Vehicle&&) noexcept = default;
 void Vehicle::drive(float throttle, float steer, float brake, float handbrake) {
     if (!finite(throttle) || !finite(steer) || !finite(brake) || !finite(handbrake)) {
         if (rig->world)
-            rig->world->report("Vehicle::drive() needs numbers");
+            rig->world->report("Vehicle::drive() got a value that is not finite. The input is unchanged");
         return;
     }
     rig->throttle = std::clamp(throttle, -1.f, 1.f), rig->steer = std::clamp(steer, -1.f, 1.f);
@@ -589,7 +604,7 @@ void Vehicle::right() {
     if (glm::dot(ahead, ahead) < 1e-4f)
         ahead = {0, 0, 1};
     ahead = glm::normalize(ahead);
-    // Its middle stays, and a little higher, so that nothing is inside the ground.
+    // Keeps the centre of mass, raised as far as the wheels need to clear the ground.
     const auto id = slot.body->GetID();
     const auto middle = to(JPH::Vec3(slot.body->GetCenterOfMassPosition()));
     const auto half = JPH::ATan2(ahead.x, ahead.z) * .5f;
@@ -617,7 +632,7 @@ void Vehicle::settings(const VehicleSettings& settings) {
         return;
     const std::unique_lock lock(rig->world->guard);
     if (checked(settings).wheels.size() != rig->s.wheels.size())
-        refuse("New settings of a vehicle have as many wheels as before. Make a new Vehicle for others");
+        refuse("The new settings have " + std::to_string(settings.wheels.size()) + " wheels and the vehicle has " + std::to_string(rig->s.wheels.size()) + ". The number cannot change. Create a new Vehicle");
     rig->s = settings;
     if (rig->constraint)
         rig->make();

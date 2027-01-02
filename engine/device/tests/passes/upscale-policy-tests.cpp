@@ -37,9 +37,12 @@ struct Device final : UpscaleHost {
     bool vendor = false, enlarges = true, filterRefused = false;
     bool noPictures = false, noFields = false, later = false; // Refusals, and an answer in a later frame.
     bool keepsPictures = false; // This device never gives its stock pictures up.
+    bool releasesFirst = false; // A refused attempt has already released the stock pictures and the history.
     bool finished = true;       // No submission uses the old images.
     std::uint64_t elsewhere = 0;
-    std::optional<std::uint64_t> left, share;
+    std::uint64_t others = 0; // Optional parts of other views.
+    std::uint64_t budget = 65536 * MIB;
+    std::optional<std::uint64_t> left, share; // `left`: the free part of `budget`, if the driver reports it.
     // What the view holds.
     Extent size = hd;
     bool pictures = true;
@@ -69,20 +72,27 @@ struct Device final : UpscaleHost {
             }
     }
     bool refresh(bool) override { return false; }
-    Memory memory() override { return {elsewhere + stock() + part, stock() + part, part + (keepsPictures ? 0 : stock())}; }
-    std::optional<std::uint64_t> headroom() override { return left; }
+    Memory memory() override {
+        return {elsewhere + stock() + part, stock() + part, part + (keepsPictures ? 0 : stock()), keepsPictures || !pictures ? 0 : pair()};
+    }
+    std::optional<detail::GpuMemory> card() override {
+        if (!left)
+            return std::nullopt;
+        return detail::GpuMemory{.budget = budget, .used = budget - *left, .optional = 2 * field + part + others, .histories = 2 * field};
+    }
     Answer attempt(upscaling::Choice& choice, const upscaling::PlanInput&) override {
         const unsigned index = choice.active == UpscaleActive::dlss ? 0 : choice.active == UpscaleActive::fsr31 ? 2 : 1;
         ++attempts[index];
-        if (upscale[index].state != State::ready)
-            return upscale[index];
-        part = choice.estimatedBytes;
-        accepted = choice.render;
-        if (!keepsPictures) {
+        const bool ready = upscale[index].state == State::ready;
+        if (ready ? !keepsPictures : releasesFirst) {
             if (field)
                 policy->gaveUp();
             pictures = false, field = 0;
         }
+        if (!ready)
+            return upscale[index];
+        part = choice.estimatedBytes;
+        accepted = choice.render;
         return {};
     }
     Live live() override {
@@ -341,10 +351,18 @@ void budgets() {
     rule(room);
     rejects([&] { rule([](Memory m) { return 768 * MIB - std::min(768 * MIB, m.own - m.released); }); },
             "A view budget less its own pictures passed");
-    check(UpscalePolicy::replacementRoom({200 * MIB, 200 * MIB, 200 * MIB}, 50 * MIB) == 250 * MIB, "Released memory is missing from the headroom");
+    const auto card = [](std::uint64_t free, std::uint64_t optional = 0) {
+        return std::optional(detail::GpuMemory{.budget = 65536 * MIB, .used = 65536 * MIB - free, .optional = optional});
+    };
+    // Of 740 MiB without optional parts, 555 MiB are their share. 100 MiB belong to other parts.
+    check(UpscalePolicy::replacementRoom({300 * MIB, 200 * MIB, 200 * MIB, 80 * MIB}, card(440 * MIB, 220 * MIB)) == 455 * MIB,
+          "The room is not the share of the free memory with the released part");
+    check(UpscalePolicy::replacementRoom({200 * MIB, 200 * MIB, 200 * MIB}, card(40 * MIB, 200 * MIB)) == 200 * MIB,
+          "A view cannot replace what it has with the same size");
+    check(UpscalePolicy::replacementRoom({1100 * MIB, 0, 0}, card(4096 * MIB)) == 3072 * MIB, "A fixed budget reduced a reported one");
     check(UpscalePolicy::historyRoom({900 * MIB, 300 * MIB, 300 * MIB}, std::nullopt) == 124 * MIB &&
               UpscalePolicy::historyRoom({700 * MIB, 700 * MIB, 0}, std::nullopt) == 68 * MIB &&
-              UpscalePolicy::historyRoom({}, 5) == 5,
+              UpscalePolicy::historyRoom({}, card(5)) == 5,
           "The room for a history changed");
     for (const std::uint64_t others : {0, 700, 1000}) {
         View view;
@@ -354,6 +372,14 @@ void budgets() {
         check((choice.active == UpscaleActive::fsr31) == (others < 1000), "Another admission beside the same views");
         check(others < 1000 || (view.owner.state.reason == memoryBudget && view.owner.state.detail.contains("budget")),
               "A full budget is not named");
+    }
+    // Reported free memory decides instead of the fixed budgets.
+    for (const std::uint64_t left : {10, 4096}) {
+        View view;
+        view.device.elsewhere = 1000 * MIB;
+        view.device.left = left * MIB;
+        view.set(UpscaleMode::quality);
+        check((view.draw().active == UpscaleActive::fsr31) == (left == 4096), "The choice did not follow the free memory");
     }
 }
 
@@ -381,6 +407,32 @@ void tiers() {
     rejects([&] { same([&](TemporalHistory) { return cycle(TemporalHistory::output); }); }, "The compact history passed for the full one");
     // 1024 MiB for all views. The pictures take 32 MiB, and 100 MiB are too little for the full history.
     check(cycle(TemporalHistory::automatic, 892 * MIB) == pixels(8), "The compact history was not used where only it fits");
+    // At 3840 x 2160 the full history needs 633 MiB, more than the sixteenth of a GPU with 8 GB.
+    for (const std::uint64_t budget : {7372, 23040}) {
+        View view({3840, 2160});
+        view.device.offer.historyLimit = 1024 * MIB;
+        view.device.budget = budget * MIB, view.device.left = 4096 * MIB;
+        view.set(UpscaleMode::quality, UpscaleTechnique::temporal);
+        check(view.draw().active == UpscaleActive::temporal && view.device.field == (budget == 7372 ? 8ull : 40ull) * 3840 * 2160,
+              "The history does not follow the size of the GPU memory");
+    }
+    // A history that a refused attempt released does not count against its replacement.
+    View lost({2560, 1440});
+    lost.device.offer.historyLimit = 1024 * MIB;
+    lost.device.budget = 7372 * MIB, lost.device.left = 4096 * MIB;
+    lost.device.field = 40ull * 2560 * 1440;
+    lost.device.releasesFirst = true;
+    lost.device.upscale[2] = {State::refused, memoryRefused, "No memory"};
+    lost.set(UpscaleMode::quality);
+    check(lost.draw().active == UpscaleActive::temporal && lost.device.field == 40ull * 2560 * 1440,
+          "A refused technique left the view with the small history");
+    // The stock pictures that it released are required images. They add nothing to the share of optional parts.
+    View beside({2560, 1440});
+    beside.device = lost.device, beside.device.policy = &beside.policy, beside.device.pictures = true;
+    beside.device.others = 400 * MIB, beside.device.left = 219 * MIB;
+    beside.set(UpscaleMode::quality);
+    check(beside.draw().active == UpscaleActive::temporal && beside.device.field == 8ull * 2560 * 1440,
+          "Released stock pictures took room from the optional parts of other views");
     View named;
     named.set(UpscaleMode::quality, UpscaleTechnique::temporal);
     check(named.draw().active == UpscaleActive::temporal && named.device.field == pixels(40) && !named.device.last.pictures,
@@ -551,7 +603,7 @@ void unlit() {
           "A view without physical light prepared a technique");
 }
 
-// A camera of four samples that upscaling wants with one. The device refuses the new images as long as it is told to.
+// A view with four samples that upscaling needs with one. The device refuses the new images until told otherwise.
 struct Camera {
     // What an implementation gives the memory.
     using Rule = SampleSwitch::Wanted (*)(SampleSwitch::Wanted, const Upscale&);
@@ -701,7 +753,7 @@ void targets() {
         window.open();
         window.goesOn("A render target that was never there cut the window");
     }
-    { // Refused images stay refused until the game asks for something else.
+    { // A refusal persists until the request changes.
         Window window(shared);
         window.open();
         window.images.refuse(memoryRefused, "images");

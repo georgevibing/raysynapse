@@ -44,7 +44,7 @@ jobs:
           cmake --build out/core --config Release --parallel 4
           ctest --test-dir out/core -C Release --parallel 4 --output-on-failure --no-tests=error
 
-  # A job of its own, because together with the core Windows needs more time than one job may take.
+  # Separate from the core job, because both together exceed the time limit of one job on Windows.
   cpp-packages:
     name: C++ SDK, game modules and examples (${{ matrix.os }})
     if: github.event.repository.private == false
@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The SDK test takes the sources of GLM from here. The job above builds and tests them.
+      # Fetches the GLM sources for the SDK test. The job above builds and tests the core.
       - name: Configure the C++23 CPU core
         shell: bash
         run: cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
@@ -91,7 +91,7 @@ jobs:
           ctest --test-dir out/upscale-ci -C Release -R '^engine-upscale-(tests|vendor-tests|selection-tests|runtime-tests)$' --parallel 2 --timeout 20 --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      # vcpkg builds every module twice on Windows. The compiler warns of more in a debug build, and a warning is an error here.
+      # vcpkg also builds the debug configuration on Windows. MSVC reports more warnings there, and warnings are errors.
       - name: Build the game modules for debugging
         if: runner.os == 'Windows'
         run: |
@@ -107,8 +107,8 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/stage --config Release --parallel 4 --target engine-stage-tests engine-living-tests engine-graph-tests engine-rig-tests engine-skinning-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
-          ctest --test-dir out/stage -C Release -R "engine-stage-tests|engine-living-tests|engine-graph-tests|engine-rig-tests|engine-skinning-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
+          cmake --build out/stage --config Release --parallel 4 --target engine-stage-tests engine-living-tests engine-graph-tests engine-rig-tests engine-skinning-tests golden-assets-tests package-images-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
+          ctest --test-dir out/stage -C Release -R "engine-stage-tests|engine-living-tests|engine-graph-tests|engine-rig-tests|engine-skinning-tests|golden-assets-tests|package-images-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
 
       - name: Build and run first-frame example
         shell: bash
@@ -133,7 +133,7 @@ jobs:
           cmake --build out/light-selection --config Release --parallel 4
           ctest --test-dir out/light-selection -C Release -V --no-tests=error
 
-  # Beside the core, because the physics engine takes as long to compile as all the rest.
+  # Separate from the core job, because Jolt Physics takes as long to compile as everything else.
   physics:
     name: Physics (${{ matrix.os }})
     if: github.event.repository.private == false
@@ -207,7 +207,7 @@ jobs:
           if (added.length) throw Error('ARC-08: expanded exceptions ' + added.join(', '));
           JS
 
-      # A change that adds a native command also registers it, so the check above accepts it. Show it to the reviewer.
+      # A change registers its own native commands, so the check above accepts them. List them for the reviewer.
       - name: List new native operations
         shell: bash
         run: |
@@ -215,14 +215,14 @@ jobs:
           grep -q "^New" "$RUNNER_TEMP/native.txt" && echo '::warning title=Native operations::Review the new entries of tools/architecture-native.json' || true
           { echo '```'; cat "$RUNNER_TEMP/native.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      # Installed before any test, so the starter's model import checks run and cannot skip.
+      # Installed before the tests, so that the model import checks of the starter do not skip.
       - name: Set up the asset compiler dependencies
         uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288
         with:
           version: 12.29.0
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      # Cached to depend less on the download server. The files are pinned by SHA-256, so every build can share a copy.
       - name: Keep the pinned Basis Universal files between builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -315,7 +315,7 @@ jobs:
           ./emsdk activate 7.0.5
           echo "EMSDK=$RUNNER_TEMP/emsdk" >> "$GITHUB_ENV"
 
-      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      # Cached to depend less on the download server. The files are pinned by SHA-256, so every build can share a copy.
       - name: Keep the pinned Basis Universal files between builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -368,7 +368,7 @@ jobs:
           ls dist/windows/shaders/*.dxil > /dev/null
           dist/windows/ArchiveGame.exe --help
 
-      # Kit check stages its programs in an order of its own. A game that starts from the template has to get all of them too.
+      # The kit check stages its programs in a different order. A game from the template has to get all of them as well.
       - name: Turn on sky and weather in the new game as the guides say
         shell: bash
         working-directory: ${{ runner.temp }}/archive-game
@@ -410,7 +410,7 @@ jobs:
           ls out/first-words/player/shaders/*.dxil > /dev/null
           out/first-words/player/first-words.exe --help
 
-      # The machine has no graphics card, so Windows draws with the processor. Slow, and the same Direct3D 12 code.
+      # The runner has no GPU. Direct3D 12 uses the software adapter (WARP), which runs the same code more slowly.
       - name: Draw with Direct3D 12, and lose the graphics device
         if: matrix.player == 'windows'
         shell: bash
@@ -434,8 +434,8 @@ jobs:
           test -s dist/ArchiveGame-web.zip
           for file in index.html host.js support.js game.js game.wasm game.data; do test -s "dist/web/$file"; done
 
-      # The packed npm package, a project with no checkout beside it, and a renderer
-      # restored by commit. Restoring from this checkout stands in for the public address.
+      # Creates a project outside the checkout with the packed npm package and restores the renderer
+      # by commit. This checkout stands in for the public repository.
       - name: Create a game from the npm package and build it with the pinned renderer
         if: matrix.player == 'web'
         shell: bash
@@ -450,7 +450,7 @@ jobs:
           test -s out/web/player/game.wasm
           test "$(cat .raysynapse/renderer-*/.revision)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
 
-  # A job of its own, because the one above has no time left for it.
+  # A separate job, because the one above is close to its time limit.
   shaders-windows:
     name: Surface shaders, upscalers and Slang on Windows
     if: github.event.repository.private == false
@@ -474,15 +474,15 @@ jobs:
         with:
           version: 12.29.0
 
-      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      # Cached to depend less on the download server. The files are pinned by SHA-256, so every build can share a copy.
       - name: Keep the pinned Basis Universal files between builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/tools/basis-1.50.0.2
           key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
 
-      # Surface shaders that look behind their surface or keep glass, cloth and lacquer, plus
-      # the whole renderer built with both native upscaler adapters and software-card fallbacks.
+      # Surface shaders that read the scene behind the surface or keep glass, cloth and clear coat. Then the
+      # fallbacks of a renderer with both native upscaler adapters, on the software GPU (WARP).
       - name: Compare surface shaders and upscaler fallbacks with Direct3D 12
         shell: bash
         run: |
@@ -502,8 +502,8 @@ jobs:
           node examples/kit-check/host-shaders.mjs out/kit-check/host-shaders-player/kit-check-host-shaders.exe out/drawn/host-shaders
           out/kit-check/upscale-fallbacks-player/kit-check-upscale-fallbacks.exe out/drawn/upscale-fallbacks --software --debug
 
-      # Elsewhere these skip without Slang, CMake, Ninja or a C++ compiler. Here a missing one fails. One of them compares
-      # cameras with four older commits, which a checkout without history has to fetch. Another reads GLM from the build above.
+      # On other machines these tests skip without Slang, CMake, Ninja or a C++ compiler. Here a missing tool fails. One test
+      # compares cameras with four older commits, which a shallow checkout has to fetch. Another reads GLM from the build above.
       - name: Test what Slang makes of the shaders
         if: always()
         timeout-minutes: 12
@@ -526,7 +526,7 @@ jobs:
           path: out/drawn
           if-no-files-found: ignore
 
-  # Beside the new game, since both take half an hour. Windows draws with the processor here too.
+  # Runs in parallel with the job of the new game, because each takes about half an hour. Also uses the software adapter.
   open-sky-windows:
     name: Open sky, rain and snow on Windows
     if: github.event.repository.private == false
@@ -574,7 +574,7 @@ jobs:
       - name: Draw the open sky with Direct3D 12
         shell: bash
         run: |
-          failed=0 # The second says something of its own when the first fails.
+          failed=0 # The second check also runs when the first fails.
           node examples/kit-check/open-sky.mjs --windows out/kit-check out/drawn/sky || failed=1
           node examples/kit-check/open-sky.mjs --rays out/kit-check out/drawn/rays --software || failed=1
           exit $failed
@@ -587,8 +587,8 @@ jobs:
           path: out/drawn
           if-no-files-found: ignore
 
-  # No other job compiles the Vulkan device, because it is a build of its own. This machine has no graphics card, so it runs the
-  # tests that need none. CONTRIBUTING.md says how to run the other programs.
+  # The only job that compiles the Vulkan device, which is a separate build. The runner has no GPU, so only the tests that need
+  # none run here. CONTRIBUTING.md describes how to run the others.
   vulkan-windows:
     name: Vulkan and its test programs on Windows
     if: github.event.repository.private == false
@@ -607,7 +607,7 @@ jobs:
         with:
           node-version: '24'
 
-      # Both belong to the Vulkan SDK 1.4.328. The commit pins every file, and no installer runs.
+      # Both are from the Vulkan SDK 1.4.328. The commits pin every file, and no installer runs.
       - name: Build the Vulkan headers and loader from their sources
         shell: bash
         run: |
@@ -628,7 +628,8 @@ jobs:
             ]) if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
 
-      # The last two are the small program of the hardware checks. It names the sources that it links, so it can fall behind.
+      # The last two builds are the small program of the hardware checks. It has its own list of sources, which can become
+      # outdated.
       - name: Compile the Vulkan device and every test program
         shell: bash
         run: |
@@ -653,7 +654,8 @@ jobs:
           PATH="$PWD/out/vulkan-sdk/bin:$PATH" ctest --test-dir out/vulkan/device --timeout 120 --output-on-failure --no-tests=error
           node tests/vulkan-shaders.mjs out/vulkan/device/shaders
 
-  # vcpkg and an IDE build for debugging too. That code is larger, and MSVC has limits that a release build never meets.
+  # vcpkg and IDEs also build the debug configuration. Its code is larger and can exceed limits of MSVC that a release build
+  # does not reach.
   debug-windows:
     name: Games for debugging on Windows
     if: github.event.repository.private == false
@@ -727,7 +729,7 @@ jobs:
             import { fetchSlang } from "./tools/toolchain.mjs";
             console.log(dirname(await fetchSlang(process.env, console.error)));' >> "$GITHUB_PATH"
 
-      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      # Cached to depend less on the download server. The files are pinned by SHA-256, so every build can share a copy.
       - name: Keep the pinned Basis Universal files between builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -780,7 +782,7 @@ jobs:
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
           PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs packages/raysynapse/input.page.test.mjs packages/raysynapse/save.page.test.mjs packages/raysynapse/navigation.page.test.mjs packages/raysynapse/physics.page.test.mjs packages/raysynapse/animation.page.test.mjs packages/raysynapse/particles.page.test.mjs
 
-      # Drawing needs a graphics card, which this machine does not have. Download this file to try the commit.
+      # Drawing needs a GPU, which the runner does not have. Download this artifact to try the commit.
       - name: Keep the package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -788,7 +790,7 @@ jobs:
           path: out/npm/*-npm.tgz
           retention-days: 7
 
-  # The same file as people install it on Windows: the commands for people and agents, a new game, and a browser that they start.
+  # The same package installed on Windows: the commands for people and agents, a new game, and the browser that they start.
   typescript-windows:
     name: TypeScript package on Windows
     needs: typescript-package
@@ -825,9 +827,6 @@ jobs:
         shell: bash
         run: node packaging/npm.mjs check out/npm/*-npm.tgz --play
 
-  # Parked: Linux Chromium SwiftShader software WebGPU currently loses the graphics device
-  # after 3-7 frames (see docs/roadmap.md#parked-issues). Run manually via workflow_dispatch
-  # only so pushes/PRs cannot turn red and cannot report a false pass.
   sdk-candidate:
     name: Install the candidate C++ SDK with vcpkg and Conan
     runs-on: ubuntu-latest
@@ -1060,6 +1059,9 @@ jobs:
           cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-navigation-tests engine-navigation-crowd-tests engine-navigation-volume-tests
           ctest --test-dir out/physics-web -R "engine-physics|engine-navigation" -V --no-tests=error
 
+  # Parked: software WebGPU in Chromium on Linux (SwiftShader) loses the graphics device after 3 to 7 frames, see
+  # docs/roadmap.md#parked-issues. Runs only on workflow_dispatch, so that pushes and pull requests neither fail nor report
+  # a false pass.
   agent-linux-no-gpu:
     name: Agent check on Linux without GPU (software WebGPU, parked)
     if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false

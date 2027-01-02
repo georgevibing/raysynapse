@@ -2,9 +2,9 @@
 // The device side of render::SkyHighClouds: the constants of the open-sky-high shaders, the sizes of their maps and which
 // part of which map is due. GPU-free, so the portable tests check them. See docs/open-sky.md.
 //
-// The maps are made once and then only read: fibres, cells and wide last. seed, hair and strands are needed until the
-// fibres are done and may go then. All steps together take some 20 ms of a small graphics chip, so spread them over eight
-// frames. A sky without high clouds needs nothing of this.
+// The maps are generated once and then only read: fibres, cells and wide persist. seed, hair and strands are needed
+// until the fibres are complete and can then be released. All steps together take some 20 ms on an integrated GPU, so
+// spread them over eight frames. A sky without high clouds needs none of this.
 #include "../render/open-sky.hpp"
 #include "../render/sky-optics.hpp"
 #include "open-sky.hpp"
@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace engine::gpu::detail {
-inline constexpr double highWide = 384; // Kilometres after which everything repeats, as HIGH_WIDE.
+inline constexpr double highWide = 384; // Period in kilometres of all maps, as HIGH_WIDE.
 // Constants for one view and frame, as open-sky-high.slang lays them out.
 struct HighFrame {
     glm::vec4 ice, iceLook, iceWind;
@@ -26,10 +26,10 @@ struct HighFrame {
     glm::vec4 sheetsX, sheetsZ;
     glm::vec4 body, power;
     std::array<glm::vec4, 8> lines;
-    glm::vec4 bake; // Of a step that makes a map, see highStep. For the picture of a view x is highPart().
+    glm::vec4 bake; // For a step that generates a map see highStep. For the image of a view x is highPart().
 };
 static_assert(sizeof(HighFrame) == 320);
-// Pixels of a view that one of the picture of its high clouds spans, along each axis.
+// View pixels covered by one pixel of the high cloud image, along each axis.
 [[nodiscard]] constexpr unsigned highPart(render::SkyTier tier) { return tier == render::SkyTier::low ? 4 : 2; }
 
 [[nodiscard]] inline HighFrame highFrame(const render::OpenSky& s, const SkyFrame& sky) {
@@ -38,7 +38,7 @@ static_assert(sizeof(HighFrame) == 320);
     f.bake.x = float(highPart(s.tier));
     const auto km = [](float metres) { return metres / 1000; };
     const glm::dvec2 along{std::cos(double(c.direction)), std::sin(double(c.direction))}, drift = glm::dvec2(s.driftX, s.driftZ) / 1000.;
-    // Wind grows with height and turns further clockwise, seen from above.
+    // Wind speed grows with height, and its direction veers clockwise seen from above.
     const auto carried = [&](double share, double degrees) {
         const double a = glm::radians(degrees), x = share * std::cos(a), z = share * std::sin(a);
         const glm::dvec2 v{x * drift.x - z * drift.y, z * drift.x + x * drift.y};
@@ -51,14 +51,14 @@ static_assert(sizeof(HighFrame) == 320);
     f.middleLook = {km(c.ripplesSize), c.rows, c.droplets, c.sheet};
     f.middleWind = {carried(1.35, 7), glm::vec2(along)};
     f.change = {carried(.2, 150), carried(.25, -70)};
-    // The four sheets of ice slide along their trails and back by up to a kilometre, each in its own time.
+    // The four ice layers move along their trails and back by up to a kilometre, each with its own period.
     for (int i = 0; i < 4; ++i) {
         const double slide = .9 * (std::sin(s.time / (420 + 90 * i) + 1.7 * i) - std::sin(1.7 * i));
         const double side = .16 * (std::sin(s.time / (530 + 70 * i) + 2.3 * i) - std::sin(2.3 * i));
         f.sheetsX[i] = float(slide * along.x - side * along.y);
         f.sheetsZ[i] = float(slide * along.y + side * along.x);
     }
-    // The sun lights ice 10 km up, seen from anywhere below, until it stands 7 degrees under the horizon.
+    // The sun lights ice at 10 km altitude, as seen from below, until it is 7 degrees under the horizon.
     const bool sun = sky.sun.y > -.122f || !(sky.moonLight.y > 0);
     const glm::vec3 body(sun ? sky.sun : sky.moon);
     f.body = {body, sun ? 1.f : 0.f};
@@ -68,7 +68,8 @@ static_assert(sizeof(HighFrame) == 320);
         const auto& t = c.trails[i];
         if (!(t.density > 0) || t.from == t.to)
             continue;
-        // Turbulence and shear widen it like a drop of ink. Its ice spreads over the new width and grows a little.
+        // Turbulence and wind shear widen the trail by diffusion. Its ice spreads over the new width and grows a
+        // little.
         constexpr float fresh = 30;
         const float half = std::sqrt(fresh * fresh + 40 * t.age);
         f.lines[2 * i] = glm::vec4(t.from, t.to) / 1000.f;
@@ -92,7 +93,7 @@ struct HighSize {
     }
 };
 [[nodiscard]] constexpr bool highLasts(HighMap m) { return m >= HighMap::fibres; }
-// 12.6 MB that last and 14 MB while they are made on medium and high, a quarter of that on low.
+// 12.6 MB persistent and 14 MB during generation on medium and high, a quarter of that on low.
 [[nodiscard]] constexpr HighSize highSize(HighMap m, render::SkyTier tier) {
     const unsigned part = tier == render::SkyTier::low ? 2 : 1;
     switch (m) {
@@ -108,8 +109,8 @@ inline constexpr glm::uvec2 highAirSize{64, 320};                               
     return (view + highPart(tier) - 1u) / highPart(tier);
 }
 
-// One dispatch that makes a part of a map, 8 x 8 texels a group. Level 0 comes from the program of the map, and any other
-// from csHighMips, which reads the level before. Steps of one map do not depend on each other within a level.
+// One dispatch that generates a part of a map, 8 x 8 texels a group. Level 0 comes from the program of the map, and any
+// other from csHighMips, which reads the level before. Steps of one map do not depend on each other within a level.
 struct HighStep {
     HighMap map{};
     unsigned level = 0, x = 0, y = 0, size = 0; // Texels of that level.
@@ -134,7 +135,7 @@ struct HighStep {
     return f;
 }
 
-// Which steps are due. Keep one for the device.
+// Schedules the steps that generate the maps. One instance per device.
 struct HighBake {
     std::vector<HighStep> steps;
     std::size_t next = 0;
@@ -142,7 +143,7 @@ struct HighBake {
     std::uint32_t seed = 0;
     render::SkyTier tier = render::SkyTier::off;
 
-    // Steps to run in this frame, in this order. `whole`: all that are left at once, for a cut.
+    // Steps to run in this frame, in this order. `whole`: all remaining steps at once, for a cut.
     [[nodiscard]] std::span<const HighStep> due(const render::OpenSky& s, bool whole = false) {
         const auto& c = s.highClouds;
         if (!s.enabled() || !c.any())
@@ -160,9 +161,9 @@ struct HighBake {
         next = std::min(steps.size(), next + count);
         return std::span(steps).subspan(from, next - from);
     }
-    // Until then csHigh must not run and the sky has no high clouds. The game sees it in openSkyState().
+    // Until then csHigh must not run and the sky has no high clouds. Reported by openSkyState().
     [[nodiscard]] bool ready() const { return !steps.empty() && next == steps.size(); }
-    // The working maps are free from here on.
+    // The working maps can be released once this is false.
     [[nodiscard]] bool working() const { return !steps.empty() && next < steps.size(); }
 };
 

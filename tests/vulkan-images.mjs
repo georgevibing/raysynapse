@@ -56,7 +56,7 @@ function changedPixels(a, b, [left, top, right, bottom], amount) {
   return changed;
 }
 
-// Without one effect at least `share` of the area has to look different.
+// At least `share` of the area has to differ between the images with and without an effect.
 function leavesMark(on, off, area, amount, share) {
   const total = (area[2] - area[0]) * (area[3] - area[1]), changed = changedPixels(on, off, area, amount);
   if (changed < share * total)
@@ -89,7 +89,7 @@ function forward(folder, load) {
   toggled([first, empty, load('forward-again')], [88, 96, 128, 160], 40);
   for (const [x, y] of [[192, 128], [100, 120], [380, 250]]) checkPixel(empty, x, y, [6, 9, 13, 255], 'no camera');
   for (const name of ['empty', 'empty-culled']) compare(empty, load(name), 0); // A scene without draws, on both ways to cull.
-  // The card at the lower right is missing only while the graphics card tests its box.
+  // The card at the lower right is missing only while the GPU tests its bounding box.
   const culled = load('cull-on'), all = load('cull-off');
   toggled([culled, all, load('cull-again')], [292, 216, 322, 244], 40);
   compare(all, load('cull-changed'), 0);
@@ -545,7 +545,7 @@ function behind(load) {
         checkPixel(image, 160, y, expected(160, y), 'distance and drop to the wall');
       checkPixel(image, 160, 40, blue, 'sky distance sentinel');
     }
-    // A floor that looks behind itself, with reflections from the first frame on, turned on in play, and with new images.
+    // A floor with behind() and reflections: enabled from the first frame, enabled later, and with recreated images.
     const always = get('mirror-always');
     checkMirror(get('mirror'), -1, -1);
     checkMirror(always, -1, -1);
@@ -612,8 +612,8 @@ function sprites(load) {
   for (const [x, y] of [[60, 40], [150, 100]]) checkPixel(off, x, y, black, 'no particles');
 }
 
-// The order of one frame. The host surface shows the wall behind it in other channels, so glass before both
-// tells an early copy of the picture from the right one.
+// The draw order of one frame. The host surface shows the wall behind it with swapped channels, so the glass in front
+// of both shows whether the scene copy was made too early.
 function order(folder, load) {
   const get = (name, ...extent) => load('order-' + name, ...extent), one = sdr(1), glass = sdr(.96);
   const red = [one, 0, 0, 255], green = [0, one, 0, 255], blue = [0, 0, one, 255], black = [0, 0, 0, 255];
@@ -675,7 +675,7 @@ function order(folder, load) {
       checkPixel(image, 60, 60, blue, 'cutout');
       checkPixel(image, 104, 60, black, 'hole of the cutout');
     }
-    // Drawn twice, the strip would have more than its own width of light.
+    // If the strip were drawn twice, its integrated light would exceed its width.
     for (const image of [both, strip]) for (const y of [90, 128, 160]) wireEnergy(image, 150, y, .375);
     checkPixel(strip, 60, 60, black, 'no cutout');
     checkPixel(cutout, 150, 128, black, 'no strip');
@@ -693,7 +693,7 @@ function order(folder, load) {
   if (step < calm + 60 || part >= step || part <= settled || Math.abs(settled - calm) > 2)
     throw new Error(`Exposure expected a bright step that settles, got ${[calm, step, part, settled]}`);
 
-  // A cut starts like a new pipeline does. Without the cut the last camera is still in the picture.
+  // After a cut the image equals that of a new pipeline. Without the cut it still contains the previous view.
   const cut = get('temporal-cut-cut'), kept = get('temporal-cut-kept');
   compare(cut, get('temporal-cut-fresh'), 0);
   let trail = 0;
@@ -773,6 +773,39 @@ function weather(load) {
   }
 }
 
+// One grey material in four layers, automatic, sealed, porous and foliage from the left, and beside them a surface that goes
+// from sealed to porous.
+function weatherLayers(load) {
+  const get = name => load('weather-layers-' + name);
+  // The mean green of 128 rows.
+  const mean = (image, x, half = 4) => {
+    let sum = 0;
+    for (let y = 64; y < 192; ++y)
+      for (let dx = -half; dx < half; ++dx) sum += image.data[4 * (y * image.width + x + dx) + 1];
+    return sum / (256 * half);
+  };
+  const places = {automatic: 12, sealed: 60, between: 84, porous: 108, foliage: 168, left: 200, right: 376};
+  const read = name => {
+    const image = get(name);
+    return {path: image.path, ...Object.fromEntries(Object.entries(places).map(([place, x]) => [place, mean(image, x)]))};
+  };
+  const expect = (ok, image, text) => { if (!ok) throw new Error(`${image.path} ${text}: ${JSON.stringify(image)}`); };
+  const dry = read('dry'), wet = read('wet'), shine = read('shine'), unstated = read('unstated');
+  compare(get('dry'), get('drained'), 0); // Without water the setting changes nothing.
+  for (const place of Object.keys(places))
+    expect(Math.abs(dry[place] - dry.sealed) < 1, dry, 'does not show one grey');
+  for (const place of ['automatic', 'sealed', 'foliage', 'left'])
+    expect(wet[place] > .9 * dry.sealed, wet, `${place} took in water`);
+  expect(wet.porous < .8 * dry.sealed && wet.right < .8 * dry.sealed, wet, 'the porous ground stayed light');
+  expect(wet.between > wet.porous + 8 && wet.between < wet.sealed - 8, wet, 'two layers do not blend');
+  expect(shine.sealed > shine.foliage + 20, shine, 'the foliage got a film of water');
+  for (const place of ['automatic', 'between', 'porous', 'foliage'])
+    expect(Math.abs(unstated[place] - unstated.sealed) < 6, unstated, 'layers without a statement differ');
+  // Thin snow lies in the low parts of a material first. The ground below it is dark.
+  const low = get('low'), high = get('high'), more = mean(low, 288, 88) - mean(high, 288, 88);
+  if (more < 20) throw new Error(`${low.path} is only ${more} codes brighter with snow than ${high.path}`);
+}
+
 // Rain in the window, alone and beside a target whose rain and mist go through the same buffers.
 function weatherPair(load) {
   const get = name => load('weather-pair-' + name), alone = get('alone');
@@ -781,7 +814,7 @@ function weatherPair(load) {
   leavesMark(alone, get('dropless'), [0, 0, 384, 256], 4, .001);
 }
 
-// Mist with the light of a picture of the sky alone, in a pipeline that starts with each number of samples and changes to the other.
+// Mist lit only by a sky image, in a pipeline that starts with one or four samples and switches to the other count.
 function weatherSamples(load) {
   const get = (start, name) => load(`weather-samples-${start}-${name}`);
   for (const start of [1, 4]) {
@@ -792,7 +825,7 @@ function weatherSamples(load) {
   }
 }
 
-// Fog, rain, smoke and the sky each go away alone. The view with all of them has to miss each one.
+// Fog, rain, smoke and the sky are each disabled alone. Every one has to make a visible difference.
 function underSky(load) {
   const get = name => load('weather-sky-' + name);
   // The views without one of them show the moment of `held`, a sixteenth of a second after `all`.
@@ -810,7 +843,7 @@ function stormyNight(load) {
   leavesMark(get('stars'), get('starless'), [192, 0, 384, 150], 8, .002);
   leavesMark(strike, dark, whole, 8, .5);
   leavesMark(get('fading'), dark, whole, 8, .2);
-  // The channel itself comes down beside the roof.
+  // The channel of the lightning bolt is beside the roof.
   leavesMark(strike, get('unlined'), [192, 0, 260, 165], 40, .015);
 }
 
@@ -857,7 +890,7 @@ function sparksOutside(load) {
   }
 }
 
-// The camera stands still and averages its frames. A fire that went out is gone.
+// A static camera accumulates frames. An extinguished fire must leave no trace in the history.
 function stillVolumes(load) {
   const get = name => load('volume-still-' + name);
   const empty = get('empty'), fire = get('fire'), flame = [172, 138, 194, 162], around = [140, 40, 196, 180];
@@ -1355,7 +1388,7 @@ function clusterColours(get, fine, bent) {
   expect(triangles, 192, 128, false);
   compare(fine, get('layer-off'), 0);
 
-  // Wherever a bent body shows there is colour, and on the wall there is none. Edges between them with several samples have both.
+  // Skinned bodies are coloured and the wall is grey. Multisampled edges between them have both.
   const layer = get('layer-bodies'), plain = get('layer-bodies-plain');
   let bodies = 0, walls = 0;
   for (let y = 0; y < bent.height; ++y)
@@ -1847,7 +1880,7 @@ function temporal(load, recovery, nativeSurface) {
   }
 }
 
-// The history may not dim a lamp that has just come, nor keep the light of one that has gone.
+// The history must neither dim a lamp that has just appeared nor keep the light of one that was removed.
 function lamp(load) {
   const [start, hold, moved, fresh] = ['start', 'hold', 'moved', 'fresh'].map(name => load('temporal-lamp-' + name));
   compare(start, hold, 2);
@@ -1929,7 +1962,8 @@ function upscaling(folder, load) {
     compare(off, get('disabled'), 0);
     compare(spatial, get('single'), 0);
     for (const name of ['cut', 'rejected', 'restored']) compare(quality, get(name), 0);
-    // A refused vendor program leaves its picture to the portable one. A build that has the program saves none.
+    // When a vendor upscaler is refused, the built-in one draws. A build that has the vendor upscaler saves no such
+    // image.
     for (const name of ['dlss', 'amd'])
       if (existsSync(join(folder, `upscale-${profile}-${name}.png`))) compare(quality, get(name), 0);
     changed(spatial, off, 'spatial reconstruction');
@@ -2418,7 +2452,7 @@ function outputPass(load, browser) {
   compare(edge, get('reset'), 0);
   for (const name of ['bloom-off', 'colour-off']) compare(edge, get(name), 0);
   toggled([bloom, get('bloom-off'), get('bloom-again')], [160, 60, 185, 120], 2, .3);
-  // Warm, stronger and paler. The grey wall turns warm and the orange card loses part of its chroma.
+  // Warmer, more contrast and less saturation: the grey wall turns warm and the orange card loses part of its chroma.
   const graded = get('colour-on');
   toggled([graded, edge, get('colour-again')], [20, 20, 150, 170], 4);
   const at = (image, x, y) => image.data.subarray(4 * (y * image.width + x), 4 * (y * image.width + x) + 3);
@@ -2492,23 +2526,43 @@ function deformation(load) {
 }
 
 function occlusion(load) {
+  // The projected blocker spans x=179 to 227. A low sun moves its shadow
+  // left by 26 pixels. Ambient light also falls near the exposed edge.
+  // A view of twice the size counts a quarter for each pixel.
+  const darkened = (off, on, size = 1) => {
+    let count = 0;
+    for (let y = 90 * size; y < 145 * size; ++y)
+      for (let x = 152 * size; x < 178 * size; ++x) {
+        const i = 4 * (y * on.width + x) + 1;
+        if (off.data[i] - on.data[i] > 4) ++count;
+      }
+    return count / size ** 2;
+  };
   for (const profile of ['ambient', 'ambient4', 'contact', 'contact4', 'contact-lamp']) {
     const get = name => load(`occlusion-${profile}-${name}`);
     const off = get('off'), on = get('on');
     compare(off, get('reset'), 0);
-    // The projected blocker spans x=179 to 227. A low sun moves its shadow
-    // left by 26 pixels. Ambient light also falls near the exposed edge.
-    let darker = 0;
-    for (let y = 90; y < 145; ++y)
-      for (let x = 152; x < 178; ++x) {
-        const i = 4 * (y * on.width + x) + 1;
-        if (off.data[i] - on.data[i] > 4) ++darker;
-      }
+    const darker = darkened(off, on);
     if (darker < 70) throw new Error(`${on.path} only ${darker} receiver pixels darkened`);
     const control = 4 * (120 * on.width + 90);
     if (off.data[control] < 100 || Math.abs(off.data[control] - on.data[control]) > 2)
       throw new Error(`${on.path} altered the distant receiver`);
   }
+  // ContactShadows::length is a share of the height of the view, so both sizes show the same. The shadow begins 25 pixels
+  // from the blocker, or 50 in the large view. A length of 0.14 reaches it, and 0.05 does not.
+  const shades = [1, 2].map(size => {
+    const get = name => load(`occlusion-contact${size === 2 ? '-large' : ''}-${name}`, 384 * size, 256 * size);
+    const off = get('off');
+    compare(off, get('reset'), 0);
+    return Object.fromEntries(['on', 'reach', 'short'].map(name => [name, darkened(off, get(name), size)]));
+  });
+  const [small, large] = shades;
+  for (const shade of shades)
+    if (shade.on < 1000 || shade.reach < .9 * shade.on || shade.short > .1 * shade.on)
+      throw new Error(`Contact shadows do not follow their length: ${JSON.stringify(shade)}`);
+  for (const name of ['on', 'reach'])
+    if (Math.abs(large[name] - small[name]) > .1 * small[name])
+      throw new Error(`A contact shadow depends on the size of the view: ${JSON.stringify({small, large})}`);
 }
 
 function debugShapes(load) {
@@ -2618,6 +2672,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'field-1-bypass.png'))) field(load, false);
   if (existsSync(join(folder, 'graph-1-bypass.png'))) field(load, true);
   if (existsSync(join(folder, 'weather-1-dry.png'))) weather(load);
+  if (existsSync(join(folder, 'weather-layers-dry.png'))) weatherLayers(load);
   if (existsSync(join(folder, 'weather-pair-alone.png'))) weatherPair(load);
   if (existsSync(join(folder, 'weather-samples-1-clear.png'))) weatherSamples(load);
   if (existsSync(join(folder, 'weather-sky-all.png'))) underSky(load);

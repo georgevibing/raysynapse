@@ -219,7 +219,7 @@ float4 opticsSurface(int2 p) {
     if(frame.optics.z>0. && covered && mv.z>0.) {
         // Motion already excludes the jitter delta. Bound it before taking
         // the length, since a point near the old eye plane can overflow.
-        streak=clamp(mv.xy*frame.screen.xy,-4096.,4096.)*(.5*clamp(frame.optics.z,0.,8.));
+        streak=clamp(mv.xy*frame.screen.xy,-4096.,4096.)*(.5*frame.optics.z);
         streak*=min(1.,limit/max(length(streak),1e-6));
     }
     return float4(streak,radius,covered ? min(mv.w,65504.) : OPTICS_BACKGROUND);
@@ -237,7 +237,7 @@ float4 opticsColor(int2 p) {
     return float4(sceneUnits(c.rgb),covered ? 0. : saturate(1.-c.a));
 #endif
 }
-// Does a surface with this streak and lens radius reach a point d away?
+// Whether a surface with this streak and lens radius covers a point d away.
 float opticsReach(float2 d,float4 surface) {
     float n=dot(surface.xy,surface.xy);
     float t=n>1e-6 ? clamp(dot(d,surface.xy)/n,-1.,1.) : 0.;
@@ -394,19 +394,19 @@ float3 layerColor(float count) {
     return lerp(c,float3(255,250,242),saturate((count-32.)*.03125))/255.;
 }
 
-// Is one depth in front of another by more than a surface moves in a frame?
+// Whether one depth is in front of another by more than a surface moves in a frame.
 bool before(float a,float b) { return b-a>max(.005,.015*a); }
 #ifdef RECONSTRUCTION
 #include "temporal.slang"
 #endif
 
-// The samples of a pixel at an outline land on both sides of it in turn. A test against one depth
-// drops the history there in every other frame, and the outline crawls even at rest. An application
-// that replaces pixels has no depth for them, and four samples smooth an outline within the frame.
+// The samples of a pixel at an outline alternate between its two sides. A test against one depth drops the history
+// there in every other frame, and the outline crawls even at rest. An application that replaces pixels has no depth for
+// them, and four samples smooth an outline within the frame.
 #if defined(PHOTOMETRIC) && !defined(FOUR_SAMPLES) && !defined(CUSTOM_RESOLVE) && !defined(FIELD_PROGRAM)
 #define OUTLINES
-// Does an outline cross the 3x3 pixels around this one? Like neighbours, the browser reads the pixels
-// on its own side and takes the others from the quad, so call it in uniform control flow.
+// Whether an outline crosses the 3x3 pixels around this one. Like neighbours, the browser reads the pixels on its own
+// side and takes the others from the quad, so call it in uniform control flow.
 bool outlined(float2 position,int2 pixel,float own) {
     int2 last=int2(frame.screen.xy)-1;
 #ifdef WEB
@@ -427,8 +427,8 @@ bool outlined(float2 position,int2 pixel,float own) {
     return before(nearest,farthest);
 }
 
-// Is the front surface at least two pixels wide here? A thinner one is missed in some frames, and
-// blending its few samples with what is behind would wash it out.
+// Whether the front surface is at least two pixels wide here. A thinner one is missed in some frames, and blending its
+// few samples with the background would remove it.
 bool wide(int2 pixel,float front,bool still,float4 around[9]) {
     int2 last=int2(frame.screen.xy)-1;
     bool covers[9];

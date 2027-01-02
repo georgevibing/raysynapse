@@ -1,2 +1,2 @@
 allowBuilds:
-  esbuild: false # Its platform package already has the program.
+  esbuild: false # The platform package contains the binary, so no install script is needed.

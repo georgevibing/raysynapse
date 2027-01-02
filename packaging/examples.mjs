@@ -1,4 +1,4 @@
-// Assemble copyable C++ projects from a tested Git commit. Neither needs a renderer checkout.
+// Assembles two standalone C++ projects, cpu and device, from a tested Git commit. They need no renderer checkout.
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";

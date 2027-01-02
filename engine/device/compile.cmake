@@ -170,7 +170,7 @@ function(engine_shader output directory name source entry stage)
     if(EMSCRIPTEN)
         set(format wgsl)
         set(flags -DWEB=1)
-        # A browser guards Slang's open loops with a counter of its own, which GPUs run slower.
+        # Without this option Slang adds its own counter to open loops for browsers, which is slower on GPUs.
         find_program(ENGINE_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
         set(loops "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/plain-loops.mjs")
         set(finish COMMAND "${ENGINE_NODE}" "${loops}" "${directory}/${name}.${format}")
@@ -299,7 +299,7 @@ function(engine_shader output directory name source entry stage)
        (source MATCHES "/transport[.]slang$" AND "-DDIFFUSE_GRID=1" IN_LIST ARGN AND "-DOCCLUSION=1" IN_LIST ARGN)))
         list(APPEND options -DRAYSYNAPSE_EXPERIMENTAL_PANEL_GI=1)
     endif()
-    # A host can ask how a program is compiled, to compile the surface shaders of others the same way.
+    # Reports how a program is compiled, so a host can compile its own surface shaders the same way.
     set_property(GLOBAL PROPERTY "ENGINE_RECIPE_${file}" "${name};${source};${entry};${stage};${options}")
     add_custom_command(OUTPUT "${file}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${place}"
@@ -334,13 +334,13 @@ function(engine_shader output directory name source entry stage)
        NOT "-DBAKED_LIGHT=1" IN_LIST ARGN AND NOT "-DSURFACE_ONLY=1" IN_LIST ARGN)
         list(APPEND families GRID)
     endif()
-    # Ray-traced shadows take time in every pixel even while they are off, so only the cameras of a target that
-    # stages them read rays. See engine_stage_ray_shadows. The bare program of a stock camera comes along.
+    # Ray-traced shadows cost time per pixel even while disabled, so only the cameras of a target that stages
+    # them read rays. See engine_stage_ray_shadows. The bare program of a stock camera is included.
     if(NOT EMSCRIPTEN AND
        entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND "-DCENTER_PAGES=1" IN_LIST ARGN AND
        NOT "-DBARE_CAMERA=1" IN_LIST ARGN AND NOT "-DSURFACE_ONLY=1" IN_LIST ARGN AND NOT "-DRAY_SHADOWS=1" IN_LIST ARGN AND
        NOT "-DUPSCALE_CAMERA=1" IN_LIST ARGN AND
-       NOT "-DSKY=1" IN_LIST ARGN AND NOT "-DWEATHER=1" IN_LIST ARGN) # These come last, for the cameras with rays too.
+       NOT "-DSKY=1" IN_LIST ARGN AND NOT "-DWEATHER=1" IN_LIST ARGN) # Composed last, so they also cover the cameras with rays.
         list(APPEND families RAYS)
     endif()
     # Baked light adds vertex values, so it needs a variant of both camera stages. Skip the
@@ -365,10 +365,10 @@ function(engine_shader output directory name source entry stage)
     if(eligible)
         list(APPEND families BAKED)
     endif()
-    # The air of the open sky, and that with rain, snow and wet ground: a variant of every camera pixel program, of grid and
-    # baked ones too, of the fog, fire and smoke that stand in this air, and of the rays that meet what the sun lights. So all
-    # other games keep theirs. In the browser one variant serves both, and a pipeline constant leaves out what a frame does
-    # not need. See _engine_air_programs.
+    # Open-sky variants, without and with rain, snow and wet ground. They cover every camera pixel program including the
+    # grid and baked ones, the fog, fire and smoke lit by this sky, and the rays that shade sunlit surfaces. Games without
+    # an open sky keep the plain programs. In a browser one variant serves both, and a pipeline constant removes what a
+    # frame does not need. See _engine_air_programs.
     if((ENGINE_SHADER_IN_AIR OR (entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN)) AND NOT "-DRAY=1" IN_LIST ARGN AND
        NOT "-DATMOSPHERE=1" IN_LIST ARGN AND NOT "-DWEATHER=1" IN_LIST ARGN AND NOT "-DSKY=1" IN_LIST ARGN)
         if(NOT EMSCRIPTEN)
@@ -381,7 +381,7 @@ function(engine_shader output directory name source entry stage)
         set_property(GLOBAL PROPERTY "ENGINE_${kind}_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
     endforeach()
     # On Windows a stock camera with shadow pages has a second program for frames where only the
-    # sun casts a shadow. The browser leaves the same code out with a pipeline constant.
+    # sun casts shadows. The browser removes the same code with a pipeline constant.
     if(NOT EMSCRIPTEN AND NOT _vulkan AND entry STREQUAL "psScene" AND "-DCENTER_PAGES=1" IN_LIST ARGN)
         set(extra ${ARGN})
         list(FILTER extra INCLUDE REGEX "^-D(MATERIAL|LOBES|SAMPLE_CUTOUTS|BARE_CAMERA|SURFACE_ONLY|SKY|WEATHER|UPSCALE_CAMERA|UPSCALE_BLEND)=1$")

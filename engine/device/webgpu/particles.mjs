@@ -24,7 +24,7 @@ const orderPasses = [
   [5, 0, 1],
 ];
 // End generated schedule
-// As in particles.hpp. Air at rest is a wind too.
+// As in particles.hpp. The flag is also set for still air.
 const flowFlag = 1, floorFlag = 4, windFlag = 8;
 const zero3 = [0, 0, 0], zero4 = [0, 0, 0, 0];
 const emptyDraw = new Uint32Array(4);

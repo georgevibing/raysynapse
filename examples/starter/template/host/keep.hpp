@@ -1,5 +1,5 @@
-// What stays on the player's device: host::settings, host::saveOptions and host::picture. Only the file with the loop
-// includes this, after all others.
+// Persistent data on the device of the player: host::settings, host::saveOptions and host::picture. Only the file
+// with the main loop includes this, after all other headers.
 #pragma once
 
 #include "game.hpp"
@@ -11,16 +11,16 @@
 #include <emscripten/em_js.h>
 #endif
 
-#ifndef GAME_ID // "id" in raysynapse.json. Without one the title finds the saves, so do not change it then.
+#ifndef GAME_ID // "id" in raysynapse.json. Without one the title identifies the saves and must not change.
 #define GAME_ID GAME_TITLE
 #endif
 
 namespace host {
 namespace detail {
 inline std::optional<engine::save::Settings> chosen;
-inline Game* running = nullptr; // Set by the file with the loop once the game is there.
+inline Game* running = nullptr; // Set by the file with the main loop after createGame.
 #ifdef _WIN32
-inline HWND window = nullptr; // None in scripted runs.
+inline HWND window = nullptr; // Null in scripted runs.
 #endif
 } // namespace detail
 
@@ -31,7 +31,7 @@ engine::save::Settings& settings() {
 }
 engine::save::Store::Options saveOptions() {
     engine::save::Store::Options out{.game = GAME_ID, .memory = quiet};
-#ifndef _WIN32 // There the loop calls Game::leave at its end.
+#ifndef _WIN32 // On Windows the main loop calls Game::leave when it ends.
     out.leaving = [] {
         if (detail::running)
             detail::running->leave();
@@ -39,7 +39,7 @@ engine::save::Store::Options saveOptions() {
 #endif
     return out;
 }
-// Once a frame.
+// Call once per frame.
 inline void keepSettings() {
     if (detail::chosen)
         detail::chosen->update();
@@ -62,7 +62,7 @@ engine::save::Picture picture(unsigned width, unsigned height) {
     if (screen && whole && small && all && shrunk) {
         const auto before = SelectObject(whole, all), beforeSmall = SelectObject(small, shrunk);
         constexpr UINT clientOnly = 1, withGraphicsCard = 2; // PW_CLIENTONLY and PW_RENDERFULLCONTENT.
-        // Cuts the sides, or the top and the bottom, so that nothing is squeezed.
+        // Crop to the target aspect ratio instead of stretching.
         const LONG w = LONG(std::min<LONGLONG>(rect.right, LONGLONG(rect.bottom) * width / height));
         const LONG h = LONG(std::min<LONGLONG>(rect.bottom, LONGLONG(rect.right) * height / width));
         SetStretchBltMode(small, HALFTONE);
@@ -71,7 +71,7 @@ engine::save::Picture picture(unsigned width, unsigned height) {
             GdiFlush();
             const auto* from = static_cast<const std::uint8_t*>(bits);
             out = {.width = width, .height = height, .pixels = std::vector<std::uint8_t>(std::size_t(width) * height * 4)};
-            for (std::size_t i = 0; i < out.pixels.size(); i += 4) // From blue, green and red.
+            for (std::size_t i = 0; i < out.pixels.size(); i += 4) // BGRA to RGBA.
                 out.pixels[i] = from[i + 2], out.pixels[i + 1] = from[i + 1], out.pixels[i + 2] = from[i], out.pixels[i + 3] = 255;
         }
         SelectObject(whole, before), SelectObject(small, beforeSmall);

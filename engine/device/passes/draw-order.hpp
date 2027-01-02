@@ -10,14 +10,13 @@
 
 namespace engine::gpu::passes {
 
-// Puts the draws of one material next to each other, and the materials of one program too, so that a recorder binds each
-// once and can join its draws. Only for a pass that keeps the nearest depth and nothing else, because the order does not
-// change that. Draws of one material keep their order, and with it the runs of copies. One for each thread. Its memory
-// grows with the largest scene and list and is kept.
+// Groups draws by program and material, so that a recorder binds each once and can merge its draws. Only for depth-only
+// passes, whose result does not depend on the order. Draws of one material keep their order and with it their instance
+// runs. Not thread-safe. The memory grows to the largest scene and list and is reused.
 class DrawOrder {
   public:
-    // `ids` in groups, valid until the next call. `ids` itself for a short list, with Scene::preserveOpaqueOrder and for a
-    // number outside the scene, which the loop over the draws reports.
+    // Returns `ids` in groups, valid until the next call. Returns `ids` itself for a short list, with
+    // Scene::preserveOpaqueOrder and for an index outside the scene, which the draw loop reports.
     [[nodiscard]] std::span<const unsigned> group(std::span<const unsigned> ids, std::span<const render::Draw> draws,
                                                   const render::Scene& scene) {
         if (ids.size() < kFewest || scene.preserveOpaqueOrder)
@@ -34,7 +33,7 @@ class DrawOrder {
   private:
     static constexpr std::size_t kFewest = 32; // A choice. Grouping a shorter list saves only a few calls.
 
-    // All memory, before anything counts. A failed allocation then leaves no count behind.
+    // Allocates everything before counting, so that a failed allocation leaves no counts behind.
     void reserve(std::size_t ids, std::size_t materials) {
         used_.clear();
         used_.reserve(materials);
@@ -42,7 +41,7 @@ class DrawOrder {
             places_.resize(materials);
         ordered_.resize(ids);
     }
-    // False for a number outside the scene.
+    // Returns false for an index outside the scene.
     bool count(std::span<const unsigned> ids, std::span<const render::Draw> draws, std::size_t materials) {
         for (const auto id : ids) {
             if (id >= draws.size() || draws[id].material >= materials)
@@ -72,7 +71,7 @@ class DrawOrder {
         }
     }
 
-    std::vector<std::size_t> places_; // For each material its count, then the place of its next draw. Zero between calls.
+    std::vector<std::size_t> places_; // Per material: its draw count, then the position of its next draw. Zero between calls.
     std::vector<unsigned> used_, ordered_;
 };
 

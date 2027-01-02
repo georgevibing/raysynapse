@@ -202,7 +202,7 @@ render::Texture makeCloth(unsigned pattern) {
 float mebibytes(std::uint64_t bytes) {
     return float(double(bytes) / (1 << 20));
 }
-// Memory this program holds: committed bytes on Windows, the WebAssembly heap in the browser.
+// Memory use of the program: committed bytes on Windows, the WebAssembly heap in the browser.
 std::uint64_t processBytes() {
 #ifdef __EMSCRIPTEN__
     return emscripten_get_heap_size();
@@ -355,7 +355,7 @@ class District final : public host::Game {
             target.state = Block::shown;
             note("loaded block " + name(pending) + " (" + megabytes(bytes) + ")");
         } catch (const std::exception& error) {
-            // The level plays on without this block and says so.
+            // The level continues without this block and reports the error.
             if (target.model != stage::Model{})
                 (void)stage.unload(target.model);
             target = {Block::failed};
@@ -443,8 +443,8 @@ class District final : public host::Game {
   public:
     District(const gpu::Config& config, const std::filesystem::path& content)
         : content(content), font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
-        // Room for the blocks before any robot stands on the stage, so a block that arrives
-        // later never has to move the crowd's vertices out of its way.
+        // Reserve room for the blocks before the robots are added, so that a later block never has to move
+        // the vertices of the crowd.
         stage.reserve(1 << 20, 256);
         (void)stage.spawn(stage.load(makeStreets(wet), "Streets"));
         const auto billboard = stage.load(makeScreen(lit), "Screen");

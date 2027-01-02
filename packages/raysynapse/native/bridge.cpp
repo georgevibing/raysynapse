@@ -36,8 +36,8 @@
 #include <unordered_set>
 #include <vector>
 
-// The C++ library turns the type of an exception into readable text with 45 kB of code. The library
-// in ../src only looks for words in that name, and they are in its short form too.
+// Demangling the type of an exception needs 45 kB of code. ../src only searches for words in that name, which the
+// mangled form also contains.
 extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
     if (status)
         *status = -2;
@@ -61,7 +61,7 @@ template <class Handle> double pack(const Handle& handle) {
 }
 
 void writeShader(const std::string& name, const std::string& text) {
-    ::mkdir(shaderFolder, 0777); // Fails when it is there already.
+    ::mkdir(shaderFolder, 0777); // Fails when the folder exists.
     if (name.starts_with("upscaling/")) ::mkdir((std::string(shaderFolder) + "/upscaling").c_str(), 0777);
     std::FILE* out = std::fopen((std::string(shaderFolder) + "/" + name).c_str(), "wb");
     const bool written = out && std::fwrite(text.data(), 1, text.size(), out) == text.size();
@@ -180,7 +180,7 @@ class Renderer : public package::Scenery {
     void setSunCascades(unsigned cascades, float distance) { active->setSunCascades(cascades, distance); }
     void resetHistory() { active->reset(); }
     void setUpscale() {
-        // Validate on the live pipeline before keeping a wish for future rebuilds.
+        // Validate on the live pipeline before storing the request for later pipelines.
         if (active) active->setUpscale(upscaleEdit);
         if (next) next->setUpscale(upscaleEdit);
         quality.upscale = upscaleEdit;
@@ -253,7 +253,7 @@ class Renderer : public package::Scenery {
     void placeSky(double latitude, double longitude, float x, float y, float z, int year, int month, int day, double hour) {
         render::placeSky(effects.openSky, {latitude, longitude, {x, y, z}}, {year, month, day, hour});
     }
-    // Whether Effects::weather decides what Effects::openSky leaves open, in each frame anew.
+    // Whether Effects::weather derives the fields that Effects::openSky leaves open, in each frame.
     void followWeather(bool on) { follows = on; }
     [[nodiscard]] render::OpenSky skyOfWeather() const { return follows ? render::weatherSky(effects.openSky, effects.weather, effects.groundWater) : effects.openSky; }
     void settleGround(double seconds, float pace) { effects.groundWater = render::weather::settle(effects.groundWater, effects.weather, seconds, {.pace = pace}); }
@@ -266,7 +266,7 @@ class Renderer : public package::Scenery {
         effects.groundWater = {std::lerp(a.ground.wetness, b.ground.wetness, weather), std::lerp(a.ground.puddles, b.ground.puddles, weather),
                                std::lerp(a.ground.snowWater, b.ground.snowWater, weather), std::lerp(a.ground.dustCover, b.ground.dustCover, weather)};
     }
-    // What in the weather and its sky does not go together, one line each.
+    // Conflicts between the weather and its sky, one line each.
     std::string inspectWeather() const {
         std::string lines;
         for (const auto& line : effects.openSky.enabled() ? render::weather::inspect(effects.weather, skyOfWeather()) : render::weather::inspect(effects.weather))
@@ -616,7 +616,7 @@ class Renderer : public package::Scenery {
         return reinterpret_cast<Address>(planes.data());
     }
 
-    // Advance every animation. Empty, or what is wrong with the first copy that could not be posed.
+    // Advance every animation. Returns an empty text, or the problem of the first copy that could not be posed.
     std::string advance(float seconds) {
         input.time += seconds;
         passed += seconds; // Until a frame is drawn. The commands of the package leave some out.
@@ -777,7 +777,7 @@ class Renderer : public package::Scenery {
         std::optional<materials::SkyPicture> seen;
         if (visible)
             seen = materials::makeSkyPicture(picture);
-        // Light needs no fine detail. Averaging keeps its energy and saves seconds on a large picture.
+        // Diffuse light needs no fine detail. Averaging keeps its energy and saves seconds on a large picture.
         while (picture.width > 1024 && picture.width % 4 == 0 && picture.height % 2 == 0) {
             const auto w = picture.width / 2, h = picture.height / 2;
             for (unsigned y = 0; y < h; ++y)
@@ -854,7 +854,8 @@ class Renderer : public package::Scenery {
         return fx;
     }
 
-    // Pipelines read the scene, the sky and the skeletons. They are last here, so they go first.
+    // The pipelines at the end reference the scene, the sky and the skeletons, so they are declared last and
+    // destroyed first.
     stage::Stage stage;
     std::optional<materials::Environment> light;
     std::optional<materials::SkyPicture> background;
@@ -872,7 +873,7 @@ class Renderer : public package::Scenery {
     std::vector<gpu::ReflectionPlane> planes;
     std::vector<std::pair<double, std::vector<render::Vertex>>> shapes;
     std::vector<Move> moved;
-    std::unordered_set<double> unpicked; // Copies that picking passes through.
+    std::unordered_set<double> unpicked; // Copies that picking ignores.
     Found found{};
     glm::vec4 placed{};
     std::array<glm::vec3, 2> box{};
@@ -940,7 +941,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(shownCamera) METHOD(cameraLives) METHOD(cameraProgress) METHOD(cameraChange) METHOD(cameraPulled) METHOD(cameraDistance) METHOD(whyCamera);
     class_<package::Living, base<package::Cameras>>("Living")
         METHOD(faceNames) METHOD(faceSet) METHOD(faceClear) METHOD(faceAmount) METHOD(faceHas) METHOD(faceLook) METHOD(faceAhead) METHOD(faceLooks) METHOD(faceBlink) METHOD(faceMouth) METHOD(faceSpeak) METHOD(faceBlinking) METHOD(faceGaze) METHOD(faceSpeech) METHOD(setFaceSpeech)
-        METHOD(draftFace) METHOD(faceExpression) METHOD(faceKeys) METHOD(faceKey) METHOD(faceJoint) METHOD(useFace) METHOD(swingAt) METHOD(swing) METHOD(swingWind) METHOD(setSwingWind) METHOD(swingRest);
+        METHOD(draftFace) METHOD(faceExpression) METHOD(faceKeys) METHOD(faceKey) METHOD(faceJoint) METHOD(useFace) METHOD(swingAt) METHOD(swing) METHOD(swingWind) METHOD(setSwingWind) METHOD(swingAir) METHOD(setSwingAir) METHOD(swingRest);
     class_<package::Scenery, base<package::Living>>("Scenery")
         METHOD(makeFire) METHOD(fireAt) METHOD(firePart) METHOD(firePattern) METHOD(fireLamps) METHOD(removeFire) METHOD(checkFire)
         METHOD(addShader) METHOD(clearLayers) METHOD(addLayer) METHOD(layerMap) METHOD(wantLayers) METHOD(layersReady) METHOD(makeGround) METHOD(groundModel) METHOD(groundObject) METHOD(editGround) METHOD(paintGround)

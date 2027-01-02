@@ -8,8 +8,8 @@
 #include <numbers>
 
 namespace flats {
-// The sun is a light of its own, so the baked light holds the sky without it. From the car one looks down
-// on the turntable, not on salt. Its dark floor and bright rims are what the paint and the glass reflect.
+// The sun is a separate light, so the baked light holds the sky without it. Below the car is the
+// turntable and not salt. Its dark floor and bright rims are what the paint and the glass reflect.
 [[nodiscard]] inline engine::materials::Environment bakeLight(const engine::materials::Panorama &evening) {
   using glm::vec3;
   constexpr float eye = .55f, edge = 3.24f, rim = 2.73f, inner = 1.008f, outer = 1.132f; // Metres, as in author/set.py.

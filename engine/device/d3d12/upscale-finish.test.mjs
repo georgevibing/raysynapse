@@ -150,7 +150,7 @@ test('native linear finishing borrows the previous GPU exposure without a new st
 function finishBeforeDrops(text, drawing, shared = part) {
     const encode = body(text, 'Ticket encode(');
     assert.match(encode, /view\.encode\(list, frame, constants, \{\.view = target\}, linear, exposure\)/);
-    const whole = shared.slice(shared.indexOf('// With what the view shows.'));
+    const whole = shared.slice(shared.lastIndexOf('std::uint64_t encode('));
     assert.match(whole, /const auto ticket = encode\(to, frame, camera\);\s*try \{\s*around\.finish\(to, frame, into, linear, exposure\);/,
         'native encode must finish immediately after FSR');
     assert.doesNotMatch(encode + body(whole, 'std::uint64_t encode('), /CopyResource|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared|\.create\s*\(/);

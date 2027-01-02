@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 // Writing a pack needs no installed packages. simpler.mjs makes the versions and does.
 export const LEVEL_TAG = 'LODS';
 export const LEVEL_VERSION = 1;
-const CHUNK_BYTES = 64 << 20;
+const CHUNK_BYTES = 0xffffffff; // The length of a chunk is a uint32.
 
 // Draws that share a mesh share its triangles in the file.
 export function levelSection(draws) {
@@ -30,7 +30,7 @@ export function levelSection(draws) {
   const uint = (x) => { view.setUint32(o, x, true); o += 4; };
   uint(table.length);
   for (const [draw, first, count, error] of table) {
-    assert(error >= 0 && Number.isFinite(error), 'Invalid level error');
+    assert(error >= 0 && Number.isFinite(error), 'The error of a detail level must be finite and at least 0');
     uint(draw); uint(first); uint(count);
     view.setFloat32(o, error, true);
     o += 4;

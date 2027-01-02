@@ -1,5 +1,5 @@
-// Physics without a picture. The same checks run on Windows, Linux, macOS and as WebAssembly, and the last ones compare
-// a whole run with the result that every one of them has to reach.
+// Headless tests. The same checks run on Windows, Linux, macOS and WebAssembly. The last ones compare a complete run
+// with a fixed checksum.
 #include "../render/debug.hpp"
 #include "character.hpp"
 #include "physics.hpp"
@@ -95,7 +95,7 @@ void shapes() {
         const float a = float(i) * 2.399963f, y = 1 - 2 * (float(i) + .5f) / 2000, r = std::sqrt(1 - y * y);
         cloud.push_back({r * std::cos(a), y, r * std::sin(a)});
     }
-    near(hull(cloud).volume(), 4.18879, .5, "A hull of many points keeps its size");
+    near(hull(cloud).volume(), 4.18879, .2, "A hull of many points keeps its size");
     const std::uint32_t quad[]{0, 2, 1, 0, 1, 3};
     const auto surface = mesh(corners, quad);
     check(!surface.solid() && surface.triangles() == 2 && surface.volume() == 0, "A mesh is a surface with its triangles");
@@ -132,13 +132,15 @@ void refusals() {
     refuses([] { World world({.layers = {{.id = Id(32)}}}); }, "31", "A layer too far");
     refuses([] { World world({.layers = {{.id = In::world, .name = "world", .ignores = {In::debris}}}}); }, "world", "A layer that ignores an unknown one");
     refuses([] { World world({.gravity = {0, nan, 0}}); }, "gravity", "Gravity that is no number");
+    refuses([] { World world({.hitSpeed = -1}); }, "Settings::hitSpeed is -1", "A negative speed of a hit");
+    refuses([] { World world({.scale = 0}); }, "Settings::scale is 0", "Bodies without a size");
 
     World world(rules());
     const vec3 corners[]{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};
     const std::uint32_t one[]{0, 2, 1};
     refuses([&] { world.add(Shape{}); }, "no shape", "A body without a shape");
     refuses([&] { world.add(mesh(corners, one)); }, "mesh", "A mesh that falls");
-    refuses([&] { world.add(ball(1), {.at = {nan, 0, 0}}); }, "place", "A body nowhere");
+    refuses([&] { world.add(ball(1), {.at = {nan, 0, 0}}); }, "position", "A body nowhere");
     refuses([&] { world.add(ball(1), {.turn = {0, 0, 0, 0}}); }, "rotation", "A body without a direction");
     refuses([&] { world.add(ball(1), {.mass = -1}); }, "mass", "A negative mass");
     refuses([&] { world.add(ball(1), {.drag = -1}); }, "drag", "A negative drag");
@@ -177,7 +179,7 @@ void falling() {
     const auto crate = world.add(box({1, 1, 1}), {.at = {0, 5, 0}, .tag = 7});
     near(world.mass(crate), 2500, 5, "A crate of stone weighs what its material says");
     near(world.mass(world.add(ball(.5f), {.at = {9, 1, 0}, .mass = 3})), 3, 1e-3, "A mass that was given");
-    // Falls as far as it should: half of g t squared.
+    // Free fall: half of g t squared.
     run(world, .5f);
     near(world.exact(crate).at.y, 5 - .5 * 9.81 * .25, .08, "How far a crate falls in half a second");
     bool told = false;
@@ -306,7 +308,7 @@ void motions() {
 }
 
 void walls() {
-    // Nothing falls through a floor as thin as paper, whatever it is and however fast.
+    // No body passes through a thin floor at any speed.
     World world(rules());
     world.add(box({60, .01f, 60}), {.at = {0, -.005f, 0}, .motion = Motion::still});
     const vec3 corners[]{{100, 0, -30}, {160, 0, -30}, {160, 0, 30}, {100, 0, 30}};
@@ -384,13 +386,13 @@ void stacks() {
     World world(rules()), restless(rules());
     const auto [still, moved] = tower(world, true);
     check(moved < .02f && world.stats().awake == 0, "A tower of ten stands still for a minute, a box moved " + std::to_string(moved));
-    // It sways a little when nothing may sleep, and stands all the same.
+    // The stack stays upright without sleeping.
     check(tower(restless, false).second < .25f, "A tower that may not sleep stands too");
-    // It falls when the lowest one is gone.
+    // It collapses without the lowest crate.
     world.remove(still[0]);
     run(world, 1);
     near(world.exact(still[1]).at.y, .5, .1, "Without the lowest the next one lies on the ground");
-    // What falls asleep in a trigger is still inside.
+    // A body that falls asleep in a trigger stays inside.
     World plate(rules());
     floor(plate);
     const auto zone = plate.add(box({4, 4, 4}), {.motion = Motion::still, .trigger = true});
@@ -431,6 +433,50 @@ void stacks() {
     check(sleepy.exact(crate).at.y < -2, "A crate falls when its ground is removed");
 }
 
+// Settings that depend on the size, the number and the speed of the bodies.
+void ranges() {
+    // A floor of 8,100 crates that touch each other.
+    World full;
+    full.add(box({200, 1, 200}), {.at = {0, -.5f, 0}, .motion = Motion::still});
+    for (int i = 0; i < 8100; ++i)
+        full.add(box({1, 1, 1}), {.at = {float(i % 90) - 45, .5f, float(i / 90) - 45}});
+    for (int i = 0; i < 3; ++i)
+        full.update(frame);
+    check(full.problems().empty(), "The default capacity holds 24,000 pairs" + (full.problems().empty() ? std::string() : ": " + full.problems()[0]));
+
+    for (const float least : {.3f, 2.f}) {
+        auto settings = rules();
+        settings.hitSpeed = least;
+        World world(settings);
+        floor(world);
+        const auto crate = world.add(box({1, 1, 1}), {.at = {0, .5f, 0}, .canSleep = false});
+        run(world, 1);
+        world.velocity(crate, {0, -1, 0});
+        world.update(frame);
+        const bool hit = std::ranges::any_of(world.contacts(), [](const Contact& contact) { return contact.type == Contact::Type::hit; });
+        check(hit == (least < 1), "A hit of 1 m/s is told from Settings::hitSpeed, here " + std::to_string(least));
+    }
+
+    // Five dice of 2 cm on each other.
+    auto small = rules();
+    small.scale = .02f;
+    World table(small);
+    floor(table, 2);
+    Body top;
+    for (int i = 0; i < 5; ++i)
+        top = table.add(box({.02f, .02f, .02f}), {.at = {0, .01f + .02f * float(i), 0}});
+    run(table, 3);
+    near(table.exact(top).at.y, .09, .002, "Small bodies stand on each other");
+
+    World space({.gravity = {0, 0, 0}});
+    const auto die = space.add(box({.01f, .01f, .01f}), {.spinDrag = 0}); // One gram, with a moment of inertia of 1.67e-8 kg m^2.
+    space.push(die, {1e-5f, 0, 0}, {0, .005f, 0});
+    near(space.spin(die).z, -3, .1, "A small die turns by its own inertia");
+    const auto shot = space.add(ball(.1f), {.at = {0, 50, 0}, .velocity = {1500, 0, 0}, .drag = 0});
+    run(space, 1);
+    near(space.velocity(shot).x, 1500, 1, "A fast body keeps its speed");
+    near(space.exact(shot).at.x, 1500, 2, "And goes as far");
+}
 void layers() {
     World world(rules());
     floor(world);
@@ -451,7 +497,7 @@ void layers() {
     run(world, 2);
     near(world.exact(b).at.y, .5, .02, "Two of a group pass through each other");
     check(world.awake(a) || true, "");
-    // A trigger tells who comes and goes, and stops nobody.
+    // A trigger reports bodies and does not stop them.
     const auto zone = world.add(box({4, 4, 4}), {.at = {40, 2, 0}, .motion = Motion::still, .trigger = true, .tag = 99});
     const auto runner = world.add(ball(.5f), {.at = {34, .5f, 0}, .velocity = {8, 0, 0}, .spin = {0, 0, -16}, .drag = 0, .spinDrag = 0, .tag = 5});
     const auto lift = world.add(box({1, 1, 1}), {.at = {40, 10, 0}, .motion = Motion::driven, .tag = 6});
@@ -511,7 +557,7 @@ void questions() {
     check(found.size() == 2 && std::ranges::contains(found, crate) && std::ranges::contains(found, ground), "overlap() names what is in a ball");
     check(world.overlap(ball(.4f), {{0, 3, 0}}).empty(), "And nothing in the air");
 #if !defined(__EMSCRIPTEN__)
-    // Other threads ask while the world moves and changes.
+    // Queries from other threads while the world is changed.
     std::atomic<bool> stop{false};
     std::atomic<int> asked{0}, wrong{0};
     std::vector<std::thread> threads;
@@ -526,7 +572,7 @@ void questions() {
         });
     std::vector<Body> rain;
     for (int i = 0; i < 300 || (asked < 100 && i < 20000); ++i) {
-        std::this_thread::yield(); // A game does other things too.
+        std::this_thread::yield();
         rain.push_back(world.add(ball(.2f), {.at = {float(i % 17), 4, float(i % 5)}, .layer = In::debris}));
         if (i > 100) {
             world.remove(rain.front());
@@ -721,7 +767,7 @@ void blasts() {
 #endif
 void leaks() {
     const auto memory = [] {
-#if defined(CHECKED_MEMORY) // It keeps what was freed for a while.
+#if defined(CHECKED_MEMORY) // AddressSanitizer keeps freed memory in quarantine.
         return std::size_t(0);
 #elif defined(__EMSCRIPTEN__)
         return std::size_t(mallinfo().uordblks);
@@ -807,6 +853,28 @@ struct Walk {
     }
 };
 void characters() {
+    {
+        World world(rules());
+        world.add(box({60, .01f, 60}), {.at = {0, -.005f, 0}, .motion = Motion::still}); // Much thinner than the way of one step.
+        Character hero(world, {.at = {0, 500, 0}});
+        run(world, 9);
+        near(hero.velocity().y, -9 * 9.81, 2, "A long fall has no largest speed");
+        run(world, 2);
+        near(hero.exact().y, 0, .05, "And ends on the ground");
+    }
+    for (const float stop : {0.f, 2.f}) { // Nobody steers in the air.
+        World world(rules());
+        floor(world);
+        Character hero(world, {.inAirStop = stop});
+        hero.move({5, 0, 0});
+        run(world, 1);
+        hero.jump(2);
+        world.update(frame);
+        hero.move({});
+        run(world, .5f);
+        near(hero.velocity().x, 5 - .5 * double(stop), .1, "The speed of a jump with a stop of " + std::to_string(stop));
+    }
+    refuses([] { World world(rules()); Character hero(world, {.inAirStop = -1}); }, "inAirStop", "A negative stop");
     { // Level ground.
         Walk w;
         Character hero(w.world, {.at = {0, .5f, 0}, .tag = 1});
@@ -1108,7 +1176,7 @@ std::uint64_t hash(std::uint64_t so_far, const Pose& pose) {
     }
     return so_far;
 }
-// A heap of everything. No sine here: only what every computer rounds alike.
+// A mixed heap. It avoids functions whose rounding depends on the platform.
 std::uint64_t heap(int threads, int steps = 300, bool urgent = false) {
     auto settings = rules();
     settings.threads = threads, settings.urgent = urgent;
@@ -1152,7 +1220,7 @@ void sameness() {
                                    ". If the change is meant to move bodies differently, write the new number here");
 }
 
-// Settings::urgent raises every thread on Windows and none where a program may not.
+// Settings::urgent raises the priority of every worker on Windows and of none on other systems.
 void urgency() {
 #if !defined(__EMSCRIPTEN__)
     for (const bool urgent : {false, true}) {
@@ -1180,7 +1248,7 @@ void urgency() {
 #endif
 }
 
-// engine-physics-tests --busy: the same steps while every core has something else to do, as beside a compiler.
+// engine-physics-tests --busy: measures the steps while all cores are loaded.
 #if !defined(__EMSCRIPTEN__)
 void busy() {
     std::atomic<bool> done{false};
@@ -1191,7 +1259,7 @@ void busy() {
             while (!done.load(std::memory_order_relaxed))
                 x = x * 1.0000001 + 1e-9;
         });
-    for (int round = 0; round < 2; ++round) // In turns, because other programs come and go.
+    for (int round = 0; round < 2; ++round) // Interleaved, because the load of other programs varies.
         for (const auto& [threads, urgent] : {std::pair{0, false}, {0, true}, {3, false}, {3, true}}) {
             auto settings = rules();
             settings.threads = threads, settings.urgent = urgent;
@@ -1276,7 +1344,7 @@ int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--busy")
         return busy(), 0;
 #endif
-    const std::pair<const char*, void (*)()> all[]{{"shapes", shapes}, {"refusals", refusals}, {"falling", falling}, {"motions", motions}, {"walls", walls}, {"stacks", stacks},
+    const std::pair<const char*, void (*)()> all[]{{"shapes", shapes}, {"refusals", refusals}, {"falling", falling}, {"motions", motions}, {"walls", walls}, {"stacks", stacks}, {"ranges", ranges},
                                                    {"layers", layers}, {"questions", questions}, {"joints", joints}, {"blasts", blasts}, {"shifts", shifts}, {"leaks", leaks}, {"pictures", pictures},
                                                    {"characters", characters}, {"sameness", sameness}, {"urgency", urgency}};
     for (const auto& [name, test] : all) {

@@ -12,32 +12,32 @@
 #include <vector>
 
 namespace engine::text {
-enum class Align { left, center, right, start, end }; // start is the right side for a line that runs from right to left.
-enum class Direction { automatic, leftToRight, rightToLeft }; // Of a paragraph. Its first letter decides when automatic.
+enum class Align { left, center, right, start, end }; // `start` is the right side for a right-to-left line.
+enum class Direction { automatic, leftToRight, rightToLeft }; // Of a paragraph. `automatic` uses its first letter.
 
 struct Style {
-    float size = 24;      // Em height in pixels, from 4 to 512.
+    float size = 24;      // Em height in pixels, above 0 and at most GlyphSheet::maxSize - 2. Rounded to 1/8 pixel.
     float width = 0;      // Wrap lines at this many pixels. Zero breaks only at '\n'.
     float lineHeight = 1; // Scales the font's own line advance.
     float spacing = 0;    // Extra pixels after every character.
     // Inside width, or around the origin when width is zero.
     Align align = Align::left;
-    // These need a shaper.
+    // The following options need a shaper.
     Direction direction = Direction::automatic;
-    std::string_view language{}; // Such as "ar" or "sr". Some fonts draw a letter in the way of the language.
+    std::string_view language{}; // Language tag such as "ar" or "sr". Some fonts have glyph variants for a language.
     std::string_view features{}; // OpenType features, such as "tnum,-liga".
 };
 
 struct Layout {
     std::vector<render::GlyphQuad> quads;
-    std::vector<unsigned> at; // For each quad the first byte of its character, to show or colour a part of the text.
+    std::vector<unsigned> at; // For each quad the offset of the first byte of its character in the text.
     glm::vec2 size{0};     // Widest line without trailing spaces, and the full height.
     unsigned lines = 0;
-    unsigned missing = 0;  // Characters no font in the chain has. Drawn as a box or U+FFFD.
-    // Glyphs that did not fit the sheet. beginFrame makes room over the next frames, until one
+    unsigned missing = 0;  // Characters that no font in the chain has. Drawn as a box or U+FFFD.
+    // Glyphs that did not fit the sheet. beginFrame makes room over the next frames, unless one
     // frame needs more than a sheet of GlyphSheet::maxSize can hold.
     unsigned deferred = 0;
-    unsigned unshaped = 0; // Characters from scripts that need a shaper, when there is none.
+    unsigned unshaped = 0; // Characters of scripts that need a shaper while none is set.
     bool rightToLeft = false; // The first paragraph runs from right to left.
 };
 class Shaper; // See shaping.hpp.
@@ -54,11 +54,11 @@ class Fonts {
 
     // Copies a .ttf, .otf or .ttc file. index selects a face in a collection. A variable
     // font uses its default instance. Throws std::invalid_argument for a damaged file.
-    // Load fonts you ship. This is not a sandbox for fonts from untrusted sources.
+    // The parser is not hardened against malicious fonts. Load only fonts from trusted sources.
     Id add(std::span<const std::byte> file, unsigned index = 0);
-    // Look in next when font lacks a character. Chains in call order.
+    // Uses `next` for characters that `font` lacks. Several fallbacks are searched in call order.
     void fallback(Id font, Id next);
-    // Join, stack and order letters as each script needs, with text::shaper() of engine::shaping. Applies to every font.
+    // Enables shaping for all fonts: joining, stacking and reordering. Takes text::shaper() of engine::shaping.
     void shape(std::unique_ptr<Shaper> with);
     [[nodiscard]] bool has(Id font, char32_t character) const; // Includes fallbacks.
 

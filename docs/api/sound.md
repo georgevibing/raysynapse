@@ -16,114 +16,115 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float engine::sound::curves::linear(float metres, float close, float reach)`
 - `float engine::sound::curves::flat(float metres, float close, float reach)` — Full volume up to `reach`.
 - `using engine::sound::Walls = std::function<Barrier(const glm::vec3& sound, const glm::vec3& listener)>`
-- `enum class engine::sound::Priority : std::uint32_t { low, normal, high, vital, automatic }` — Who is heard when too much plays at once.
-- `enum class engine::sound::When : std::uint32_t { now, beat, bar, end }` — What something waits for in the music.
+- `enum class engine::sound::Priority : std::uint32_t { low, normal, high, vital, automatic }` — Which voices are kept and mixed when too many play.
+- `enum class engine::sound::When : std::uint32_t { now, beat, bar, end }` — Position in the music at which a start or a change takes place.
 - `using engine::sound::Driven = std::vector<Loop>`
-- `enum class engine::sound::Headphones { automatic, on, off }` — How sounds with a place reach the ears.
-- `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — Why sound comes out of the speakers, or does not.
-- `std::shared_ptr<Backend> engine::sound::speakers(const core::Limits& limits)` — Speakers of this computer or this page.
-- `std::shared_ptr<Offline> engine::sound::offline(const core::Limits& limits = {}, unsigned channels = 2)`
+- `enum class engine::sound::Headphones { automatic, on, off }` — Binaural rendering of the sounds with a position.
+- `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — State of the output.
+- `std::shared_ptr<Backend> engine::sound::speakers(const core::Limits& limits)` — The output of this computer or this page.
+- `std::shared_ptr<Offline> engine::sound::offline(const core::Limits& limits = {}, unsigned channels = 2)` — The limits need at least the voices and the streams of the Config that it is given to.
 
 ### `engine::sound::Sound` — A file that can be played.
 - `std::uint32_t slot = UINT32_MAX`; `std::uint32_t version = 0`
 - `std::uint64_t owner = 0`
 - `explicit operator bool() const noexcept` — False when there is no such file.
 
-### `engine::sound::Voice` — One copy that plays. It may end by itself at any time, and then calls with it do nothing and return false.
+### `engine::sound::Voice` — Handle of one playing copy of a sound. Calls with an ended voice do nothing and return false.
 - `std::uint32_t slot = UINT32_MAX`; `std::uint32_t version = 0`
 - `std::uint64_t owner = 0`
-- `explicit operator bool() const noexcept` — Something was started.
+- `explicit operator bool() const noexcept` — True when playback was started.
 
-### `engine::sound::Group` — Sounds that share a volume control.
+### `engine::sound::Group` — Mix bus with a volume of its own.
 - `std::uint32_t index = 0`
 
-### `engine::sound::Cone` — A sound that is louder in front of its source, such as a voice or a loudspeaker. Angles from the middle, in radians.
+### `engine::sound::Cone` — Directional emission of a source. Angles are measured from the axis of the cone, in radians.
 - `float inner = std::numbers::pi_v<float>` — Full volume up to here.
-- `float outer = std::numbers::pi_v<float>` — From here on it has the two values below.
+- `float outer = std::numbers::pi_v<float>` — Beyond it `volume` and `treble` apply in full.
 - `float volume = .3f`
-- `float treble = 4000` — Hertz. Higher tones are cut.
+- `float treble = 4000` — Low-pass cutoff, in hertz.
 
 ### `engine::sound::Space` — How a sound at a place reaches the listener.
-- `float close = 1` — Metres up to which it is as loud as recorded.
-- `float reach = 50` — Metres from which on it is silent.
+- `float close = 1` — Distance up to which the volume is full, in metres.
+- `float reach = 50` — Distance from which on it is silent, in metres.
 - `float (*curve)(float metres, float close, float reach) = curves::natural`
-- `float size = .5f` — Radius of what sounds, in metres. Within it the sound is all around.
-- `float doppler = 0` — Pitch of fast things: 1 is as in nature, 0 is off.
-- `float air = 1` — Dulls what is far away: 1 is as outdoors, 0 is off.
+- `float size = .5f` — Radius of the source, in metres. Inside it the direction fades out towards the centre.
+- `float doppler = 0` — Doppler factor: 1 is physical, 0 is off. Pitch and Doppler together reach 16 times the speed.
+- `float air = 1` — Absorption of high frequencies by air: 1 is outdoors, 0 is off.
 - `Cone cone{}` — Around Play::facing.
-- `float echo = 1` — How much of it the rooms() give back. 0 is none.
-- `bool walls = true` — Ask walls() about it.
+- `float echo = 1` — Reverb send level, for rooms(). 0 is none.
+- `bool walls = true` — Test it for occlusion with walls().
 
-### `engine::sound::Room` — The echo of a room.
-- `float seconds = .8f` — Until the echo is 60 dB quieter.
-- `float volume = .3f` — Of the echo of a near sound, next to the sound itself.
-- `float treble = 5000` — Hertz at which it dies away twice as fast: 2000 for carpets, 8000 for stone.
-- `float size = 6` — Metres from wall to wall, 2 to 37. A large room answers later.
+### `engine::sound::Room` — Reverb of a room.
+- `float seconds = .8f` — Reverberation time: until the reverb is 60 dB quieter.
+- `float volume = .3f` — Reverb level of a near sound, relative to its direct sound.
+- `float treble = 5000` — Hertz at which it decays twice as fast. About 2000 for soft and 8000 for hard surfaces.
+- `float size = 6` — Distance between the walls, 2 to 37 metres. Sets the delay of the reflections.
 
-### `engine::sound::Zone` — A box in the world that has an echo of its own.
-- `glm::vec3 at{0}` — Its centre, and from there to its sides. Metres.
-- `glm::vec3 half{4}`
+### `engine::sound::Zone` — A box in the world with a reverb of its own.
+- `glm::vec3 at{0}`
+- `glm::vec3 half{4}` — Centre and half extents, in metres.
 - `float turn = 0` — Around the vertical axis, in radians.
-- `float blend = 2` — Metres around the box over which the echo fades in.
+- `float blend = 2` — Width of the fade around the box, in metres.
 - `Room room{}`
 
-### `engine::sound::Barrier` — What is between a sound and the listener.
-- `float direct = 0` — How much of the straight way is blocked: 0 is nothing, 1 is a wall.
-- `float echo = 0` — How much of the echo: 0 behind a pillar in the same room, 1 in a closed room next door.
-- `std::optional<glm::vec3> through{}` — Heard from here, for example from an open door on the way.
+### `engine::sound::Barrier` — Occlusion between a sound and the listener.
+- `float direct = 0` — Of the direct path: 0 is none, 1 is fully blocked.
+- `float echo = 0` — Of the reverb: 0 in the same room, 1 in a closed room next door.
+- `std::optional<glm::vec3> through{}` — Apparent position, for example an open door on the path.
 
 ### `engine::sound::Muffle`
-- `float volume = .3f` — Of a sound that is fully blocked. Hertz: higher tones are cut.
+- `float volume = .3f` — Gain and low-pass cutoff, in hertz, of a fully blocked sound.
 - `float treble = 700`
-- `float every = .15f` — Seconds between two questions about the same sound.
-- `float glide = .1f` — Seconds to change by about two thirds.
-- `std::uint32_t most = 8` — Questions in one frame, besides one for each sound that starts.
+- `float every = .15f` — Seconds between two queries for the same voice.
+- `float glide = .1f` — Time constant of the smoothing, in seconds.
+- `std::uint32_t most = 8` — Queries per update(), in addition to one for each voice that starts.
 
-### `engine::sound::Duck` — How a group is turned down while another one is heard.
-- `float volume = .35f` — While the other is heard. .35 is 9 dB quieter. 1 ends the rule.
-- `float attack = .15f` — Seconds to go down, to wait in a pause, and to come back.
-- `float hold = .4f`; `float release = .8f`
-- `float above = .003f` — Level at which the other counts as heard: -50 dB. Far away speech changes nothing.
-- `float from = 0` — Hertz. Only tones above it go down, so engines keep their growl under a radio: 2500. 0 is all tones.
+### `engine::sound::Duck` — Ducking: lowers one group while another one is heard.
+- `float volume = .35f` — Gain while the other group is heard. .35 is -9 dB. 1 removes the rule.
+- `float attack = .15f`
+- `float hold = .4f` — Attack, hold and release times, in seconds.
+- `float release = .8f`
+- `float above = .003f` — Level from which on the other group counts as heard. .003 is -50 dBFS.
+- `float from = 0` — Hertz. Only frequencies above it are lowered. 0 lowers all.
 
-### `engine::sound::Part` — What a saved mix does to a group and everything below it.
+### `engine::sound::Part` — Change that a saved mix makes to a group and its child groups.
 - `Group group`
-- `float volume = 1` — On top of the volume that the game or the player chose.
-- `float treble = 24000` — Hertz. Higher tones are cut, as behind a wall or under water.
+- `float volume = 1` — Multiplied with the volume of the group.
+- `float treble = 24000` — Low-pass cutoff, in hertz.
 
 ### `engine::sound::Limit` — How many copies of a sound, or of all sounds in a group, may play at once.
-- `enum class Stop { quietest, oldest, none }` — What makes room for a new copy: the quietest, which may be the new one, or the one that began first. With `none` the new one does not start.
+- `enum class Stop { quietest, oldest, none }` — Which voice gives way to a new one: the quietest, which can be the new one, or the oldest. With `none` the new one does not start.
 - `std::uint32_t copies = 8`
 - `Stop stop = Stop::quietest`
-- `float apart = 0` — Seconds between two starts. What comes sooner is skipped. .03 keeps equal shots from adding up.
+- `float apart = 0` — Minimum time between two starts, in seconds. A start that comes sooner is skipped.
 
 ### `engine::sound::Play`
 - `float volume = 1`
 - `float pitch = 1` — Speed, from 1/16 to 8. 2 is an octave higher and half as long.
 - `float pan = 0` — -1 is left, 1 is right.
-- `float treble = 24000` — Hertz. Higher tones are cut, as behind a door.
-- `bool loop = false` — Again and again, without a gap, between the loop points of the file if it has them.
+- `float treble = 24000` — Low-pass cutoff, in hertz.
+- `bool loop = false` — Repeat without a gap, between the loop points of the file if it has them.
 - `float fade = 0` — Seconds until it is at full volume.
 - `float delay = 0` — Seconds to wait.
-- `float from = 0` — Seconds into the file.
+- `float from = 0` — Seconds into the file. From its end on a loop wraps, and any other sound ends at once.
 - `bool paused = false` — Start with resume().
 - `When when = When::now` — Start on a beat of the music. Without music it starts at once.
 - `Group group = groups::effects`
 - `Priority priority = Priority::automatic`
-- `std::optional<glm::vec3> at{}` — Place in the world, in metres. Empty: right at the player, as music and menus.
-- `glm::vec3 facing{0, 0, -1}` — Where the cone points to.
+- `std::optional<glm::vec3> at{}` — Position in the world, in metres. Empty: not spatialized.
+- `glm::vec3 facing{0, 0, -1}` — Direction of the cone.
 - `Space space{}`
 
-### `engine::sound::Vary` — How a sound differs each time, so that repeats do not sound like a machine.
-- `std::vector<std::string> files{}` — One of them plays, never the last one, and of four or more none of the last two. Empty: those the name stands for.
-- `float pitch = .06f` — Higher or lower by at most this share. .06 is a semitone.
-- `float volume = .2f` — Quieter by at most this share.
+### `engine::sound::Vary` — Random variation between the plays of a sound.
+- `std::vector<std::string> files{}` — Files to choose from.
+- `float pitch = .06f` — Largest relative change, up or down. .06 is a semitone.
+- `float volume = .2f` — Largest relative reduction.
 
-### `engine::sound::Curve` — A line through points {value, result}, in rising order.
+### `engine::sound::Curve` — Piecewise linear curve through points {value, result}, in rising order.
 - `std::vector<glm::vec2> points`
-- `float at(float value, float otherwise) const` — otherwise: without points.
+- `float at(float value, float otherwise) const` — Returns `otherwise` without points.
 
-### `engine::sound::Loop` — A sound that follows a value of the game, such as the revs of an engine.
+### `engine::sound::Loop` — Loops driven by one parameter of the game, such as the revs of an engine.
 - `std::string file`
 - `Curve volume{}` — Without points: 1, 1 and 24000 hertz.
 - `Curve pitch{}`; `Curve treble{}`
@@ -135,29 +136,31 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 ### `engine::sound::Music`
 - `std::vector<Layer> layers`
 - `float tempo = 0` — Beats a minute. 0: not known, and a change does not wait for a beat.
-- `std::uint32_t beats = 4` — In a bar.
+- `std::uint32_t beats = 4` — Beats per bar.
 - `float first = 0` — Seconds into the file at which the first beat comes.
 - `bool loop = true`
 
-### `engine::sound::Change` — How the music that plays gives way to another piece.
+### `engine::sound::Change` — Transition from the music that plays to another piece.
 - `When when = When::bar`
-- `float fade = 1` — Seconds in which one goes and the other comes. 0 cuts on the beat.
-- `bool along = false` — The new piece goes on at the same place, for two versions of one tune.
+- `float fade = 1` — Crossfade time, in seconds. 0 cuts.
+- `bool along = false` — Keep the playback position, for two versions of one piece.
 
-### `engine::sound::Listener` — Who hears the sounds that have a place.
+### `engine::sound::Listener` — Listener of the sounds with a position.
 - `glm::vec3 position{0}`; `glm::vec3 forward{0, 0, -1}`
 - `glm::vec3 up{0, 1, 0}`
-- `std::optional<glm::vec3> body{}` — Where distances are measured from, for example the character of a game seen from behind.
-- `std::uint64_t shot = 0` — A new number means a jump. Sounds do not glide there.
+- `std::optional<glm::vec3> body{}` — Origin of the distance attenuation, for example the character in a third-person game.
+- `std::uint64_t shot = 0` — Counts camera cuts. A new number moves sounds to their new direction without smoothing.
 
 ### `engine::sound::Config`
 - `float volume = 1` — Of everything. The same as volume(groups::all, ...).
-- `std::uint32_t voices = 512` — Copies that can play at once. The least important one makes room for one more.
-- `std::uint32_t heard = 64` — The most that are mixed at once. The rest go on in silence and come back in time.
-- `std::uint64_t memory = 128ull << 20` — Bytes of samples. A second in stereo takes 192 kB.
-- `std::uint32_t seed = 1` — Of what vary() chooses. The same seed gives the same choices.
+- `std::uint32_t voices = 512` — Voices that can play at once, at least 1. Above it the least important one stops.
+- `std::uint32_t heard = 64` — Most voices that are mixed at once. The others advance without a sound.
+- `std::uint64_t memory = 128ull << 20` — Bytes of samples. A second in stereo takes 192 kB. A file above it is refused.
+- `std::uint32_t seed = 1` — Random seed of vary().
 - `float stream = 20` — Seconds. A longer file stays compressed in memory and is read while it plays.
-- `bool keepPlaying = false` — The mix fades out and waits when update() has not been called for a second: the page is hidden, the window is minimized or a debugger stopped the game.
+- `std::uint32_t streams = 16` — Copies of such files that can be heard at once, at least 1. Each takes 128 kB. In a
+- `float ceiling = .891251f` — browser voices and streams take at most 512 MB, about 4,000 streams. The default is -1 dBFS.
+- `bool keepPlaying = false` — False: the mix fades out and pauses when update() has not been called for a second, for example while the page is hidden.
 - `Headphones headphones = Headphones::automatic`
 - `std::shared_ptr<Backend> output{}` — Empty: the speakers. offline() mixes into a buffer.
 
@@ -171,14 +174,14 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::string_view format`
 - `float loudness = -70` — LUFS of the whole file.
 - `std::uint64_t bytes = 0`
-- `bool streamed = false` — It is read while it plays. 16 copies of such files can be heard at once.
+- `bool streamed = false` — It is read while it plays. See Config::streams.
 - `std::string_view problem` — Why it failed.
 
 ### `engine::sound::State`
 - `Status status = Status::starting`
 - `std::string reason`; `std::string device`
 - `float latency = 0` — Seconds, from the mixer to the ear.
-- `std::uint32_t gaps = 0` — Times the speakers ran out of sound.
+- `std::uint32_t gaps = 0` — Buffer underruns of the output.
 - `std::uint32_t playing = 0` — Copies that play, and those of them that are mixed now.
 - `std::uint32_t heard = 0`
 - `std::uint32_t skipped = 0` — Calls of play() that a limit turned away, since the start.
@@ -197,10 +200,10 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::string musicNext`
 - `float musicTime = 0` — Seconds into its file, and beats since the first one. Both as heard now.
 - `float beat = 0`
-- `std::uint32_t stalls = 0` — Times a long file was not read in time and was silent for a moment.
-- `bool headphones = false` — Sounds with a place are made for headphones now.
-- `float echo = 0` — Seconds of the echo where the listener is. 0: there is none.
-- `std::uint32_t muffled = 0` — Copies that something blocks by a tenth or more.
+- `std::uint32_t stalls = 0` — Underruns of streamed files. The voice is silent until the data is read.
+- `bool headphones = false` — Binaural rendering is active.
+- `float echo = 0` — Reverberation time at the listener, in seconds. 0: no reverb.
+- `std::uint32_t muffled = 0` — Copies that are occluded by .1 or more.
 - `std::uint32_t channels = 2` — Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 
 ### `engine::sound::Heard` — One copy that plays, for a debug view.
@@ -221,62 +224,63 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `explicit Mixer(const std::filesystem::path& folder, Config config = {})` — Lists the files in the folder.; `explicit Mixer(Config config = {})` — Without a folder. Supply every sound with load(name, bytes).
 - `Sound load(std::string_view file)` — Read a file ahead of time, so that its first play is not late. "steps/stone" finds steps/stone.wav.; `Sound load(std::string_view name, std::vector<std::byte> file)` — From memory.
 - `bool unload(Sound sound)` — Its copies stop.
-- `std::uint32_t reload()` — Read files of the folder again that were saved since, and find new ones.
+- `std::uint32_t reload()` — Read files of the folder again that changed since, and find new ones.
 - `Info info(Sound sound) const`
 - `bool ready() const` — Nothing is loading any more.
 - `Voice play(std::string_view file, const Play& play = {})`; `Voice play(Sound sound, const Play& play = {})`
-- `bool vary(std::string_view name, const Vary& how = {})` — Sounds that are never quite the same. step1.wav, step2.wav and step3.wav need no more than play("step"). vary("step") changes pitch and volume a little too, and vary("hit", {.files = {"clang", "thud"}}) makes a new name.
-- `Voice drive(const Driven& sound, float value, const Play& play = {})` — Start a sound that follows a value, then tell it the value every frame.; `bool drive(Voice voice, float value, float seconds = .05f)`
+- `bool vary(std::string_view name, const Vary& how = {})` — Random variation between plays. play("step") already chooses between step1.wav, step2.wav and step3.wav. vary("step") also varies pitch and volume, and vary("hit", {.files = {"clang", "thud"}}) defines a name for a set of files.
+- `Voice drive(const Driven& sound, float value, const Play& play = {})` — Start loops that follow a parameter, then set the parameter every frame.; `bool drive(Voice voice, float value, float seconds = .05f)`
 - `bool stop(Voice voice, float fade = .02f)`; `void stop(Group group, float fade = .02f)`
 - `bool pause(Voice voice)`
 - `bool resume(Voice voice)`
-- `void pause(Group group)` — With everything below it.
+- `void pause(Group group)` — With its child groups.
 - `void resume(Group group)`
 - `bool volume(Voice voice, float volume, float seconds = .02f)`; `void volume(Group group, float volume, float seconds = .02f)`
 - `bool pitch(Voice voice, float pitch, float seconds = .02f)`
-- `bool treble(Voice voice, float hertz, float seconds = .05f)` — Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing.; `void treble(Group group, float hertz, float seconds = .05f)`
-- `void music(std::string_view file, const Change& how = {})` — Play this music, and fade over from what plays now.; `void music(const Music& piece, const Change& how = {})`
+- `bool treble(Voice voice, float hertz, float seconds = .05f)` — Low-pass cutoff, in hertz.; `void treble(Group group, float hertz, float seconds = .05f)`
+- `void music(std::string_view file, const Change& how = {})` — Play a piece of music with a crossfade from the current one. Calling it again with the same piece changes nothing.; `void music(const Music& piece, const Change& how = {})`
 - `void stopMusic(const Change& how = {.when = When::now, .fade = 2})`
-- `bool layer(std::size_t index, float volume, float seconds = .5f)` — Turn a layer of the music up or down, for example with the danger the player is in.
+- `bool layer(std::size_t index, float volume, float seconds = .5f)` — Set the volume of a layer of the music.
 - `float beat() const` — State::beat, for lights and steps that follow the music. 0 without a tempo.
-- `bool move(Voice voice, const glm::vec3& at)` — Give a voice a place, or a new one. Call it every frame for something that moves.; `bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing)`
+- `bool move(Voice voice, const glm::vec3& at)` — Set the position of a voice in the world. Call it every frame for a source that moves.; `bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing)`
 - `bool playing(Voice voice) const` — Also while it is paused, delayed or loading.
 - `float volume(Group group) const`
-- `std::array<float, 15> mouth(Voice voice)` — The mouth of whoever says this, as it is heard now: how much of each of 15 shapes, from 0 to 1, in the order of animation::MOUTH_SHAPES. Give it to a face every frame: face->mouth(sounds.mouth(voice)).
-- `Group group(std::string_view name, Group parent = groups::effects)` — A group of your own, for example group("engines").
-- `bool duck(Group group, Group under, const Duck& how = {})` — Turn `group` down while `under` is heard: duck(groups::music, groups::speech).
-- `bool hold(Group group, float level)` — Keep the peaks of a group below a level, however much plays in it: hold(guns, decibels(-6)).
+- `std::array<float, 15> mouth(Voice voice)` — Weights of 15 mouth shapes for the speech at the current playback position, each from 0 to 1, in the order of animation::MOUTH_SHAPES. Pass them to a face every frame: face->mouth(sounds.mouth(voice)).
+- `Group group(std::string_view name, Group parent = groups::effects)` — Custom group, for example group("engines").
+- `bool duck(Group group, Group under, const Duck& how = {})` — Lower `group` while `under` is heard: duck(groups::music, groups::speech).
+- `bool hold(Group group, float level)` — Limit the peaks of a group to a level, however many sounds play in it: hold(guns, decibels(-6)). False: the level is not above 0 and at most 1.
 - `bool save(std::string_view mix, std::span<const Part> parts)` — Save a mix, then blend it in and out: save("under water", {{groups::effects, .6f, 700}}) and blend("under water").; `bool save(std::string_view mix, std::initializer_list<Part> parts)`
 - `bool blend(std::string_view mix, float amount = 1, float seconds = .5f)` — 0 takes it out again.
-- `void level(Group group, float lufs)` — Play every file of a group as if it was recorded at this loudness, in LUFS.
-- `void measure()` — Start State::loudness again.
+- `void level(Group group, float lufs)` — Normalize every file of a group to this loudness, in LUFS. Applies to sounds that start after the call.
+- `void measure()` — Restart the measurement of State::loudness.
 - `void limit(std::string_view file, const Limit& limit)` — Limit the copies of one sound, limit("step", {.copies = 4}), or of a whole group.; `void limit(Sound sound, const Limit& limit)`; `void limit(Group group, const Limit& limit)`
-- `void priority(Group group, Priority priority)` — Of what starts in it from now on.
-- `void listen(const Listener& listener)` — Where the player hears from. Call it every frame, before update().; `void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {})`
-- `void headphones(Headphones choice)` — For the settings of the game.
-- `void rooms(std::span<const Zone> zones, const Room& outside = {.volume = 0})` — The echo where the listener is.; `void rooms(std::initializer_list<Zone> zones, const Room& outside = {.volume = 0})`
-- `void walls(Walls query, const Muffle& how = {})` — Muffle what is behind walls.
-- `void restart()` — Open the speakers again.
-- `void update(float seconds)` — Once a frame, with the seconds since the last. Read state(), voices(), why() and json() after update to see the same report until the next one.
+- `void priority(Group group, Priority priority)` — For sounds that start after the call.
+- `void listen(const Listener& listener)` — Set the listener. Call it every frame, before update().; `void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {})`
+- `void headphones(Headphones choice)` — Change Config::headphones.
+- `void rooms(std::span<const Zone> zones, const Room& outside = {.volume = 0})` — Reverb at the listener.; `void rooms(std::initializer_list<Zone> zones, const Room& outside = {.volume = 0})`
+- `void walls(Walls query, const Muffle& how = {})` — Occlude sounds behind walls.
+- `void restart()` — Open the output device again.
+- `void update(float seconds)` — Call it once a frame, with the seconds since the last call. Read state(), voices(), why() and json() after update to see the same report until the next one.
 - `State state() const`
 - `std::span<const Problem> problems() const` — Every different one, oldest first.
 - `std::vector<Heard> voices() const` — For a debug view: every copy that plays, the loudest first, and why some of them are not heard.
 - `std::string why(std::string_view file) const` — One sentence: why this sound is not heard, or how loud it is.
-- `std::string json() const` — All of this for tools and agents.
+- `std::string json() const` — State, problems and voices, for tools.
 
 ### `engine::sound::OutputState`
 - `Status status = Status::starting`
-- `std::string reason{}` — A sentence for the player or the developer. Empty while playing.
-- `std::string device{}` — Name of the speakers where the system tells it.
-- `float latency = 0` — Seconds from the mixer to the ear, as far as the system knows.
-- `std::uint32_t gaps = 0` — Times the mix came too late for the speakers.
-- `std::uint32_t channels = 2` — Speakers that are fed: 2, 6 for 5.1 or 8 for 7.1.
-- `bool headphones = false` — The system says that these are headphones. Browsers never tell.
+- `std::string reason{}` — Message for the player or the developer. Empty while playing.
+- `std::string device{}` — Name of the output device, where the system provides it.
+- `float latency = 0` — Seconds from the mixer to the ear, as reported by the system.
+- `std::uint32_t gaps = 0` — Buffer underruns of the output.
+- `std::uint32_t channels = 2` — Speakers of the output: 2, 6 for 5.1 or 8 for 7.1.
+- `bool headphones = false` — The system reports headphones. Browsers do not.
 
 ### `engine::sound::Source` — A sound to read: a file, or its bytes when path is empty.
 - `std::filesystem::path path`
 - `std::vector<std::byte> bytes`
 - `float whole = 20` — Seconds. A longer file is read while it plays.
+- `std::uint64_t most = UINT64_MAX` — Bytes of samples. A file that needs more is refused before it is decoded.
 
 ### `engine::sound::Loaded` — A file that was read, or could not be.
 - `std::uint32_t sound = 0`; `std::uint32_t version = 0`
@@ -288,20 +292,21 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `bool streamed = false` — It is read while it plays.
 - `const char* format = ""`
 
-### `engine::sound::Spoken` — Mouth shapes of a part of a file, from step `first` on. A step is Mouth::STEP seconds and has Mouth::SHAPES bytes, of which 255 is fully in that shape.
+### `engine::sound::Spoken` — Mouth shapes of a part of a file, from step `first` on. A step is Mouth::STEP seconds and has Mouth::SHAPES bytes, where 255 is the full weight.
 - `std::uint32_t sound = 0`; `std::uint32_t version = 0`
 - `std::uint32_t first = 0`
 - `std::vector<std::uint8_t> shapes{}`
 
 ### `engine::sound::Backend`
-- `virtual void load(std::uint32_t sound, std::uint32_t version, Source file) = 0` — Read a file in the background.
-- `virtual void hear(std::uint32_t /*sound*/, std::uint32_t /*version*/)` — Find the mouth shapes in a file that was read, in the background.
-- `virtual void spoken(std::vector<Spoken>& /*parts*/)` — What it found since the last call.
+- `virtual void load(std::uint32_t sound, std::uint32_t version, Source file) = 0` — Read a file in the background. poll() returns the result.
+- `virtual void hear(std::uint32_t /*sound*/, std::uint32_t /*version*/)` — Find the mouth shapes of a loaded file in the background. Optional: without it Mixer::mouth returns silence.
+- `virtual void spoken(std::vector<Spoken>& /*parts*/)` — Results since the last call.
 - `virtual void send(std::vector<std::uint32_t>& words) = 0` — Commands of core.hpp. Leaves what did not fit.
-- `virtual std::uint32_t live() const = 0` — Not zero while a mixer runs, and another number for each new one. While it is zero only drops are sent.
-- `virtual void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) = 0`
+- `virtual std::uint32_t live() const = 0` — Session of the running mixer, or zero. A new mixer has a new number and no state, so the Mixer sends its full state. While it is zero only drops are sent.
+- `virtual core::Grow prepare(core::Grow size)` — Called with the sizes of each Op::grow before it is sent. An output whose audio callback takes the commands allocates core::Core::Tables here, adds their address and frees them after What::grown. Otherwise the mixer allocates them when it takes the command.
+- `virtual void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Report& report) = 0`
 - `virtual OutputState state() const = 0`
-- `virtual void restart()` — Open the speakers again.
+- `virtual void restart()` — Open the output again.
 
-### `engine::sound::Offline` — Mixes when asked and reads files at once, so the same calls give the same samples.
+### `engine::sound::Offline` — Mixes on request and reads files synchronously, so the same calls give the same samples.
 - `virtual void mix(std::span<float> out) = 0` — Interleaved for each speaker at 48 kHz.

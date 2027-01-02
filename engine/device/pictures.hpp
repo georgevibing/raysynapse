@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Pictures the caller paints while the game runs and its surface shaders read:
-// Quality::hostPictures and Pipeline::paint. See docs/painted-pictures.md.
+// Textures that the caller updates at run time and surface shaders read: Quality::hostPictures and
+// Pipeline::paint. See docs/painted-pictures.md.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -12,10 +12,10 @@
 #include <vector>
 
 namespace engine::gpu {
-// One or four channels a texel. A byte of 0 to 255 reads as 0 to 1, without a colour curve.
+// One or four channels a texel. Linear: a byte of 0 to 255 reads as 0 to 1.
 enum class Picture { r8, rgba8 };
 struct HostPicture {
-    unsigned width = 0, height = 0; // Texels, 1 to 8192 each. One level, without smaller versions.
+    unsigned width = 0, height = 0; // Texels, 1 to 8192 each. One level, without mipmaps.
     Picture format = Picture::rgba8;
 };
 // Texels from the first one of a picture, which lies at texture coordinate (0, 0).
@@ -63,9 +63,9 @@ inline unsigned checkPaint(std::span<const HostPicture> pictures, unsigned pictu
     return unsigned(row);
 }
 
-// The parts of a picture that changed since the last frame. A rectangle inside another is dropped. Past MOST of
-// them the two that waste the least together become one, so the work of a frame has a limit however often a
-// game paints.
+// The regions of a texture that changed since the last frame. A rectangle inside another is dropped. Beyond
+// MOST of them, the two whose union wastes the least area are merged, which bounds the work of a frame for any
+// number of calls.
 class PaintedParts {
   public:
     static constexpr std::size_t MOST = 16;

@@ -59,7 +59,7 @@ struct Submission {
             recent = enabled && cloudy ? 60 : recent - (recent > 0);
             if (state.cloudsComing && !fault.empty()) {
                 state.cloudsComing = false;
-                state.reason = "Clouds cannot run here. " + fault;
+                state.reason = "Clouds are not available. " + fault;
             }
         }
     };
@@ -72,7 +72,7 @@ struct Submission {
         LightPointState points{};
         bool contact = false;
         unsigned lamps = 0;
-        bool outlined = false; // A browser leaves the outlines out while it compiles their programs.
+        bool outlined = false; // False in WebGPU while the outline programs are compiled.
         RayShadowState rays{};
         ScatterMode scatter{};
         PictureLayer layer = PictureLayer::finished;
@@ -105,10 +105,11 @@ struct Submission {
     Submission(Picture result) : picture(std::move(result)) {}
 };
 
-// A view changes nothing that later views read before the device has accepted its commands. The calls below take the
-// effects of an adapter by value, pointer or optional, and leave alone what it never made.
+// Commits a view after its submission. State that later views read must not change before the device has accepted the
+// commands. The functions below take the effects of a backend by value, pointer or optional, and skip those that do not
+// exist.
 namespace handover {
-// The number of a submission. It never turns into the number of a view, which some effects take instead.
+// Serial number of a submission. A separate type, so that it is not passed as a view index, which some effects take.
 struct Serial {
     std::uint64_t value;
     template<std::same_as<std::uint64_t> Number>
@@ -124,7 +125,7 @@ void visit(Effect& effect, Visit& call) {
 }
 } // namespace handover
 
-// The device has accepted the commands of a view. What the effects prepared for the next one now counts.
+// The device has accepted the commands of a view. Commits what the effects prepared for the next one.
 template<class... Effects>
 void submitted(std::uint64_t serial, Effects&&... effects) {
     auto call = [&](auto& effect) {
@@ -135,13 +136,13 @@ void submitted(std::uint64_t serial, Effects&&... effects) {
     };
     (handover::visit(effects, call), ...);
 }
-// The commands never got there. The effects give up what they noted, and the next view records it again.
+// The commands were abandoned. The effects discard their pending state, and the next view records it again.
 template<class... Effects>
 void lost(Effects&&... effects) {
     auto call = [](auto& effect) { effect.lost(); };
     (handover::visit(effects, call), ...);
 }
-// A view goes away or gets other images, and no work that reads the old ones is left.
+// A view is removed or gets new images, and no submitted work reads the old ones.
 template<class... Effects>
 void released(unsigned view, Effects&&... effects) {
     auto call = [&](auto& effect) {

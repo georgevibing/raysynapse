@@ -14,7 +14,7 @@ PageMarks::PageMarks(Context& ctx, const Config& config, const Quality& quality,
         set = allocate(d, pool, bindings);
         bindTo<Reads::wrap>(d, set, wrap);
     }
-    // With the holes and moved vertices of host shaders.
+    // Includes cutouts and vertex displacement of host shaders.
     programs.add(sceneProgramList(ctx, config.shaderDirectory, {.quality = quality, .marks = look == rhi::Look::marks}),
                  [&](const auto& entry) { return entry.look == look ? ScenePrograms::Place{target, layout, layout} : ScenePrograms::Place{}; });
 }

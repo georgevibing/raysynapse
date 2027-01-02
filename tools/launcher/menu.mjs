@@ -1,4 +1,4 @@
-// Menu state and keys. Adapted from the Launchpad of the earlier RaySynapse workspace.
+// Menu state and key handling.
 import { groups, selections } from './library.mjs';
 
 export function menu(items, preferences = {}) {

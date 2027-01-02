@@ -1,29 +1,32 @@
 #pragma once
-// Outlines around chosen draws for gpu::Pipeline: the looks a host sets, the constants both devices
-// upload and the part of the picture they work on. Header-only and GPU-free, so the portable tests
-// check the same numbers the programs use. See docs/outlines.md.
+// Outlines around selected draws for gpu::Pipeline: the styles that a host sets, the constants that
+// every backend uploads and the region of the image that they cover. Header-only and GPU-free, so
+// the portable tests check the same numbers the programs use. See docs/outlines.md.
 #include "../render/camera.hpp"
 #include "../render/renderer.hpp"
 #include "../render/visibility.hpp"
+#include "ranges.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <span>
-#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu {
 
-// How the draws look that name it in render::DrawStyle::outline. Colours are straight RGBA in display
-// values, as on the Hud. No light, exposure or bloom changes them, and an alpha of zero leaves a part out.
+// Style of the draws that select it with render::DrawStyle::outline. Colours are straight RGBA in display
+// values, as on the Hud. Light, exposure and bloom do not affect them, and an alpha of zero disables a
+// part.
 struct Outline {
-    glm::vec4 line{0};       // Around the draws, where they are in sight.
-    glm::vec4 hiddenLine{0}; // Around them, where something stands in front.
-    glm::vec4 fill{0};       // Over the draws, where they are in sight.
-    glm::vec4 hiddenFill{0}; // Over the shape they would have, where something stands in front.
-    float width = 2;         // Of the line, in pixels of the output. 0.5 to 16.
+    glm::vec4 line{0};       // Around the visible parts of the draws.
+    glm::vec4 hiddenLine{0}; // Around the occluded parts.
+    glm::vec4 fill{0};       // Over the visible parts of the draws.
+    glm::vec4 hiddenFill{0}; // Over the silhouette of the occluded parts.
+    float width = 2;         // Of the line, in output pixels. 0.5 to 254. The cost grows with the widest line of a view.
     bool operator==(const Outline&) const = default;
     [[nodiscard]] bool shows() const noexcept {
         return line.a > 0 || hiddenLine.a > 0 || fill.a > 0 || hiddenFill.a > 0;
@@ -33,33 +36,39 @@ constexpr std::size_t maxOutlines = render::OUTLINES;
 
 // What the last frame of a view outlined.
 struct OutlineState {
-    unsigned draws = 0;             // Drawn once more for their outline.
-    glm::uvec4 area{0};             // The pixels it worked on: left, top, width and height.
+    unsigned draws = 0;             // Draws that were rendered again for their outline.
+    glm::uvec4 area{0};             // Region processed, in pixels: left, top, width and height.
     unsigned samples = 0;           // Quality::outlineSamples, 0 without the feature.
     bool operator==(const OutlineState&) const = default;
 };
 
 namespace detail {
 
-// One draw with an outline, in the order of the outlines, so that a later one wins where two meet.
+// One draw with an outline. In the order of the outlines, so that a later one wins where two
+// overlap.
 struct Outlined {
     unsigned draw = 0, outline = 0;
     float padding = 0; // DrawStyle::padding.
 };
 
+// psSpread stores the distance to the shape in eight bits. outlineReach adds one pixel to the widest line.
+inline constexpr float widestOutline = 254;
 inline void validateOutlines(std::span<const Outline> outlines, float margin) {
-    const auto colour = [](glm::vec4 c) {
-        return glm::all(glm::greaterThanEqual(c, glm::vec4(0))) && glm::all(glm::lessThanEqual(c, glm::vec4(1)));
-    };
-    for (const auto& o : outlines)
-        if (!colour(o.line) || !colour(o.hiddenLine) || !colour(o.fill) || !colour(o.hiddenFill) ||
-            !(o.width >= .5f && o.width <= 16))
-            throw std::invalid_argument("Effects::outlines needs colours from 0 to 1 and a width from 0.5 to 16 pixels");
-    if (!(margin >= 0 && margin <= 1000))
-        throw std::invalid_argument("Effects::outlineMargin must be from 0 to 1000 metres");
+    const auto field = [](std::size_t i, const char* part) { return "Effects::outlines[" + std::to_string(i) + "]." + part; };
+    for (std::size_t i = 0; i < outlines.size(); ++i) {
+        const auto& o = outlines[i];
+        for (const auto& [part, colour] : {std::pair{"line", o.line}, std::pair{"hiddenLine", o.hiddenLine},
+                                           std::pair{"fill", o.fill}, std::pair{"hiddenFill", o.hiddenFill}})
+            for (int k = 0; k < 4; ++k)
+                if (!(colour[k] >= 0 && colour[k] <= 1)) // Also rejects NaN. The name is built for an error alone.
+                    requireRange(field(i, part) + "." + "rgba"[k], colour[k], 0, 1);
+        if (!(o.width >= .5f && o.width <= widestOutline))
+            requireRange(field(i, "width"), o.width, .5, widestOutline, " pixels");
+    }
+    requireRange("Effects::outlineMargin", margin, 0, 1000, " metres");
 }
 
-// The matrix of a view without the shift of its temporal sampling. `jitter` is FrameView::jitter.
+// View-projection matrix without the temporal jitter. `jitter` is FrameView::jitter.
 [[nodiscard]] inline glm::mat4 steadyView(glm::mat4 view, glm::vec2 jitter) {
     for (int i = 0; i < 4; ++i) {
         view[i].x -= 2 * jitter.x * view[i].w;
@@ -89,7 +98,7 @@ inline void validateOutlines(std::span<const Outline> outlines, float margin) {
         }
         if (!before)
             continue;
-        if (behind) // It reaches past the eye, so its corners do not bound it.
+        if (behind) // It crosses the camera plane, so its projected corners do not bound it.
             from = glm::vec2(0), to = glm::vec2(size);
         low = glm::min(low, from), high = glm::max(high, to);
     }
@@ -152,7 +161,7 @@ static_assert(sizeof(OutlineFrame) == (3 + 4 * maxOutlines + 2) * 16);
     }
     return frame;
 }
-// One view's outlines, ready for a device. Empty without a draw in the area.
+// Outline work of one view, ready for a device. Empty without a draw in the area.
 struct OutlineWork {
     glm::mat4 matrix{1};  // Of the marked draws, over the area alone.
     glm::uvec4 area{0};
@@ -169,13 +178,13 @@ struct OutlineWork {
         runs.clear();
     }
 };
-// Bytes of the images behind an area of this size: depth and stencil at each sample, and two small ones.
+// Bytes of the images for an area of this size: depth and stencil at each sample, and two small ones.
 [[nodiscard]] constexpr std::uint64_t outlineBytes(glm::uvec2 image, unsigned samples, unsigned depthBytes = 4) {
     return std::uint64_t(image.x) * image.y * (depthBytes * samples + 2 + 4);
 }
 
-// Sides of the images that hold an area. They grow in steps, so that a figure that comes closer does
-// not ask for new ones in every frame. `size` is the view and `largest` the largest of all views, for
+// Dimensions of the images that hold an area. They grow in steps, so that an approaching object does
+// not reallocate them in every frame. `size` is the view and `largest` the largest of all views, for
 // images that several views share.
 [[nodiscard]] inline glm::uvec2 outlineImage(glm::uvec2 have, glm::uvec4 area, glm::uvec2 size,
                                              glm::uvec2 largest = glm::uvec2(0)) {

@@ -563,7 +563,7 @@ void snapshots() {
     std::vector<glm::vec4> all(3000);
     require(!host.item(first).alive && gpu.alive() == alive && host.poll(1, all) == 1, "Old memory stayed");
 
-    // The memory of a snapshot never came. Nobody doubts the state for that.
+    // The readback of a snapshot fails. The state of the field stays valid.
     require(host.poll(2, to) == 1, "The second one waited all the time");
     const auto gone = snapshot(host.play(ask(2)));
     to = nothing;

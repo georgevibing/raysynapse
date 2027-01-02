@@ -7,7 +7,9 @@
 #include "../../render/memory.hpp"
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -66,10 +68,23 @@ class Context final {
     VkPhysicalDeviceFeatures features{}; // Exactly the features enabled at device creation.
     RayDevice rays;
     bool rayQueries = false;
+    float anisotropy = 1; // Of every sampler with rhi::Filter::anisotropic. The device maximum, at most 16, until a Pipeline lowers it.
     bool memoryBudget = false;
+    std::uint64_t reserved = 0; // Config::reservedMiB in bytes. Counts as used in localMemory().
     bool splitLamps = false; // Geometry selects the layout before compiling any mesh pipelines.
     OutputCheck outputCheck;
-    [[nodiscard]] std::optional<uint64_t> headroom() const noexcept;
+    struct LocalMemory {
+        std::uint64_t budget = 0, used = 0;
+    };
+    // The largest device-local heap in bytes: the budget of this process, and its usage with the reserved part. Empty without
+    // VK_EXT_memory_budget.
+    [[nodiscard]] std::optional<LocalMemory> localMemory() const noexcept;
+    // Its free bytes.
+    [[nodiscard]] std::optional<std::uint64_t> headroom() const noexcept;
+    // Bytes left for an optional resource. A Pipeline sets `spare`, because it knows the optional parts of all views. Without
+    // it everything that is free.
+    std::function<std::optional<std::uint64_t>()> spare;
+    [[nodiscard]] std::optional<std::uint64_t> optionalRoom() const { return spare ? spare() : headroom(); }
     std::uint64_t presented = 0; // Images accepted by vkQueuePresentKHR, excluding skipped and out-of-date frames.
 
     [[nodiscard]] VkPipelineCache pipelineCache() const noexcept;

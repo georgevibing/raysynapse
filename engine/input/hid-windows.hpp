@@ -1,10 +1,10 @@
 #pragma once
-// PlayStation and Switch gamepads on Windows without Steam. XInput does not know them, so a thread opens them and
-// speaks their language, which hid.cpp knows. It sleeps when there is none. Included once, by input-windows.cpp.
+// PlayStation and Switch gamepads on Windows without Steam, which XInput does not support. A thread opens the devices
+// and exchanges the reports of hid.cpp. It sleeps when none is connected. Included only by input-windows.cpp.
 #include "hid.hpp"
 
 #include <windows.h>
-// After windows.h.
+// Requires windows.h.
 #include <cfgmgr32.h>
 #include <hidsdi.h>
 
@@ -29,7 +29,7 @@ class DirectPads {
         std::uint32_t pad;
         hid::Reading reading{};
         double at = 0;
-        DeviceInfo info{}; // Of one that came.
+        DeviceInfo info{}; // Set for News::What::came.
     };
     explicit DirectPads(double (*now)()) : seconds(now), wake(CreateEventW(nullptr, FALSE, FALSE, nullptr)), thread([this] { run(); }) {}
     DirectPads(const DirectPads&) = delete;
@@ -40,7 +40,7 @@ class DirectPads {
         thread.join();
         CloseHandle(wake);
     }
-    void look() { // Something was plugged in or out. A pad can need a moment until it answers.
+    void look() { // A device was connected or disconnected. Repeats the search for a short time because a gamepad may not respond at once.
         lookUntil = seconds() + 3;
         SetEvent(wake);
     }
@@ -56,20 +56,20 @@ class DirectPads {
 
   private:
     struct Question {
-        bool handshake = false; // By cable a Switch pad wants to be greeted first.
+        bool handshake = false; // USB handshake of a Switch gamepad.
         std::uint8_t what = 0;
         std::vector<std::uint8_t> with{};
-        bool answered = true; // One is not.
+        bool answered = true; // The command has a reply.
     };
     struct Open {
         std::uint32_t id = 0;
         const hid::Known* known = nullptr;
         std::wstring path;
-        std::string address; // The same by cable and by Bluetooth.
+        std::string address; // Identical over USB and Bluetooth.
         HANDLE file = INVALID_HANDLE_VALUE;
         OVERLAPPED in{}, out{};
         std::vector<std::uint8_t> heard, said;
-        std::size_t longest = 0, features = 0; // Bytes that Windows wants for an output and a feature.
+        std::size_t longest = 0, features = 0; // Report sizes in bytes required by Windows.
         bool cable = false, reading = false, writing = false, told = false, awake = false, newer = false;
         hid::Calibration calibration;
         hid::Reading last;
@@ -77,7 +77,7 @@ class DirectPads {
         double asked = 0, began = 0;
         int tries = 0;
         unsigned count = 0;
-        float low = 0, high = 0; // What the motors shall do, until when, and when they were told.
+        float low = 0, high = 0; // Motor strengths, their end time and the time of the last report.
         double until = 0, shaken = 0;
         bool changed = false;
         [[nodiscard]] bool nintendo() const { return known->model == hid::Model::switchPro; }
@@ -91,11 +91,11 @@ class DirectPads {
     std::atomic<double> lookUntil = 0;
     HANDLE wake;
     std::vector<std::unique_ptr<Open>> pads;
-    std::vector<std::wstring> refused; // Until they are unplugged.
+    std::vector<std::wstring> refused; // Devices that could not be opened, until they are disconnected.
     std::uint32_t numbers = 0;
-    std::thread thread; // Last, it uses all of the above.
+    std::thread thread; // Last member: it uses all of the above.
 
-    // ---- Finding ----
+    // ---- Discovery ----
     static std::string narrow(std::wstring_view text) {
         std::string out;
         for (const wchar_t c : text)
@@ -114,7 +114,7 @@ class DirectPads {
         ULONG size = 0;
         if (CM_Get_Device_Interface_List_SizeW(&size, &kind, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || size < 2)
             return out;
-        std::vector<wchar_t> room(size + 256); // One more may come in between.
+        std::vector<wchar_t> room(size + 256); // The list can grow between the two calls.
         if (CM_Get_Device_Interface_ListW(&kind, nullptr, room.data(), ULONG(room.size()), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
             return out;
         for (const wchar_t* path = room.data(); *path; path += out.back().size() + 1)
@@ -124,7 +124,7 @@ class DirectPads {
     void search() {
         const auto found = present();
         std::erase_if(refused, [&](const std::wstring& path) { return std::ranges::find(found, path) == found.end(); });
-        const auto passed = variable("SDL_GAMECONTROLLER_IGNORE_DEVICES"); // Steam gives these to the game itself.
+        const auto passed = variable("SDL_GAMECONTROLLER_IGNORE_DEVICES"); // Steam emulates these devices for the game.
         for (const auto& path : found) {
             const auto who = hid::numbers(narrow(path));
             const auto* known = who ? hid::find(who->first, who->second) : nullptr;
@@ -153,11 +153,12 @@ class DirectPads {
             return false;
         }
         pad->longest = about.OutputReportByteLength, pad->features = about.FeatureReportByteLength;
-        pad->cable = about.InputReportByteLength == 64 && path.find(L"{00001124-") == path.npos; // That one is Bluetooth.
+        pad->cable = about.InputReportByteLength == 64 && path.find(L"{00001124-") == path.npos; // The GUID identifies Bluetooth HID.
         pad->heard.resize(about.InputReportByteLength);
         HidD_SetNumInputBuffers(pad->file, 64);
         findAddress(*pad);
-        // A pad that hangs on its cable can still talk by Bluetooth. It is one pad, and the cable is faster.
+        // A gamepad can be connected over USB and Bluetooth at once. Both have the same address; USB has the lower
+        // latency.
         if (const auto twin = std::ranges::find_if(pads, [&](const auto& other) { return !pad->address.empty() && other->address == pad->address; }); twin != pads.end()) {
             if (!pad->cable) {
                 CloseHandle(pad->file);
@@ -211,16 +212,16 @@ class DirectPads {
     }
     static void greet(Open& pad) {
         if (pad.cable)
-            pad.questions = {{true, 0x02}, {true, 0x03}, {true, 0x02}, {true, 0x04, {}, false}}; // Hello, faster, hello, and stay on the cable.
+            pad.questions = {{true, 0x02}, {true, 0x03}, {true, 0x02}, {true, 0x04, {}, false}}; // Handshake, 3 Mbit/s, handshake, and disable the USB timeout.
         for (const auto& [at, count] : {std::pair(hid::leftStickMade, 9), std::pair(hid::rightStickMade, 9), std::pair(hid::leftStickOwn, 11), std::pair(hid::rightStickOwn, 11)})
             pad.questions.push_back({false, 0x10, {std::uint8_t(at), std::uint8_t(at >> 8), 0, 0, std::uint8_t(count)}});
-        pad.questions.push_back({false, 0x03, {0x30}}); // Tell everything, all the time.
-        pad.questions.push_back({false, 0x48, {0x01}}); // The motors may run.
-        pad.questions.push_back({false, 0x30, {0x01}}); // The first light.
+        pad.questions.push_back({false, 0x03, {0x30}}); // Full report mode.
+        pad.questions.push_back({false, 0x48, {0x01}}); // Enables the motors.
+        pad.questions.push_back({false, 0x30, {0x01}}); // Player LED 1.
         pad.awake = true;
     }
 
-    // ---- Talking ----
+    // ---- Communication ----
     static bool listen(Open& pad) {
         ResetEvent(pad.in.hEvent);
         pad.reading = ReadFile(pad.file, pad.heard.data(), DWORD(pad.heard.size()), nullptr, &pad.in) || GetLastError() == ERROR_IO_PENDING;
@@ -228,12 +229,12 @@ class DirectPads {
     }
     void say(Open& pad, std::vector<std::uint8_t> bytes) {
         pad.said = std::move(bytes);
-        pad.said.resize(std::max(pad.said.size(), pad.longest)); // Windows takes no less. The pad knows how long it is.
+        pad.said.resize(std::max(pad.said.size(), pad.longest)); // Windows requires the full report length.
         ResetEvent(pad.out.hEvent);
         pad.writing = WriteFile(pad.file, pad.said.data(), DWORD(pad.said.size()), nullptr, &pad.out) || GetLastError() == ERROR_IO_PENDING;
         pad.began = seconds();
     }
-    // Whether the last words have left.
+    // Returns true when the last write has completed.
     bool silent(Open& pad) {
         if (pad.writing && !HasOverlappedIoCompleted(&pad.out)) {
             if (seconds() - pad.began > 1)
@@ -243,7 +244,7 @@ class DirectPads {
         pad.writing = false;
         return true;
     }
-    // Does what is due and returns when to come back.
+    // Sends what is due. Returns the time of the next call.
     double serve(Open& pad) {
         const double now = seconds();
         if (pad.until > 0 && now >= pad.until)
@@ -254,7 +255,7 @@ class DirectPads {
             const auto& question = pad.questions.front();
             if (pad.tries && now - pad.asked < .1)
                 return pad.asked + .1;
-            if (pad.tries == 5) { // It does not know this one.
+            if (pad.tries == 5) { // Not supported by this device.
                 pad.questions.pop_front();
                 pad.tries = 0;
                 return now;
@@ -267,12 +268,12 @@ class DirectPads {
             pad.tries = 0;
             return now + .004;
         }
-        // The motors of a Switch pad stop by themselves very soon, the others after some seconds.
+        // The motors of a Switch gamepad stop shortly after the last report, those of the others after a few seconds.
         const double again = pad.nintendo() ? .05 : 2, pause = pad.nintendo() ? .03 : .008;
         if (pad.changed || (pad.until > 0 && now - pad.shaken >= again)) {
             if (now - pad.shaken < pause)
                 return pad.shaken + pause;
-            if (!pad.awake) { // By Bluetooth, asking for its firmware wakes the part of the pad that shakes.
+            if (!pad.awake) { // Over Bluetooth, the motors respond only after a feature report was read.
                 if (pad.known->model == hid::Model::dualShock4)
                     (void)feature(pad, 0x02), pad.awake = true;
                 else
@@ -291,7 +292,7 @@ class DirectPads {
             return;
         if (!question.handshake && question.what == 0x10) {
             if (report[15] != question.with[0] || report[16] != question.with[1])
-                return; // Of an earlier one.
+                return; // Reply to an earlier request.
             const auto at = report[15] | std::uint32_t(report[16]) << 8;
             hid::calibrate(pad.calibration, at, report.subspan(20, std::min<std::size_t>(report[19], report.size() - 20)));
         }
@@ -300,14 +301,14 @@ class DirectPads {
     }
     void tell(News entry) {
         const std::scoped_lock lock(gate);
-        // Sticks change all the time. Only a button needs an entry of its own.
+        // Merges consecutive stick changes. A change of a button always gets its own entry.
         if (entry.what == News::What::moved && !news.empty() && news.back().what == News::What::moved && news.back().pad == entry.pad &&
             (news.back().reading.buttons == entry.reading.buttons || news.size() >= 1024))
             news.back().reading = entry.reading;
         else
             news.push_back(std::move(entry));
     }
-    // False when the pad is gone.
+    // Returns false when the device was disconnected.
     bool hear(Open& pad) {
         DWORD count = 0;
         if (!GetOverlappedResult(pad.file, &pad.in, &count, FALSE))
@@ -332,7 +333,7 @@ class DirectPads {
         return listen(pad);
     }
     void close(Open& pad) {
-        // Windows writes into these bytes until it has given up.
+        // Windows can write to the buffers until the cancelled operations complete.
         CancelIoEx(pad.file, nullptr);
         DWORD count = 0;
         if (pad.reading)
@@ -381,12 +382,12 @@ class DirectPads {
                 else {
                     close(**pad);
                     pad = pads.erase(pad);
-                    refused.clear(); // Its twin by Bluetooth may go on.
+                    refused.clear(); // The same gamepad may still be connected over Bluetooth.
                     lookUntil = seconds() + 3;
                 }
         }
         for (const auto& pad : pads) {
-            if (pad->until > 0 || pad->changed) { // Nothing goes on shaking after the game.
+            if (pad->until > 0 || pad->changed) { // Stops the motors on exit.
                 WaitForSingleObject(pad->out.hEvent, pad->writing ? 100 : 0);
                 if (silent(*pad)) {
                     say(*pad, hid::motors(pad->known->model, pad->cable, pad->count++, 0, 0, pad->newer));

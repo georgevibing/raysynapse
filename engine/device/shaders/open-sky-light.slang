@@ -1,13 +1,13 @@
-// Quality::openSky: the light that the sky gives to surfaces, as an environment atlas that is worked out while the
-// game runs. Layout and filters are those of materials/environment.hpp, so every program that reads a baked atlas
-// reads this one. One program for each define.
+// Quality::openSky: light of the sky for surfaces, as an environment atlas that is computed at run time. Layout and
+// filters are those of materials/environment.hpp, so every program that reads a baked atlas can read this one. One
+// program for each define.
 //   WHOLE    the whole sky as the faces of a cube, exposed as the view that made it
 //   SMALLER  the next smaller level of that cube
-//   TILE     one tile of the atlas: ten widths of a highlight, then what falls on a matte surface
+//   TILE     one tile of the atlas: ten widths of a highlight, then the irradiance of a matte surface over pi
 //   TABLE    the last tile, which does not depend on the sky
 //   LOBES    the mean light and its slope along each axis, for light probes and fog
-//   BLEND    the atlas that surfaces read, between the last two that are complete, with the light of lightning
-//   SHINE    the same for the lobes, and the light from everywhere for fog and smoke
+//   BLEND    the atlas that surfaces read, blended from the last two complete ones, with the light of lightning
+//   SHINE    the same for the lobes, and the ambient light for fog and smoke
 #include "open-sky.slang"
 #include "types.slang"
 #include "open-sky-flash-light.slang"
@@ -18,8 +18,8 @@ struct SkyLightStep {
                    // that of the newer picture with clouds or 0 without them.
     float4 blend;  // Share of the older and of the newer one, light in the unit of the scene for one of the result, share
                    // of the newer picture with clouds.
-    float4 turns;  // Which one is in work, which is the older and which the newer one, tile.w for the older picture.
-    float4 around; // Other light from everywhere, scale of all that for fog.
+    float4 turns;  // Index of the one being computed, of the older and of the newer one, tile.w for the older picture.
+    float4 around; // Other ambient light, scale of the total for fog.
     FlashSky flash;
 };
 #if defined(TILE) || defined(TABLE) || defined(LOBES) || defined(BLEND) || defined(SHINE)
@@ -47,13 +47,13 @@ float3 faceRay(uint face,float2 uv) {
 [[vk::binding(1,0)]] SamplerState smooth : register(s1);
 [[vk::binding(6,0)]] ConstantBuffer<SkyLightStep> work : register(b1);
 [[vk::binding(7,0)]] Texture2D<float4> clouds : register(t3); // The whole sky with clouds, see skyFold.
-[[vk::binding(9,0)]] Texture2D<float4> before : register(t4); // The picture before that one. Mirrors show the same mix.
+[[vk::binding(9,0)]] Texture2D<float4> before : register(t4); // The previous picture. Mirrors show the same mix.
 [[vk::binding(10,0)]] Texture2D<float4> galaxy : register(t5);
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2DArray<float4> wholeOut : register(u0);
 // Mirrors and calm water show the brightest stars too, as wide spots that do not twinkle.
 groupshared float3 starWay[64], starLight[64];
-// Without the discs of sun and moon, whose light has its own path to every surface. Below the horizon the tables show
-// the ground of OpenSky::air in the light of sun, moon and sky, so what faces down gets light from there.
+// Excludes the discs of sun and moon, whose light reaches surfaces directly. Below the horizon the tables show the
+// ground of OpenSky::air lit by sun, moon and sky, so surfaces that face down receive light from there.
 [numthreads(8,8,1)]
 void csWhole(uint3 id:SV_DispatchThreadID,uint own:SV_GroupIndex) {
     uint width, height, faces;
@@ -110,9 +110,9 @@ void csSmaller(uint3 id:SV_DispatchThreadID) {
 #endif
 
 #if defined(TILE) || defined(BLEND)
-// Where a texel of a tile looks, not of length 1.
+// Direction of a texel of a tile, not normalized.
 float3 tileRay(uint2 id,uint s) {
-    // A texel of the border holds what lies across the edge of the octahedron.
+    // A border texel holds the texel across the edge of the octahedron.
     uint end=s-1u, i=clamp(id.x,1u,end-1u), j=clamp(id.y,1u,end-1u);
     if(id.x==0u || id.x==end) j=end-j;
     if(id.y==0u || id.y==end) i=end-i;
@@ -153,8 +153,8 @@ void csTile(uint3 id:SV_DispatchThreadID) {
             float room=(matte ? SKY_PI/max(.7,c) : SKY_PI*term*term/a2)/float(taps);
             float weight=matte ? 1. : smithMasking(c,a2);
             float3 d=x*(across*cos(turn))+y*(across*sin(turn))+n*c;
-            // Half a level wider than its share, so few directions leave no pattern. Matte faces have many, and would get
-            // light of what lies behind them.
+            // Half a level wider than its share, which hides the pattern of few directions. Matte surfaces have many
+            // directions, and a wider footprint would add light from behind them.
             float level=clamp(.5*log2(max(footprint,room)/texel)+(matte ? 0. : .5),0.,WHOLE_LEVELS-1.);
 #ifndef WEB
             // All 128 diffuse taps straddle one integer level. D3D12 can snap
@@ -208,7 +208,7 @@ void csTable(uint3 id:SV_DispatchThreadID) {
     float c=float(at.x-1u)/float(s-3u), rough=float(at.y-1u)/float(s-3u);
     float3 value=mirrorShare(c*c,rough);
     if(at.x==s-2u) {
-        // Straight on, mirror and normal coincide. Take the limit from beside it.
+        // At normal incidence mirror direction and normal coincide. The limit is taken from the next sample.
         float beside=float(s-4u)/float(s-3u);
         value.z=mirrorShare(beside*beside,rough).z;
     }
@@ -269,7 +269,7 @@ void csBlend(uint3 id:SV_DispatchThreadID) {
 #ifdef SHINE
 [[vk::binding(3,0)]] StructuredBuffer<float4> lobes : register(t0);
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> distantOut : register(u0);
-// Four values as the atlas has them, for the probes. Then the light from everywhere for smoke, and for fog.
+// Four values as in the atlas, for the probes. Then the ambient light for smoke, and for fog.
 [numthreads(1,1,1)]
 void csShine() {
     uint older=4u*uint(work.turns.y), newer=4u*uint(work.turns.z);

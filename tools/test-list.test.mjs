@@ -27,7 +27,7 @@ test('every test file belongs to a regular run', t => {
   const patterns = [...steps, ...named(['Makefile', 'package.json'].map(text).join('\n'))];
   assert.deepEqual(missing(files, [...patterns, ...lint]), []);
   assert.deepEqual(missing(['engine/device/new.test.mjs'], patterns), ['engine/device/new.test.mjs']);
-  // The Makefile runs only where a person starts it. So a CI job runs the test too, or the list says why none does.
+  // The Makefile runs only on a manual start. So a CI job runs the test too, or the list states why none does.
   const local = names => missing(names, [...lint, ...steps]);
   assert.deepEqual(local(files).filter(file => !apart[file]?.trim()), []);
   assert.deepEqual(Object.keys(apart).filter(file => !files.includes(file)), [], 'remove the stale name');

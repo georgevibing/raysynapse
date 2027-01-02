@@ -20,7 +20,7 @@ void playback(coal::Shot& shot) {
     const auto speakers = engine::sound::offline();
     Playback sounds(COAL_AUDIO, {.output = speakers});
     require(sounds.update(shot.frame, 1 / 60.f, false) == Status::off && sounds.json() == "{}", "nothing before M");
-    // Mixes and says how loud each side was, as a square mean.
+    // Mixes and returns the mean square of each channel.
     std::vector<float> out;
     auto play = [&](int frames, bool muted = false) {
         glm::dvec2 sum{0};

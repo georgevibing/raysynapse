@@ -5,8 +5,8 @@
 
 namespace engine::gpu::passes {
 
-// What an effect takes from the rest of a frame, in the words of the graph: how its first step uses the resource and how
-// its last one leaves it. An effect orders its own steps. A frame orders whole effects by these lists.
+// What an effect uses from the rest of a frame, as graph states: the use by its first step, and the state in which its last
+// step leaves it. Effects synchronize their own steps, and a frame synchronizes whole effects with these lists.
 struct Outside {
     const char* name;
     graph::State first, last;

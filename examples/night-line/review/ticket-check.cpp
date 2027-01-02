@@ -1,4 +1,4 @@
-// Independent P2.4 animation verification: compare a single-clip .rig against Blender vertex samples.
+// Independent animation verification: compare a single-clip .rig against Blender vertex samples.
 // Standalone C++23 (MSVC /W4 /WX, Emscripten -Wall -Wextra -Wpedantic -Werror), link engine::animation + engine::assets.
 // Usage: ticket-check actor.rig eval.txt [surface-draw]
 // Format: line 1 "N K" (1<=N<=5000 tracked vertices, 1<=K<=121 ticks at 60 Hz); next N*K frame-major

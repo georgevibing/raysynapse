@@ -12,7 +12,7 @@ const vector = (...n) => ({ toArray: () => n });
 // What the particles use of a renderer. Every mesh keeps the last corners that it was given.
 const stage = () => {
   const models = [];
-  return { models, camera: { position: vector(0, 1.7, 6), direction: [0, 0, -1], up: vector(0, 1, 0) },
+  return { models, _inside: { textureLimit: 8192 }, camera: { position: vector(0, 1.7, 6), direction: [0, 0, -1], up: vector(0, 1, 0) },
     createMesh(input) { const one = { ...input, loaded: true, materials: ['one'], base: { base: [1, 1, 1, 1] }, material() { return this.base; }, async setTexture(_, image) { this.image = image; }, reshape(positions, more) { this.shown = { positions: positions.slice(), colours: more.colours.slice() }; }, unload() { this.loaded = false; } }; models.push(one); return one; },
     spawn: (model, options) => ({ model, alive: true, ...options }) };
 };

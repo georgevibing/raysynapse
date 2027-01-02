@@ -3,12 +3,12 @@
 // pixel, so a shape can fade or end where something stands in front. See docs/debug-draw.md.
 // Scalar functions also run in the portable device tests.
 
-// How much of a pixel a line covers whose middle runs `away` pixels past it.
+// Coverage of a pixel by a line whose middle is `away` pixels from it.
 float debugCover(float away,float width) {
     return clamp(width*.5f-away+.5f,0.f,1.f);
 }
-// Whether a surface at `scene` metres hides a shape at `here`. Zero is open sky. The room between them lets a
-// shape lie on a surface, and grows with the distance because half floats hold it to a two-thousandth.
+// Whether a surface at `scene` metres hides a shape at `here`. Zero is open sky. The tolerance lets a shape lie on a
+// surface, and grows with the distance because half floats have a relative precision of about 1/2000.
 bool debugHides(float scene,float here) {
     return scene>0.f && scene<here-.01f-here*(1.f/256.f);
 }
@@ -38,7 +38,7 @@ struct DebugVarying {
     float away : TEXCOORD0;                  // A triangle: metres along the view.
     nointerpolation float4 color : TEXCOORD1;
     nointerpolation float4 ends : TEXCOORD2; // A line: both ends in pixels.
-    nointerpolation float4 shape : TEXCOORD3; // Width, and how far both ends are. One over it through a perspective lens.
+    nointerpolation float4 shape : TEXCOORD3; // Width, and the distance of both ends, inverted in perspective.
     nointerpolation uint flags : TEXCOORD4;
 };
 
@@ -71,7 +71,7 @@ DebugVarying vsDebug(uint vertexID : SV_VertexID,uint instanceID : SV_InstanceID
         float z=parallel ? (frame.size.w-v.z)/(frame.size.w-close) : close;
         o.position=float4(v.x/frame.right.w,v.y/frame.up.w,z,parallel ? 1. : v.z);
         o.away=v.z;
-        // A face that is turned away gets a little darker, so that a solid shape reads as one.
+        // Faces at a grazing angle to the view are darker, which shows the form of a solid shape.
         float3 n=cross(r.b-r.a,r.c-r.a);
         float3 way=parallel ? frame.forward.xyz : r.a-frame.eye.xyz;
         float size=length(n)*length(way);
@@ -87,7 +87,7 @@ DebugVarying vsDebug(uint vertexID : SV_VertexID,uint instanceID : SV_InstanceID
     float2 from=onScreen(a),to=onScreen(b),way=to-from;
     float size=length(way);
     way=size>1e-4 ? way/size : float2(1,0);
-    // One more pixel around the line leaves room for its smooth edge.
+    // One more pixel around the line for its antialiased edge.
     uint corner=(0xDA4u>>(2u*vertexID))&3u;
     float reach=r.width*.5+1.;
     float2 at=(corner&1u)!=0u ? to+way*reach : from-way*reach;
@@ -107,7 +107,7 @@ float sceneAt(int2 p) {
     scene.GetDimensions(w,h);
     return scene.Load(int3(clamp(p,int2(0,0),int2(int(w),int(h))-1),0)).a;
 }
-// Straight alpha, over the picture as it is shown.
+// Straight alpha, over the picture in display encoding.
 float4 psDebug(DebugVarying i) : SV_Target0 {
     int2 p=int2(i.position.xy);
     float4 color=i.color;
@@ -122,8 +122,8 @@ float4 psDebug(DebugVarying i) : SV_Target0 {
     }
     uint depth=(i.flags>>1u)&3u;
     if(depth!=2u && color.a>0) {
-        // A line that lies on a slope is wider than the place it stands for. It is hidden where something
-        // is in front all around the pixel.
+        // A line on a slope is wider than the place it stands for. It is hidden only where all pixels around it are
+        // covered.
         bool hidden=debugHides(sceneAt(p),here);
         if(!face && hidden)
             hidden=debugHides(sceneAt(p+int2(1,1)),here) && debugHides(sceneAt(p+int2(-1,1)),here) &&

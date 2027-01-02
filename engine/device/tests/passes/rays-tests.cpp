@@ -53,7 +53,7 @@ void transport() {
     require(!motion.shadowPages, "Motion-only fallback reserved shadow pages");
 }
 
-// A scene of a million triangles comes in beside a game that has taken most of the card, on every native API.
+// A scene of a million triangles loads while another process uses most of the video memory, on every native API.
 void memory() {
     constexpr std::uint64_t GB = 1ull << 30, triangles = 1'000'000;
     const auto need = rays::coming(triangles, triangles);
@@ -63,7 +63,12 @@ void memory() {
     // 11 of 12 GB are in use. What the whole card has does not count when the driver says what is free.
     require(!rays::Card{.free = GB / 4, .all = 12 * GB}.room(need) && rays::Card{.free = GB, .all = GB / 8}.room(need),
             "The free memory decides, and not the size of the card");
-    // A driver that does not tell.
+    // Histories and mirrors can leave less than half. A scene that fits in the rest fits to the end as well.
+    require(rays::Card{.free = 4 * need, .spare = need}.room(need) && !rays::Card{.free = 4 * need, .spare = need - 1}.room(need),
+            "Trees took the memory of other optional parts");
+    for (std::uint64_t left = 5 * triangles, spare = rays::coming(left, left); left; left -= rays::triangleBudget, spare -= 64 * rays::triangleBudget)
+        require(rays::Card{.free = 12 * GB, .spare = spare}.room(rays::coming(left, left)), "A scene beside other parts stopped in the middle of its trees");
+    // A driver that reports no budget.
     require(rays::Card{.all = 2 * need}.room(need) && !rays::Card{.all = 2 * need, .held = 1}.room(need) &&
                 !rays::Card{.all = 2 * need, .held = 3 * need}.room(0), "Otherwise half of the card is for all trees together");
     require(rays::Card{}.room(UINT64_MAX), "Without any answer the allocation itself has to tell");

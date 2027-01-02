@@ -51,8 +51,8 @@ Address Cameras::bodiesAt(unsigned count) {
         bodies.resize(count);
     return reinterpret_cast<Address>(bodies.data());
 }
-Address Cameras::updateOrbit(unsigned orbit, double teleports, unsigned others, float x, float y, float z, float right, float up, float seconds) {
-    proposed = orbits.at(orbit).update({{x, y, z}, std::uint64_t(teleports)}, {right, up}, seconds, std::span(bodies).first(others));
+Address Cameras::updateOrbit(unsigned orbit, double teleports, unsigned others, float x, float y, float z, float radius, float right, float up, float seconds) {
+    proposed = orbits.at(orbit).update({{x, y, z}, std::uint64_t(teleports), radius}, {right, up}, seconds, std::span(bodies).first(others));
     return address(proposed);
 }
 unsigned Cameras::makeFilm(unsigned shots) {

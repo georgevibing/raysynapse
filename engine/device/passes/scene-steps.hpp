@@ -10,7 +10,7 @@
 // The steps of frame-order.hpp that draw the scene.
 namespace engine::gpu::passes::scene {
 
-// The reflective shadow map: what the sun sees, with the light that leaves from there. It is cleared without a caster too.
+// The reflective shadow map: the surfaces that the sun sees, with their reflected light. Cleared even without casters.
 template<SceneView View>
 void sun(View& view, const Shaders& shaders, Draws casters) {
     auto& to = view.open({.label = "Reflective shadow map", .place = rhi::Place::sun, .depth = {.after = false}});
@@ -18,44 +18,43 @@ void sun(View& view, const Shaders& shaders, Draws casters) {
     view.close();
 }
 
-// Whose depth goes ahead of the light, by programs that write nothing else. The light then runs only where a surface is in
-// front.
+// Which surfaces have a depth prepass, with depth-only programs. Shading then runs for visible surfaces only.
 enum class Ahead : std::uint8_t {
     none,
-    cuts,  // Only surfaces that test their coverage.
+    cuts,  // Only surfaces with an alpha test.
     all,
-    plane, // All, by the programs that cut. The plane of a mirror cuts solid surfaces too.
+    plane, // All, with the alpha test programs. The plane of a mirror clips solid surfaces too.
 };
 
-// The solid surfaces of a view, and what of it decides about their programs. An adapter fills in the first six.
+// The solid surfaces of a view, and what determines their programs. A backend sets the first six.
 template<class Holes, class Live>
 struct Solids {
     const material::Surfaces& surfaces;
-    const Live live;    // Returns the material::Binding that the view holds now.
-    const Holes& holes; // Whether a draw tests its coverage.
-    bool inspect;       // Finish::layers counts surfaces, also behind others.
-    bool joint;         // Effects::jointFiltering: a stock surface is filtered together with its light.
-    bool sampled;       // Quality::sampleCutouts: a stock cut-out writes its depth with its light, for each sample.
-    Ahead ahead = Ahead::none; // In front of the light of the camera. See cameraDepth().
-    bool there = false;        // The depth of the camera holds that already.
+    const Live live;    // Returns the current material::Binding of the view.
+    const Holes& holes; // Whether a draw has an alpha test.
+    bool inspect;       // Finish::layers counts surfaces, including hidden ones.
+    bool joint;         // Effects::jointFiltering: a stock material is filtered together with its light.
+    bool sampled;       // Quality::sampleCutouts: a stock cut-out writes depth in its colour pass, per sample.
+    Ahead ahead = Ahead::none; // Before the camera pass. See cameraDepth().
+    bool there = false;        // The camera depth already contains it.
 };
 template<class Holes, class Live>
 Solids(const material::Surfaces&, Live, const Holes&, bool, bool, bool) -> Solids<Holes, Live>;
 
-// The look that draws the depth of a run ahead, for its solid draws or for those that test their coverage. None where the
-// program that shades them has to write it. `everyone`: more than the light of these surfaces reads the depth.
+// The look for the depth prepass of a run, for its solid draws or for those with an alpha test. None if the shading program
+// has to write the depth. `everyone`: other passes read this depth too.
 template<class Holes, class Live>
 [[nodiscard]] std::optional<rhi::Look> lookAhead(const Solids<Holes, Live>& of, const material::Program& shader, bool cut, Ahead ahead, bool everyone) {
     if (ahead == Ahead::none || (ahead == Ahead::cuts && !cut))
         return {};
     if (cut ? of.sampled && shader.host < 0 : of.joint && shader.shader < 0 && (ahead == Ahead::plane || !everyone))
-        return {}; // Its own light writes it, and what filters a surface together has no lobes.
+        return {}; // Its shading pass writes the depth, and surfaces with joint filtering have no lobes.
     return cut || ahead == Ahead::plane ? rhi::Look::cutDepth : rhi::Look::depth;
 }
-// Lobes change nothing in a depth.
+// Lobes do not affect depth.
 [[nodiscard]] constexpr material::Program withoutLobes(const material::Program& shader) { return {shader.host, shader.host, false}; }
 
-// Draws the solid part of a run with one look and the rest with another. In its order, and in one list where both are the same.
+// Draws the solid part of a run with one look and the rest with another. Keeps the order if both looks are the same.
 template<SceneView View, class Holes>
 void draw(View& view, typename View::Recorder& to, std::optional<rhi::Look> solid, std::optional<rhi::Look> cut, const Holes& holes,
           const material::Program& shader, Draws run, FrameStats::Pass* counts = nullptr) {
@@ -69,10 +68,11 @@ void draw(View& view, typename View::Recorder& to, std::optional<rhi::Look> soli
         detail::splitCoverage(run, holes, solid, cut, emit);
 }
 
-// The depth of a list, by the programs that write nothing else. A draw without one stays for the light. Unless `everyone`
-// reads this depth, that is also a draw of a host shader that could not shade behind it, as while a browser compiles. The
-// others get it all the same: skin leaves their run later, and the rest may then shade behind it. With `marks` nothing
-// draws, and they get a 1 for each draw that has such a program, and for glass, whose depth nobody writes.
+// The depth prepass of a list, with depth-only programs. A draw without one is left to the shading pass. Unless `everyone`
+// is set, so is a draw of a host shader that has no program for shading after a prepass yet, as while WebGPU compiles it.
+// Otherwise such draws are included, because skin leaves their run later and the rest can then shade after the prepass.
+// With `marks` nothing is drawn. It receives a 1 for each draw with such a program, and for glass, which never writes
+// depth.
 template<SceneView View, class Holes, class Live>
 void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& of, Draws ids, Ahead ahead, bool everyone,
            std::vector<std::uint8_t>* marks = nullptr) {
@@ -85,13 +85,13 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
             return marks ? mark(run) : void();
         const auto plain = withoutLobes(shader);
         const auto first = lookAhead(of, shader, false, ahead, everyone), second = lookAhead(of, shader, true, ahead, everyone);
-        // All that count are asked before one does, so that a browser compiles them side by side.
+        // All programs are queried before the first decision, so that WebGPU compiles them in parallel.
         const bool shades = everyone || shader.host < 0 || ((first || second) && view.programs(rhi::Look::behind, shader, run));
         const auto ready = [&](std::optional<rhi::Look> look) { return look && view.programs(*look, plain, run) && shades ? look : std::nullopt; };
         const auto solid = ready(first), cut = ready(second);
         if (!marks) {
-            // Only inside this run. What shades it later asks for the programs of the same draws. Without runs the nearest
-            // come first, which spares the graphics card hidden surfaces.
+            // Grouped only within this run, because the shading pass asks for the programs of the same draws. Without
+            // instance runs the draws stay sorted front to back, which reduces overdraw.
             const auto list = view.draws();
             const auto grouped = list.order && list.runs ? list.order->group(run, list.draws, of.surfaces.content()) : run;
             return draw(view, to, solid, cut, of.holes, plain, grouped);
@@ -103,13 +103,13 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
     });
 }
 
-// What ends a solid surface, and what does so behind its own depth.
+// The looks that shade a solid surface without and with a depth prepass.
 struct Shading {
     rhi::Look whole = rhi::Look::whole, behind = rhi::Look::behind;
 };
-// The light of a run. `ahead` is what its depth was drawn with, if that has already happened. An adapter answers for a whole
-// run, so this must not split one further than depth() did: a part could have a program although the run had none, and
-// then shade behind a depth that never drew.
+// The shading pass of a run. `ahead` describes its depth prepass, if there was one. A backend answers for a whole run, so
+// this must not split it further than depth() did: a part could have a program although the run had none, and would then
+// shade against a depth that was never drawn.
 template<SceneView View, class Holes, class Live>
 void shade(View& view, typename View::Recorder& to, const Solids<Holes, Live>& of, const material::Program& shader, Draws run, Ahead ahead,
            FrameStats::Pass* counts = nullptr, const Shading& with = {}) {
@@ -121,7 +121,7 @@ void shade(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
         const auto first = lookAhead(of, shader, false, glass ? Ahead::none : ahead, true), second = lookAhead(of, shader, true, glass ? Ahead::none : ahead, true);
         const auto written = [&](std::optional<Look> look) { return look && view.programs(*look, withoutLobes(shader), part); };
         const bool solidThere = written(first), cutThere = first == second ? solidThere : written(second), joint = stock && of.joint;
-        // Asked for once, because an adapter may go through the whole run for its answer. A joint surface needs it for holes only.
+        // Queried once, because a backend may visit the whole run. With joint filtering only the alpha test matters.
         const bool asks = joint ? second && std::ranges::any_of(part, [&](unsigned id) { return of.holes(id); }) : first || second;
         auto* const behind = asks ? view.programs(with.behind, shader, part) : nullptr;
         if (behind && solidThere && cutThere && !joint) {
@@ -134,7 +134,7 @@ void shade(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
     });
 }
 
-// The first depth of the camera, for everyone who reads it. `before`: the images hold a part of it.
+// The first camera depth, for all passes that read it. `before`: the images already hold a part of it.
 template<SceneView View, class Holes, class Live>
 void firstDepth(View& view, const Solids<Holes, Live>& of, std::initializer_list<Draws> lists, bool before, Ahead ahead = Ahead::all, bool everyone = true) {
     auto& to = view.open({.label = "Depth", .place = rhi::Place::depth, .colour = {.after = false}, .depth = {.before = before}});
@@ -144,14 +144,13 @@ void firstDepth(View& view, const Solids<Holes, Live>& of, std::initializer_list
     view.close();
 }
 
-// What a card gains from depth ahead of the light of the camera, where nothing else reads it. An adapter says what was
-// measured on its API.
+// When a depth prepass is worth its cost if nothing else reads it. A backend sets the values measured on its API.
 struct Early {
-    Ahead least = Ahead::none; // Whatever the view shows.
-    float triangles = 0;       // With fewer in a pixel, all surfaces go ahead.
-    bool inside = false;       // In the pass of the camera, so a card that draws in tiles need not store and load it.
+    Ahead least = Ahead::none; // Lower bound, independent of the view.
+    float triangles = 0;       // Below this number of triangles per pixel all surfaces have a prepass.
+    bool inside = false;       // Inside the camera pass, so that a tiled GPU need not store and load the depth.
 };
-// The depth of the camera, where a reader of it is still missing one, and what goes ahead of its light.
+// Draws the camera depth if a pass still needs it, and the depth prepass.
 template<SceneView View, class Holes, class Live>
 void cameraDepth(View& view, mixed::Recording& work, Solids<Holes, Live>& of, std::initializer_list<Draws> lists, const Early& early, glm::uvec2 size) {
     if (work.needsDepth()) {
@@ -170,12 +169,12 @@ void cameraDepth(View& view, mixed::Recording& work, Solids<Holes, Live>& of, st
     }
 }
 
-// Which surfaces wait for a later step, see transparency::Lists.
+// Surfaces that a later step draws, see transparency::Lists.
 struct Later {
     transparency::Lists& lists;
     bool copy, blur;
 };
-// Opens the pass of the camera. solid() fills it, and then what stands behind the surfaces draws there.
+// Opens the camera pass. solid() fills it, and the background is drawn in it afterwards.
 template<SceneView View, class Holes, class Live>
 [[nodiscard]] typename View::Recorder& camera(View& view, const char* label, bool keepsDepth, const Solids<Holes, Live>& of, Draws ids) {
     auto& to = view.open({.label = label, .place = rhi::Place::camera, .depth = {of.there, keepsDepth}});
@@ -189,7 +188,7 @@ void solid(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
                        [&](Draws run, const material::Program& shader) { shade(view, to, of, shader, run, of.ahead, counts); });
 }
 
-// Skin whose light scatters. It draws that light into images of its own, and `scatter` spreads it over the picture.
+// Skin with subsurface scattering. Draws its light into separate images, and `scatter` blurs it over the scene.
 template<SceneView View, class Scatter>
     requires RunsEffects<View>
 void skin(View& view, const Shaders& shaders, Draws ids, FrameStats::Pass* counts, Scatter& scatter, std::span<const glm::vec3> profiles,

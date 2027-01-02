@@ -39,7 +39,7 @@ Colours are red, green, blue and strength, from 0 to 1, as on the [HUD](display.
 | `hiddenLine` | The line where something stands in front |
 | `fill` | A tint over the object in sight, for example for a hit or a selection |
 | `hiddenFill` | The shape behind what stands in front |
-| `width` | Width of the line in pixels of the picture, 0.5 to 16. The default is 2 |
+| `width` | Width of the line in pixels of the picture, 0.5 to 254. The default is 2 |
 
 `Effects::outlineMargin` is how far in front something must stand to count, 0.05 metres by default. Raise it when feet in grass or a hand on a wall show as hidden.
 
@@ -63,7 +63,7 @@ The images are as large as that rectangle too: 22 bytes a pixel with four sample
 
 - **`Effects::outlines` names `Quality::outlineSamples`.** Set it to 1 or 4 when you create the pipeline.
 - **A shader file starting with `outline-` is missing.** Add `engine_stage_outlines` to CMakeLists.txt and build again.
-- **`Effects::outlines needs colours from 0 to 1 and a width from 0.5 to 16 pixels`.** One of the 7 entries is out of range, also when no object uses it.
+- **`Effects::outlines[0].width is 300. Use 0.5 to 254 pixels`** and messages like it name the entry and the field. Every entry is checked, also when no object uses it.
 - **`DrawStyle::outline` or `Stage::outline` is refused.** Numbers go from 1 to 7, and 0 is none.
 - **Nothing shows.** Every strength is 0, the object has another number, or `outlineState().draws` is 0 because it is out of view. An object in full sight shows only `line` and `fill`. In a browser outlines also wait until their programs are compiled, and `outlineState().draws` is 0 until then. `Pipeline::compiling()` counts the programs that are still on their way.
 - **The outline of a character breaks up where it touches the ground.** Raise `Effects::outlineMargin`.

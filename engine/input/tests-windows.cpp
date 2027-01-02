@@ -1,4 +1,4 @@
-// Sends a real window the messages of a player.
+// Sends synthetic messages to a real window.
 #include "input.hpp"
 
 #define NOMINMAX
@@ -117,7 +117,7 @@ int main() {
         for (const auto& device : devices.list())
             std::printf("Found %s\n", device.name.c_str());
 
-        // The mouse of a camera needs a window in front, which a test computer does not always grant.
+        // The capture needs the foreground window, which a CI machine does not always grant.
         ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);
         SetFocus(window);
@@ -142,7 +142,7 @@ int main() {
             check(!devices.captured(), "and is given back");
         } else
             std::puts("The window did not come to the front, so the held mouse was not tried");
-        DestroyWindow(window); // Before the devices: a game may do so.
+        DestroyWindow(window); // Before the devices, which is a valid order for an application.
         devices.poll();
     }
     {

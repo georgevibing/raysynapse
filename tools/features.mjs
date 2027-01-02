@@ -11,10 +11,11 @@ const code = v => '`' + v + '`';
 const rows = [
   // Linked task, guide, startup or opt-in, controls, limit and indicative cost.
   ['Light with physical materials','meshes','All','Q.photometric Q.environment E.environmentScale','Supply the environment for the life of the Pipeline. Its maps cost texture memory.'],
+  ['Keep receding textures sharp','meshes#paint-and-texture','All','Q.anisotropy','Up to 16 samples. Lower it if texture reads slow a weak device down. textureStats().anisotropy is the value in use.'],
   ['Draw a sun shadow','sun-shadows','All','Q.shadowResolution E.center E.extent E.bias E.penumbra E.shadows','A 512² depth map takes 1 MiB. A single map follows the player and has finite reach.'],
   ['Keep the shadows of a place while bodies move','sun-shadows#let-bodies-move-without-drawing-the-place-again','Opt-in','Q.movingShadows','Pages of the sun and of lamps keep the depth of what stands still. A second layer doubles page memory, adding up to 192 MiB. DrawStyle::moves marks what moves without a skeleton. Read shadowStats().kept.'],
   ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.sunReach Q.sunCache Q.sunPoolMiB Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','High reuses sun tiles with 192 MiB available. The browser and smaller budgets keep 24 MiB of cascades and far maps to 320 m. A few specks and a slight leak remain.'],
-  ['Draw fine shadows where things touch','contact-shadows','Medium, High','Q.contactShadows E.contactShadows','The sun and up to four lamps with a shadow map, 60 pixels far, from what the picture shows. 4 bytes a pixel, 8 with lamps. The shadow map alone draws elsewhere. Read contactShadows() and contactLamps().'],
+  ['Draw fine shadows where things touch','contact-shadows','Medium, High','Q.contactShadows E.contactShadows','The sun and up to four lamps with a shadow map, up to 6% of the height of the view, from what the picture shows. 4 bytes a pixel, 8 with lamps. The shadow map alone draws elsewhere. Read contactShadows() and contactLamps().'],
   ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
   ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],
   ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
@@ -61,12 +62,12 @@ const rows = [
   ['Film a cutscene','film-shots','All','','Runs on the CPU. Give each shot a few keys. Focus and motion blur cost time on the graphics card.'],
   ['Animate a rig','animation-graph','Starter robot','','Keep a controller per actor. Pose work grows with active layers and joints.'],
   ['Show expressions, blinks and gaze','faces','All','','The model brings shape keys or eye joints. Microseconds a face on the CPU. Small faces far away stop blinking.'],
-  ['Move a mouth with a voice','speech','All','','From the sound alone, in any language. A file is listened to once, beside the game. Sixteen speak at once.'],
+  ['Move a mouth with a voice','speech','All','','From the sound alone, in any language. A file is listened to once, beside the game. Every voice can speak.'],
   ['Swing hair, tails and straps','swinging-parts','All','','Needs joints along the part. Stays out of the body and pushes nothing. Capes need cloth, which is to do.'],
   ['Repeat an imported assembly','meshes#repeat-an-imported-assembly','Opt-in','','Use instanceStatic before binding. Copies share geometry and surface data, with their own nodes and draws.'],
   ['Skin on the device','skinning','Opt-in','Q.skinning','Fixed setups can borrow rest vertices, share CPU and Direct3D 12 weights and pose straight into the scene. Direct3D 12 can share identical immutable shapes too. Compact weights take 32 bytes per row with up to four active slots, otherwise 48. Default and shared full weights take 64. WebGPU needs separate output for misaligned tails.'],
   ['Render another view','game-api','Opt-in','P.setTargets','Reserve render targets and retain histories per view. Each extra camera repeats its draws.'],
-  ['Edit the scene','stage','All','P.edit','Synchronise changes before draw. Replacement may allocate and retire buffers. `Pipeline::limits()` gives the largest buffer: 4 GB on Windows, up to 1 GB in a browser.'],
+  ['Edit the scene','stage','All','P.edit','Synchronise changes before draw. Replacement may allocate and retire buffers. `Pipeline::limits()` gives the largest buffer: 4 GB on Windows, and what the adapter allows in a browser.'],
   ['Order triangles explicitly','game-api','Opt-in','P.setTriangleOrder','Supply a valid order for the mesh. Uploads scale with index count.'],
   ['Replace material maps','meshes','Opt-in','Q.materialMaps P.setMaterialMaps','Reserve ENGINE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits.'],
   ['Request ray shadows','game-api','Experimental','Q.tracing E.traceLocalShadows','Photometric automatic falls back to local pages. Read shadowTechnique(). Required DXR throws if unavailable.','DXR or pages','Pages'],
@@ -103,10 +104,10 @@ const rows = [
   ['Save the physics and go back','physics-saves','All','','Part of engine::physics. The world goes on exactly as it did. 1,000 moving bodies take 0.3 ms to save and 0.2 ms to load, and 560 kB in a file that works on both.'],
   ['Play sounds','sound','All','','Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key.','WASAPI','AudioWorklet'],
   ['Place sounds in the world','sound-space','All','','Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers.','Headphones, stereo, 5.1 or 7.1','Headphones, stereo or 5.1'],
-  ['Mix music, speech and effects','sound-mix','All','','duck() turns music down under speech. Saved mixes blend. hold() keeps a crowd of sounds from pressing the rest down. level() brings files to one loudness. A limiter and a loudness meter always run and take 0.01 ms of every 21 ms.'],
-  ['Play many sounds at once','sound-voices','All','','512 at once, of which the 64 most important are mixed. The rest go on in silence and come back in time. Priorities, and limits for a sound or a group.'],
+  ['Mix music, speech and effects','sound-mix','All','','duck() turns music down under speech. Saved mixes blend. hold() keeps a crowd of sounds from pressing the rest down. level() brings files to one loudness. A limiter and a loudness meter take 0.01 ms of every 21 ms.'],
+  ['Play many sounds at once','sound-voices','All','','512 at once by default, of which the 64 most important are mixed. The rest go on in silence and come back in time. Priorities, and limits for a sound or a group.'],
   ['Echo and walls','sound-rooms','All','','Name boxes that echo. Zones blend as the listener moves. The game answers what stands between a sound and the player. 0.04 ms of every 21 ms and 0.6 MB.'],
-  ['Music that follows the game','music','All','','music() changes to another piece on the beat, the bar or the end. Layers stay in step. Files over 20 seconds are read while they play. 16 of them at once.'],
+  ['Music that follows the game','music','All','','music() changes to another piece on the beat, the bar or the end. Layers stay in step. Files over 20 seconds are read while they play, 16 of them at once by default.'],
   ['Sounds that feel alive','sound-feel','All','','play("step") takes step1, step2 or step3 and never the same twice in a row. vary() changes pitch and volume a little. drive() lets loops follow a value such as the revs of an engine.'],
   ['See and fix sounds','sound-tools','All','','why("alarm") says in one line why a sound is silent. voices() lists all that plays with level and distance. A file saved in sounds/ is heard in the running game.'],
   ['Draw text','text','All','','Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory.'],
@@ -140,9 +141,9 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output,true,320},' +
-    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320,true}' ||
-      !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
+  if (levels !== '{512,0,false,0,128},{1024,.06f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output,true,320},' +
+    '{2048,.06f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320,true}' ||
+      !starter.includes('switchQuality = false'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];
   for (const [name, guide, state, keys, notes, win='Yes', web='Yes'] of rows) {

@@ -250,6 +250,10 @@ void memoryAndLimits() {
             check(!menu.modes[i].available && menu.modes[i].reason == UpscaleReason::memoryBudget &&
                   menu.modes[i].estimatedBytes > viewBudget,
                   "8K is refused by its calculated resource ledger for every mode");
+            const auto needed = menu.modes[i].estimatedBytes;
+            check(portableSupport({7680,4320},tier,{},true,true,needed).modes[i].available &&
+                  !portableSupport({7680,4320},tier,{},true,true,needed - 1).modes[i].available,
+                  "a device with room for a mode offers it at 8K");
         }
     }
 }

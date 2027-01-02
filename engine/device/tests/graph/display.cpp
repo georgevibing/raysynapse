@@ -174,7 +174,7 @@ void displayTests(Suite& t) {
                     "Imported and exported versions");
         }
 
-    // Without the meter nobody fills the histogram that the adaptation reads.
+    // Without metering the histogram that the adaptation reads is never written.
     auto missing = Frame(true, false).batch;
     missing.passes.erase(missing.passes.begin());
     t.reject(missing, "Missing producer");

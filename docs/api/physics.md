@@ -8,59 +8,61 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 ## Free Functions, Enums and Constants
 - `enum class DebugDepth : std::uint8_t`
 - `enum class engine::physics::Motion : std::uint8_t { still, moving, driven }`
-- `using engine::physics::Made = std::optional<Id>` — `material` is what this shape is made of.
-- `Shape engine::physics::box(glm::vec3 size, Made material = {})` — Width, height and depth. One of more than 500 metres is ground: a mesh, which stands and never falls.
+- `using engine::physics::Made = std::optional<Id>` — Material of a shape.
+- `Shape engine::physics::box(glm::vec3 size, Made material = {})` — Width, height and depth. A box longer than 500 m becomes a mesh, which cannot be used for Motion::moving.
 - `Shape engine::physics::ball(float radius, Made material = {})`
-- `Shape engine::physics::capsule(float height, float radius, Made material = {})` — Upright, with its round ends in `height`.
+- `Shape engine::physics::capsule(float height, float radius, Made material = {})` — Along y. `height` includes the round ends.
 - `Shape engine::physics::cylinder(float height, float radius, Made material = {})`
-- `Shape engine::physics::hull(std::span<const glm::vec3> points, Made material = {})` — The tightest wrapping without dents.
-- `Shape engine::physics::mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> indices, std::span<const Id> materials = {})` — Exactly these triangles, counterclockwise from the front, three indices each.
-- `Shape engine::physics::heights(std::span<const float> samples, std::uint32_t columns, std::uint32_t rows, float spacing, std::span<const Id> materials = {})` — Ground from a grid of heights, with `columns` along x and then rows along z, `spacing` metres apart.
-- `Shape engine::physics::compound(std::span<const Part> parts)` — Several shapes as one.
+- `Shape engine::physics::hull(std::span<const glm::vec3> points, Made material = {})` — Convex hull of the points, with at most 256 corners.
+- `Shape engine::physics::mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> indices, std::span<const Id> materials = {})` — Triangle mesh for static geometry, with three indices per triangle and counterclockwise front faces.
+- `Shape engine::physics::heights(std::span<const float> samples, std::uint32_t columns, std::uint32_t rows, float spacing, std::span<const Id> materials = {})` — Height field with `columns` samples along x in `rows` rows along z, `spacing` metres apart.
+- `Shape engine::physics::compound(std::span<const Part> parts)` — Combines several shapes.
 - `Shape engine::physics::compound(std::initializer_list<Part> parts)`
 - `inline Triangles engine::physics::trianglesOf(const render::Scene& model)`
-- `inline Shape engine::physics::mesh(const Triangles& made, std::span<const Id> materials = {})` — Its triangles, for levels.
-- `inline Shape engine::physics::box(const Triangles& made, Made material = {})` — The box around it.
-- `inline Shape engine::physics::cylinder(const Triangles& made, Made material = {})` — Upright, around all of it.
-- `inline Shape engine::physics::hull(const Triangles& made, Made material = {})` — The tightest wrapping without dents.
+- `inline Shape engine::physics::mesh(const Triangles& made, std::span<const Id> materials = {})` — Triangle mesh for static geometry.
+- `inline Shape engine::physics::box(const Triangles& made, Made material = {})` — Bounding box.
+- `inline Shape engine::physics::cylinder(const Triangles& made, Made material = {})` — Upright cylinder around the bounds.
+- `inline Shape engine::physics::hull(const Triangles& made, Made material = {})` — Convex hull.
 - `inline Shape engine::physics::mesh(const render::Scene& model, std::span<const Id> materials = {})`
 - `inline Shape engine::physics::hull(const render::Scene& model, Made material = {})`
 - `inline Shape engine::physics::box(const render::Scene& model, Made material = {})`
 - `inline Shape engine::physics::cylinder(const render::Scene& model, Made material = {})`
-- `inline Shape engine::physics::heights(const render::Heights& ground, std::span<const Id> materials = {})` — The ground that engine/stage/terrain.hpp draws, split along the same lines.
+- `inline Shape engine::physics::heights(const render::Heights& ground, std::span<const Id> materials = {})` — Height field with the samples and the triangulation that engine/stage/terrain.hpp draws.
 - `inline Stand engine::physics::standOf(const glm::mat4& at)`
-- `inline Triangles engine::physics::trianglesOf(const stage::Stage& stage, stage::Model model)` — The triangles of a model on a stage, for shapes: hull(trianglesOf(stage, model)).
-- `inline std::vector<Piece> engine::physics::piecesOf(const stage::Stage& stage, std::span<const stage::Object> objects, const Pose& origin = {})` — The pieces of a thing that breaks, from objects that stand where they belong.
-- `enum class engine::physics::Collider { none, mesh, hull, box, cylinder }` — A node without a model gets a body only when it has a collider or a trigger: a box of twice its scale, which is what a cube-shaped empty shows in Blender.
+- `inline Triangles engine::physics::trianglesOf(const stage::Stage& stage, stage::Model model)` — Collects the triangles of a model of a stage for a shape, as in hull(trianglesOf(stage, model)).
+- `inline std::vector<Piece> engine::physics::piecesOf(const stage::Stage& stage, std::span<const stage::Object> objects, const Pose& origin = {})` — Creates pieces from objects that are in their assembled pose.
+- `enum class engine::physics::Collider { none, mesh, hull, box, cylinder }` — A node without a model gets a body only with a mass, a collider or a trigger: a box of twice its scale, which matches the cube display of an empty in Blender.
 
 ### `engine::physics::Material`
 - `Id id{}`
 - `std::string name{}` — For files and tools.
-- `float friction = .6f` — 0 is ice, 1 is rubber. Two materials meet at the root of their product.
-- `float bounce = 0` — From 0 to 1. The larger of the two counts.
-- `float density = 1000` — Kilograms in a cubic metre. Water has 1000, wood 600 and steel 7800.
+- `float friction = .6f` — Coulomb coefficient. A contact uses the geometric mean of both.
+- `float bounce = 0` — Restitution, 0 to 1. A contact uses the larger of the two.
+- `float density = 1000` — Kilograms per cubic metre. Wood has about 600, water 1000, steel 7800.
 
-### `engine::physics::Layer` — What touches what.
+### `engine::physics::Layer` — Collision layers.
 - `Id id{}` — Up to 31.
 - `std::string name{}`
 - `std::vector<Id> ignores{}`
 
 ### `engine::physics::Settings`
 - `glm::vec3 gravity{0, -9.81f, 0}`
-- `float tick = 1.f / 60` — Seconds of one step.
-- `unsigned mostSteps = 4` — In one update. A computer that is too slow plays slower instead of stopping for good.
+- `float tick = 1.f / 60` — Length of a step, s.
+- `unsigned mostSteps = 4` — Maximum per update. Time beyond it is dropped, so the simulation slows down when steps cost more than they cover.
 - `std::vector<Material> materials{}`
 - `std::vector<Layer> layers{}`
-- `std::uint32_t bodies = 16384` — The most at once. Smaller games save memory with less.
-- `std::uint32_t contacts = 0` — The most pairs that touch at once, or 0 for four for each body, up to 16384.
-- `int threads = -1` — Beside the caller. -1 is what suits the computer. A page has none by default.
-- `bool urgent = false` — Windows runs a step before other programs: those threads, and the caller until it is done.
-- `int solver = 10` — Rounds for speeds and for places. More of them for taller stacks and longer chains.
+- `std::uint32_t bodies = 16384` — Capacity. A smaller value uses less memory.
+- `std::uint32_t contacts = 0` — Capacity for touching pairs, about 1.3 KB each. 0 is four for each body, at most 32768, which takes 43 MB.
+- `int threads = -1` — Worker threads besides the calling thread. -1 chooses by the number of cores. Browser builds without threads use none.
+- `bool urgent = false` — Windows: raises the priority of the worker threads, and of the calling thread during a step.
+- `int solver = 10` — Velocity and position iterations. Tall stacks and long chains need more.
 - `int correct = 2`
+- `float hitSpeed = 1` — Approach speed at which a pair that already touches reports Contact::Type::hit, m/s.
+- `float scale = 1` — Typical size of the moving bodies, m, from 0.01 to 100.
 
 ### `engine::physics::Full`
 
-### `engine::physics::Body` — A body in one world.
+### `engine::physics::Body` — Handle of a body in one world.
 - `std::uint32_t slot = UINT32_MAX`; `std::uint32_t version = 0`
 - `std::uint32_t owner = 0`
 - `explicit operator bool() const noexcept`
@@ -70,176 +72,176 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `glm::quat turn{1, 0, 0, 0}`
 - `Motion motion = Motion::moving`
 - `Id layer{}`; `Id material{}`
-- `float mass = 0` — Kilograms. 0 takes the volume and the density of the material.
-- `float inertia = 1` — Factor. With more of it, thin parts of a chain turn less wildly.
+- `float mass = 0` — Kilograms. 0 derives it from the volume and the density of the material.
+- `float inertia = 1` — Factor on the moment of inertia. Values above 1 stabilize thin bodies in chains.
 - `glm::vec3 velocity{0}` — Metres a second.
-- `glm::vec3 spin{0}` — Radians a second around each axis.
-- `float gravity = 1` — Factor. 0 floats.
-- `float drag = .05f` — The part of the speed that is lost in a second.
+- `glm::vec3 spin{0}` — Radians a second around each axis. At most a quarter turn per step, 94 rad/s at 60 Hz, because collisions are tested for smaller rotations only.
+- `float gravity = 1` — Factor on the gravity of the world.
+- `float drag = .05f` — Damping rate of the velocity, 1/s.
 - `float spinDrag = .05f`
-- `bool trigger = false` — Stops nothing and tells who is inside. See visits().
-- `bool sweep = true` — Tests its whole way in each step, so no speed takes it through a wall.
-- `bool canSleep = true` — Costs nothing while it rests.
-- `bool asleep = false` — Rests until something touches it. For piles that are placed with care.
-- `glm::bvec3 moves{true}` — Along and around each axis of the world.
+- `bool trigger = false` — Has no collision response. Overlaps are reported by visits().
+- `bool sweep = true` — Continuous collision detection: the whole motion of a step is tested, so fast bodies do not tunnel through walls.
+- `bool canSleep = true` — Bodies at rest are not simulated until something wakes them.
+- `bool asleep = false` — Starts asleep.
+- `glm::bvec3 moves{true}` — Free axes of translation and rotation, in world space.
 - `glm::bvec3 turns{true}`
-- `glm::vec3 belt{0}` — The speed of its surface, for conveyor belts.
-- `std::uint32_t group = 0` — Bodies of the same group pass through each other. 0 is no group.
-- `std::uint64_t tag = 0` — Yours.
+- `glm::vec3 belt{0}` — Surface velocity for conveyor belts, in the space of the body, m/s.
+- `std::uint32_t group = 0` — Bodies with the same group do not collide. 0 is no group.
+- `std::uint64_t tag = 0` — User data.
 
-### `engine::physics::New` — For add() with many at once.
+### `engine::physics::New` — One entry of add() for several bodies.
 - `Shape shape{}`
 - `BodySettings body{}`
 
-### `engine::physics::Contact` — Two bodies began to touch, hit again while they touched, or came apart, since the last update.
+### `engine::physics::Contact` — A pair of bodies that began to touch, hit again while touching, or separated since the last update.
 - `enum class Type : std::uint8_t { began, hit, ended }`
 - `Type type = Type::began`
 - `Body a{}`; `Body b{}`
 - `std::uint64_t tagA = 0`; `std::uint64_t tagB = 0`
-- `Id materialA{}` — The rest is for `began` and `hit`.
+- `Id materialA{}` — The members below are set for `began` and `hit`.
 - `Id materialB{}`
-- `glm::vec3 at{0}` — Where, and the way from a to b.
-- `glm::vec3 normal{0, 1, 0}`
-- `float speed = 0` — How fast they came together, in metres a second.
-- `float slide = 0` — How fast one moved along the other.
-- `float impulse = 0` — How hard, in newton seconds: 10 kg that stop from 3 m/s make 30.
+- `glm::vec3 at{0}`
+- `glm::vec3 normal{0, 1, 0}` — Position, and the normal from a to b.
+- `float speed = 0` — Approach speed along the normal, m/s.
+- `float slide = 0` — Relative speed along the surface, m/s.
+- `float impulse = 0` — Estimated contact impulse, N s.
 
-### `engine::physics::Visit` — Somebody went into a trigger or left it, since the last update.
+### `engine::physics::Visit` — A body that entered or left a trigger since the last update.
 - `Body trigger{}`; `Body body{}`
 - `std::uint64_t triggerTag = 0`; `std::uint64_t bodyTag = 0`
 - `bool entered = true`
 
-### `engine::physics::Moved` — A body that moved since the last update, where it is now.
+### `engine::physics::Moved` — A body that moved since the last update, with its current pose.
 - `Body body{}`
 - `std::uint64_t tag = 0`
 - `Pose pose{}`
-- `bool placed = false` — place() put it there, so nothing should blur or slide on the way.
+- `bool placed = false` — Moved by place() or World::shift. Do not interpolate or derive motion vectors across it.
 
-### `engine::physics::Layers` — Which layers a question asks. All of them by default.
+### `engine::physics::Layers` — Restricts a query. The default accepts all layers.
 - `std::uint32_t bits = UINT32_MAX`
 - `constexpr Layers() = default`; `constexpr Layers(std::initializer_list<Id> only)`
 
 ### `engine::physics::Filter`
 - `Layers layers{}`
-- `Body ignore{}` — The one who asks.
-- `bool triggers = false` — Triggers count too.
+- `Body ignore{}` — Body to leave out, usually the one that asks.
+- `bool triggers = false` — Include triggers.
 
 ### `engine::physics::Hit`
 - `Body body{}`
 - `std::uint64_t tag = 0`
-- `float distance = 0` — Along the way.
-- `glm::vec3 at{0}` — On the surface, facing the one who asks.
-- `glm::vec3 normal{0, 1, 0}`
+- `float distance = 0` — Distance along the ray, m.
+- `glm::vec3 at{0}`
+- `glm::vec3 normal{0, 1, 0}` — Position on the surface, and the normal on the side that the query came from.
 - `Id material{}`
-- `std::uint32_t part = 0` — Of a compound, in the order of its list.
+- `std::uint32_t part = 0` — Index of the part of a compound.
 
 ### `engine::physics::Joint`
 - `std::uint32_t slot = UINT32_MAX`; `std::uint32_t version = 0`
 - `std::uint32_t owner = 0`
 - `explicit operator bool() const noexcept`
 
-### `engine::physics::Spring` — A soft limit or a soft goal. `speed` is how often it swings in a second, `damping` 1 stops without a swing.
-- `float speed = 0` — 0 is stiff.
+### `engine::physics::Spring` — Spring of a limit or a target. `speed` is the natural frequency in Hz, `damping` the damping ratio.
+- `float speed = 0` — 0 is rigid.
 - `float damping = 1`
 
-### `engine::physics::JointSettings` — Places and directions are in the world, at the moment when the joint is made.
-- `float force = 0` — Breaks above so many newtons or newton metres. 0 never breaks.
+### `engine::physics::JointSettings` — Positions and directions are in world space at the time of creation.
+- `float force = 0` — The joint breaks above this force (N) or torque (N m). 0 never breaks.
 - `float torque = 0`
-- `bool touch = false` — The two bodies also hit each other.
-- `int rounds = 0` — Settings::solver for all that hangs together with it, when that is more. For long chains.
+- `bool touch = false` — Collision between the two bodies stays enabled.
+- `int rounds = 0` — Minimum number of solver iterations for the connected bodies. 0 uses Settings::solver.
 - `std::uint64_t tag = 0`
 
-### `engine::physics::Weld` — Stiff.
+### `engine::physics::Weld` — Fixes all six degrees of freedom.
 
-### `engine::physics::Pin` — Turns freely around a point.
+### `engine::physics::Pin` — Ball joint.
 - `glm::vec3 at{0}`
 
-### `engine::physics::Hinge` — A door, a wheel, a lever.
+### `engine::physics::Hinge` — Rotation around one axis.
 - `glm::vec3 at{0}`; `glm::vec3 axis{0, 1, 0}`
-- `float lowest = -10` — Radians from where it is now. More than half a turn is no limit.
+- `float lowest = -10` — Radians relative to the pose at creation. A range beyond half a turn to each side is unlimited.
 - `float highest = 10`
-- `Spring spring{}` — At the limits.
-- `float friction = 0` — Newton metres.
+- `Spring spring{}` — Spring of the limits.
+- `float friction = 0` — Maximum friction torque, N m.
 
-### `engine::physics::Slider` — A drawer, a lift, a piston.
+### `engine::physics::Slider` — Translation along one axis.
 - `glm::vec3 axis{0, 1, 0}`
-- `float lowest = -1e6f` — Metres from where it is now.
+- `float lowest = -1e6f` — Metres relative to the pose at creation.
 - `float highest = 1e6f`
 - `Spring spring{}`
-- `float friction = 0` — Newtons.
+- `float friction = 0` — Maximum friction force, N.
 
-### `engine::physics::Rope` — Holds two points at a distance.
+### `engine::physics::Rope` — Limits the distance between two points.
 - `glm::vec3 a{0}`; `glm::vec3 b{0}`
-- `float shortest = 0` — Metres. -1 is as long as it is now.
+- `float shortest = 0` — Metres. -1 is the distance at creation.
 - `float longest = -1`
 - `Spring spring{}`
 
-### `engine::physics::Limb` — A shoulder, a neck: swings in a cone and twists along the bone.
+### `engine::physics::Limb` — Cone and twist limits, for shoulders, hips and necks.
 - `glm::vec3 at{0}`
-- `glm::vec3 axis{0, -1, 0}` — The axis runs along the bone, from a to b.
-- `float swing = .8f` — Radians to each side.
+- `glm::vec3 axis{0, -1, 0}` — The axis points along the bone, from a to b.
+- `float swing = .8f` — Half angles, radians.
 - `float twist = .4f`
-- `float friction = 0` — Newton metres.
-- `glm::vec3 side{0}` — For a knee, which swings far to one side and hardly across: `side` is the way in which `swing` goes, `aside` is the angle across, and `middle` turns b from where it is now to the middle of its range, in the world.
-- `float aside = -1` — The same as `swing`.
+- `float friction = 0` — Maximum friction torque, N m.
+- `glm::vec3 side{0}` — For an elliptic cone, `side` is the direction of the half angle `swing` and `aside` is the half angle across it. `middle` rotates b, in world space, from its orientation at creation to the centre of the range.
+- `float aside = -1` — -1 is the same as `swing`.
 - `glm::quat middle{1, 0, 0, 0}`
 
 ### `engine::physics::Stats`
 - `std::uint32_t bodies = 0`; `std::uint32_t awake = 0`
 - `std::uint32_t joints = 0`
-- `std::uint32_t touching = 0` — Pairs of bodies.
-- `std::uint32_t steps = 0` — In the last update.
-- `float milliseconds = 0` — Of the last step.
-- `std::uint32_t threads = 0` — Beside the caller.
-- `std::uint32_t urgent = 0` — Of them, how many go before other programs. 0 without Settings::urgent, and where the system does not allow it.
+- `std::uint32_t touching = 0` — Pairs of bodies in contact.
+- `std::uint32_t steps = 0` — Steps of the last update.
+- `float milliseconds = 0` — Duration of the last step.
+- `std::uint32_t threads = 0` — Worker threads besides the calling thread.
+- `std::uint32_t urgent = 0` — Worker threads with raised priority. 0 without Settings::urgent or when the system refuses it.
 
-### `engine::physics::Picture`
-- `glm::vec3 eye{0}` — What draw() shows, near the eye.
-- `float distance = 30` — From the eye. Meshes have many lines.
+### `engine::physics::Picture` — Options of World::draw().
+- `glm::vec3 eye{0}`
+- `float distance = 30` — Maximum distance from `eye`, m. Limits the number of lines of meshes.
 - `bool shapes = true` — Contacts need watch().
 - `bool contacts = true`; `bool joints = true`
-- `enum class Paint : std::uint8_t { state, layer, material }` — What the colour of a body says.
+- `enum class Paint : std::uint8_t { state, layer, material }` — Meaning of the colour of a body.
 - `Paint paint = Paint::state`
-- `bool questions = true` — What ray(), through(), sweep() and overlap() asked since the last draw(), up to 512. Needs watch().
-- `bool centres = false` — Of the mass, with the three axes.
-- `bool speeds = false` — An arrow as far as a body goes in a quarter of a second.
-- `bool bounds = false` — The box that Jolt keeps around each body to find it fast.
-- `Body chosen{}` — In white, with what it is and what it does in words.
-- `float fill = .12f` — How solid the faces are, 0 to 1.
-- `float width = 1.5f` — Of the lines, in pixels.
-- `render::DebugDepth depth{}` — Dimmed behind walls.
-- `unsigned channel = 0` — Of the DebugDraw.
+- `bool questions = true` — Queries since the last draw(), at most the newest 512. Needs watch().
+- `bool centres = false` — Centres of mass with the axes of the body.
+- `bool speeds = false` — Velocity arrows, scaled to 0.25 s of motion.
+- `bool bounds = false` — Bounding boxes of the broad phase.
+- `Body chosen{}` — Highlighted in white, with a label.
+- `float fill = .12f` — Opacity of the faces, 0 to 1.
+- `float width = 1.5f` — Line width, pixels.
+- `render::DebugDepth depth{}` — How lines behind other geometry are drawn.
+- `unsigned channel = 0` — Channel of the DebugDraw.
 
-### `engine::physics::Save` — All that moves in a world and how, at one moment.
-- `Save() = default`; `explicit Save(std::span<const std::byte> bytes)` — From a file. load() refuses a damaged one.
-- `std::vector<std::byte> bytes() const` — For a file. The same bytes on Windows and in the browser.
+### `engine::physics::Save` — The state of a world at one moment.
+- `Save() = default`; `explicit Save(std::span<const std::byte> bytes)` — From a file. load() rejects damaged data.
+- `std::vector<std::byte> bytes() const` — For a file.
 - `explicit operator bool() const noexcept`
 
 ### `engine::physics::World`
 - `explicit World(const Settings& settings = {})`; `World(World&&) noexcept`
 - `World& operator=(World&&) noexcept`
 - `Body add(const Shape& shape, const BodySettings& settings = {})`
-- `bool remove(Body body)` — With its joints. What lay on it wakes up.
-- `std::vector<Body> add(std::span<const New> bodies)` — Many at once, for a part of a level.
+- `bool remove(Body body)` — Also removes its joints and wakes the bodies in contact.
+- `std::vector<Body> add(std::span<const New> bodies)` — Adds several bodies at once. Throws and adds none when one of them is invalid or the capacity is exceeded.
 - `unsigned remove(std::span<const Body> bodies)`
 - `bool alive(Body body) const`
 - `std::uint64_t tag(Body body) const`
 - `Shape shape(Body body) const`
 - `Motion motion(Body body) const`
-- `float mass(Body body) const` — 0 for a body that does not fall.
-- `Pose where(Body body) const` — Where to draw it, between the last two steps.
+- `float mass(Body body) const` — 0 for a body that is not Motion::moving.
+- `Pose where(Body body) const` — Interpolated between the last two steps, for drawing. exact() is the pose of the last step.
 - `Pose exact(Body body) const`
 - `glm::vec3 velocity(Body body) const`
-- `glm::vec3 velocityAt(Body body, glm::vec3 at) const` — Of a point of it, given in the world.
+- `glm::vec3 velocityAt(Body body, glm::vec3 at) const` — Velocity of a point of the body, given in world space.
 - `glm::vec3 spin(Body body) const`
-- `glm::vec3 centre(Body body) const` — Of its mass, in the world.
+- `glm::vec3 centre(Body body) const` — Centre of mass in world space.
 - `bool awake(Body body) const`
-- `bool place(Body body, const Pose& pose)` — Puts it there at once. It hits nothing on the way.
-- `bool drive(Body body, const Pose& pose)` — Moves a driven body there within the next step and carries who stands on it.
+- `bool place(Body body, const Pose& pose)` — Sets the pose without collision tests on the way.
+- `bool drive(Body body, const Pose& pose)` — Moves a driven body to the pose over the steps of the next update. Bodies on top of it are carried along.
 - `bool velocity(Body body, glm::vec3 value)`
 - `bool spin(Body body, glm::vec3 value)`
-- `bool push(Body body, glm::vec3 impulse)` — Newton seconds, at once: a kick, an explosion.; `bool push(Body body, glm::vec3 impulse, glm::vec3 at)`
-- `bool force(Body body, glm::vec3 newtons)` — During the next step. Call it before each one: wind, a rocket.; `bool force(Body body, glm::vec3 newtons, glm::vec3 at)`
+- `bool push(Body body, glm::vec3 impulse)` — Impulse in N s, applied immediately.; `bool push(Body body, glm::vec3 impulse, glm::vec3 at)`
+- `bool force(Body body, glm::vec3 newtons)` — Applied during the next step only. Call it before each step for a continuous force.; `bool force(Body body, glm::vec3 newtons, glm::vec3 at)`
 - `bool torque(Body body, glm::vec3 newtonMetres)`
 - `bool gravity(Body body, float factor)`
 - `bool layer(Body body, Id layer)`
@@ -249,46 +251,46 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `bool belt(Body body, glm::vec3 velocity)`
 - `bool wake(Body body)`
 - `bool sleep(Body body)`
-- `void wake(glm::vec3 minimum, glm::vec3 maximum)` — All in this box.
-- `unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {})` — Pushes everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that faces it, so a pebble does not fly faster than a crate for being small.
+- `void wake(glm::vec3 minimum, glm::vec3 maximum)` — All bodies that overlap this box.
+- `unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {})` — Applies a radial impulse within `radius`. `impulse` is in N s per square metre of projected area at the centre and falls off linearly to 0.
 - `void gravity(glm::vec3 value)`; `glm::vec3 gravity() const`
-- `void shift(glm::vec3 by)` — Moves everything there is by so much, at once and without a trace: nothing wakes up, hits or lets go. Whole metres stay exact.
-- `glm::vec3 origin() const` — Where 0 of the beginning is now: the sum of all shifts.
-- `unsigned update(float seconds)` — Once a frame. `each` is called with the length of the step before every one, for what must act in all of them: forces, a character, input::Actions::step.; `template <std::invocable<float> Each> unsigned update(float seconds, Each&& each)`
-- `void step()` — One step, for a game that counts the time itself. Then where() and exact() are the same.
+- `void shift(glm::vec3 by)` — Moves the origin: adds `by` to all positions, without contacts, wakeups or velocities. Whole metres avoid rounding.
+- `glm::vec3 origin() const` — The sum of all shifts.
+- `unsigned update(float seconds)` — Call once per frame.; `template <std::invocable<float> Each> unsigned update(float seconds, Each&& each)`
+- `void step()` — Runs one step, for a caller with its own clock. where() equals exact() afterwards.
 - `float tick() const`
-- `std::uint64_t steps() const` — Since the world began.
-- `Save save() const` — Between two updates.
-- `bool load(const Save& save, const std::function<Shape(std::uint64_t tag)>& shape = {})` — Bodies and joints that were made since go, and those that are gone are back with their old handles. False for a damaged save or a missing shape.
-- `std::vector<Body> bodies() const` — All of them. After a load, their tags say who is who.
-- `Body mine(Body body) const` — A handle that the game wrote into its own file, as slot and version, for this world.; `Joint mine(Joint joint) const`
+- `std::uint64_t steps() const` — Number of steps since the creation of the world.
+- `Save save() const` — Call between two updates.
+- `bool load(const Save& save, const std::function<Shape(std::uint64_t tag)>& shape = {})` — Restores bodies and joints with their old handles and removes those created since. Characters, vehicles and ragdolls are owned by the caller: destroyed ones are not restored, and characters created since the save have to be destroyed first. A save from a file has no shapes; `shape` returns the shape for the tag of a body that this world does not have. Returns false for damaged data, a missing shape or a character created since.
+- `std::vector<Body> bodies() const` — All bodies. Use the tags to identify them after a load.
+- `Body mine(Body body) const` — Converts a handle whose slot and version come from a file into a handle of this world.; `Joint mine(Joint joint) const`
 - `std::span<const Moved> moved() const`
 - `std::span<const Contact> contacts() const`
 - `std::span<const Visit> visits() const`
 - `std::span<const Joint> broken() const`
-- `std::vector<Body> inside(Body trigger) const` — Who is in it now.
-- `std::vector<Body> touching(Body body) const` — Who touches it now.
-- `std::optional<Hit> ray(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const` — The first thing on the way from `from`.
-- `std::vector<Hit> through(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const` — All, nearest first.
-- `std::optional<Hit> sweep(const Shape& shape, const Pose& from, glm::vec3 way, const Filter& filter = {}) const` — The same with a shape, for thick bullets and to see if something fits.
+- `std::vector<Body> inside(Body trigger) const` — Bodies in the trigger now.
+- `std::vector<Body> touching(Body body) const` — Bodies in contact now.
+- `std::optional<Hit> ray(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const` — The nearest hit.
+- `std::vector<Hit> through(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const` — The nearest hit of each body, sorted by distance.
+- `std::optional<Hit> sweep(const Shape& shape, const Pose& from, glm::vec3 way, const Filter& filter = {}) const` — The same with a shape instead of a ray.
 - `std::vector<Body> overlap(const Shape& shape, const Pose& pose, const Filter& filter = {}) const`
-- `Joint join(Body a, Body b, const Weld& joint, const JointSettings& settings = {})` — `b` can be empty.; `Joint join(Body a, Body b, const Pin& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Hinge& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Slider& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Rope& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Limb& joint, const JointSettings& settings = {})`
+- `Joint join(Body a, Body b, const Weld& joint, const JointSettings& settings = {})` — An empty `b` attaches `a` to the world.; `Joint join(Body a, Body b, const Pin& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Hinge& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Slider& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Rope& joint, const JointSettings& settings = {})`; `Joint join(Body a, Body b, const Limb& joint, const JointSettings& settings = {})`
 - `bool remove(Joint joint)`
 - `bool alive(Joint joint) const`
-- `bool ignore(Body a, Body b, bool on = true)` — Lets two bodies pass through each other, or no longer: a grenade and the one who throws it. Each `true` needs a `false`.
+- `bool ignore(Body a, Body b, bool on = true)` — Disables or enables collision between two bodies. Calls are counted: each `true` needs a `false`.
 - `std::uint64_t tag(Joint joint) const`
-- `float value(Joint joint) const` — Of a hinge in radians, of a slider in metres, from where it was made.
-- `bool motor(Joint joint, float speed, float most)` — Turns a hinge or moves a slider with this speed, with at most this torque or force.
-- `bool aim(Joint joint, float value, float most, Spring spring = {2, 1})` — Goes to a value and stays there, as a spring does.; `bool aim(Joint joint, glm::quat turn, float most, Spring spring = {4, 1})` — Holds b of a limb in this turn, as a sees it: inverse(turn of a) * turn of b.
-- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.; `void draw(render::DebugLines& lines, const Picture& picture = {}) const`
-- `void watch(bool contacts, bool questions = false)` — Keeps them for draw(). Off by default.
+- `float value(Joint joint) const` — Angle of a hinge (radians) or position of a slider (metres), relative to its creation.
+- `bool motor(Joint joint, float speed, float most)` — Drives a hinge or a slider at this speed, limited to the torque or force `most`.
+- `bool aim(Joint joint, float value, float most, Spring spring = {2, 1})` — Drives the joint to a value with a spring.; `bool aim(Joint joint, glm::quat turn, float most, Spring spring = {4, 1})` — Drives a limb to the orientation inverse(turn of a) * turn of b.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Colours of Paint::state: still is grey, moving yellow, asleep blue, driven purple, trigger green.; `void draw(render::DebugLines& lines, const Picture& picture = {}) const`
+- `void watch(bool contacts, bool questions = false)` — Records contacts and queries for draw(). Off by default.
 - `Stats stats() const`
-- `std::span<const std::string> problems() const` — Each once.
+- `std::span<const std::string> problems() const` — Each message is listed once.
 - `const Settings& settings() const`
 - `std::optional<Id> material(std::string_view name) const`
 - `std::optional<Id> layer(std::string_view name) const`
 
-### `engine::physics::Id` — The number of a material or a layer.
+### `engine::physics::Id` — Index of a material or a layer.
 - `std::uint16_t value = 0`
 - `constexpr Id() = default`; `constexpr explicit Id(std::uint16_t value)`; `template <class T> requires std::is_enum_v<T> constexpr Id(T value)`
 
@@ -296,59 +298,59 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `glm::vec3 at{0}`
 - `glm::quat turn{1, 0, 0, 0}`
 - `glm::mat4 matrix(glm::vec3 scale = glm::vec3(1)) const`
-- `glm::vec3 operator*(glm::vec3 point) const` — From the body to the world.; `Pose operator*(const Pose& child) const`
+- `glm::vec3 operator*(glm::vec3 point) const` — From body space to world space.; `Pose operator*(const Pose& child) const`
 - `Pose inverse() const`
 
 ### `engine::physics::Shape`
-- `Shape() = default` — Nothing. Fill it with one of the calls below.
+- `Shape() = default` — Empty.
 - `explicit operator bool() const noexcept`
-- `bool solid() const` — Meshes and heights are surfaces without an inside.
-- `float volume() const` — Cubic metres. 0 for a surface.
-- `glm::vec3 minimum() const` — The box around it, from the origin of the body.
+- `bool solid() const` — False for meshes and height fields. They have no volume, so they cannot be used for Motion::moving.
+- `float volume() const` — Cubic metres. 0 when the shape is not solid.
+- `glm::vec3 minimum() const` — Bounds relative to the origin of the body.
 - `glm::vec3 maximum() const`
-- `std::uint32_t triangles() const` — Of a mesh or of heights, or 0.
-- `Shape scaled(glm::vec3 scale) const` — Balls, capsules and cylinders keep their round sides, so they take only scales that do.
+- `std::uint32_t triangles() const` — Number of triangles of a mesh or a height field, otherwise 0.
+- `Shape scaled(glm::vec3 scale) const` — Balls, capsules and cylinders accept only scales that keep their round sides circular.
 - `Shape moved(const Pose& by) const`
-- `Shape balanced(glm::vec3 centre) const` — With the centre of its weight there.
+- `Shape balanced(glm::vec3 centre) const` — Returns the shape with its centre of mass at `centre`.
 
 ### `engine::physics::Part`
 - `Shape shape{}`
 - `Pose pose{}`
 
-### `engine::physics::Triangles` — The corners and triangles of a model, with every part at its place.
+### `engine::physics::Triangles` — Vertices and triangles of a model, with the transforms of its parts applied.
 - `std::vector<glm::vec3> points`
 - `std::vector<std::uint32_t> indices`
-- `std::vector<std::uint32_t> materials` — Scene::materials of each triangle.
+- `std::vector<std::uint32_t> materials` — Index into Scene::materials of each triangle.
 
-### `engine::physics::Stand` — A transform as a place, a rotation and a size along its own axes. Throws for one that slants.
+### `engine::physics::Stand` — Decomposes a transform into position, rotation and scale. Throws when it contains shear.
 - `Pose pose{}`
 - `glm::vec3 scale{1}`
 
-### `engine::physics::Props` — Objects of a stage that follow bodies. Both the world and the stage must outlive it.
+### `engine::physics::Props` — Binds objects of a stage to bodies. The world and the stage must outlive it.
 - `Props(World& world, stage::Stage& stage)`
-- `Body add(stage::Object object, const BodySettings& settings = {})` — A body where the object is now, with the shape of its model: a hull for what moves and all triangles for what stands.; `Body add(stage::Object object, const Shape& shape, BodySettings settings = {})` — The same with a shape of yours, in the space of the model.
-- `void follow(stage::Object object, Body body)` — Lets an object follow a body from where the two are now.
-- `bool remove(Body body)` — Takes away the body and the objects that follow it.
-- `std::vector<stage::Object> objects(Body body) const` — The objects of a body, to colour or hide them.
-- `void show()` — Once a frame, after World::update.
+- `Body add(stage::Object object, const BodySettings& settings = {})` — Creates a body at the pose of the object with a shape from its model: a convex hull for moving and driven bodies, the triangle mesh for static ones.; `Body add(stage::Object object, const Shape& shape, BodySettings settings = {})` — The same with a given shape in model space.
+- `void follow(stage::Object object, Body body)` — Binds an object to a body and keeps their current relative pose.
+- `bool remove(Body body)` — Removes the body and the objects bound to it.
+- `std::vector<stage::Object> objects(Body body) const` — The objects bound to a body.
+- `void show()` — Call once per frame after World::update.
 
-### `engine::physics::Shards` — The pictures of what breaks. All three must outlive it.
+### `engine::physics::Shards` — Shows destructible things with objects of a stage. The stage, the world and the Breakables must outlive it.
 - `Shards(Breakables& things, stage::Stage& stage)`
-- `void add(Thing thing, std::span<const stage::Object> pieces, stage::Object whole = {})` — One object for each piece, in the order of the Cracks, where they are now. With `whole`, that object is shown until the thing breaks and the pieces wait unseen.
-- `bool remove(Thing thing)` — Takes away the thing and its objects.
-- `void show()` — Once a frame, after Breakables::update.
+- `void add(Thing thing, std::span<const stage::Object> pieces, stage::Object whole = {})` — Binds one object to each piece, in the order of the Cracks, at their current relative poses.
+- `bool remove(Thing thing)` — Removes the thing and its objects.
+- `void show()` — Call once per frame after Breakables::update.
 
 ### `engine::physics::LevelRules`
-- `Collider collider = Collider::mesh` — For nodes with a model that say nothing.
+- `Collider collider = Collider::mesh` — Default for nodes with a model.
 - `Id layer{}`
 - `std::uint64_t firstTag = 0` — The body of node n has the tag firstTag + n.
-- `Breakables* things = nullptr` — For the nodes that break. It has to outlive the bodies.
+- `Breakables* things = nullptr` — Required for nodes with `breaks`. It must outlive the bodies.
 
-### `engine::physics::LevelBodies` — engine::physics::LevelBodies solid(level.file(), world); std::thread maker([&] { while (!solid.make()) {} }); // Or once a frame: solid.make(1); Then, once a frame: solid.add(world, 200);
-- `LevelBodies(const stage::LevelFile& level, const World& world, const LevelRules& rules = {})` — Reads what the nodes say and throws with the name of the one that says something wrong. The file must outlive the calls of make().
-- `bool make(std::size_t models = SIZE_MAX)` — Makes the shapes of at most so many models. Any thread, one at a time.
-- `bool add(World& world, std::size_t bodies = SIZE_MAX)` — Puts at most so many bodies into the world.
-- `bool remove(World& world, std::size_t bodies = SIZE_MAX)` — Takes at most so many away again.
-- `Thing thing(std::size_t node) const` — The thing of a node that breaks, or an empty one.
-- `Body body(std::size_t node) const` — The body of a node, or an empty one.
-- `void follow(Props& props, const stage::Level& level, const World& world) const` — Lets the objects of the level that move follow their bodies.; `void follow(Shards& shards, const stage::Level& level) const` — And lets the pictures of what breaks do the same.
+### `engine::physics::LevelBodies` — engine::physics::LevelBodies solid(level.file(), world); std::thread maker([&] { while (!solid.make()) {} }); // Or once per frame: solid.make(1); Afterwards, once per frame: solid.add(world, 200);
+- `LevelBodies(const stage::LevelFile& level, const World& world, const LevelRules& rules = {})` — Reads the properties of the nodes. Throws with the name of the node for an invalid property. The file must outlive the calls of make().
+- `bool make(std::size_t models = SIZE_MAX)` — Creates the shapes of at most `models` models. Callable from any thread, but not concurrently.
+- `bool add(World& world, std::size_t bodies = SIZE_MAX)` — Adds at most `bodies` bodies to the world. Requires that make() returned true.
+- `bool remove(World& world, std::size_t bodies = SIZE_MAX)` — Removes at most `bodies` bodies.
+- `Thing thing(std::size_t node) const` — The thing of a node with `breaks`, or an empty handle.
+- `Body body(std::size_t node) const` — The body of a node, or an empty handle.
+- `void follow(Props& props, const stage::Level& level, const World& world) const` — Binds the movable objects of the level to their bodies.; `void follow(Shards& shards, const stage::Level& level) const` — Binds the objects of destructible things too.

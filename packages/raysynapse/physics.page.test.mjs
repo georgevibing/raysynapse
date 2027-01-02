@@ -372,7 +372,7 @@ for (const name of skip ? ['no browser'] : ENGINE_PHYSICS_BROWSERS.split(',')) d
     assert.deepEqual([got.motions, got.none, got.tag], [['still', 'moving', 'driven', 'still', 'still'], [null, null, null], 101]);
     assert.deepEqual([got.post, got.whole, got.seen], [[true, true, false], true, [true, false]], 'A cylinder of the model is round, as wide as its corners');
     near(got.fell, 0.5, 0.05), assert.equal(got.visits, true), assert.deepEqual(got.broken, [false, false, true]);
-    for (const [i, part] of ['Wall breaks. Give LevelBodies', 'mash. It can be mesh, hull, box, cylinder or none', 'mesh. What falls needs hull or box', 'takes a number above 0 for mass, not heavy', 'Glass breaks and has no pieces', 'no node Crat'].entries()) assert.ok(got.wrong[i].includes(part), got.wrong[i]);
+    for (const [i, part] of ['Wall breaks. Give LevelBodies', 'mash. It can be mesh, hull, box, cylinder or none', 'mesh. A body that falls needs hull, box or cylinder', 'takes a number above 0 for mass, not heavy', 'Glass breaks and has no pieces', 'no node Crat'].entries()) assert.ok(got.wrong[i].includes(part), got.wrong[i]);
     assert.deepEqual(got.left, [true, 0]);
   });
 

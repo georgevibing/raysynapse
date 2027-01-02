@@ -46,7 +46,7 @@ EM_JS(void, raysynapse_pages_ask, (int file, double at, int words), {
       const answer = await fetch(from.url, { headers: { "Range": "bytes=" + 4 * at + "-" + (4 * (at + words) - 1) }, signal: read.stop.signal });
       if (answer.status === 206) return answer.arrayBuffer();
       if (answer.status !== 200) throw Error(from.url + ": HTTP " + answer.status);
-      // This server sends whole files only. The first answer serves every read, and the others end here.
+      // This server ignores ranges. The first response serves every read, so the other requests are aborted.
       if (from.whole) read.stop.abort();
       else {
         from.stop = read.stop;
@@ -70,7 +70,7 @@ EM_JS(int, raysynapse_pages_take, (int file, double at, void* to, int words), {
   const reads = Module.raysynapsePages.files.get(file).reads, read = reads.get(at);
   if (!read) return 0;
   if (!read.bytes && !read.failed) return 1;
-  if (!to && read.bytes) return 2; // Only a question.
+  if (!to && read.bytes) return 2; // Query without a destination.
   reads.delete(at);
   if (read.failed) return 3;
   HEAPU8.set(read.bytes, to);
@@ -130,7 +130,7 @@ std::shared_ptr<Source> openPages(const std::filesystem::path& where) {
     if (where.empty())
         throw std::invalid_argument("The path of the .pages file is empty");
 #ifdef __EMSCRIPTEN__
-    // A file that the build put into the player's own file system needs no server.
+    // A file in the virtual file system of Emscripten needs no request.
     if (std::error_code none; !std::filesystem::exists(where, none))
         return std::make_shared<Fetched>(where.string());
 #endif

@@ -320,7 +320,7 @@ Plan Schedule::prepare(const FieldFrame& frame, std::optional<unsigned> copySlot
     plan.buffers = program.graph ? 1u : 2u;
     plan.copy = frame.copy;
     plan.copySlot = copySlot;
-    plan.clearStates = initialized && frame.reset; // Before the first frame they hold zeros in any case.
+    plan.clearStates = initialized && frame.reset; // Before the first frame they are zero in any case.
     plan.start = plan.result = source;
 
     const Compiled::Key key{frame.steps, frame.copy.first, frame.copy.count, plan.upload, plan.clearStates};

@@ -1,7 +1,7 @@
 #pragma once
-// Inside the module: the cells of a volume. The world is cut into cubes of 64 cells on a side. Each is a small tree: 64
-// blocks of 16 cells, each of them 64 blocks of 4, and those have one bit for each cell. Whatever is free or solid as a
-// whole has no children, so open air costs nothing and only the skin of the level has cells.
+// Internal: the cells of a volume. The world is divided into cubes of 64 cells per side. Each is a sparse tree: 64 blocks
+// of 16 cells, each with 64 blocks of 4, which store one bit per cell. Blocks that are free or solid as a whole have no
+// children, so that only the surface of the level takes memory.
 #include "map.hpp"
 #include "volume.hpp"
 
@@ -16,7 +16,7 @@ inline constexpr std::array<glm::ivec3, 6> sidesOf{{{-1, 0, 0}, {1, 0, 0}, {0, -
 
 using Block = std::array<std::uint16_t, 64>; // x + 4 y + 16 z.
 inline int within4(glm::ivec3 v) { return (v.x & 3) | (v.y & 3) << 2 | (v.z & 3) << 4; }
-// The free cells of a block of 4 that hang together with `from`.
+// Flood fill: the free cells of a block of 4 that are connected to `from`.
 inline std::uint64_t flood(std::uint64_t from, std::uint64_t free) {
     for (;;) {
         const auto next = free & (from | (from & 0x7777777777777777) << 1 | (from & 0xeeeeeeeeeeeeeeee) >> 1 | (from & 0x0fff0fff0fff0fff) << 4 | (from & 0xfff0fff0fff0fff0) >> 4 | from << 16 | from >> 16);
@@ -43,7 +43,7 @@ inline std::uint32_t faceOf(std::uint64_t cells, int side) {
     default: return std::uint32_t(cells >> (side == 5 ? 48 : 0) & 0xffff);
     }
 }
-inline std::uint64_t fromFace(std::uint32_t face, int side) { // The other way around.
+inline std::uint64_t fromFace(std::uint32_t face, int side) { // The inverse of faceOf().
     std::uint64_t out = 0;
     for (; face; face &= face - 1) {
         const int i = std::countr_zero(face), a = i & 3, b = i >> 2;
@@ -56,12 +56,13 @@ struct Cells { // Of one cube.
     Block top{};
     std::vector<Block> nodes;
     std::vector<std::uint64_t> leaves; // One bit for each cell that is free.
-    // What hangs together inside of it. Leaves whose cells are in several pieces are in `several`, with the lowest cell of each part.
+    // Connected pieces inside the cube. Leaves with cells in several pieces are in `several`, with the lowest cell of each part.
     std::array<std::uint8_t, 64> topPiece{};
     std::vector<std::array<std::uint8_t, 64>> nodePiece;
     std::vector<std::uint8_t> leafPiece;
     std::vector<std::pair<std::uint32_t, std::uint8_t>> several; // The leaf << 6 | the cell. Sorted.
     std::uint32_t pieces = 0;
+    std::uint32_t lost = 0; // Pieces beyond the 250 that their number has room for. They count as solid. Not stored in files.
     [[nodiscard]] std::size_t bytes() const { return sizeof *this + nodes.capacity() * (sizeof(Block) + 64) + leaves.capacity() * 9 + several.capacity() * sizeof(several[0]); }
     [[nodiscard]] std::uint8_t pieceIn(std::uint32_t leaf, std::uint64_t part) const {
         if (leafPiece[leaf] != severalPieces)
@@ -71,17 +72,17 @@ struct Cells { // Of one cube.
         return at != several.end() && at->first == key ? at->second : noPiece;
     }
 };
-struct Dense { // The same while it is made: every block of 4 cells, x + 16 y + 256 z.
+struct Dense { // The uncompressed form while it is built: every block of 4 cells, x + 16 y + 256 z.
     std::array<std::uint64_t, 4096> blocks;
 };
-struct Skin { // How a volume is measured.
+struct Skin { // Size of a cell, and radius of the body.
     float cell = .25f, radius = .5f;
-    // The radius in cells. A wall that is exactly a radius away does not touch, but one is never missed.
+    // The radius in cells, less a tolerance: a wall at exactly one radius does not touch. Always more than 0.
     [[nodiscard]] float reach() const { return std::max(radius / cell - 1e-3f, 1e-3f); }
     bool operator==(const Skin&) const = default;
 };
 
-// Makes one cube, in steps of about a millisecond or less.
+// Builds one cube, in steps of about one millisecond or less.
 class Digger {
   public:
     Digger(const Skin& skin, glm::ivec3 key, std::shared_ptr<const std::vector<Room>> rooms, std::vector<Triangle> triangles, std::vector<Mark> marks, std::shared_ptr<const Cells> base);
@@ -105,7 +106,7 @@ class Digger {
     std::size_t at = 0, work = 0;
     int stage = 0;
     std::unordered_map<std::uint32_t, std::pair<glm::vec3, glm::vec3>> small; // Boxes around triangles that are smaller than a cell, by cell.
-    std::vector<std::pair<std::uint32_t, std::pair<glm::vec3, glm::vec3>>> crumbs; // The same, when all are there.
+    std::vector<std::pair<std::uint32_t, std::pair<glm::vec3, glm::vec3>>> crumbs; // The same as a list, once all are collected.
 };
 [[nodiscard]] std::shared_ptr<const Cells> pack(const Dense& dense);
 void unpack(const Cells& cells, Dense& dense);
@@ -113,7 +114,7 @@ void unpack(const Cells& cells, Dense& dense);
 
 struct Cube {
     glm::ivec3 key{0};
-    std::shared_ptr<const Cells> base, cells; // The same without anything in the way.
+    std::shared_ptr<const Cells> base, cells; // `base` is without obstacles and doors.
     std::uint32_t firstPiece = 0;
     std::array<std::vector<std::pair<std::uint8_t, std::uint8_t>>, 3> joins; // Pieces that touch those of the next cube in x, y and z.
 };
@@ -125,49 +126,49 @@ struct Seen { // The largest free cube around a cell, or the block of 4 that it 
 struct Trace { // Where a straight line ends.
     bool wall = false;
     double t = 1;       // Of the line.
-    int side = 0;       // In `sidesOf`: which way the wall looks.
+    int side = 0;       // Orientation of the wall, as in `sidesOf`.
 };
 struct Dig { // Cubes that appear together. See World::start.
     std::uint64_t due = 0;
-    bool opens = false; // There may be a better way when they are there.
+    bool opens = false; // A better route can exist once they appear.
     struct Job {
         glm::ivec3 key{0};
         std::unique_ptr<Digger> digger;
         std::atomic<bool> done = false;
-        bool late = false; // Something newer is there already.
+        bool late = false; // A newer version is already in place.
     };
     std::vector<std::shared_ptr<Job>> jobs;
 };
-struct Stop { // A way into a free cube, or into cells of a block that hang together.
-    glm::dvec3 at{0};              // Where it comes in, in cells.
-    double g = 0, f = 0;           // To there, and the least that the whole way can be.
-    std::uint32_t root = nobody, via = nobody; // The last corner of the way, from which one sees `at`, and the stop before.
+struct Stop { // Search node: an entry into a free cube, or into connected cells of a block.
+    glm::dvec3 at{0};              // Point of entry, in cells.
+    double g = 0, f = 0;           // Cost to there, and estimate for the whole route. See Air::eager.
+    std::uint32_t root = nobody, via = nobody; // The last corner of the route, which has a line of sight to `at`, and the node before.
     glm::ivec3 low{0};
     int size = 0;
     std::uint64_t part = 0;
-    bool seen = false; // It is known that one sees it.
+    bool seen = false; // The line of sight is known to be free.
     std::uint8_t end = 0; // 0 from the start, and 1 from the goal.
 };
-struct FlightScratch { // Of one search. It is used again, since it is large.
+struct FlightScratch { // Buffers of one search. They are large, and reused by later ones.
     std::vector<Stop> stops; // The first is the start, and the second the goal.
     std::array<std::vector<std::pair<double, std::uint32_t>>, 2> heaps; // From the start, and from the goal.
     struct Best {
         std::uint64_t key = 0;
-        double f = 0; // The least that a cube was entered with. Below 0 when it is done, and then
-        std::uint32_t stop = nobody, stamp = 0; // this one was it.
+        double f = 0; // Lowest `f` with which the cube was entered. Below 0 when it is done.
+        std::uint32_t stop = nobody, stamp = 0; // `stop` is the node with that value.
     };
     std::vector<Best> table = std::vector<Best>(1024);
     std::uint32_t stamp = 0, used = 0;
-    double met = 1e300; // The shortest way that goes over stops of both sides, and those two.
+    double met = 1e300; // Length of the shortest route that joins stops of both sides, and those two stops.
     std::array<std::uint32_t, 2> both{};
     void clear();
     Best& best(std::uint64_t key);
 };
-struct Flight { // A route that is looked for, maybe over several steps.
+struct Flight { // A search for a route, which can take several steps.
     std::uint32_t number = 0;
     glm::vec3 from{0}, to{0}, wish{0};
     float within = 2;
-    bool begun = false, whole = false, open = false; // `open`: it takes a search.
+    bool begun = false, whole = false, open = false; // `open`: it needs a search.
     std::uint64_t changes = 0; // Of the volume when it began.
     unsigned again = 0;
     Route out;
@@ -185,7 +186,7 @@ struct Air final : Follower {
     glm::ivec3 first{0}, count{0}; // Cubes of the grid, in the world.
     glm::dvec3 origin{0};
     std::vector<std::uint32_t> grid; // The number of a cube, or `nobody`. x + y + z.
-    std::vector<std::uint32_t> fences; // For each place a sum of what the rooms are there, and as far around it as a body reaches.
+    std::vector<std::uint32_t> fences; // Hash of the rooms in each place of the grid, including a margin of the radius.
     std::vector<Cube> cubes;
     std::vector<std::uint32_t> freeCubes;
     std::vector<std::uint32_t> islands; // Of all pieces of all cubes.
@@ -195,13 +196,13 @@ struct Air final : Follower {
     struct Source {
         std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles; // A ground and its triangle.
         std::vector<std::uint32_t> marks;
-        bool dirty = false, again = false; // `again`: from its triangles.
+        bool dirty = false, again = false; // `again`: build it from its triangles.
         std::shared_ptr<const Cells> loaded;
     };
     std::map<std::uint32_t, Source> sources; // By place in the grid.
     std::vector<std::uint32_t> dirty;
-    std::uint64_t edits = ~0ull; // Of the world, when it was looked at last.
-    std::map<std::uint32_t, std::vector<std::uint32_t>> grounds; // That it knows, and the places where they are.
+    std::uint64_t edits = ~0ull; // Value of World::edits at the last look().
+    std::map<std::uint32_t, std::vector<std::uint32_t>> grounds; // Known grounds, and their places in the grid.
     std::map<std::uint32_t, Mark> marks;
     std::deque<Dig> digs;
     struct Making {
@@ -211,7 +212,7 @@ struct Air final : Follower {
     std::unordered_map<std::uint32_t, Making> making; // Places that are in `digs`.
     struct Coming {
         std::uint32_t place = 0;
-        std::shared_ptr<const Cells> cells; // None leaves.
+        std::shared_ptr<const Cells> cells; // Empty to remove the cube.
     };
     std::deque<Coming> coming;
 
@@ -219,15 +220,15 @@ struct Air final : Follower {
         std::uint32_t number = 0;
         glm::vec3 from{0}, to{0};
         float within = 2;
-        enum Quick : std::uint8_t { no, soon, now } quick = no; // Whether a first stretch is welcome: soon, or now since somebody stands there. The question goes on from its end.
+        enum Quick : std::uint8_t { no, soon, now } quick = no; // Whether a partial route is accepted: `soon`, or `now` for an agent that has none. The request then continues from its end.
     };
     std::deque<Asked> asked;
-    std::vector<std::unique_ptr<Flight>> running; // Those that did not get done in one step, the oldest first.
+    std::vector<std::unique_ptr<Flight>> running; // Searches that take more than one step, the oldest first.
     std::unordered_map<std::uint32_t, Route> answers;
     std::unordered_map<std::uint32_t, std::vector<glm::vec3>> stretches;
     std::uint32_t tickets = 0;
     unsigned searched = 0;
-    double eager = 1.1; // How much more the rest of a way counts than what is behind. It looks at fewer places and may miss the shortest way by that.
+    double eager = 1.1; // Weight of the heuristic. Above 1 fewer nodes are visited, and the route can be longer than the shortest one.
     mutable std::mutex lock;
     mutable std::vector<std::unique_ptr<FlightScratch>> scratches;
 
@@ -236,10 +237,10 @@ struct Air final : Follower {
     void follow(bool all) override; // In every Map::update().
 
     // ---- volume.cpp ----
-    void look();      // What is new in the world.
+    void look();      // Collects the changes of the world.
     void start(bool all);
     void advance(bool all);
-    void stream(std::size_t most, bool atOnce = false); // `atOnce`: also those with something in them come now, and not by and by.
+    void stream(std::size_t most, bool atOnce = false); // `atOnce`: cubes that are not empty are also placed immediately.
     std::vector<Mark> stamps(const Source& source) const;
     void put(std::span<const std::pair<std::uint32_t, std::array<std::shared_ptr<const Cells>, 2>>> all); // The base and the cells of cubes, or none.
     void join(std::uint32_t cube);
@@ -261,7 +262,7 @@ struct Air final : Follower {
         const auto at = grid[placeOf(k)];
         return at == nobody ? nullptr : &cubes[at];
     }
-    // `bare` is always the level alone, without anything that a game has put there.
+    // `bare` is the level alone, without obstacles and doors.
     [[nodiscard]] Seen see(glm::ivec3 v, bool bare = false) const {
         const auto* cube = cubeAt(v);
         return cube ? seeIn(bare ? *cube->base : *cube->cells, v) : Seen{v & -cubeSide, cubeSide, 0};
@@ -304,15 +305,15 @@ struct Air final : Follower {
 
     // ---- fly.cpp ----
     [[nodiscard]] std::optional<glm::vec3> nearest(glm::vec3 point, float within, std::uint32_t island = 0, bool inSight = false) const; // On this island, or on any. `inSight`: no wall of the level is between them.
-    [[nodiscard]] std::pair<glm::vec3, bool> wayOut(glm::vec3 at) const; // Of what stands there, and whether no wall of the level is in between.
+    [[nodiscard]] std::pair<glm::vec3, bool> wayOut(glm::vec3 at) const; // Out of an obstacle at `at`, and whether no wall of the level is in between.
     [[nodiscard]] bool apart(glm::vec3 to, glm::vec3 nearest_) const { return nearest_ != to && free(cellOf(local(to))); } // It is a free place itself, but on another island than the nearest one.
     [[nodiscard]] glm::vec3 slide(glm::vec3 from, glm::vec3 to, bool bare = false) const;
     void begin(Flight& flight) const;
-    [[nodiscard]] bool missing(glm::vec3 to, std::uint32_t island) const; // The way may go on where nothing is loaded.
+    [[nodiscard]] bool missing(glm::vec3 to, std::uint32_t island) const; // The route can continue where nothing is loaded.
     [[nodiscard]] bool search(Flight& flight, unsigned most) const; // True when the route is there.
     void lay(Flight& flight) const;                     // The corners of it.
     void lay(const FlightScratch& s, std::uint32_t last, glm::vec3 from, std::vector<glm::vec3>& line) const; // From one end to a stop.
-    void pull(std::vector<glm::vec3>& corners) const;   // As short as it gets without going around anything on another side.
+    void pull(std::vector<glm::vec3>& corners) const;   // Shortens the route without changing the side on which it passes an obstacle.
     void done(Flight& flight) const;
     [[nodiscard]] Route path(glm::vec3 from, glm::vec3 to, float within) const;
     std::uint32_t ask(glm::vec3 from, glm::vec3 to, float within, Asked::Quick quick = Asked::no);

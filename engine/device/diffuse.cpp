@@ -111,7 +111,7 @@ unsigned meshTree(const render::Scene& scene, const detail::DiffuseSource& sourc
         return missing;
     const auto cut = detail::diffuseCut(source);
     const auto triangles = unsigned(detail::diffuseTriangles(source, cut));
-    // A closed box needs no room.
+    // A closed box stores no triangles.
     const bool fits = treeWords(triangles) <= limit - words.size();
     if (!triangles || (!fits && triangles != 12))
         return missing;
@@ -207,8 +207,8 @@ bool rounded(const render::Scene& scene, const render::Draw& draw, vec3 middle, 
 void detail::ViewPacket::considerDiffuse(unsigned id, const render::DrawStyle& style, const render::Material& material) {
     const auto bright = [](vec3 c) { return glm::dot(glm::max(c, vec3(0)), vec3(.2126f, .7152f, .0722f)); };
     const float glow = style.bounces ? bright(vec3(instances[id].emissive)) : 0;
-    // The rays of a probe pass a character. It counts only while it shines. Every surface receives the
-    // light of the probes. The surface grid lights only what is in it.
+    // Probe rays do not hit skinned characters, so a character is considered only while it emits light.
+    // Every surface receives probe light, whereas the surface grid lights only the draws it contains.
     const bool posed = id >= firstDynamic;
     if (diffuseProbes && (!style.bounces || (posed && !(glow > 0))))
         return;
@@ -225,8 +225,8 @@ void detail::ViewPacket::considerDiffuse(unsigned id, const render::DrawStyle& s
                       {style.levels, style.levelShift, style.clusters, glow > 0 || bright(material.emissive) > 0}});
 }
 
-// Most meshes are the same after an edit, and so are their trees. A tree goes with the triangles or vertices
-// that it was made from. The words that it leaves behind go when the store is packed again.
+// Mesh trees are kept across an edit unless their source triangles or vertices changed. The space of
+// discarded trees is reclaimed at the next repack.
 void Pipeline::editDiffuse(const render::SceneEdit& change) {
     lastDiffuse.clear();
     diffuseRoots.clear();
@@ -234,7 +234,8 @@ void Pipeline::editDiffuse(const render::SceneEdit& change) {
     const std::pair levels{std::as_const(scene).levelIndices.data(), scene.levelIndices.size()};
     const bool others = std::exchange(diffuseLevels, levels) != levels || !change.vertices.empty() || !change.indices.empty() ||
                         !change.draws.empty() || scene.draws.size() != renderer.output().instances.size();
-    // The keys hold addresses. The first edit starts again as well, because nothing was noted before it.
+    // The keys contain addresses. The first edit also resets everything, because no use was recorded before
+    // it.
     if (std::exchange(diffuseIndices, scene.indices.data()) != scene.indices.data()) {
         diffuseGeometry.clear();
         diffuseMeshes.clear();
@@ -278,8 +279,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     // A region change need only append previously unseen geometry. The device
     // sees the new suffix once. A failed submission cannot advance its cursor.
     const auto skinned = [&](unsigned id) { return skinningSetup && id >= scene.deform.firstDraw; };
-    // A simpler version of a mesh stops the same light. Characters and what else changes its shape
-    // keep their own triangles.
+    // A simplified mesh occludes the same light. Skinned and morphed draws keep their full triangles.
     auto& meshSources = diffuseSources;
     meshSources.resize(count);
     bool repack = diffuseRoots.size() != count;
@@ -291,8 +291,8 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         auto& s = meshSources[i];
         s.mesh = detail::diffuseSource(scene, id, chosen(i).detail, tolerance);
         s.mirrored = glm::determinant(glm::mat3(world)) < 0;
-        // The triangles, their winding and the coordinate frame of the tree. A draw can give the same
-        // triangles more conservative bounds.
+        // The key covers the triangles, their winding and the coordinate frame of the tree. Another draw may
+        // supply more conservative bounds for the same triangles.
         s.key = {};
         const auto at = std::uint64_t(s.mesh.clusters ? std::uintptr_t(s.mesh.clusters) : std::uintptr_t(s.mesh.indices.data()));
         s.key[0] = unsigned(at);
@@ -341,7 +341,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         }
         // Keep admission identical to a cold build, including the worst-case
         // space check. An omitted mesh may fit after another leaves the set.
-        // What matters most comes first, so the least is left out.
+        // Filled in order of priority, so that the least important meshes are omitted.
         const auto fill = [&](auto& meshes, auto& geometry, bool reuse) {
             bool complete = true;
             for (const auto i : packet.diffuseSet.order()) {
@@ -360,9 +360,9 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                         mesh.minimum = draw.minimum;
                         mesh.maximum = draw.maximum;
                         mesh.round = rounded(scene, draw, (draw.maximum + draw.minimum) * .5f, (draw.maximum - draw.minimum) * .5f);
-                        if (diffuseIndices && !skinned(id)) // A character has another pose by the next edit.
+                        if (diffuseIndices && !skinned(id)) // A skinned mesh has a different pose at the next edit.
                             diffuseUses.insert_or_assign(s.key, detail::diffuseUse(scene, s.mesh, draw));
-                        if (s.mesh.clusters) // Its address names the tree.
+                        if (s.mesh.clusters) // Keeps the mesh alive, because its address is part of the key.
                             mesh.clusters = *std::ranges::find(scene.clusters.meshes, s.mesh.clusters, [](const auto& m) { return m.get(); });
                     }
                 }
@@ -419,7 +419,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     std::vector<std::uint8_t> round(count);
     std::vector<Bounds> bounds(count);
     std::vector<std::array<vec3, 2>> places(count);
-    // A wall whose triangles did not fit lets light through.
+    // A blocker whose triangles did not fit lets light through.
     std::vector<detail::DiffuseCandidate> open;
     for (unsigned id = 0; id < count; ++id)
         if (diffuseRoots[id].root == missing && chosen(id).blocks)
@@ -509,8 +509,9 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     const auto tiles = base + unsigned(words.size()) - start;
     words[start + 4] = tiles;
     words[start + 10] = unsigned(contiguous) | (simple && emitters == 1 ? 2u : 0u) | (coarse ? 4u : 0u);
-    // What the sun reaches changes all the time while clouds move. Once they stand still, their maps settle for a while. A wide
-    // ground takes the shade near the camera, so a walk below clouds that stand still changes it too.
+    // Cloud shadows change the sunlit area continuously while clouds move. After they stop, the maps are
+    // refreshed for 60 more frames. Travel of more than 30 m restarts this, because the area around the
+    // camera changes too.
     const auto& heaven = effects.openSky;
     const bool walked = packet.target == UINT32_MAX && glm::distance(cloudsEye, packet.camera.eye) > 30;
     if (walked)
@@ -519,19 +520,20 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     cloudsSeen = heaven;
     const bool drifting = cloudsMoved && heaven.enabled() && (heaven.clouds.any() || heaven.highClouds.any() || cloudsShown);
     if (effects.diffuseLight == DiffuseLight::probes) {
-        // One field serves every view. It follows the window, and without one the largest target.
-        // Another target takes over when that one has not been drawn for a while.
+        // One probe field serves every view. It follows the window, or the largest target without a window.
+        // Another target takes over when the current one has not been drawn for some time.
         const auto pixels = std::uint64_t(packet.temporal.width) * packet.temporal.height;
         const bool window = packet.target == UINT32_MAX;
         auto& next = packet.nextProbeView;
         next = probeView;
         const bool leads = next.select(packet.target, pixels, packet.camera.eye, windowLight != DiffuseLight::off, !fieldUpdate);
-        // The first clouds are there. The view that renews the field has to hear of it, not a target before it in the frame.
+        // Cloud shadows became available. This is reported to the view that updates the field, not to a
+        // target drawn before it.
         const bool appeared = leads && std::exchange(cloudsLate, activeSky.cloudsComing) && !activeSky.cloudsComing;
-        // The window starts again after a target beside it, whose place and light can be others.
+        // The window resets the field after a target led it, whose position and lighting can differ.
         const bool first = leads && (!fieldUpdate || (window && batch && probeView.target != UINT32_MAX));
-        // Settle before the first picture. After a jump a shorter burst gives every probe
-        // one look around, at most twice a second.
+        // Settle the field before the first image. After a camera jump a shorter burst updates every probe
+        // once, at most twice a second.
         const bool jumped = leads && !probeView.rest && glm::distance(probeView.eye, next.eye) > 12;
         const unsigned settle = first ? 32 : jumped ? 10 : 0;
         // The settle cooldown limits work. It cannot validate coordinates that
@@ -567,24 +569,24 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         const auto bright = [](vec3 c) { return glm::dot(c, vec3(.2126f, .7152f, .0722f)); };
         put(words, info + 20, lighting.direction, std::bit_cast<Word>(bright(lighting.radiance)));
         put(words, info + 24, {bright(lighting.ambient), effects.environmentScale, effects.indirect}, scene.deform.firstDraw);
-        // Where the light points of this view go. See shaders/light-points.slang.
+        // Location of the light points of this view. See shaders/light-points.slang.
         const auto blocks = detail::pointLayout(packet.temporal.width, packet.temporal.height);
         packet.reservation.fitGrid(words.size() - start);
         words[info + 28] = packet.pointsBegin() / 4;
         words[info + 29] = blocks.across;
         words[info + 30] = blocks.down;
-        // When a cloud, a switch or a cut changes the main lights by a quarter at once, renew every
-        // level on each frame for a while. So do the first clouds, which come some time after the first frame. A slow sunset
-        // keeps the usual pace.
+        // When the main lights change abruptly by a quarter or more, for example at a light switch or a cut,
+        // every level is updated each frame for some time. The same applies when clouds first appear.
+        // Gradual changes such as a sunset keep the normal rate.
         if (leads) {
-            // An open sky follows its sun. Its own brightness here is an estimate.
+            // An open sky follows its sun. Its radiance is estimated here.
             const vec3 distant = heaven.enabled() ? vec3(float(detail::skyGlow(heaven, render::detail::skyHeight(heaven.air, next.eye.y)))) : distantLight.lobes[0];
             const vec3 sum = lighting.radiance + lighting.ambient + lighting.pointIntensity + distant;
             const auto sun = lighting.radiance;
             next.light.observe(lighting.direction, sun.x + sun.y + sun.z, sum.x + sum.y + sum.z, first, appeared);
         }
-        // Rays at something that moves go on every update, or old ones would draw specks on it.
-        // The nearest few that a probe can miss count. A posed character is not in the field.
+        // Rays that hit moving draws are updated every time, since stale hits cause speckles. Limited to the
+        // nearest few movers that are large enough to matter. Skinned characters are not in the field.
         if (leads) {
             // A retry can add to this sweep, but must not rotate away the last
             // submitted bounds twice or use an unsubmitted pose for a matched ray.
@@ -691,14 +693,14 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         words[start + 1] = fieldCount * schedule.level;
         packet.diffuseCells = fieldCount * schedule.levels;
         words[start + 5] = packet.diffuseCells; // Only the updated levels need a snapshot.
-        // Rest once nothing near the camera has changed for long enough to settle every bounce.
-        // A still scene then costs no update at all.
+        // Updates stop once nothing near the camera has changed for long enough to settle every bounce. A
+        // static scene then has no update cost.
         if (leads) {
             std::uint64_t hash = 14695981039346656037ull;
             const auto mix = [&hash](Word w) { hash = (hash ^ w) * 1099511628211ull; };
             // A change of traversal wakes a sleeping field. Followers never spend an update.
             mix(unsigned(effects.probeTracing));
-            // The camera brings new probes when it crosses a step of the lattice.
+            // Crossing a lattice step brings new probes into the field.
             for (const auto k : {lighting.radiance, lighting.ambient, lighting.pointIntensity, lighting.pointPosition,
                                  lighting.direction, vec3(effects.environmentScale), glm::floor(next.eye / detail::DIFFUSE_SPACING + .5f)})
                 for (unsigned axis = 0; axis < 3; ++axis)
@@ -730,7 +732,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         const bool resting = fieldStill > 400;
         words[start + 31] = replace ? packet.nextFieldEpoch : fieldEpoch;
         packet.diffuseOffset = start;
-        // All the passes of this draw see one scene and one sun.
+        // All passes of this draw use the same scene and sun.
         if (schedule.reuseHits(first, effects.probeTracing == ProbeTracing::software, words[info + 31])) {
             words[start + packet.bounceFlags] |= packet.bounceHits;
             words[info + 32] = 0; // The empty mover list holds the pass marker for this draw only.

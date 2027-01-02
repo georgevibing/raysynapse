@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Start from the local starter. Reuse an existing generated game only with our marker.
+// Start from the local starter. An existing folder is reused only when it has the marker of this
+// script.
 import { readFileSync as read, writeFileSync as write, copyFileSync, existsSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';

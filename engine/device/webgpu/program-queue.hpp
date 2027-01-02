@@ -43,7 +43,7 @@ class ProgramQueue {
     std::deque<Job> priority, waiting;
     unsigned running = 0;
     bool paused = false, draining = false;
-    // A job that throws gives its place back. Those behind it start all the same, and then the first error goes on.
+    // A job that throws releases its slot. The jobs behind it still start, then the first error is rethrown.
     void next() {
         if (draining) return;
         draining = true;

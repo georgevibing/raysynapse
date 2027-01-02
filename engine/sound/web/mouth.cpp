@@ -1,5 +1,5 @@
-// The mouth reader as a WebAssembly module of its own. sound.js runs a copy for each file that somebody speaks in,
-// in the worker that read the file. Only a game that calls Mixer::mouth carries it.
+// The speech model as a separate WebAssembly module. sound.js creates an instance for each file with speech, in the
+// worker that read the file. Only a game that calls Mixer::mouth carries it.
 #include "../hear.hpp"
 
 #define EXPORT(name) extern "C" __attribute__((export_name(name)))
@@ -11,12 +11,12 @@ std::vector<std::uint8_t> shapes;
 std::uint32_t found[2];
 } // namespace
 
-// A place for `count` samples of one channel.
+// Input buffer for `count` samples of one channel.
 EXPORT("place") float* place(std::uint32_t count) {
     samples.resize(count);
     return samples.data();
 }
-// Reads them. Two words: how many bytes of mouth shapes are clear by now, and where they are.
+// Processes the input. Two words: the number of bytes of mouth shapes that are final, and their address.
 EXPORT("read") const std::uint32_t* read(std::uint32_t last) {
     shapes.clear();
     lips.read(samples, last != 0, shapes);

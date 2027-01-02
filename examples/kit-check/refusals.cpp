@@ -598,7 +598,7 @@ int main(int argc, char** argv) try {
                 const bool draws = !up || scene.beside;
                 // The gas starts again after a frame that did not draw, and the light of a sky is a frame behind.
                 bool apart = false;
-                // The renderer lets go of what it can and asks again. What it gets then was not refused.
+                // The renderer frees what it can and asks again. A request that then succeeds does not count as refused.
                 const bool given = !all && now.empty() && run.upscaleMiss.reason == gpu::UpscaleReason::none && run.asked > plain.asked;
                 const auto same = [&](std::vector<char> Run::* picture, bool begins, bool mayRound = false) {
                     const auto like = [&](const Run& other) {

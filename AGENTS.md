@@ -1,133 +1,46 @@
-# RaySynapse contributor guidance
+# RaySynapse
 
-## Browser rendering stays WebGPU-only
+A C++23 renderer for real-time 3D games on Direct3D 12, Vulkan and WebGPU. A game owns its window, loop and content, and calls the library. This file is for work on the renderer. The `AGENTS.md` files of [the starter](examples/starter/template/AGENTS.md) and [the TypeScript package](packages/raysynapse/AGENTS.md) are for games.
 
-**Owner decision · 19 December 2026.** Use WebGPU for every browser player, example and starter. Do not add or propose a WebGL or WebGL 2 backend, compatibility layer or fallback. This also applies to the P1.3 adoption work. Improve reach through WebGPU capability checks, scalable quality settings and testing on real devices.
+## Rules
 
-When WebGPU or an adapter is unavailable, explain what the player can do before downloading the game payload. Test both a working WebGPU device and the unavailable path. An unsupported browser that gets clear guidance is an expected result.
+- A browser draws with WebGPU only. There is no WebGL, not even as a fallback.
+- `engine/` is generic. Scenes, assets and looks come from the caller, and nothing in it depends on `examples/`.
+- Shared code decides what a frame does. The code for one graphics API only carries it out. Each effect, setting and call exists once, perhaps under another name. Search before you add one.
+- A renderer feature comes to all three APIs in the same change. Ask what a device can do, not which platform it is. A technique that only some devices can run is welcome. Elsewhere the nearest one draws, and the renderer reports it.
+- `engine::render` depends only on GLM. Every other module, such as sound or physics, is optional.
+- Only the maintainers change a [project decision](docs/engineering/decisions.md) or ask for a [release](docs/releases.md#maintain-a-release).
 
-## Build once, run everywhere, scale up
+## Build and test
 
-**Owner decision · 20 December 2026.** One game build runs on Windows Direct3D 12 and in a WebGPU browser. "The same game" means the same code, content and settings give a complete, correct picture on both. It does not mean identical pixels or an identical feature list. The quality target is photorealistic, AAA-class rendering on capable hardware. Never hold a technique back because one backend or a weaker device cannot run it.
+Run `pnpm install --frozen-lockfile --ignore-scripts` once, with Node 24. Builds go under `out/`. `./dev list` (`dev.cmd list` on Windows) shows every player and task.
 
-- **Keep a shared baseline.** Every game must be playable and look finished with techniques that run on all three backends. The starter's defaults and everything a player needs to read the game (silhouettes, contact, light direction) belong to this baseline.
-- **Add capability tiers above it.** A technique that needs ray tracing, mesh shaders, bindless resources, more bindings, more memory or a faster GPU may run on one backend or on capable adapters only. Prefer a version that runs on all three when it reaches comparable quality. Do not weaken the better path to match the weaker one.
-- **Fall back automatically.** The game asks for an effect once, with the same setting on every platform. The renderer checks the adapter's capabilities, not the platform's name, and picks the best supported technique. Where the enhanced technique is unavailable, the nearest shared technique draws. Never leave a missing surface or a black frame, and never make the game handle a refusal for hardware reasons. Report the active technique in the state that tools and the game can read. No fallback is silent.
-- **Design the pair together.** Land an enhanced technique with its fallback. In its guide name both, what each needs, what each costs and what a player loses on the fallback. Keep lighting intent, exposure and colour close enough that one set of content works on all three.
-- **Test each path where it runs.** Check the enhanced path on capable hardware in motion. Check the fallback on all three backends, and force it on capable hardware too. A change of device or quality during play must keep the last good frame. Cross-backend image limits apply between like techniques. Compare an enhanced tier with its own reference, not with its fallback.
-- **State reach honestly.** Keep the [feature matrix](docs/features.md) and the [Vulkan test log](docs/progress.md#bring-up-native-vulkan) clear about where each technique runs and what draws elsewhere.
+| You changed | Run |
+|---|---|
+| Anything | `pnpm lint`. It needs a C++ compiler, but no graphics card |
+| The core, shared code or an example | `make check` |
+| An [optional module](engine/README.md#choose-modules), such as sound or animation | `make portable`. `make check` leaves these out |
+| A shader, pass or adapter | Also [compare the pictures of all three APIs](CONTRIBUTING.md#compare-pictures-between-the-apis) |
 
-**Owner decision · 23 December 2026.** The [TypeScript package](docs/typescript.md) is a browser-only way to use the renderer. "One game build runs on Windows and in the browser" stays a promise for C++ games. Generate its options from the C++ headers, keep the hand-written part small and never add a renderer feature there that C++ does not have.
+For a quick check, run [one test](ARCHITECTURE.md#a-test), or the rules alone with `node --test tools/architecture.test.mjs tools/boundary.test.mjs`.
 
-This does not reopen the WebGPU-only decision. A browser fallback is always another WebGPU technique.
+## Where to look
 
-## Develop on all three backends
+| When you | Go to |
+|---|---|
+| Add an effect | [On the scene](ARCHITECTURE.md#an-effect-on-the-scene) or [on the finished picture](ARCHITECTURE.md#an-effect-on-the-finished-picture) |
+| Add a setting or a public call | [A setting with its fallback](ARCHITECTURE.md#a-setting-with-its-fallback), [a public call](ARCHITECTURE.md#a-public-call) |
+| Change something else in a frame | The tasks in [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Look for a crash or a wrong picture | [Find a fault](ARCHITECTURE.md#find-a-fault) |
+| Write C++, a shader or a comment | [Coding conventions](docs/engineering/conventions.md) |
+| Write a guide, the README or a record | [Documentation](docs/engineering/documentation.md) |
+| Set a limit, or judge a picture or time | [What a limit asks for](docs/qualification.md#what-a-limit-asks-for) |
+| Open a pull request or update a generated file | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
-**Owner decision · 30 December 2026.** Develop, test and document each renderer feature in parallel for Windows D3D12, browser WebGPU and native Vulkan. Select [native Vulkan](engine/device/README.md#try-vulkan) in a separate build with `-DENGINE_VULKAN=ON` (legacy alias `-DENGINE_EXPERIMENTAL_VULKAN=ON`). Windows defaults to Direct3D 12 and browsers stay WebGPU-only.
+## Done
 
-- **Design one public call.** Carry changes to scene data, bindings, shaders, staging and resource lifetime through all three implementations in the same change. Check DXIL, WGSL and SPIR-V when the shared shader changes.
-- **Plan for device limits.** Name the capability an enhancement needs. Test automatic selection, the fallback and recovery. If a caller explicitly requires an unavailable capability, report the reason and the supported alternative.
-- **Check the same result.** Add matching regression tests and an off control. Always test all applicable backends, running the relevant [Vulkan checks](docs/progress.md#bring-up-native-vulkan) alongside the D3D12 and hardware WebGPU checks. Record the adapter, active technique and outcome on each. A skipped device check stays open.
-- **Document each backend.** In the feature guide describe activation, cost, limits and fallback on all three. Link the runnable example and record the actual tested scope in the [test log](docs/progress.md). Keep platform coverage and unverified hardware separate from [production qualification](docs/qualification.md).
+- The checks for your change pass, for shared code and shaders on all three APIs. Name what you could not run, and a reviewer runs it before the merge. It stays open only if no contributor has the hardware.
+- You have watched a visible change in motion on a graphics card, with the feature on, off and on its fallback.
+- The guide, the example and the tests changed with the behaviour. What users will notice has a line in the [changelog](CHANGELOG.md).
 
-## What we are building
-
-RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to light an original scene, animate its characters and ship the same game code and shaders across native and browser builds, with richer techniques where the hardware allows. Keep the underlying library useful for applications with their own passes, simulations and offline tools. The game owns its window, loop, rules and content.
-
-**Owner decision · 25 December 2026.** [Input](docs/input.md) is an optional module, as [sound](docs/sound.md) is. It listens to the window that the game owns and never takes over the loop. A game that does not link it pays nothing, and one with a window library of its own can feed it events.
-
-**Owner decision · 25 December 2026.** [Physics](docs/physics.md) is an optional module too, built on Jolt Physics behind an interface of our own. No type of Jolt appears in a public header. A game that does not link it pays nothing: no download, no build time and no work in a frame. A game can use another physics library, and nothing in the renderer may depend on this one.
-
-**Judge quality in a moving game.** Look for readable silhouettes in changing light, stable fine detail while turning, contact between moving characters and the world, responsive controls and predictable frame cost. A showcase with custom passes can establish an art direction. Verify reusable quality on the stock path with unrelated content. Point contributors to [the rendering paths](docs/game-api.md), [the work order](docs/roadmap.md#work-order) and [the acceptance criteria](docs/qualification.md).
-
-## Keep one way to start
-
-- **Choose the caller first.** For a new game, begin at the [starter](examples/starter/README.md). For an existing loop, use Stage with Pipeline for changing scenes, Device for a submitted forward packet, or the render core for a custom encoder. Extend the existing entry point before adding a second wrapper or a new option. Keep setup separate from per-frame work.
-- **Review a public call as a user.** Show the minimum includes, CMake targets, shader staging, caller-owned data and an observable result. State units, defaults, lifetime of every borrowed view, invalidation, update order and how failure is reported. Handle edits must reject stale or foreign objects. Name the affected asset or setting on input errors. Test one ordinary mistake and recovery, including whether the last good frame can still be drawn.
-- **Make cost visible.** State what allocates, uploads, recompiles or synchronizes. Keep optional work off the default path. Document unsupported combinations in the [compatibility table](docs/game-api.md#which-features-work-together). Measure first use separately from steady play. A faster isolated pass does not excuse a hitch during an edit or a camera turn.
-- **Maintain one contract.** The [module table](engine/README.md#choose-modules) owns target selection. Keep the [starter source](examples/starter/template/main.cpp) and owning guide in sync. For API changes run the smallest example from a separate CMake parent using only the engine directory. Update the table and test when a target changes. Avoid needless renames. Explain any migration and keep the old path working where possible.
-
-## The README is the front page
-
-**Owner decision · 20 December 2026.** [README.md](README.md) is for someone who has never seen RaySynapse. It shows what the renderer looks like, says what you get and leads to a running game. It is not a log, a manual or a place to announce work.
-
-- **The outline is fixed.** A title block with badges and navigation, one hero image, then these sections in this order: Why RaySynapse, Quick start, Features, Gallery, Documentation, Platforms, Project status, Contributing, Licence. Do not add, rename, reorder or nest sections. A change to the outline is an owner decision. Make it together with [the README test](tools/readme.test.mjs) and say why.
-- **New work goes in a guide.** Describe a feature in its guide under `docs/` or in its example's README and list it in the [feature matrix](docs/features.md). Edit the README only when a newcomer needs to know: a new platform, a changed first command, or a capability that fits one of the six feature rows as a few linked words. Never add release notes, measurements, dates, task IDs, test results, API snippets, option lists or troubleshooting.
-- **Write for a first-time reader.** Use short sentences and plain words. Link every claim to the guide that proves it, and keep it consistent with the feature matrix. State limits plainly in Platforms and Project status.
-- **Images are real frames.** Use only captures from a running player. Label examples that add custom passes or use experimental paths beside the image. Give every image alt text and link it to a live page where one exists. The test pins the image set. Replace a capture only with a better one of the same kind.
-- **Keep it short.** The test limits the page, each section, the single code block and the badges, and checks every link and anchor. When a section is full, move detail into a guide. Do not raise a limit to make room.
-- Run `node --test tools/readme.test.mjs` after any README edit.
-
-## Guides have one shape
-
-**Owner decision · 20 December 2026.** The guides are for someone making a game. Each page says what you get, how to turn it on, what it costs and where it stops. Everything else belongs in the engineering record.
-
-- **One map.** The table in [map.mjs](docs/map.mjs) is the only navigation. Its groups are fixed in this order: Start, Features, Reference, Examples, Project. Sections inside Features are Light, Image, Materials, Characters, Worlds, Effects and Game kit. A new group or section is an owner decision. Every row has a short title and one plain line that says what the reader gets. A page's address never changes.
-- **Add a page only for something a reader can use.** A feature a game can turn on gets one feature guide, one row in the [feature matrix](docs/features.md) and one row in the map, in the same change. A new option, tier or fallback of an existing feature extends that feature's guide. A new example gets its README under Examples. Never add a page for a task, an experiment, a review, a plan or a measurement.
-- **A feature guide has five parts, in this order.** One opening paragraph of at most 60 words that says what you get. Then exactly four sections. `Turn it on`, or `Use it` for a module you call, with the lines to change. `Cost`. `Limits`, with what draws instead on the fallback. `When it fails`, with each error and what to do. A separate task is a `###` heading inside a section. Use the feature's everyday name in the title. Explain a term once or link the [glossary](docs/glossary.md). `node tools/guides.mjs <id>` checks a guide and [the manual test](tools/manual.test.mjs) checks them all.
-- **Keep the evidence out of the guide.** Measured numbers, dates, hardware lists, task IDs, trial history, failed approaches and review notes go in the [test log](docs/progress.md) or under `docs/engineering/`. How a technique works inside goes in [How the features work](docs/engineering/how-it-works.md), one section per guide. The guide states the conclusion in one sentence and links the record. Records are built and searchable but stay out of the sidebar. List a new record in the `Engineering record` rows.
-- **Edit before you add.** When you touch a guide, remove what a game developer does not need: history, internal names, repeated warnings, a second explanation of the same step. A guide that grows past what its five parts need is split by feature, never by date or by phase.
-- **The API reference is generated.** `node tools/digest.mjs` writes [docs/api](docs/api/index.md) from the public headers. Never edit those pages by hand. Document a function in its header comment. A new module gets a row in the map. Every [recipe](docs/recipes/index.md) compiles and becomes a page by itself.
-- Run `node --test tools/manual.test.mjs` after any change to a guide or the map.
-
-## One version, one release
-
-**Owner decision · 20 December 2026.** A release is one version, one annotated `v<version>` tag and one release page. The renderer, the web viewer, the source archive, the C++ SDK, its vcpkg port, its Conan recipe and, since 23 December 2026, the TypeScript package on npm all carry that version. Do not add a second version line, tag prefix or release page for a package, a language binding or a tool.
-
-- **Three channels on that one line.** A version is an alpha, a beta or stable, as [the release guide](docs/releases.md#channels) defines them: `0.2.0-alpha.3`, then `0.2.0-beta.1`, then `0.2.0`. A channel never gets its own tag prefix, page or package name. Moving up a channel is an owner decision.
-- **Follow the one checklist.** [Maintain a release](docs/releases.md#maintain-a-release) is the only procedure. `node packaging/release.mjs` makes every file from the release commit and [names.mjs](packaging/names.mjs) fixes the tag and file names. Add a new channel to that script and that checklist. Never write a second procedure.
-- **Release only when the owner asks.** Tag the exact tested commit, wait for tag CI and attach every file in one step. Push `main` after the published downloads are verified.
-- **npm gets the file that was tested.** The release page holds the package and [npm.yml](.github/workflows/npm.yml) publishes that same file when the page goes live. Never publish from a tag, a branch or a computer, except [the first version](docs/releases.md#the-first-npm-release).
-- **Test before publishing.** CI installs the SDK archive of every commit with vcpkg and Conan, so keep that job green between releases. Run `node packaging/candidate.mjs` on Windows before the tag exists. The workflow that runs when the release reaches `main` confirms the downloads. It is not the first test.
-- **Published means frozen.** Never replace a file, move a tag or change a published registry entry. Ship a correction as a new version. A fix to packaging alone uses the package manager's own revision.
-- **Keep every version checked.** [The release test](packaging/release.test.mjs) compares each version string, download link and registry entry. Add a new place to it in the same change.
-
-## Prioritize playable games
-
-Start with [what works and the work order](docs/roadmap.md#building-a-game), then read the relevant [result](docs/progress.md). Pick one task a developer or player will be able to do. Name the affected project, public entry point and the smallest test that will decide it. Prefer fixing a broken game workflow, missing content, obvious defects in normal play or a repeatable frame budget miss over polishing a single close-up. Reuse existing scenes.
-
-- **Get it into a player early.** Keep a working fallback. Show the change in ordinary motion, check its cost and exercise the off path. Use the existing controls and focused regression tests to fix a visible defect or close a documented qualification gap each cycle. Build debugging and profiling tools that a game developer can use in their own game. Do not build one only to study a single defect. Stop when the result changes the decision.
-- **Stop a stalled approach.** After two failed variations on the same defect, or at the first checkpoint with no new decision, stop tuning. Count attempts across agents and sessions. Check the earliest divergence, the reference and an actual implementation. Do not restart the same sweep with more samples, a new weight or a different scene.
-- **Move on in the same session.** As soon as an issue proves narrow, save one [parked entry](docs/roadmap.md#parked-issues) with scope, evidence, workaround and a concrete reason to reopen. Put numbers, repro and failed approaches in the test log. Within the assigned scope, take the next independent task in the work order. Elapsed time or a new session alone never reopens an issue. For crashes, data loss, missing geometry, unsafe fallback or a serious gameplay regression, protect users first. Disable or revert the affected change, keep the blocker visible and change approach or get a focused review.
-- **Delegate outcomes.** Give each agent a distinct path, test, stop condition and handoff. Check the implementation, reproduce the deciding result and redirect stalled work. Reuse matching evidence by revision and inputs. Do not schedule duplicate benchmarks or overlapping GPU measurements.
-- **Report game use and qualification separately.** Say what changed in a player, how to try it, remaining limits and the next decision. Reserve the full matrix for a viable candidate or a release. Keep the [production gates](docs/qualification.md) intact. A parked failure still blocks the claim it contradicts.
-
-## Set the bar at what ships
-
-**Owner decision · 21 December 2026.** Work is done when it is at least as good as what the industry ships. It does not have to be perfect. This holds for every exit, gate and "done means" you write: a phase, a roadmap row, a task for another agent.
-
-- **Find the bar before you freeze a limit.** If you do not know what the industry reaches, search for it: primary research, a vendor's released technique, a shipped engine or game. Then measure one shipped reference on our own scene, on the same sequence. Keep vendor code in the test host and out of `engine/`. Where no reference can run here, say so and use the best published result.
-- **Parity is the minimum.** An exit asks for equal or better than that reference on every row it was measured on, on each applicable backend, with no regression against our last pushed result. Go beyond it where that is cheap.
-- **Then look at it.** An independent review of real footage at normal speed and zoom must find nothing a player would notice. A number that passes while a player sees a flaw closes nothing. Watch it beside the shipped reference. A flaw the reference shows as strongly does not block. A person watching at real speed has the last word.
-- **Keep stricter limits apart.** A limit beyond the shipped bar is a stretch target. Record it and every miss. It belongs to [production qualification](docs/qualification.md) and never blocks an exit. If an ideal result cannot meet a limit, the limit is wrong: say so before tuning against it.
-- **Always leave a way to finish.** Scope the claim to a recommended setting. When a defect survives two attempts, narrow where the technique applies and let the fallback draw there. Do not start another round of tuning.
-
-## The renderer boundary is mandatory
-
-**Follow the [architecture contract](ARCHITECTURE.md).** Read it and the owning module guide before changing renderer code, shader recipes, dependencies, packaging or public APIs. Identify the applicable ARC rules, code owner, existing extension point, roadmap IDs and rejection test before editing. Include those constraints in delegated work.
-
-Keep shared rendering decisions in one owner. A new hardware operation needs capability checks, defined behavior on every applicable backend, an observable fallback and tests. Do not introduce a second scheduler, undeclared native dependency or new consumer tool requirement to work around an existing boundary.
-
-Review the staged diff against the contract. Report the rules, actual paths, failure controls, evidence and remaining limits. A skipped required check stays open. Change a boundary only with a documented decision, compatibility analysis, independent review, positive and negative tests and matching updates to the contract, checks, guides and examples. Remove obsolete exceptions and implementations when their replacement is proven. Never broaden an exception just to pass a check.
-
-RaySynapse renders content supplied by the caller. A new scene, model, material style or effect must be possible without changing the engine. A new project starts with an empty scene. Keep `engine/` independently buildable and generic.
-
-- **Renderer primitives** include buffers and draws, mesh and image import, material and light descriptions, transforms, cameras, simulation and sampling kernels, sorting, compositing and explicit extension points. Accept caller data. Choose neutral defaults, state units and limits and reject invalid inputs before submission.
-- **Hosts own authored content.** Put meshes, textures, animation clips, sound, effect recipes, procedural asset generators, object placement, named presets, artistic curves, camera paths and project-specific shaders under `examples/<name>/` or in the consuming application. Do not copy them into the library, bake them into initializers, hide them behind a flag or rename a fixed recipe to sound generic. Never have the renderer reach back into an example at build or run time.
-- **Keep tests separate.** A minimal synthetic fixture for a numerical or import test may live with that test. The existing opt-in diagnostic studio is a test host. Keep its fixtures out of runtime targets and default scenes. New showcases go in `examples/`. No packaged art or audio under `engine/`.
-- **Review every change across the boundary.** Identify what the caller supplies, where it is validated and what is reusable with unrelated inputs. Exercise at least two materially different inputs and a disabled or empty case. Build the public API from a clean parent with only `engine/`. Reject changes that need a scene name, asset path, hardcoded shape count, palette, timing, emitter behavior or object ID to work. A documented hardware or storage limit must be independent of an example.
-- **Teach the primitive first.** Make the first public snippet use caller-owned data. Distinguish simulation from drawing. Link to the host’s source for a complete effect. For a breaking change include the replacement calls and affected versions. Check headers, shaders, bindings, build targets, exports, tests and published examples together.
-- Run `node --test tools/architecture.test.mjs tools/boundary.test.mjs`, `make check`, `pnpm lint` and affected device, consumer, documentation and packaging checks. The [boundary check](tools/boundary.test.mjs) catches known leaks. Review semantics as well. If a new leak is found, remove it and add a failing example to the check.
-
-## Contribution checks
-
-Use **adoption P1.1** for the game workflow and **rendering P1.1** for colour, for example. Always qualify overlapping IDs in reviews and handoffs. A local experiment, an example passing and a production phase passing are different claims.
-
-Run `make start` for the menu, or `./dev list` (`dev.cmd list` on Windows) in a script to find the runnable tasks. Players are declared once in [dev.mjs](tools/dev.mjs). Add `--dry-run` to a task to print its commands without running them. See [developer commands](docs/dev.md).
-
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) and the affected module guide. Keep the render core usable with GLM alone. Put application-specific logic in an example or host.
-- With every feature or behavior change, update its public guide, example and tests in the same change. Explain how to try it, what to expect, limits and recovery. Follow [Guides have one shape](#guides-have-one-shape). Update the [first steps](docs/start.md) and [the map](docs/map.mjs) when entry points change.
-- After a change to a public option or method of `Stage`, `Pipeline` or `Player`, run `node packages/raysynapse/generate.mjs` and `node packages/raysynapse/build.mjs --api`, then `node --test "packages/raysynapse/*.test.mjs"`. A new option reaches TypeScript by itself. The test names a new method that needs a decision in [bindings.mjs](packages/raysynapse/bindings.mjs).
-- Run `make check` for the portable suite and `make games` for every browser game. See [the web tools](docs/build.md#build-the-browser-games) it needs. Verify changed rendering paths on hardware, including motion. Identify custom shaders and experimental paths. Keep generated art separate from real player captures.
-- Keep the [roadmap](docs/roadmap.md) and [test log](docs/progress.md) in sync. For a renderer algorithm, review primary research and shipped implementations before choosing alternatives. Set the exit as [the bar at what ships](#set-the-bar-at-what-ships) describes, then freeze the [comparison and budgets](docs/qualification.md) before tuning. Deliver a hands-on example, a recovery path and explicit supported settings. Inspect real motion and measure [all three backends](#develop-on-all-three-backends) on hardware. For a tiered technique measure the enhanced path and its fallback. Preserve failed trials and original thresholds. Every interactive test scene supports backtick to enter free flight and return to the previous camera.
-- Document new dependencies and assets in [NOTICES.md](NOTICES.md). Keep build output under `out/`. Commit only intended, reviewed web media. Never bundle private project content or credentials.
+Add a line here only if almost every task needs it, it was needed more than once, and neither the code nor a test can show it. Correct or remove an untrue line in the same change.

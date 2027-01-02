@@ -59,7 +59,7 @@ void psCutDepth(Varying i
     if(cutawayHole(a,i.position,i.clip.xy,0.)) discard;
 #endif
 #ifdef REFLECT
-    // A mirrored view cuts what stands behind its plane, as psScene does.
+    // A mirrored view removes what lies behind its plane, as psScene does.
     if(frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && alpha<.5))) discard;
 #endif
 }
@@ -68,7 +68,7 @@ void psCutDepth(Varying i
 [ForceInline]
 void coverSurface(float3 position,float2 pixel,__constref Instance a,__ref Surface s) {
 #ifdef PHOTOMETRIC
-    // What is seen through anyway thins out evenly.
+    // Transparent surfaces fade evenly.
     [branch] if(a.surface.w<0) s.base.a*=1-cutawayAt(a,position);
     else if(cutawayHole(a,position,pixel,1./512.)) discard;
 #endif

@@ -12,7 +12,7 @@
 namespace engine::gpu::passes::particles {
 namespace fx = engine::device::particles;
 
-// What the programs of particles.slang share, and the two more of particle-interactions.slang.
+// Bindings of particles.slang, and the two additional ones of particle-interactions.slang.
 inline constexpr rhi::Slot SLOTS[]{{.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
                                    {.number = 1, .access = rhi::BindingAccess::storageRead, .place = 1},
                                    {.number = 3, .access = rhi::BindingAccess::storageReadWrite, .place = 3},
@@ -20,27 +20,27 @@ inline constexpr rhi::Slot SLOTS[]{{.number = 0, .access = rhi::BindingAccess::u
                                    {.number = 6, .access = rhi::BindingAccess::storageWrite, .place = 6},
                                    {.number = 2, .access = rhi::BindingAccess::storageRead, .place = 2},
                                    {.number = 5, .access = rhi::BindingAccess::storageReadWrite, .place = 5}};
-inline constexpr std::size_t PLAIN = 5; // Of them without contacts.
+inline constexpr std::size_t PLAIN = 5; // Number of bindings without contacts.
 
 struct Pool {
     unsigned count;
     float step;
-    unsigned triangles; // The most that a receiver can have.
+    unsigned triangles; // Largest number of triangles of a receiver.
     bool contacts, moving;
 };
 
-// The particles of a host, which sends each list by itself and draws them when it likes. A list either loads records or
+// The particles of a host, which submits each list itself and decides when to draw them. A list either loads records, or
 // steps the pool and sorts it for a camera.
 //
-// Whatever is wrong with an input is refused before anything changes. submitted() makes a list count once the queue has it.
-// One that never gets there changed nothing: the clock, a pose on its way and the order stay for the next try.
+// Invalid input is refused before any state changes. submitted() commits a list after its submission. An abandoned list
+// changes nothing: the clock, a pending pose and the order stay as they were.
 template<rhi::EffectDevice Gpu>
 class Batch {
   public:
     using Source = typename Gpu::Source;
     using Buffer = typename Gpu::Buffer;
 
-    // `program` makes one from its description. A pool without slots needs none.
+    // `program` creates a kernel from its description. A pool without slots needs none.
     Batch(Gpu& gpu, const Pool& of, auto&& program) : pool(of), sizes(fx::layout(of.count, true)) {
         if (!std::isnormal(pool.step) || pool.step <= 0 || pool.step > 1)
             throw std::invalid_argument("Particle step must be positive and at most one second");
@@ -67,11 +67,11 @@ class Batch {
             kernels.back() = make(fx::interactionEntry, std::size(SLOTS));
         rows.resize(fx::SNAPSHOTS);
         constants = gpu.block({rows.size() * sizeof(Row), "Particle steps"});
-        // A program without contacts has other tables than the one with them, which runs in steps alone.
+        // Programs without contacts use a smaller table than the one with contacts, which is used for steps only.
         tables.create(gpu, 1, fx::SNAPSHOTS + (pool.contacts ? fx::MAX_STEPS : 0), std::span(SLOTS).first(pool.contacts ? std::size(SLOTS) : PLAIN), 0);
     }
 
-    // Copies what the caller has. The rules go with the next list, and the pool starts again.
+    // Copies the input. The rules take effect with the next list, and the pool is reset.
     void interact(std::span<const fx::Triangle> mesh, std::span<const fx::Child> chain, float friction) {
         if (!pool.contacts)
             throw std::invalid_argument("Create the batch with particleInteract to use interactions");
@@ -82,7 +82,7 @@ class Batch {
         unsent = contacts ? 0 : NONE;
         reset();
     }
-    // Copies both poses. The first step after this moves from one to the other, and the last one stays installed.
+    // Copies both poses. The next step interpolates from one to the other, and the last pose stays in effect.
     void move(std::span<const fx::Triangle> before, std::span<const fx::Triangle> after) {
         if (!pool.moving || !contacts)
             throw std::invalid_argument("Enable moving particles and install the triangle mesh first");
@@ -92,12 +92,12 @@ class Batch {
     }
     void reset() noexcept { clock = 0, pending = sorted = false; }
 
-    // Records that replace tick 1. False without slots for them.
+    // Checks records that replace tick 1. Returns false if the pool has no slots.
     [[nodiscard]] bool prepare(std::span<const fx::Particle> records) const {
         fx::validateRecords(records, roots());
         return pool.count;
     }
-    // Then copies them. Slots without a record are empty.
+    // Copies them. Slots without a record are empty.
     void load(Gpu& gpu, typename Gpu::Recorder& recorder, std::span<const fx::Particle> records) {
         recorded = Work::none;
         const auto known = std::as_bytes(records);
@@ -121,14 +121,14 @@ class Batch {
         recorded = Work::load;
     }
 
-    // For `readable` below. `same` tells whether a buffer of the pool is the one that a flow names.
+    // Checks for `readable` below. `same` tells whether a pool buffer is the one that a flow uses.
     void refuseOwn(auto&& same) const {
         for (const Buffer* own : {&particles, &keys, &counts, &hits, &rules})
             if (same(*own))
                 throw std::invalid_argument("Particle flow cannot alias batch buffers");
     }
-    // False when there is nothing to do: without slots, or for a pause before the first tick. `readable` says how many cells
-    // the program can read of a flow, and refuses one that it cannot.
+    // Returns false if there is nothing to do: no slots, or a pause before the first tick. `readable` returns the number of
+    // cells that the program can read from a flow, or throws if it cannot read it.
     template<class Input>
     [[nodiscard]] bool prepare(const Input& input, auto&& readable) {
         recorded = Work::none;
@@ -139,7 +139,7 @@ class Batch {
         rows[0].frame = frame;
         return true;
     }
-    // Then the draw reads the pool, the order and its arguments. Whoever has the flow keeps it until the list is over.
+    // The draw then reads the pool, the order and its arguments. The owner of the flow keeps it until the list is complete.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const std::optional<Source>& flow) {
         using enum rhi::State;
         begin(recorder);
@@ -157,7 +157,7 @@ class Batch {
             fx::setSnapshot(frame, work, clock, pool.step, pool.moving, pending);
         });
         if (auto next = flow ? *flow : gpu.source(still); !(next == air))
-            tables.unbind(), air = std::move(next); // The tables of longer lists would keep the last one.
+            tables.unbind(), air = std::move(next); // The tables of longer lists would keep the previous flow alive.
         const auto numbers = gpu.write(constants, std::as_bytes(std::span(rows).first(used + 1)), false);
 
         const std::array<const Buffer*, 4> own{&counts, &keys, &particles, &hits};
@@ -194,7 +194,7 @@ class Batch {
         recorded = Work::run;
     }
 
-    // Once the queue has the list. One that was not recorded changes nothing.
+    // Call after submission. Has no effect if nothing was recorded.
     void submitted() noexcept {
         const auto work = std::exchange(recorded, Work::none);
         if (work == Work::none)
@@ -210,26 +210,26 @@ class Batch {
     [[nodiscard]] unsigned roots() const noexcept { return contacts ? unsigned(plan.shape[0]) : pool.count; }
     [[nodiscard]] bool ready() const noexcept { return sorted; }
     [[nodiscard]] bool interacting() const noexcept { return contacts; }
-    // Of each slot, with a report of its last hit behind them all when the receiver moves.
+    // Bytes per slot, including the report of its last hit if the receiver moves.
     [[nodiscard]] std::uint64_t hitBytes() const noexcept { return pool.moving ? 32 : 16; }
 
     const Pool pool;
     const fx::Layout sizes;
-    // The host draws from these, and may read what the programs counted.
+    // The host draws from these buffers, and may read the counters.
     Buffer particles, keys, counts, hits;
     Buffer rules;
 
   private:
     static constexpr std::size_t NONE = ~std::size_t(0);
     enum class Work : std::uint8_t { none, load, run };
-    // The constants of one step or digit start at a multiple of 256.
+    // Constants of one step or digit, aligned to 256 bytes.
     struct Row {
         fx::Frame frame;
         std::array<std::byte, 192> rest{};
     };
     static_assert(sizeof(Row) == 512);
 
-    // New memory holds no zeros everywhere, and each program could read all that it can write.
+    // New memory is not zero everywhere, and each program can read whatever it can write.
     void begin(typename Gpu::Recorder& recorder) {
         if (!fresh)
             return;
@@ -239,18 +239,18 @@ class Batch {
             recorder.zero(hits);
     }
 
-    Buffer still; // A flow of nothing, for the slot that a program without a flow never reads.
+    Buffer still; // An empty flow, bound when there is none. Programs without a flow never read it.
     std::array<typename Gpu::Kernel, fx::entries.size() + 1> kernels; // The last one steps with contacts.
     typename Gpu::Block constants;
     rhi::LiveTables<Gpu> tables;
-    Source air; // The flow in them.
-    std::vector<Row> rows; // One for each step and digit. The first one is there from prepare() on.
+    Source air; // The flow bound in the tables.
+    std::vector<Row> rows; // One per step and digit. The first exists from prepare() on.
     fx::InteractionPlan plan;
-    std::size_t unsent = NONE; // The first of its records that the graphics card does not have.
+    std::size_t unsent = NONE; // Index of the first record that is not uploaded.
     fx::BatchUpdate update{};
     unsigned clock = 0, steps = 0;
-    bool contacts = false, pending = false, sorted = false; // A pose waits for the next step. The arguments belong to this pool.
-    bool fresh = true; // No list was sent.
+    bool contacts = false, pending = false, sorted = false; // `pending`: a pose waits for the next step. `sorted`: the draw arguments belong to this pool.
+    bool fresh = true; // No list was submitted yet.
     Work recorded = Work::none;
 };
 } // namespace engine::gpu::passes::particles

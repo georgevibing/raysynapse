@@ -12,7 +12,7 @@
 #include <dlfcn.h>
 #endif
 
-// Vulkan has no tool of its own here. RenderDoc records it when it started the program.
+// Vulkan has no programmatic capture API here. RenderDoc captures if it has started the process.
 namespace engine::gpu::detail {
 RenderDocEntry renderDocEntry() noexcept {
     constexpr auto name = "RENDERDOC_GetAPI";
@@ -22,7 +22,8 @@ RenderDocEntry renderDocEntry() noexcept {
 #else
     auto entry = reinterpret_cast<RenderDocEntry>(dlsym(RTLD_DEFAULT, name));
 #ifdef RTLD_NOLOAD
-    // A loader can keep the names of a layer to itself. This only finds a library that is already in the program.
+    // dlsym does not find symbols of a library loaded with RTLD_LOCAL. RTLD_NOLOAD returns the library only if it is
+    // already loaded.
     for (const auto* object : {"librenderdoc.so", "libVkLayer_GLES_RenderDoc.so"})
         if (auto* const library = entry ? nullptr : dlopen(object, RTLD_NOLOAD | RTLD_NOW)) {
             entry = reinterpret_cast<RenderDocEntry>(dlsym(library, name));

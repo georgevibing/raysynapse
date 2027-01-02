@@ -8,6 +8,6 @@ enum class UpscaleGroupStatus { loading, ready, failed };
 // caller's loop. Copies all programs into the requested shader directory before
 // returning ready. No call is made for an absent Quality::upscale.
 [[nodiscard]] UpscaleGroupStatus upscaleGroup(const std::filesystem::path& shaderDirectory, std::string& error);
-// The next call fetches again after a failure. A host that installs the programs itself keeps its own answer.
+// After a failure the next call fetches again. A host that installs the programs itself keeps its own result.
 void forgetUpscaleGroup(const std::filesystem::path& shaderDirectory);
 }

@@ -5,8 +5,8 @@
 #include "input.hpp"
 
 namespace engine::input {
-// Pauses the game with one key and moves it by one frame with another. Call it after Devices::poll and before
-// TimeControl::advance. It does nothing while the player writes, for example in a console.
+// Toggles the pause with one key and advances by one frame with another. Call it after Devices::poll and before
+// TimeControl::advance. Ignored during text input.
 inline void drive(render::TimeControl& time, Devices& devices, Key pause = Key::p, Key step = Key::n) {
     devices.use(pause), devices.use(step);
     if (devices.writing())
@@ -20,7 +20,7 @@ inline void drive(render::TimeControl& time, Devices& devices, Key pause = Key::
             time.step();
     }
 }
-// Pauses and shows an earlier frame with one key, and a later one with another. Both go on while they are held.
+// Steps to an earlier and a later frame of the history. Both repeat while held.
 inline void drive(render::DebugHistory& history, render::TimeControl& time, Devices& devices, Key back = Key::comma, Key forward = Key::period) {
     devices.use(back), devices.use(forward);
     if (devices.writing())

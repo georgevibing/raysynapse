@@ -25,14 +25,16 @@ class LobeMaps {
     Pool pool;
 };
 
-// The scene sets of a camera for surfaces that sample the copy of the solid scene: its picture, its distance, and the
-// motion that was copied for glass with reflections.
+// Scene sets of a camera for surfaces that sample the copy of the opaque scene: its colour, its distance, and a motion
+// copy for transmissive surfaces with reflections.
 class CopySets {
   public:
     using Picture = passes::transparency::SceneCopy<EffectContext>::Picture;
-    // `history` keeps the copied motion. Without it glass takes the motion that the scene has bound.
+    // With `history`, the copied motion is stored there. Otherwise transmissive surfaces use the motion that the scene
+    // binds.
     CopySets(Context&, VkDescriptorSetLayout, const passes::scene::SceneTable&, Picture, const std::array<Image, 2>* history);
-    // Before the view records. `scene` is its set of this frame, and `write` the image of its history that the resolve writes.
+    // Call before the view is recorded. `scene`: its set for this frame. `write`: the history image that the resolve
+    // writes.
     void prepare(VkDescriptorSet scene, unsigned write, bool reflecting);
     [[nodiscard]] VkDescriptorSet set(bool glass, bool behind) const;
     [[nodiscard]] bool paired() const { return glassy; }

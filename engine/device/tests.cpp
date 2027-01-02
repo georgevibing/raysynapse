@@ -419,6 +419,46 @@ void bends() {
     rejects([&] { (void)job.groups(133, 130); });
 }
 
+void qualityRanges() {
+    using namespace engine::gpu;
+    Quality q{.photometric = true};
+    require(q.anisotropy == 16, "The sharpest filter is the default");
+    for (const unsigned n : {1u, 3u, 16u}) {
+        q.anisotropy = n;
+        detail::validateQuality(q);
+    }
+    for (const unsigned n : {0u, 17u}) {
+        q.anisotropy = n;
+        rejects([&] { detail::validateQuality(q); });
+    }
+    q.anisotropy = 16;
+    for (unsigned i = 0; i < 40; ++i) // The list has no fixed length, with and without lobes.
+        q.shaders.push_back("look_" + std::to_string(i));
+    detail::validateQuality(q);
+    q.lobes = true;
+    detail::validateQuality(q);
+    q.shaders.push_back("look_0");
+    rejects([&] { detail::validateQuality(q); });
+
+    // Values that only scale have no upper end. Each error names the field, the value and the range.
+    Finish finish{.defocus = 400, .shutter = 20};
+    detail::validateFinish(finish);
+    const auto names = [&](const char* what) {
+        try {
+            detail::validateFinish(finish);
+        } catch (const std::invalid_argument& e) {
+            return std::string(e.what()).contains(what);
+        }
+        return false;
+    };
+    finish.maxBlurPixels = 200;
+    require(names("Finish::maxBlurPixels is 200. Use 1 to 128 pixels"), "A range names the field, the value and the limits");
+    finish = {.shutter = -1};
+    require(names("Finish::shutter is -1. Use a finite number of at least 0"), "A scale names its lower end");
+    finish = {.contrast = std::numeric_limits<float>::quiet_NaN()};
+    require(names("Finish::contrast"), "No number is refused by name");
+}
+
 void mirroredViews() {
     using namespace engine::gpu;
     Quality q{.photometric = true};
@@ -872,7 +912,7 @@ void diffuseChanges() {
             "Visibility sweeps have finite ordered local bounds");
 }
 
-// Which trees of probe light an edit leaves alone.
+// Trees of probe light that an edit leaves valid.
 void diffuseEdits() {
     using namespace engine;
     using namespace engine::gpu::detail;
@@ -943,7 +983,7 @@ void diffuseEdits() {
     require(diffuseKept(whole, {}, true) && diffuseKept(beside, {}, true) && !diffuseKept(apart, {}, true), "Nobody names a change of Scene::levelIndices");
     const Range several[]{{0, 2}, {15, 1}, {6, 1}};
     require(!diffuseKept(whole, {.vertices = several}, false), "Every range counts");
-    // Clusters bring their own positions. The mesh still says how round they are.
+    // Clusters have their own positions. The mesh still determines how round they are.
     const render::clusters::Data data;
     const auto cut = diffuseUse(scene, {{}, &data, .1f, true}, scene.draws[1]);
     require(!cut.apart && !cut.list.count && cut.whole.count == 6 && diffuseKept(cut, {}, true) && !vertices(cut, {5, 1}), "A cut of clusters");
@@ -952,7 +992,8 @@ void diffuseEdits() {
     require(diffuseKept(lost, {}, true) && vertices(lost, {0, 20}), "A mesh outside the scene has nothing to follow");
 }
 
-// Live light traces the simplest version of a mesh that stays close enough, wherever the version comes from.
+// Dynamic diffuse light traces the coarsest level of a mesh within its error limit, from any source of
+// levels.
 void diffuseMeshes() {
     using namespace engine;
     using namespace engine::gpu::detail;
@@ -1012,7 +1053,7 @@ void diffuseMeshes() {
                 diffuseSource(scene, 0, {}, .13f).error == diffuseSource(scene, 0, {}, .24f).error,
             "Copies of about one size share a cut");
     {
-        // The two fine triangles are in a file, so the light keeps to the one that is here.
+        // The two fine triangles are in a file, so the light uses the resident level.
         struct Nowhere final : render::clusters::Source {
             void ask(std::uint64_t, std::uint32_t) override {}
             State take(std::uint64_t, std::vector<std::uint32_t>&) override { return State::none; }
@@ -1176,7 +1217,8 @@ void panelTranslation() {
     require(untouched(active), "A second emitter owns the lower bound words");
 }
 
-// A scene with more draws than live light sees keeps the large ones near the camera, and every light its walls.
+// A scene with more draws than the diffuse light can trace keeps the large ones near the camera, and the walls
+// around every light.
 void diffuseSets() {
     using namespace engine::gpu::detail;
     std::vector<DiffuseCandidate> all;
@@ -1217,7 +1259,7 @@ void diffuseSets() {
     std::vector<unsigned> order(set.order().begin(), set.order().end());
     std::ranges::sort(order);
     require(order.front() == 0 && order.back() == 127 && std::ranges::adjacent_find(order) == order.end(), "Each has one place in the order");
-    // The same again, unless the camera travels or something moves for good.
+    // The same selection, unless the camera travels or something moves permanently.
     const std::vector<unsigned> first(set.taken().begin(), set.taken().end());
     all[ground].low.y -= .01f;
     set.choose(all, {}, eye + glm::vec3(1, 0, 0), 128);
@@ -1226,12 +1268,13 @@ void diffuseSets() {
         for (int i = 0; i < 200; ++i) {
             set.choose(all, {}, eye + glm::vec3(reach * std::sin(float(i) * .3f), 0, 0), 128);
             require(reach > 2 || std::ranges::equal(first, set.taken()), "A camera that sways changes nothing");
-            // One that walks to and fro swaps bolts, never the ground or the walls of the lamp.
+            // A camera that moves back and forth exchanges bolts, never the ground or the walls of
+            // the lamp.
             for (unsigned k = ground; k < all.size(); ++k)
                 require(has(set, k), "What counts stays");
             require(!dark(set, lamp), "The lamp stays on");
         }
-    // Without room for the walls the lamp stands there and gives no light.
+    // Without capacity for its walls the lamp is skipped.
     DiffuseSet small;
     small.choose(all, {}, {30, 1.5f, -28}, 5);
     require(small.taken().size() == 5 && (!has(small, lamp) || dark(small, lamp)), "No light without its walls");
@@ -1251,7 +1294,7 @@ void diffuseSets() {
         require(has(lights, walls + i), "The walls of a local light");
 }
 
-// Every use of a part must ask for it. A part that is missed would leave its light or shadow out.
+// Every use of a part must request it. A missing part would omit its light or shadow.
 void cameraVersions() {
     using namespace engine::gpu::detail;
     Constants still{};
@@ -2774,13 +2817,12 @@ void finish() {
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
         rejectFinish({.focusDistance = bad});
-    for (float bad : {-.01f, 8.01f, nan, inf, -inf})
+    for (float bad : {-.01f, nan, inf, -inf}) {
         rejectFinish({.shutter = bad});
-    for (float bad : {-.01f, 128.01f, nan, inf, -inf}) {
         rejectFinish({.defocus = bad});
-        rejectFinish({.maxBlurPixels = bad});
     }
-    rejectFinish({.maxBlurPixels = .99f});
+    for (float bad : {-.01f, .99f, 128.01f, nan, inf, -inf})
+        rejectFinish({.maxBlurPixels = bad});
 
     // Disabled vs active packing, equality, and preservation across photometry/atmosphere.
     const gpu::Effects base{};
@@ -2801,6 +2843,14 @@ void finish() {
     require(!room.sharesHistory(base) && local.probes == room.probes &&
                 local.fog == glm::vec4(mist.fogColor, mist.fogDensity) &&
                 local.optics == glm::vec4(1.5f, 4.f, .25f, 16.f), "Room and lens uniform packing");
+    auto fast = room;
+    fast.finish.shutter = std::numeric_limits<float>::max();
+    gpu::detail::validateFinish(fast.finish);
+    require(gpu::detail::constants(packet, mist, fast, 512, UINT32_MAX).optics.z == 1e6f, "The longest shutter keeps streaks finite");
+    auto wide = room;
+    wide.finish.defocus = std::numeric_limits<float>::max();
+    gpu::detail::validateFinish(wide.finish);
+    require(gpu::detail::constants(packet, mist, wide, 512, UINT32_MAX).optics.y == 1e6f, "The widest lens keeps its blur finite");
 
     gpu::Effects normals = base;
     normals.finish.debug = gpu::Finish::shadedNormals;
@@ -2887,14 +2937,14 @@ void finish() {
     night.continuousLighting = true;
     require(night.sharesHistory(dusk), "A smoothly dimmed environment keeps colour history");
 
-    // Light that turns keeps less, so that shading does not trail far behind it.
+    // A turning light lowers the history weight, so that shading does not lag far behind it.
     const auto turned = [](float degrees) {
         const float a = glm::radians(degrees);
         return gpu::detail::turningMemory({0, -2, 0}, {std::sin(a), -std::cos(a), 0});
     };
     require(turned(0) == 1 && turned(.01f) > .99f && turned(1) > base.feedback, "A day keeps its whole history");
     require(std::abs(turned(3) - .7925f) < .001f && turned(90) < .12f, "A fast sun keeps less history");
-    // So does a picture that lightning lights, but not by day, far away, or while the flash fades.
+    // So does lightning, but not by day, at a distance, or while the flash decays.
     engine::render::OpenSky storm;
     storm.tier = engine::render::SkyTier::medium;
     storm.sun = {0, -1, 0};
@@ -3309,7 +3359,10 @@ void hostShaders() {
     std::vector<std::string> many;
     for (int i = 0; i < 17; ++i)
         many.push_back("s" + std::to_string(i));
-    rejects([&] { validateQuality(quality(many)); });
+    validateQuality(quality(many));
+    auto lobes = quality(many);
+    lobes.lobes = true;
+    validateQuality(lobes);
     const auto unsupported = [&](auto change) {
         auto q = quality({"toon"});
         change(q);
@@ -3516,10 +3569,6 @@ void lobes() {
     gpu::Quality occluded{.photometric = true, .lobes = true};
     occluded.ambientOcclusion = true;
     validateQuality(occluded);
-    gpu::Quality many{.photometric = true};
-    for (int i = 0; i < 16; ++i)
-        many.shaders.push_back("s" + std::to_string(i));
-    refused(many, "host shader");
 
     render::Scene scene;
     scene.materials.resize(4);
@@ -3761,8 +3810,11 @@ void outlines() {
     gpu::detail::validateOutlines(effects.outlines, .05f);
     rejects([&] { gpu::detail::validateOutlines(effects.outlines, -1); });
     for (const auto& wrong : {gpu::Outline{.line = {2, 0, 0, 1}}, gpu::Outline{.fill = {0, 0, 0, -1}},
-                              gpu::Outline{.width = 0}, gpu::Outline{.width = 17}})
+                              gpu::Outline{.width = 0}, gpu::Outline{.width = 255}})
         rejects([&] { gpu::detail::validateOutlines({&wrong, 1}, 0); });
+    effects.outlines[2].width = gpu::detail::widestOutline;
+    gpu::detail::validateOutlines(effects.outlines, 0);
+    require(gpu::detail::outlineReach(effects.outlines, marks) == 255, "The widest line uses all eight bits of the distance");
     gpu::Quality quality{.photometric = true};
     quality.outlineSamples = 4;
     gpu::detail::validateQuality(quality);
@@ -3823,7 +3875,8 @@ void debugShapes() {
     rejects([&] { gpu::detail::validateQuality(quality); });
 }
 
-// Soft holes in what hides a place: the setting, the maths the shaders share and the draws it picks.
+// Soft openings in occluders: the setting, the maths that the shaders share and the draws that it
+// selects.
 void cutaways() {
     using namespace engine;
     using cutawayMath::cutawayGrain;
@@ -3883,6 +3936,16 @@ void cutaways() {
                                     render::detail::packedCutaway(word) == cut && render::detail::packedBends(word) == bends &&
                                     render::detail::packedWeathers(word) == weathers,
                                 "Layers, reflections and the marks do not disturb one another");
+                        require(render::detail::packedWetting(word) == render::Wetting::automatic, "A material that says nothing is automatic");
+                        for (const auto wetting : {render::Wetting::sealed, render::Wetting::porous, render::Wetting::foliage}) {
+                            const float stated = render::detail::packLayers(layers, reflects, cut, bends, weathers, wetting);
+                            // The shaders read the bits 19 and 20. The half of an empty mask must survive beside them.
+                            require((std::uint32_t(std::abs(stated)) >> 19 & 3) == std::uint32_t(wetting) &&
+                                        render::detail::packedWetting(stated) == wetting &&
+                                        std::abs(stated) - std::abs(word) == float(std::uint32_t(wetting) << 19) && (stated > 0) == reflects &&
+                                        (std::uint32_t(std::abs(stated)) & 0x7ffff) == (std::uint32_t(std::abs(word)) & 0x7ffff),
+                                    "How a material gets wet does not disturb the rest");
+                        }
                     }
     std::vector<render::Instance> instances(3);
     instances[1].surface.w = .5f;
@@ -3945,6 +4008,7 @@ int main() try {
     hostShaders();
     hostPictures();
     bends();
+    qualityRanges();
     mirroredViews();
     probeFieldCuts();
     probeHitPrefix();

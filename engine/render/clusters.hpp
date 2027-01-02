@@ -1,6 +1,6 @@
 #pragma once
-// Clusters of triangles that a graphics card picks by itself, for Quality::virtualGeometry. The importer makes
-// them. engine/assets/cluster-pack.mjs has the same layout, and engine/device/shaders/clusters.slang reads it.
+// Triangle clusters with a level-of-detail hierarchy that the GPU selects from, for Quality::virtualGeometry. Built by
+// the importer. The layout is shared with engine/assets/cluster-pack.mjs and engine/device/shaders/clusters.slang.
 
 #include <algorithm>
 #include <cmath>
@@ -18,101 +18,102 @@
 
 namespace engine::render::clusters {
 constexpr std::uint32_t NONE = UINT32_MAX;
-constexpr std::uint32_t GROUP = 0x80000000u;   // Record::count of a group of clusters.
-constexpr std::uint32_t FANOUT = 32;           // Records below one node, and clusters in a group.
+constexpr std::uint32_t GROUP = 0x80000000u;   // Flag in Record::count for a group of clusters.
+constexpr std::uint32_t FANOUT = 32;           // Maximum children per node, and clusters per group.
 constexpr std::uint32_t TRIANGLES = 128, CORNERS = 128;
-constexpr std::uint32_t PAGE_WORDS = 32768;    // The largest page, 128 KB. A group lies in one page.
+constexpr std::uint32_t PAGE_WORDS = 32768;    // Maximum page size, 128 KB. A group never spans pages.
 constexpr std::uint32_t CORNER_WORDS = 7;
-constexpr std::uint32_t MOST_STEPS = 8;        // Down a tree. Eight hold a trillion groups.
-constexpr std::uint32_t JOINTS = 32;           // Of a cluster, a group or a node. Those with more follow the whole body.
-constexpr std::uint32_t WEIGHTS = 8;           // Joints of a corner.
-constexpr std::uint32_t WHOLE = 2047;          // The sum of the weights of a corner.
+constexpr std::uint32_t MOST_STEPS = 8;        // Maximum tree depth. 32^8 is about 10^12 groups.
+// Maximum joints per cluster (5-bit index), group or node. With more, the bounds of the whole body are used.
+constexpr std::uint32_t JOINTS = 32;
+constexpr std::uint32_t WEIGHTS = 8;           // Maximum joint influences per vertex.
+constexpr std::uint32_t WHOLE = 2047;          // Sum of the weights of a vertex, 11 bits.
 
-// The head of a mesh. A file and a device keep several, and `record` and `page` say where each one starts.
+// Header of a mesh. A file or a device stores several meshes, and `record` and `page` are their start offsets.
 struct Mesh {
     glm::vec3 origin{0};
-    float step = 0; // A corner is origin + step times its three whole numbers.
+    float step = 0; // Quantization step. Position = origin + step * three integers.
     std::uint32_t record = 0, roots = 0, depth = 0;
     std::uint32_t page = 0, pages = 0, clusters = 0, triangles = 0;
-    std::uint32_t joints = 0; // In a file, where its joints start, NONE for a mesh that follows nothing. Zero in Data.
+    std::uint32_t joints = 0; // Offset of its joint data in a file, NONE without skinning. Zero in Data.
 };
 static_assert(sizeof(Mesh) == 48);
 
-// A node of the tree, or a group of clusters that are drawn or left out together.
+// A node of the hierarchy, or a group of clusters that are selected together.
 struct Record {
-    glm::vec4 bounds{0}; // A sphere around what it draws.
-    glm::vec4 sphere{0}; // Something simpler replaces it where `error`, seen at the nearest point of this
-    float error = 0;     // sphere, is small enough.
-    std::uint32_t count = 0; // Records below it, or its clusters with GROUP set.
-    std::uint32_t to = 0;    // The first record below it, or the page of the group, from those of the mesh.
-    std::uint32_t at = 0;    // The first cluster in that page.
+    glm::vec4 bounds{0}; // Bounding sphere for culling.
+    glm::vec4 sphere{0}; // Bounding sphere for the error. The simpler version is used when `error`,
+    float error = 0;     // projected at the closest point of `sphere`, is small enough.
+    std::uint32_t count = 0; // Number of children, or of clusters with GROUP set.
+    std::uint32_t to = 0;    // First child record, or page of the group, relative to the mesh.
+    std::uint32_t at = 0;    // First cluster in that page.
     [[nodiscard]] bool group() const noexcept { return count & GROUP; }
 };
 static_assert(sizeof(Record) == 48);
 
-// The head of a cluster. A page starts with those of all its clusters.
+// Header of a cluster. A page starts with the headers of all its clusters.
 struct Cluster {
     glm::vec4 bounds{0}, sphere{0};
     float error = 0;
-    std::uint32_t size = 0;               // Triangles, and corners in the upper half.
-    std::uint32_t corner = 0, triangle = 0; // Words from the start of the page.
-    std::uint32_t finer = NONE;           // The page with the finer version of it, NONE for the mesh itself.
-    // For a mesh that follows joints, three places in its page, each with a number in the upper half. `skin` stands right
-    // behind the triangles and `own` right behind that. The vertex programs find both there.
-    std::uint32_t skin = 0; // Its corners in the same order, and the joints of each. One takes 16 bits: 5 for a joint of
-                            // the cluster and 11 for its weight.
-    std::uint32_t own = 0;  // The joints of its corners, two in a word. `bounds` follows these.
-    std::uint32_t made = 0; // The joints that `sphere` and `error` follow. None stands for the whole body.
+    std::uint32_t size = 0;               // Triangle count, and vertex count in the upper 16 bits.
+    std::uint32_t corner = 0, triangle = 0; // Word offsets in the page.
+    std::uint32_t finer = NONE;           // Page of the next finer version. NONE for the original mesh.
+    // For skinned meshes, three offsets in the page with a count in the upper 16 bits. `skin` follows the triangles
+    // directly and `own` follows `skin`. The vertex shaders rely on this order.
+    std::uint32_t skin = 0; // Per-vertex influences, 16 bits each: 5 bits for the index into the joints of
+                            // the cluster and 11 bits for the weight.
+    std::uint32_t own = 0;  // Joint indices of its vertices, two per word. `bounds` moves with these joints.
+    std::uint32_t made = 0; // Joints that `sphere` and `error` move with. None means the whole body.
     [[nodiscard]] std::uint32_t triangles() const noexcept { return size & 0xffff; }
     [[nodiscard]] std::uint32_t corners() const noexcept { return size >> 16; }
 };
 static_assert(sizeof(Cluster) == 64);
 
-// Reads pages that are not in memory. A device asks for what a view needs and looks for the answer in a later
-// frame, so nothing waits for a disk. Several devices may share one. assets::openPages reads a file or an address.
+// Asynchronous page reader for streaming. A device requests pages and polls for them in later frames without blocking.
+// May be shared by several devices. assets::openPages reads from a file or a URL.
 class Source {
   public:
     enum class State { none, reading, ready, failed };
     virtual ~Source() = default;
-    // Start to read so many words, from this one of the file. Asking twice is one read.
+    // Requests `words` words at word offset `at`. Repeated requests are merged.
     virtual void ask(std::uint64_t at, std::uint32_t words) = 0;
-    // What became of it. `ready` moves the words into `out`. That and `failed` forget the read.
+    // Polls a request. `ready` moves the data into `out`. `ready` and `failed` complete the request.
     virtual State take(std::uint64_t at, std::vector<std::uint32_t>& out) = 0;
-    // Nobody wants it any more.
+    // Cancels a request.
     virtual void drop(std::uint64_t at) = 0;
-    // Why a read failed, for people.
+    // Reason for a failed read, as a readable message.
     [[nodiscard]] virtual std::string error() const = 0;
 };
-// For every page, the other pages with the coarser versions of what it holds. A device that has a page needs
-// those as well. Without them it would draw something coarser still, and that covers the page too.
+// For each page, the pages with the next coarser version of its content. They must be resident together with the page,
+// because the selection would otherwise fall back to an even coarser version.
 struct Coarser {
     std::vector<std::uint32_t> first{0}, pages;
     [[nodiscard]] std::span<const std::uint32_t> of(std::uint32_t page) const {
         return std::span(pages).subspan(first.at(page), first.at(page + 1) - first[page]);
     }
 };
-// A page that its Source has.
+// A page that is read through the Source.
 struct Away {
-    std::uint64_t at = 0; // Words from the start of the file.
-    std::uint32_t words = 0, sum = 0; // How many, and their checksum().
+    std::uint64_t at = 0; // Word offset in the file.
+    std::uint32_t words = 0, sum = 0; // Size in words, and checksum().
     std::uint32_t clusters = 0;
 };
 
-// One mesh by itself: `head.record` and `head.page` are zero.
+// A single mesh. `head.record` and `head.page` are zero.
 struct Data {
     Mesh head;
     std::vector<Record> records;
-    std::vector<std::uint32_t> pages{0}; // Where each page starts in `words`, and where the last one ends.
+    std::vector<std::uint32_t> pages{0}; // Start of each page in `words`, followed by the end of the last one.
     std::vector<std::uint32_t> words;
-    // For a mesh that follows joints: how many joints the body has, zero for any other mesh. Then for each record where
-    // its joints start in this list, with their number << 24, none for the whole body, and behind those the joints, two
-    // in a word.
+    // For skinned meshes: the number of joints of the skeleton, otherwise zero. `joints` starts with one entry per
+    // record, the offset of its joint list in the lower 24 bits and the count in the upper 8 bits. A count of zero
+    // means the whole body. The lists follow with two joint indices per word.
     std::uint32_t body = 0;
     std::vector<std::uint32_t> joints;
-    // For a mesh that keeps some of its pages in a file. They take no words here. Both lists are empty when all are
-    // here, and coarser() then finds the second.
+    // For streamed meshes: the source, the location of each page that is not stored in `words`, and the coarser pages
+    // of each page. All three are empty when `words` holds every page, and coarser() then computes the last one.
     std::shared_ptr<Source> source;
-    std::vector<Away> away; // By page.
+    std::vector<Away> away; // Indexed by page.
     Coarser above;
     [[nodiscard]] std::span<const std::uint32_t> page(std::uint32_t i) const {
         return std::span(words).subspan(pages.at(i), pages.at(i + 1) - pages[i]);
@@ -125,9 +126,8 @@ struct Data {
 };
 
 struct Set {
-    std::vector<std::uint32_t> draws; // The mesh of every draw, NONE without clusters. Empty for none at all.
-    // A device follows this list from frame to frame. Replace an entry to change a mesh, and leave an
-    // empty one where a mesh went.
+    std::vector<std::uint32_t> draws; // Mesh index per draw, NONE without clusters. Empty if no draw has clusters.
+    // Devices compare this list between frames. Replace an entry to change a mesh and reset it to remove one.
     std::vector<std::shared_ptr<const Data>> meshes;
     [[nodiscard]] bool empty() const noexcept { return meshes.empty(); }
 };
@@ -158,19 +158,19 @@ inline Coarser coarser(const Data& mesh) {
     return out;
 }
 
-// Numbers of 16 bits, two in a word, from this word on.
+// Unpacks 16-bit values, two per word, starting at word `first`.
 inline std::vector<std::uint16_t> numbers(std::span<const std::uint32_t> words, std::size_t first, std::uint32_t count) {
     std::vector<std::uint16_t> out(count);
     for (std::uint32_t i = 0; i < count; ++i)
         out[i] = std::uint16_t(words[first + i / 2] >> (16 * (i & 1)));
     return out;
 }
-// The joints that a record follows. None stands for the whole body.
+// The joints that affect a record. Empty means the whole body.
 inline std::vector<std::uint16_t> joints(const Data& mesh, std::size_t record) {
     return mesh.body ? numbers(mesh.joints, mesh.joints[record] & 0xffffff, mesh.joints[record] >> 24) : std::vector<std::uint16_t>{};
 }
 
-// A corner as the shader reads it.
+// A decoded vertex, as in the shader.
 struct Corner {
     glm::vec3 position{0}, normal{0}, tangent{0};
     float handed = 1;
@@ -203,8 +203,8 @@ inline void need(bool ok, const char* what) {
 inline bool sound(const glm::vec4& s) {
     return std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z) && std::isfinite(s.w) && s.w >= 0;
 }
-// A cluster in page `number` of a mesh with `pages`, whose head lies inside the page.
-// `body` is the number of joints that the mesh follows.
+// Validates a cluster of page `number`. Its header must lie inside the page. `pages` is the page count of the mesh and
+// `body` the number of joints.
 inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, std::uint32_t number, std::uint32_t pages, std::uint32_t body) {
     const auto c = cluster(page, slot);
     need(sound(c.bounds) && sound(c.sphere) && std::isfinite(c.error) && c.error >= 0, "a cluster without a size");
@@ -212,7 +212,7 @@ inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, st
              c.corner <= page.size() && std::uint64_t(c.corners()) * CORNER_WORDS <= page.size() - c.corner &&
              c.triangle <= page.size() && c.triangles() <= page.size() - c.triangle,
          "a cluster outside its page");
-    // Coarse pages come first, so a device that looks for the coarser ones of a page comes to an end.
+    // A finer page has a higher or equal index, which guarantees that a search for coarser pages terminates.
     need(c.finer == NONE || (c.finer >= number && c.finer < pages), "a finer version in a missing page");
     for (std::uint32_t t = 0; t < c.triangles(); ++t) {
         const auto w = page[c.triangle + t];
@@ -244,13 +244,13 @@ inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, st
     }
     return c;
 }
-// Whether a record that knows `all` also knows these. An empty list stands for the whole body.
+// Whether `all` contains every joint of `some`. An empty list means the whole body.
 inline bool knows(std::vector<std::uint16_t> all, std::vector<std::uint16_t> some, bool wholeBody) {
     std::ranges::sort(all);
     std::ranges::sort(some);
     return all.empty() || (!wholeBody && std::ranges::includes(all, some));
 }
-// A cluster moves within the box that its group and the nodes above it are tested with.
+// The joints of a cluster must be a subset of those of its group, so that the group bounds contain it.
 inline void follows(const Data& mesh, std::size_t record, std::span<const std::uint32_t> page, const Cluster& c) {
     const auto all = joints(mesh, record);
     need(knows(all, numbers(page, c.own & 0xffff, c.own >> 16), false) &&
@@ -265,7 +265,7 @@ inline std::uint32_t checksum(std::span<const std::uint32_t> words) noexcept {
         sum = (sum ^ w) * 16777619u;
     return sum;
 }
-// What a Source read for a page. Throws std::runtime_error as check() does.
+// Validates a page read by a Source. Throws std::runtime_error.
 inline void check(const Data& mesh, std::uint32_t page, std::span<const std::uint32_t> words) {
     const auto& away = mesh.away.at(page);
     detail::need(words.size() == away.words && checksum(words) == away.sum, "a page that belongs to another import");
@@ -278,8 +278,8 @@ inline void check(const Data& mesh, std::uint32_t page, std::span<const std::uin
                 detail::follows(mesh, i, words, clusters.at(std::size_t(r.at) + k));
 }
 
-// Everything a graphics card follows without looking: numbers of records, pages, clusters and words. Throws
-// std::runtime_error. Data from a file or built by hand passes here before a device sees it.
+// Validates all indices and sizes that the shaders use without bounds checks. Throws std::runtime_error. Required for
+// data from files and for custom data.
 inline void check(const Data& mesh) {
     using detail::need, detail::sound;
     const auto& head = mesh.head;
@@ -319,7 +319,7 @@ inline void check(const Data& mesh) {
     } else {
         need(mesh.joints.empty(), "joints in a mesh without a body");
     }
-    // Records only point down, so one pass in order visits every parent first.
+    // Children have higher indices than their parent, so one pass in order visits every parent first.
     std::vector<std::uint8_t> steps(records.size());
     std::fill_n(steps.begin(), head.roots, std::uint8_t(1));
     std::uint64_t clusters = 0, triangles = 0;
@@ -343,7 +343,7 @@ inline void check(const Data& mesh) {
             continue;
         }
         need(r.to < head.pages, "a group in a missing page");
-        const bool simplest = r.error == (std::numeric_limits<float>::max)(); // Nothing coarser replaces it.
+        const bool simplest = r.error == (std::numeric_limits<float>::max)(); // The coarsest version.
         last |= simplest;
         need(std::uint64_t(r.at) + count <= mesh.size(r.to) / (sizeof(Cluster) / 4), "a group outside its page");
         clusters += count;
@@ -372,8 +372,8 @@ inline void check(const Set& set, std::size_t draws) {
             throw std::runtime_error("Invalid clusters: a draw names a missing mesh");
 }
 
-// The clusters that a view draws, as pairs of a page of the mesh and a number in it. The graphics card picks
-// the same ones. fits(sphere, error) says whether an error around a sphere is small enough to show.
+// CPU reference of the GPU selection: pairs of page and cluster index. `fits(sphere, error)` returns whether the
+// projected error is acceptable.
 template <class Fits>
 std::vector<std::pair<std::uint32_t, std::uint32_t>> pick(const Data& mesh, Fits&& fits) {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> out, now{{0, mesh.head.roots}}, next;

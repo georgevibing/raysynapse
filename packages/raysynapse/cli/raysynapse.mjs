@@ -84,5 +84,5 @@ if (!name || ['help', '--help', '-h'].includes(name)) {
     process.exitCode = 1;
   }
 }
-// Nothing should be left, but a command that has answered must end.
+// Exit explicitly, in case a handle is still open.
 if (name) setTimeout(() => process.exit(), 3000).unref();

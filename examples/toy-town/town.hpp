@@ -18,7 +18,7 @@ namespace town {
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 namespace render = engine::render;
 
-// Numbers that are the same on every computer.
+// Deterministic pseudo-random numbers on every platform.
 struct Chance {
     std::uint32_t state;
     float operator()() {
@@ -204,7 +204,7 @@ inline render::Scene ground() {
             glm::rotate(glm::translate(mat4(1), vec3(17, terraceHigh.y / 2, terraceHigh.z + run / 2) - vec3(0, std::cos(angle), std::sin(angle)) * .1f), angle, vec3(1, 0, 0)));
     return kit.finish();
 }
-// What only stands in the way.
+// Obstacles without walkable surfaces.
 inline render::Scene things() {
     Kit kit;
     kit.put({-half, -1.7f, -bank}, {half, -1.4f, bank}, Look::slate);
@@ -328,7 +328,7 @@ inline render::Scene crate() { // Stands on y = 0.
             }
     return kit.finish();
 }
-// Somebody, 1.65 metres high, who looks along +z.
+// A person, 1.65 metres high, facing +z.
 inline render::Scene person(Look coat, bool hat = false) {
     Kit kit;
     kit.round({}, .27f, .25f, .1f, coat).round({0, .1f, 0}, .25f, .13f, 1.05f, coat);
@@ -357,7 +357,7 @@ inline render::Scene wing(Look feathers) { // To the right, from its joint.
     Kit kit;
     return kit.add(rounded({.17f, .02f, .15f}, .009f), feathers, glm::translate(mat4(1), vec3(.085f, 0, 0))).add(rounded({.12f, .018f, .1f}, .008f), Look::white, glm::translate(mat4(1), vec3(.22f, 0, -.015f))).finish();
 }
-// Where birds like to sit: on ridges, treetops, lamps, posts, rails and walls.
+// Perches for birds: ridges, treetops, lamps, posts, rails and walls.
 inline std::vector<vec3> perches() {
     std::vector<vec3> all{fountain + vec3(0, 2.02f, 0), {14, 2.3f, -11.1f}, {19.8f, 2.3f, -11.1f}, {16, 1.1f, 7}, {12, 1.1f, 18.4f}, {21, 1.1f, 11}};
     for (const auto& h : houses)

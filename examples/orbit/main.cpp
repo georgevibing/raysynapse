@@ -488,14 +488,14 @@ void play(const Options& options) {
     type.lpszClassName = L"RaySynapseTidalRelay";
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassW(&type))
-        throw std::runtime_error("Cannot register the window class");
+        throw std::runtime_error("Cannot register the window class. Windows error " + std::to_string(GetLastError()));
     RECT rect{0, 0, LONG(options.width), LONG(options.height)};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     window.handle =
         CreateWindowW(type.lpszClassName, L"Tidal Relay", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                       rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, type.hInstance, nullptr);
     if (!window.handle)
-        throw std::runtime_error("Cannot create the game window");
+        throw std::runtime_error("Cannot create the game window. Windows error " + std::to_string(GetLastError()));
     SetWindowLongPtrW(window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&window));
     struct Guard { // Declared before the game, so the device is released first.
         Window& window;

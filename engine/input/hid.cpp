@@ -1,5 +1,5 @@
-// What the bytes of PlayStation and Nintendo gamepads mean. The layouts are those that the drivers of Linux and SDL
-// document. No official ones are public.
+// Report formats of PlayStation and Nintendo gamepads, as documented by the Linux and SDL drivers. The manufacturers
+// have not published a specification.
 #include "hid.hpp"
 
 #include <algorithm>
@@ -27,17 +27,17 @@ template <std::size_t N> void hold(Reading& out, Bytes bytes, const std::array<B
     for (const auto& bit : bits)
         hold(out, bit.control, (bytes[bit.byte] & bit.mask) != 0);
 }
-// The three bytes with the buttons are the same in all pads of Sony.
+// The three button bytes are identical in all Sony gamepads.
 void sony(Reading& out, Bytes bytes, bool edge) {
     constexpr std::array bits{Bit{0, 0x10, Pad::west}, Bit{0, 0x20, Pad::south}, Bit{0, 0x40, Pad::east}, Bit{0, 0x80, Pad::north},
                               Bit{1, 0x01, Pad::leftBumper}, Bit{1, 0x02, Pad::rightBumper}, Bit{1, 0x10, Pad::select}, Bit{1, 0x20, Pad::start},
                               Bit{1, 0x40, Pad::leftStickPress}, Bit{1, 0x80, Pad::rightStickPress}, Bit{2, 0x01, Pad::guide}, Bit{2, 0x02, Pad::touchpad}};
-    // The two on the back first, as on other pads, then the two below the sticks.
+    // Upper paddles first, as on other gamepads, then the two function buttons below the sticks.
     constexpr std::array more{Bit{2, 0x80, Pad::paddle1}, Bit{2, 0x40, Pad::paddle2}, Bit{2, 0x20, Pad::paddle3}, Bit{2, 0x10, Pad::paddle4}};
     hold(out, bytes, bits);
     if (edge)
         hold(out, bytes, more);
-    const unsigned way = bytes[0] & 0x0F; // Clockwise from the top. 8 is none.
+    const unsigned way = bytes[0] & 0x0F; // Direction pad, clockwise from up. 8 is released.
     hold(out, Pad::up, way == 7 || way <= 1), hold(out, Pad::right, way >= 1 && way <= 3);
     hold(out, Pad::down, way >= 3 && way <= 5), hold(out, Pad::left, way >= 5 && way <= 7);
 }
@@ -47,9 +47,9 @@ float along(const Calibration::Axis& axis, unsigned raw) {
     const float by = float(raw) - axis.middle;
     return std::clamp(by / (by < 0 ? axis.low : axis.high), -1.f, 1.f);
 }
-constexpr std::array<std::uint8_t, 8> still{0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40}; // Both motors of a Switch pad at rest.
+constexpr std::array<std::uint8_t, 8> still{0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40}; // Rumble data of a Switch gamepad with both motors off.
 
-// How strong one motor of a Switch pad shakes, on a scale of its own. Steps grow with the strength.
+// Encodes an amplitude for a Switch gamepad. The scale is logarithmic.
 unsigned strength(float amount) {
     if (amount <= 0)
         return 0;
@@ -62,7 +62,7 @@ void seal(std::vector<std::uint8_t>& out) {
         out[out.size() - 4 + i] = std::uint8_t(sum >> 8 * i);
 }
 char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
-std::optional<std::uint16_t> number(std::string_view digits) { // The last four.
+std::optional<std::uint16_t> number(std::string_view digits) { // Parses the last four digits.
     digits = digits.substr(digits.size() - std::min<std::size_t>(digits.size(), 4));
     unsigned out = 0;
     const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), out, 16);
@@ -77,7 +77,8 @@ const Known* find(std::uint16_t vendor, std::uint16_t product) {
 std::optional<std::pair<std::uint16_t, std::uint16_t>> numbers(std::string_view path) {
     std::string name(path);
     std::ranges::transform(name, name.begin(), lower);
-    // "vid_054c&pid_0ce6" by cable, "vid&0002054c_pid&0ce6" by Bluetooth, with who gave the number in front.
+    // "vid_054c&pid_0ce6" over USB, "vid&0002054c_pid&0ce6" over Bluetooth, where the prefix is the source of the
+    // vendor ID.
     const auto after = [&](std::string_view word, std::size_t longest) -> std::optional<std::uint16_t> {
         const auto at = name.find(word);
         if (at == name.npos || at + word.size() >= name.size() || (name[at + word.size()] != '_' && name[at + word.size()] != '&'))
@@ -148,7 +149,7 @@ std::optional<Reading> read(Model model, bool cable, Bytes report, const Calibra
     if (report.size() < 10)
         return {};
     if (model == Model::switchPro) {
-        // 0x30 comes all the time, 0x21 is an answer that tells about the buttons too.
+        // 0x30 is the periodic full report, 0x21 a subcommand reply that also contains the buttons.
         if ((report[0] != 0x30 && report[0] != 0x21) || report.size() < 12)
             return {};
         constexpr std::array bits{Bit{0, 0x01, Pad::west}, Bit{0, 0x02, Pad::north}, Bit{0, 0x04, Pad::south}, Bit{0, 0x08, Pad::east},
@@ -164,7 +165,7 @@ std::optional<Reading> read(Model model, bool cable, Bytes report, const Calibra
             raw[2 * side] = packed[0] | (packed[1] & 0x0Fu) << 8;
             raw[2 * side + 1] = unsigned(packed[1] >> 4) | unsigned(packed[2]) << 4;
         }
-        if (std::ranges::count(raw, 0u) == 4) // Before the pad is awake.
+        if (std::ranges::count(raw, 0u) == 4) // Sent before the sticks are initialized.
             return {};
         out.left = {along(calibration.axes[0], raw[0]), along(calibration.axes[1], raw[1])};
         out.right = {along(calibration.axes[2], raw[2]), along(calibration.axes[3], raw[3])};
@@ -172,14 +173,15 @@ std::optional<Reading> read(Model model, bool cable, Bytes report, const Calibra
         return out;
     }
     const bool sense = model != Model::dualShock4;
-    // By Bluetooth a pad speaks briefly until somebody asks for more. Those reports have an own number and a sum.
+    // Over Bluetooth the gamepad sends a short report until a feature report is read. Full reports have their own ID
+    // and a CRC.
     const bool full = !cable && (sense ? report[0] == 0x31 : report[0] >= 0x11 && report[0] <= 0x19);
     if (!full && report[0] != 0x01)
         return {};
     if (full) {
         const bool good = report.size() >= 78 && checksum(0xA1, report.first(74)) ==
                                                      (report[74] | unsigned(report[75]) << 8 | unsigned(report[76]) << 16 | unsigned(report[77]) << 24);
-        if (!good || (!sense && !(report[1] & 0x80))) // One about sound only.
+        if (!good || (!sense && !(report[1] & 0x80))) // Report without input data.
             return {};
     }
     const auto state = report.subspan(!full ? 1 : sense ? 2 : 3);
@@ -191,7 +193,7 @@ std::optional<Reading> read(Model model, bool cable, Bytes report, const Calibra
         sony(out, state.subspan(7, 3), model == Model::dualSenseEdge);
         out.leftTrigger = float(state[4]) / 255, out.rightTrigger = float(state[5]) / 255;
         out.battery = std::min(float(state[52] & 0x0F) / 10, 1.f);
-    } else { // A DualSense that speaks briefly does so like its older brother.
+    } else { // The short report of a DualSense has the layout of a DualShock 4.
         sony(out, state.subspan(4, 3), false);
         out.leftTrigger = float(state[7]) / 255, out.rightTrigger = float(state[8]) / 255;
         if (rich)
@@ -203,7 +205,7 @@ std::optional<Reading> read(Model model, bool cable, Bytes report, const Calibra
 bool calibrate(Calibration& calibration, std::uint32_t address, Bytes data) {
     const bool own = address == leftStickOwn || address == rightStickOwn;
     const bool left = address == leftStickMade || address == leftStickOwn;
-    if (own) { // Only when the player has calibrated it, which two bytes in front say.
+    if (own) { // The user calibration is valid only with this two-byte magic.
         if (data.size() < 11 || data[0] != 0xB2 || data[1] != 0xA1)
             return false;
         data = data.subspan(2);
@@ -216,12 +218,12 @@ bool calibrate(Calibration& calibration, std::uint32_t address, Bytes data) {
         v[2 * i] = float(packed[0] | (packed[1] & 0x0Fu) << 8);
         v[2 * i + 1] = float(unsigned(packed[1] >> 4) | unsigned(packed[2]) << 4);
     }
-    // Left: above, middle, below. Right: middle, below, above.
+    // Order for the left stick: above, centre, below. For the right stick: centre, below, above.
     const unsigned above = left ? 0 : 4, middle = left ? 2 : 0, below = left ? 4 : 2;
     std::array<Calibration::Axis, 2> next;
     for (unsigned i = 0; i < 2; ++i) {
         next[i] = {v[below + i], v[middle + i], v[above + i]};
-        // Empty or damaged memory must not make a stick jump.
+        // Rejects empty or damaged calibration data.
         if (next[i].low < 400 || next[i].high < 400 || next[i].middle < 1000 || next[i].middle > 3100 || next[i].low > 2400 || next[i].high > 2400)
             return false;
     }
@@ -233,7 +235,7 @@ std::vector<std::uint8_t> motors(Model model, bool cable, unsigned count, float 
     const auto byte = [](float amount) { return std::uint8_t(std::round(std::clamp(amount, 0.f, 1.f) * 255)); };
     std::vector<std::uint8_t> out;
     if (model == Model::switchPro) {
-        // The light one shakes at 320 Hz, the heavy one at 160. Both sides do the same.
+        // High-frequency motor at 320 Hz, low-frequency motor at 160 Hz. Both sides get the same data.
         const unsigned fast = strength(std::clamp(high, 0.f, 1.f)), slow = strength(std::clamp(low, 0.f, 1.f));
         const std::array<std::uint8_t, 4> side{0x00, std::uint8_t(0x01 | fast * 2), std::uint8_t(0x40 | (slow & 1 ? 0x80 : 0)), std::uint8_t(0x40 + slow / 2)};
         out = {0x10, std::uint8_t(count & 0x0F)};
@@ -243,9 +245,9 @@ std::vector<std::uint8_t> motors(Model model, bool cable, unsigned count, float 
         out.resize(cable ? 32 : 78);
         out[0] = cable ? 0x05 : 0x11;
         if (!cable)
-            out[1] = 0xC4; // Buttons, a sum at the end, and a report every 4 ms.
+            out[1] = 0xC4; // HID report with CRC, at an interval of 4 ms.
         const std::size_t at = cable ? 1 : 3;
-        out[at] = 0x01; // Only the motors, so its light stays.
+        out[at] = 0x01; // Valid flags: motors only, so the light bar does not change.
         out[at + 3] = byte(high), out[at + 4] = byte(low);
     } else {
         out.resize(cable ? 48 : 78);
@@ -253,10 +255,10 @@ std::vector<std::uint8_t> motors(Model model, bool cable, unsigned count, float 
         if (!cable)
             out[1] = std::uint8_t((count & 0x0F) << 4), out[2] = 0x10;
         const std::size_t at = cable ? 1 : 3;
-        out[at] = newer ? 0x02 : 0x03; // Motors in place of sound.
+        out[at] = newer ? 0x02 : 0x03; // Selects rumble instead of audio haptics.
         if (newer)
             out[at + 38] = 0x04;
-        // Firmware before that shakes twice as hard.
+        // Earlier firmware applies twice the strength.
         out[at + 2] = byte(newer ? high : high / 2), out[at + 3] = byte(newer ? low : low / 2);
     }
     if (!cable && model != Model::switchPro)

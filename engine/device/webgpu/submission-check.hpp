@@ -23,19 +23,20 @@ class SubmissionCheck {
     }
 
     // Limit error scopes to the renderer's operations. Never enclose host code.
-    // Buffers, textures and query sets can run out of memory, and pipelines can also fail inside the browser.
+    // Buffers, textures and query sets can run out of memory, and pipeline creation can fail with an internal
+    // error.
     template<class Make>
     void observe(const wgpu::Device& device, Make make) {
         enclose(device, filters, make, never);
     }
-    // Every view ends here, and each scope costs it time. WebGPU has validation errors alone for finishing an
-    // encoder and submitting its commands. Make nothing in `send` that observe() has to watch.
+    // Called for every view, and each scope has a cost. Finishing an encoder and submitting its commands only
+    // produce validation errors. `send` must not create resources, which need observe().
     template<class Send>
     void submit(const wgpu::Device& device, Send send) {
         submit(device, send, never);
     }
-    // For commands that need an image which the browser can still refuse. An error asks `excused` first, when it arrives. With
-    // true it does not count, and the owner has to do without what the commands would have made.
+    // For commands that use an image whose allocation can still fail. An error is ignored if `excused` returns true when it
+    // arrives. The caller then has to handle the missing results.
     template<class Send, class Excused>
     void submit(const wgpu::Device& device, Send send, Excused excused) {
         enclose(device, std::span(filters).template last<1>(), send, excused);
@@ -84,18 +85,18 @@ class SubmissionCheck {
     }
 };
 
-// Images that no later frame uses, until the graphics card is done with the frames that did. The next set waits for their
-// memory. A window that somebody drags then needs room for two sets and not for three.
+// Released images that are still used by frames in flight. The next set is allocated only after their memory
+// is free, so resizing a window needs memory for two sets instead of three.
 class LeavingImages {
   public:
     void begin(const wgpu::Queue& queue) {
         held = std::make_shared<std::atomic_bool>(true);
         queue.OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
-            [to = held](wgpu::QueueWorkDoneStatus, wgpu::StringView) { *to = false; }); // A lost device answers as well.
+            [to = held](wgpu::QueueWorkDoneStatus, wgpu::StringView) { *to = false; }); // Also called when the device is lost.
     }
     explicit operator bool() const { return held && held->load(); }
 
   private:
-    std::shared_ptr<std::atomic_bool> held; // The answer may come after this is gone.
+    std::shared_ptr<std::atomic_bool> held; // Shared with a callback that can outlive this object.
 };
 } // namespace engine::webgpu

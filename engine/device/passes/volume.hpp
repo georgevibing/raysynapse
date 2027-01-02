@@ -32,7 +32,7 @@ struct Selection {
     static glm::uvec3 groups(const detail::VolumeJob& job) { return (job.cells + 7u) / 8u; }
 };
 
-// The gas moves on in every view. It draws unless the view shows something else than light.
+// The simulation advances in every view. Smoke is drawn unless the view shows a diagnostic.
 template <class Effects>
 [[nodiscard]] bool shown(const Effects& effects) {
     return effects.measurement != decltype(effects.measurement)::illuminance && !effects.finish.inspectsSurface();
@@ -68,12 +68,12 @@ inline unsigned latest(const detail::VolumeJob& job, unsigned initial) {
     return initial ^ (unsigned(job.steps.size()) & 1u);
 }
 
-// What a slot has on the graphics card. Only a list that was submitted changes it.
+// GPU state of a slot. Changes only when a list is submitted.
 struct Gas {
     static constexpr std::uint64_t never = ~std::uint64_t(0);
-    unsigned now = 0;  // Which of the two images is the latest.
-    bool fresh = true; // Nothing has cleared the cells yet.
-    // Versions of the picture of its solids: the one that is there, and the one that this list may bring.
+    unsigned now = 0;  // Index of the current one of its two images.
+    bool fresh = true; // The cells are not cleared yet.
+    // Version of the image of its solids: the uploaded one, and the one that this list uploads.
     std::uint64_t painted = never, painting = never;
 };
 
@@ -235,7 +235,7 @@ struct Group {
 // that version, even if the next group covers a disjoint region.
 class Composition {
   public:
-    // `size` is that of the view in pixels, and `initial` gives the image of a slot that has the gas before its steps.
+    // `size`: the view in pixels. `initial` returns the index of the image that has the gas before its steps.
     template <class Index>
     void open(const detail::VolumeFrame& frame, glm::uvec2 size, Index initial) {
         count = 0;

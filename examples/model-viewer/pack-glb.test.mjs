@@ -993,7 +993,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
             },
           },
           {
-            // Material 2: BLEND using image 0 as BOTH baseColor (sRGB) and occlusionTexture (linear ORM) -> must split colour spaces!
+            // Material 2: BLEND using image 0 as BOTH baseColor (sRGB) and occlusionTexture (linear ORM) -> must split colour spaces.
             name: 'Glass',
             alphaMode: 'BLEND',
             pbrMetallicRoughness: {
@@ -1083,7 +1083,7 @@ describe('packGlb: valid GLB imports and SCENE001 layout', () => {
         assert(Math.abs(cutout.factors[10] - 0.4) < 1e-6);
         // Non-opaque albedo keeps alpha=128
         assert.equal(parsed.textures[cutout.maps[0]].mips[0][3], 128);
-        // MR-only ORM sets R=255 even though source MR had R=0!
+        // MR-only ORM sets R=255 even though source MR had R=0.
         const cutoutOrm = parsed.textures[cutout.maps[2]];
         assert.equal(cutoutOrm.mips[0][0], 255);
         assert.equal(cutoutOrm.mips[0][1], 180);
@@ -1962,7 +1962,7 @@ describe('packGlb: rejection of malformed, unbounded and hostile inputs', () => 
       await assert.rejects(packGlb(makeImgGlb(smallPng, 'image/jpeg')), /MIME type mismatch/i);
       assert.equal(tracker.decodeCalls, 0);
 
-      // Total texture memory budget (4 x 4096x4096 mip chains > 256 MiB) rejected BEFORE decoding any image!
+      // Total texture memory budget (4 x 4096x4096 mip chains > 256 MiB) rejected BEFORE decoding any image.
       const bigHeaderJpeg = makeMinimalJpeg(4096, 4096);
       await assert.rejects(packGlb(makeImgGlb(bigHeaderJpeg, 'image/jpeg', 4)), /memory budget/i);
       assert.equal(tracker.decodeCalls, 0);

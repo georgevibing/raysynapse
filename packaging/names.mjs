@@ -1,10 +1,11 @@
-// The tag and the asset names of a release. Scripts, the workflows and the release test agree on these.
+// The tag and asset names of a release, shared by the scripts, the workflows and the release test.
+
 // The channel of a version: alpha, beta or stable. A version in no channel is never released.
 export function channel(version) {
   const match = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(alpha|beta)\.[1-9]\d*)?$/.exec(version);
   return match ? match[1] ?? "stable" : null;
 }
-// The name a reader sees: Alpha 5, Beta 1, or the version itself when it is stable.
+// The display name of a version: Alpha 5, Beta 1, or the version itself when it is stable.
 export function label(version) {
   const match = /-(alpha|beta)\.(\d+)$/.exec(version);
   return match ? match[1][0].toUpperCase() + match[1].slice(1) + " " + match[2] : version;

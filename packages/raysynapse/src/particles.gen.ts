@@ -332,30 +332,30 @@ export interface LifetimeKey {
   set color(value: Vec4);
 }
 
-/** How the particles of an effect look. */
+/** Appearance of the particles of an effect. */
 export interface Look {
   /**
-   * A streak lies along its flight, with its head at the particle.
+   * A streak is aligned with the velocity of its particle and has its head at the position.
    * @defaultValue 'camera'
    */
   facing: Facing;
   /**
-   * Length of a streak, as the seconds it takes to fly that far. At least as long as it is wide.
+   * Length of a streak in seconds of flight.
    * @defaultValue 0
    */
   streakSeconds: number;
   /**
-   * Most that a sprite turns, in rad/s.
+   * Maximum roll rate of a sprite in rad/s, in either direction.
    * @defaultValue 0
    */
   spin: number;
-  /** Fractions of each life. edge is ignored. */
+  /** Fractions of the particle lifetime. edge is ignored. */
   get fade(): Fade;
   set fade(value: Input<Fade>);
   get atlas(): Atlas;
   set atlas(value: Input<Atlas>);
   /**
-   * Go through the cells of the atlas with age, in place of one at random.
+   * Play the cells of the atlas in order over the lifetime, instead of one random cell per particle.
    * @defaultValue false
    */
   flipbook: boolean;

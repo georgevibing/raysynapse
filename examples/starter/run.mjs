@@ -22,6 +22,7 @@ import {
   runDoctor,
   runList,
   runShot,
+  MAX_TIMEOUT,
   TIME_LIMIT,
 } from './agent.mjs';
 import { runAllCleanups } from './browser.mjs';
@@ -30,6 +31,7 @@ import { ProblemError, coded, emitJson, emitUnexpectedError, makeProblem, proble
 import { develop } from './live.mjs';
 import { formatMeasureText, runMeasure } from './measure.mjs';
 import { describe, fileName, knownToWindows, packageWeb, packageWindows, builtProgram, serveFolder } from './package.mjs';
+import { MAX_FRAMES } from './script.mjs';
 
 export { SLANG };
 const windows = process.platform === 'win32';
@@ -149,7 +151,7 @@ export function parse(args, platform = process.platform) {
       out.upscaleRuntime = own[++i];
       if (!out.upscaleRuntime || out.upscaleRuntime.startsWith('--')) throw cliStop('RS-CLI-ARGUMENT', 'Missing folder after --upscale-runtime.');
     } else if (arg === '--frames') {
-      out.frames = parseNumberFlag('--frames', own[++i], 1, 36000, true);
+      out.frames = parseNumberFlag('--frames', own[++i], 1, MAX_FRAMES, true);
     } else if (arg === '--runs') {
       out.runs = parseNumberFlag('--runs', own[++i], 3, 100, true);
     } else if (arg === '--tolerance') {
@@ -161,7 +163,7 @@ export function parse(args, platform = process.platform) {
       if (!/^\w[\w.-]{0,63}$/.test(value)) throw cliStop('RS-CLI-ARGUMENT', `Use ${arg} with a name of letters, digits, dots and dashes, such as before.`);
       out[arg.slice(2)] = value;
     } else if (arg === '--timeout') {
-      out.timeout = parseNumberFlag('--timeout', own[++i], 1, 3600, false);
+      out.timeout = parseNumberFlag('--timeout', own[++i], 1, MAX_TIMEOUT, false);
     } else if (arg === '--locale') {
       const value = own[++i] ?? '';
       if (!/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/.test(value))
@@ -238,7 +240,7 @@ function origin(project, context) {
 }
 
 // Install SIGINT/SIGTERM cleanup around bounded commands so Ctrl-C kills child trees,
-// closes browsers/servers, releases locks, prints RS-CLI-INTERRUPTED JSON (under --json) and exits 130 (C1, N1).
+// closes browsers/servers, releases locks, prints RS-CLI-INTERRUPTED JSON (under --json) and exits 130.
 export async function withSignalCleanup(fn, { json = false, command = 'check', exit = (code) => process.exit(code) } = {}) {
   let interrupted = false;
   let cleanupPromise = null;
@@ -522,7 +524,7 @@ async function run(project, options, context) {
     }, { json: options.json, command: 'build' });
   }
 
-  // Interactive / live dev run (uses shared buildPlayer, M12).
+  // Interactive / live dev run (uses shared buildPlayer).
   const target = options.web ? 'web' : 'windows';
   const built = await withSignalCleanup(() => buildPlayer(project, context, target, {
     clean: options.clean,
@@ -533,7 +535,7 @@ async function run(project, options, context) {
   }), { json: options.json, command: 'run' });
   if (typeof built === 'number') return built;
   const { player } = built;
-  // A scripted native run draws its frames and leaves. Nothing to follow.
+  // A scripted native run draws its frames and exits, so there is no session to follow.
   if (!options.web && options.extra.some((arg) => ['--smoke', '--tour', '--hdr-probe', '--capture', '--script', '--help', '-h'].includes(arg))) {
     const code = await wait(spawn(builtProgram(player), options.extra, {
       cwd: project, stdio: options.json ? ['ignore', 'ignore', 'inherit'] : 'inherit',
@@ -550,7 +552,7 @@ async function run(project, options, context) {
     }
     return code;
   }
-  // A project made before live editing has no channel to its game. It plays as before.
+  // A project made before live editing has no channel to its game. Run it without live updates.
   if (!existsSync(join(project, 'host/live.hpp'))) {
     if (!options.web) return wait(spawn(builtProgram(player), options.extra, { cwd: project, stdio: 'inherit' }));
     const port = await openPort(options.port);
@@ -618,7 +620,7 @@ export async function main(project, args, context = {}) {
       }
       return 1;
     }
-    // I2: in --json mode every exit path prints exactly one JSON object, including unexpected exceptions.
+    // In --json mode every exit path prints exactly one JSON object, including unexpected exceptions.
     if (wantJson) {
       emitUnexpectedError(error, command, resolve(project, 'out'));
       return 1;

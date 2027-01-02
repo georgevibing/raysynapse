@@ -1,8 +1,8 @@
-// Light of live fire and smoke, one program for each define.
-//   MEASURE  adds up the light of the flame, each part for the nearest of the caller's lamps.
-//   SETTLE   turns the sums into numbers once a step.
-//   FOLLOW   gives those lamps the brightness of the flame, before anything reads the list of lamps.
-//   LIGHT    the light that reaches the smoke: sun, lamps and their shadows, the surroundings and the flame.
+// Lighting of simulated fire and smoke, one program for each define.
+//   MEASURE  sums the light of the flame, each part for the nearest of the caller's lamps.
+//   SETTLE   converts the sums to values once a step.
+//   FOLLOW   sets the brightness of those lamps from the flame, before the list of lamps is read.
+//   LIGHT    the light that reaches the smoke: sun, lamps and their shadows, ambient light and the flame.
 //            Half the cells on each axis.
 #include "types.slang"
 #include "constants.slang"
@@ -47,7 +47,7 @@ void measureMain(uint3 id:SV_DispatchThreadID,uint lane:SV_GroupIndex) {
             b+=partPlace[i].xyz;
         }
         if(a.w>0.) {
-            // The cells are small, so the sums fit in whole numbers.
+            // Fixed-point sums. The cells are small, so they fit in 32 bits.
             [unroll] for(uint k=0u;k<3u;++k) sums[8u*lane+k].add(uint(a[k]*SUM_SCALE+.5));
             [unroll] for(uint k=0u;k<3u;++k) sums[8u*lane+3u+k].add(uint(b[k]*SUM_SCALE+.5));
             sums[8u*lane+6u].add(uint(a.w*SUM_SCALE+.5));
@@ -79,11 +79,12 @@ void settleMain() {
 [[vk::binding(15,0)]] RWStructuredBuffer<uint> lamps : register(u0);
 [numthreads(1,1,1)]
 void followMain() {
-    // The same picture from a larger box is a brighter lamp: light a metre falls with the scale and the room it
-    // fills grows with its cube.
+    // The same picture from a larger box is a brighter lamp: light per metre falls with the scale and the volume grows
+    // with its cube.
     float scale=volume.origin.w*volume.origin.w*volume.follow.y;
     for(uint i=0u;i<uint(volume.follow.x);++i) {
-        // The colour stays the caller's. A camera shows a thick flame more yellow than what it lights.
+        // Only the brightness changes, the colour is the caller's. A thick flame looks more yellow than the light it
+        // casts.
         uint at=8u+16u*volume.own[i]+4u;
         float3 own=float3(asfloat(lamps[at]),asfloat(lamps[at+1u]),asfloat(lamps[at+2u]));
         float3 light=own*(flames[2u*i].w*scale/max(1e-12,dot(own,float3(.2126,.7152,.0722))));
@@ -104,7 +105,7 @@ void followMain() {
 [[vk::binding(18,0)]] [format("rgba16f")] WTexture3D<float4> sideOut : register(u1);
 
 #ifdef OPEN_AIR
-// What the clouds of the open sky leave of the sun, or zeros. See cloudSun in fog.slang.
+// Transmittance of the clouds of the open sky for the sun, or zeros. See cloudSun in fog.slang.
 [[vk::binding(19,0)]] StructuredBuffer<uint2> cloudMap : register(t12);
 #define FOG_PASS 1
 #define AIR_DATA cloudMap
@@ -112,7 +113,7 @@ void followMain() {
 #endif
 
 float4 gasAt(float3 p) { return gas.SampleLevel(linearClamp,p/(volume.grid.xyz*volume.grid.w),0); }
-// Smoke between a point and a light. The steps grow, for far smoke only dims the whole.
+// Optical depth of the smoke between a point and a light. The steps grow with the distance.
 float smokeBefore(float3 p,float3 toLight,float reach) {
     static const float at[5]={1.3,3.4,6.8,12.,20.}, wide[5]={2.2,2.6,4.2,6.4,9.6};
     float3 extent=volume.grid.xyz*volume.grid.w;
@@ -125,7 +126,7 @@ float smokeBefore(float3 p,float3 toLight,float reach) {
     }
     return sum;
 }
-// Light that was scattered more than once goes deeper than Beer's law lets a single ray go.
+// Approximation of multiple scattering, which penetrates deeper than Beer's law for single scattering.
 float dimmed(float depth) { return .74*exp(-depth)+.26*exp(-.24*depth); }
 
 [numthreads(4,4,4)]
@@ -169,7 +170,7 @@ void lightMain(uint3 c:SV_DispatchThreadID) {
             side+=toLamp*dot(e,float3(.2126,.7152,.0722));
         }
     }
-    // The flame lights its own smoke from about where it burns.
+    // The flame lights its own smoke from its centroid.
     float4 fire=flames[8];
     if(fire.w>0.) {
         float3 d=flames[9].xyz-p;

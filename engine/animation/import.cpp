@@ -183,7 +183,7 @@ Rig readRig(Reader& file, const ReadOptions& options, PackInfo& info) {
     if (options.signature.empty()) {
         uint32_t parsed = 0;
         if (!parseRigMagicVersion(magic, parsed))
-            throw std::runtime_error("Unsupported rig pack");
+            throw std::runtime_error(fileLabel(options.sourceName) + ": this is not a rig pack. Import the model again");
         if (parsed < kMinRigVersion || parsed > kMaxRigVersion)
             throwVersionMismatch(options.sourceName, parsed);
         version = parsed;
@@ -194,7 +194,7 @@ Rig readRig(Reader& file, const ReadOptions& options, PackInfo& info) {
             if (parseRigMagicVersion(options.signature, wanted) && parseRigMagicVersion(magic, parsed) &&
                 parsed > kMaxRigVersion)
                 throwVersionMismatch(options.sourceName, parsed);
-            throw std::runtime_error("Unsupported rig pack");
+            throw std::runtime_error(fileLabel(options.sourceName) + ": this is not a rig pack of the expected format. Import the model again");
         }
         if (options.formatVersion != 0) {
             if (options.formatVersion < kMinRigVersion || options.formatVersion > kMaxRigVersion)

@@ -31,8 +31,9 @@ float3 screenPlace(float3 d) { // In pixels. z: 1/depth of the unit direction, o
     float4 at=frame.vp.apply(float4(d,0));
     return at.w>1e-6 ? float3((at.xy/at.w*float2(.5,-.5)+.5)*frame.screen.xy,1./at.w) : float3(0,0,-1);
 }
-// At most one shooting star at a time, a line that is bright at its head and ends in a point. The clock counts turns of
-// four seconds, and chance says whether one falls in each of them, where and when. `at`: the corner of its triangle.
+// At most one shooting star at a time, a line that is bright at its head and ends in a point. The clock counts periods
+// of four seconds, and a random value decides whether, where and when one falls in each. `at`: the corner of its
+// triangle.
 void shoot(uint corner,inout float3 middle,inout float3 light,inout float2 at) {
     float turn=floor(sky.clock.x/4.);
     float4 a=starChance(uint(turn)+7u), b=starChance(uint(turn)+7777u);
@@ -45,7 +46,7 @@ void shoot(uint corner,inout float3 middle,inout float3 light,inout float2 at) {
     float2 along=normalize(head.xy-tail.xy+1e-4), across=float2(-along.y,along.x);
     middle=corner==0u ? tail : head;
     at=middle.xy+(corner==0u ? 0. : corner==1u ? 3. : -3.)*across;
-    if(corner!=0u) light=sky.stars[0].w*(.12+.5*b.z*b.z)*smoothstep(0.,.3,t)*(1.-t)*float3(.9,1.,1.03); // A line of bright stars.
+    if(corner!=0u) light=sky.stars[0].w*(.12+.5*b.z*b.z)*smoothstep(0.,.3,t)*(1.-t)*float3(.9,1.,1.03); // As bright stars.
 }
 // Three vertices for each star. On WebGPU the draw starts at vertex 3 when the depth buffer is reversed.
 StarVarying vsOpenStars(uint id:SV_VertexID,uint number:SV_InstanceID) {
@@ -77,7 +78,7 @@ StarVarying vsOpenStars(uint id:SV_VertexID,uint number:SV_InstanceID) {
         if(all(light<=0.)) return o;
         float3 straight=s.direction*middle.z;
         light=skyOwn(light)*(unit*pow(dot(straight,straight),1.5));
-        // Up to where the wings get too faint to see.
+        // Up to where the wings fall below visibility.
         reach=clamp(2.*sqrt(max(0.,sqrt(50.*wings*max(light.r,max(light.g,light.b)))-1.)),reach,24.);
         if(any(middle.xy<-reach*size) || any(middle.xy>frame.screen.xy+reach*size)) return o;
         at=middle.xy+size*(reach+.5)*(k==0u ? float2(0,2) : float2(k==1u ? 1.7320508 : -1.7320508,-1));

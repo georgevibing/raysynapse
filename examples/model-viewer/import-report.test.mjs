@@ -1635,7 +1635,7 @@ describe('import-report: KTX2 support, multi-mip preservation, and viewer/game c
     assert.equal(packedFast.report.textures[0].storedBytes, 1364);
     assert.match(formatImportReportText(packedFast.report), /Packaged \(--textures compressed\): stored=368 B, GPU BC=368 B, ASTC=368 B, uncompressed=1\.3 KiB/);
 
-    // I5: Exact line-by-line parity between browser viewer and game model importer in both fast and compressed modes.
+    // Exact line-by-line parity between browser viewer and game model importer in both fast and compressed modes.
     const dir = mkdtempSync(join(tmpdir(), 'raysynapse-viewer-parity-'));
     try {
       const glbPath = join(dir, 'ktx2.glb');

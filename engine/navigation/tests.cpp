@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <map>
 #include <queue>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -216,7 +219,7 @@ std::string wrongParts(const Map& map) {
                 why = "one dead end has two numbers";
         });
     }
-    // Everything that was given out of the long arrays belongs to somebody.
+    // Every range of the long arrays that is in use has an owner.
     std::size_t sides = 0, pieces = 0, uses = 0;
     for (const auto& slot : w.slots)
         if (slot.tile)
@@ -289,7 +292,7 @@ void wrongUse() {
     map.remove(Obstacle{}), map.remove(Zone{}), map.remove(Door{}), map.remove(Link{}), map.remove(Ground{});
     CHECK(map.problems().empty());
     map.remove(Obstacle{5, map.id()}), map.open(Door{3, 99}, true), map.remove(Link{1, map.id()});
-    CHECK(map.problems().size() == 3 && map.problems()[0].contains("not there"));
+    CHECK(map.problems().size() == 3 && map.problems()[0].contains("not in the map"));
     CHECK(map.path({0, 0, 0}, {5, 0, 5}).is == Is::none && !map.nearest({0, 0, 0}) && !map.random([] { return .5f; }));
     CHECK(map.path({NAN, 0, 0}, {5, 0, 5}).is == Is::none);
 }
@@ -352,7 +355,7 @@ void ways() {
         ++quarters[std::size_t(way.x > 0) * 2 + std::size_t(way.z > 0)];
     }
     CHECK(std::ranges::count(quarters, 0) < 3);
-    for (int i = 0; i < 60; ++i) // Anywhere, but not where nobody gets.
+    for (int i = 0; i < 60; ++i) // Only ground that can be reached.
         CHECK(map.reaches(middle.at, map.random(roll, middle.at, 1e9f)->at));
     CHECK(!map.random(roll, {500, 0, 500}, 5) && !map.random(roll, middle.at, 0));
     // The floor below, not the one overhead, and nothing far away.
@@ -361,7 +364,7 @@ void ways() {
     Map stack;
     stack.add(view(floors)), stack.finish();
     CHECK(std::abs(stack.nearest({4, 4.2f, 4})->at.y - 3) < .1f && std::abs(stack.nearest({4, 2.4f, 4})->at.y) < .1f);
-    CHECK(std::abs(stack.nearest({4, 2.8f, 4})->at.y - 3) < .1f); // Feet that sank in by less than a step.
+    CHECK(std::abs(stack.nearest({4, 2.8f, 4})->at.y - 3) < .1f); // A point less than a step below the floor.
     CHECK(!stack.nearest({4, 30, 4}) && !stack.nearest({4, -10, 4}) && std::abs(stack.nearest({4, 30, 4}, {.side = 1, .up = 1, .down = 40})->at.y - 6) < .1f);
     const auto none = stack.path({1, 0, 1}, {7, 6, 7});
     CHECK(none.is == Is::ends && none.length > 7 && none.searched < 50);
@@ -447,7 +450,7 @@ void hairlines() { // Ground that only touches in a point, and starts a few mill
     floor(level, -3, -3, 22, 22);
     Who guest;
     guest.price[1] = never;
-    for (int round = 0; round < 60; ++round) { // Fields of a chessboard are not for everybody. The others touch at the corners, and nobody gets through there.
+    for (int round = 0; round < 60; ++round) { // A checkerboard of restricted ground. The other squares only touch at their corners, and no path leads through those.
         Map map({.threads = 0});
         map.add(view(level));
         for (int i = 0; i < 36; ++i)
@@ -464,7 +467,7 @@ void hairlines() { // Ground that only touches in a point, and starts a few mill
         }
     }
     floor(level, -3, 22, 22, 28);
-    for (int round = 0; round < 60; ++round) { // Behind the far end of the wall one has to turn. Until there it hides a strip that is thinner than a hair.
+    for (int round = 0; round < 60; ++round) { // The path has to turn at the far end of the wall. Up to there the wall hides a strip that is narrower than the tolerance.
         Map map({.threads = 0});
         map.add(view(level));
         const float begin = 9.5f + float(int(dice() * 28)) * .1f, end = 14.5f + float(int(dice() * 50)) * .1f;
@@ -626,7 +629,7 @@ void doorsAndLinks() {
         down.add(view(yard)), down.link({.from = {9, 6, 2}, .to = {21, 0, 2}, .both = back}), down.finish();
         CHECK(down.reaches({5, 6, 5}, {38, 0, 18}) && down.path({5, 6, 5}, {38, 0, 18}) && down.reaches({38, 0, 18}, {5, 6, 5}) == back);
     }
-    // More links from one place than anybody needs.
+    // A large number of links from one place.
     Map many({.threads = 0});
     test::Level field;
     floor(field, 0, 0, 60, 60), many.add(view(field)), many.finish();
@@ -848,7 +851,36 @@ void jumps() { // Down, across and up, where the body can, and nowhere else.
     Map loaded({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1.2f}, .threads = 0}), wrong({.body = {.jumpAcross = 2, .jumpDown = 5, .jumpUp = 1.2f}, .threads = 0});
     const auto bytes = map.bake();
     CHECK(loaded.load(bytes) && jumpsOf(loaded) == before && loaded.path(left, right) && !wrong.load(bytes));
-    CHECK(refusal([&] { made({.jumpDown = -1}); }).contains("jump") && refusal([&] { made({.jumpAcross = never}); }).contains("jump"));
+    CHECK(refusal([&] { made({.jumpDown = -1}); }).contains("Body::jumpDown is -1 m") && refusal([&] { made({.jumpAcross = never}); }).contains("Body::jumpAcross is inf m"));
+    // A faster run-up gives a flatter curve. Whoever walks fast enough takes the step beside a low ledge instead.
+    const auto fast = made({.jumpAcross = 2, .runUp = 10});
+    CHECK(fast.path(left, right) && fast.path(left, right).corners[1].top < across.path(left, right).corners[1].top);
+    test::Level porch;
+    floor(porch, -3, -3, 8, 8), test::box(porch, {}, {1, 0, 1}, {3.5f, .7f, 4}), test::box(porch, {}, {3.5f, 0, 1}, {4.5f, .35f, 4});
+    const auto off = [&](float walking) {
+        Map one({.body = {.jumpDown = 2, .walking = walking}, .threads = 0});
+        one.add(view(porch)), one.finish();
+        return jumpsOf(one).size();
+    };
+    CHECK(off(3.5f) > 0 && off(50) == 0);
+    const auto slow = made({.jumpAcross = 2, .runUp = 1e-5f}); // The highest curve there is.
+    CHECK(slow.path(left, right) && slow.path(left, right).corners[1].top > across.path(left, right).corners[1].top);
+    CHECK(refusal([&] { made({.runUp = 0}); }).contains("Body::runUp is 0 m/s") && refusal([&] { made({.walking = never}); }).contains("Body::walking is inf m/s"));
+    // Files record both speeds. Those of version 3 have none, and stand for 5 and 3.5 m/s.
+    Map hasty({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1.2f, .runUp = 10}, .threads = 0}), again({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1.2f}, .threads = 0});
+    auto older = bytes;
+    older[4] = std::byte(3), older.erase(older.begin() + 88, older.begin() + 96);
+    CHECK(again.load(older) && jumpsOf(again) == before);
+    CHECK(hasty.load(bytes).why.contains("Body::runUp of 5, and this map has 10") && hasty.load(older).why.contains("Body::runUp of 5"));
+    older[4] = std::byte(2);
+    CHECK(again.load(older).why.contains("version 2"));
+    const auto overview = map.bakeOverview();
+    auto first = overview;
+    first.resize(first.size() - sizeof(std::uint64_t)); // The checksum.
+    first[3] = std::byte('3'), first.erase(first.begin() + 80, first.begin() + 88);
+    const auto sum = detail::hash(first);
+    first.resize(first.size() + sizeof sum), std::memcpy(first.data() + first.size() - sizeof sum, &sum, sizeof sum);
+    CHECK(again.loadOverview(overview) && again.loadOverview(first) && hasty.loadOverview(overview).why.contains("other Settings") && !hasty.loadOverview(first));
 }
 void jumpsEverywhere() { // In a town: no curve leads through anything, the ways are as short as they can be, and changes leave nothing behind.
     const auto town = test::town(3, 5);
@@ -1111,7 +1143,31 @@ void sizes() { // Several bodies in one map. Each has the ground, the ways and t
         CHECK(map.problems().size() == 1 && map.problems()[0].contains("Link 2 ends"));
     }
     CHECK(refusal([&] { (void)all.path({}, {}, {.body = 3}); }).contains("Who::body is 3") && refusal([&] { (void)all.find({}, {}, {.body = 9}); }).contains("last body of this map is 2"));
-    CHECK(refusal([&] { Map({.others = std::vector<Body>(16)}); }).contains("15"));
+    CHECK(Access::of(Map({.others = std::vector<Body>(255), .threads = 0})).recipes.size() == 256 && refusal([&] { Map({.others = std::vector<Body>(256)}); }).contains("up to 255"));
+    { // Every body has its own ground, also in a file.
+        std::vector<Body> others(40);
+        for (std::size_t i = 0; i < others.size(); ++i)
+            others[i].radius = .3f + float(i) * .01f;
+        const Settings settings_{.others = others, .threads = 0};
+        test::Level level;
+        floor(level, 0, 0, 6, 6);
+        Map map(settings_), other(settings_);
+        map.add(view(level)), map.finish();
+        CHECK(other.load(map.bake()) && groundHash(other) == groundHash(map));
+        // The cost of a tile looks at the other bodies once for each place, and has the same value as alone.
+        const auto& built = Access::of(map);
+        std::map<detail::Key, std::size_t> known;
+        for (const auto& [key, source] : built.sources) {
+            std::map<detail::Key, std::size_t> alone;
+            CHECK(built.costOf(key, source, known) == built.costOf(key, source, alone));
+        }
+        std::set<detail::Key> places;
+        for (const auto& [key, source] : built.sources)
+            places.insert({detail::inside(key.first), key.second});
+        CHECK(known.size() == places.size() && places.size() * others.size() < built.sources.size());
+        for (std::uint8_t body = 0; body <= others.size(); ++body)
+            CHECK(map.nearest({3, 0, 3}, {}, {.body = body}) && other.nearest({3, 0, 3}, {}, {.body = body}));
+    }
     CHECK(refusal([&] { Map({.body = {.radius = .1f}, .others = {{.radius = 9}}}); }).contains("a map each"));
     CHECK(refusal([&] { Map({.others = {{.radius = -1}}}); }).contains("radius"));
 }
@@ -1150,7 +1206,7 @@ void openings() { // One side of a polygon, and beyond it openings with walls be
     CHECK(free > 5000 && shut > 5000);
 }
 
-void convex() { // Three zones across each other, whose outline in few points gave a polygon that bends inwards. A line of sight ran around in it for ever.
+void convex() { // Three crossing zones, whose simplified outline gave a concave polygon in which a line of sight did not end.
     const glm::vec3 a(-2, 0, -2), b(9, 0, -2), c(9, 0, 9), d(-2, 0, 9);
     const std::vector<glm::vec2> zones[]{{{-.066f, -1.348f}, {5.162f, .553f}, {4.377f, 2.713f}, {-.851f, .811f}}, {{9.819f, 3.165f}, {2.907f, 3.685f}, {2.449f, -2.411f}, {9.36f, -2.931f}}, {{2.753f, -1.505f}, {3.275f, 3.584f}, {-2.652f, 4.192f}, {-3.174f, -.897f}}};
     std::vector<detail::Mark> marks;
@@ -1189,7 +1245,7 @@ void crouching() { // Under low ceilings, and only there.
     map.finish();
     CHECK(map.path(a, b).length < 10.01f && map.path(a, b, {.crouching = never}).is == Is::ends && !map.reaches(a, b, {.crouching = never}) && map.reaches(a, b));
     map.remove(door);
-    // What hangs over the ground can be ducked under, up to a point.
+    // Ground below an obstacle can be passed by crouching, down to a limit.
     const auto beam = map.block(box({30, .4f, 1}), {.at = {15, 1.5f, 5}});
     map.finish();
     CHECK(map.nearest({15, 0, 5})->low && !map.nearest({15, 0, 2})->low && map.reaches({15, 0, 2}, {15, 0, 8}) && !map.reaches({15, 0, 2}, {15, 0, 8}, {.crouching = never}));
@@ -1379,7 +1435,7 @@ void crowded() {
                 over += unsigned(std::ranges::count(path.corners, quick, &Corner::link));
             CHECK(over > 5);
         }
-    // Nobody hears of a ticket that was given back, and all others get ways on the ground as it is at the end.
+    // A ticket that was given back gets no answer, and all others get paths on the ground as it is at the end.
     unsigned gone = 0;
     const auto all = together(map, from, one, {}, [&](unsigned step, std::vector<Ticket>& tickets) {
         if (step == 2)
@@ -1480,7 +1536,7 @@ void files() {
     Map thin({.body = {.radius = .25f}});
     const auto wrong = thin.load(bytes);
     CHECK(!wrong && wrong.why.contains("Settings::cell") && thin.stats().tiles == 0);
-    CHECK(!thin.load({}) && thin.load(std::as_bytes(std::span("this is no ground at all, only some text that is long enough to have a head of a file, with all the numbers that say how the ground was made"))).why.contains("no baked ground"));
+    CHECK(!thin.load({}) && thin.load(std::as_bytes(std::span("this is no ground at all, only some text that is long enough to have a head of a file, with all the numbers that say how the ground was made"))).why.contains("not made by Map::bake()"));
     // Damage is found, and the rest is loaded.
     Dice dice{21};
     for (int i = 0; i < 300; ++i) {
@@ -1494,6 +1550,12 @@ void files() {
         const auto said = other.load(damaged);
         CHECK(!said && other.stats().tiles <= report.tiles);
     }
+    auto away = bytes; // The position in the head of the first tile, which would lead to a body that this map does not have.
+    away[103] ^= std::byte(0x40);
+    Map far({.threads = 0}), slow({.threads = 0});
+    const auto loaded = far.load(away), streamed = slow.stream(away);
+    CHECK(loaded.refused.size() == 1 && loaded.refused[0].why.contains("position") && loaded.tiles + 1 == report.tiles);
+    CHECK(streamed.refused.size() == 1 && streamed.tiles + 1 == report.tiles && slow.problems().size() == 1);
     auto fewer = bytes; // The number of tiles.
     fewer[8] ^= std::byte(1);
     Map none({.threads = 0});
@@ -1777,7 +1839,7 @@ void platforms() {
     CHECK(map.pose(ship).at == far.at && map.problems().empty() && map.stats().islands == 4); // The cabin has a roof and a floor.
     CHECK(!map.nearest({-10, 0, 0}, {.side = .5f}));
     const auto on = [&](glm::vec3 p) { return map.pose(ship).at + map.pose(ship).turn * p; };
-    // Questions are in the world. Ways on it are those of the deck at rest, to the last bit.
+    // Queries use world space. Paths on it are those of the deck at rest, bit for bit.
     const glm::vec3 from(-10, 0, .5f), to(10, 0, -.3f);
     const auto rest = still.path(from, to);
     for (const Pose& pose : {far, Pose{{-7, 0, 300}, turned(-1)}, Pose{{4, 9, 2}, glm::normalize(turned(.5f) * glm::quat(1, .1f, 0, -.05f))}}) {
@@ -1895,14 +1957,66 @@ void platforms() {
     const auto& w = Access::of(fleet);
     CHECK(w.spaces.size() == 4 && fleet.stats().polygons == full.polygons && w.sources.size() == Access::of(fleet).places.size());
 
-    CHECK(refusal([&] { (void)map.platform({{0, 0, 0}, {2, 0, 0, 0}}); }).contains("length 1") && refusal([&] { map.drive(ship, {{never, 0, 0}}); }).contains("place"));
+    CHECK(refusal([&] { (void)map.platform({{0, 0, 0}, {2, 0, 0, 0}}); }).contains("unit quaternion") && refusal([&] { map.drive(ship, {{never, 0, 0}}); }).contains("finite position"));
     CHECK(refusal([&] { (void)map.link({.from = {0, 0, 7}, .to = {0, 0, 4}, .toOn = ship, .gap = -1}); }).contains("gap"));
+}
+void limits() { // Only the storage of a tile and its cost limit the sizes. A search that ends early is reported.
+    test::Level plain;
+    floor(plain, -5000, -5000, 5000, 5000);
+    Map giant({.body = {.radius = 150, .height = 1500, .step = 160}, .cell = 50, .threads = 0});
+    giant.add(view(plain)), giant.finish();
+    const auto far = giant.path({-4000, 0, 0}, {4000, 0, 0}, {}, {.side = 100, .up = 60, .down = 60});
+    CHECK(far && far.length > 7800 && far.length < 8200);
+    CHECK(Map({.body = {.radius = 15, .height = 60, .step = 20, .jumpAcross = 150}, .cell = 5, .threads = 0}).settings().body.jumpAcross == 150);
+    CHECK(refusal([] { Map({.body = {.radius = never}}); }).contains("Body::radius is inf m. It must be more than 0 and finite"));
+    CHECK(refusal([] { Map({.body = {.height = -2}}); }).contains("Body::height is -2 m"));
+    CHECK(refusal([] { Map({.cell = -1}); }).contains("Settings::cell is -1 m") && refusal([] { Map({.rise = never}); }).contains("Settings::rise is inf m"));
+    CHECK(refusal([] { Map({.body = {.height = 1e30f}}); }).contains("1000 voxels"));
+#ifndef __EMSCRIPTEN__
+    CHECK(Access::of(Map({.threads = 65})).crew.size() == 65);
+#endif
+    test::Level level;
+    floor(level, 0, 0, 20, 20), test::box(level, {}, {9, 0, 0}, {10, 3, 15});
+    Map map({.threads = 0});
+    map.add(view(level)), map.finish();
+    Access::of(map).mostNodes = 1;
+    CHECK(map.path({3, 0, 3}, {17, 0, 3}).is == Is::none && map.problems().empty());
+    map.update();
+    CHECK(map.problems().size() == 1 && map.problems()[0].contains("limit of 1 nodes"));
+    Access::of(map).mostNodes = 0;
+    CHECK(map.path({3, 0, 3}, {17, 0, 3}));
+}
+void farAway() { // With tiles of 0.16 m the keys of a body end before 1,000 km. What lies beyond is refused, and leaves nothing behind.
+    const Settings settings{.body = {.radius = .05f, .height = .3f, .step = .08f}, .others = {{.radius = .06f, .height = .3f, .step = .08f}}, .cell = .01f, .tile = 16, .threads = 0};
+    Map map(settings);
+    const auto& w = Access::of(map);
+    const auto shape = box({.5f, .5f, .5f});
+    for (const glm::vec3 at : {glm::vec3(0, 0, 400000), {0, 0, -400000}, {400000, 0, 0}, {-400000, 0, 0}}) {
+        const auto refused = [&](auto&& call) {
+            const auto said = refusal(call);
+            return said.contains(" is up to 40000") && said.contains(" m from the origin in x or z. The maximum is 335541 m");
+        };
+        CHECK(refused([&] { map.block(shape, {.at = at}); }) && refused([&] { map.mark(shape, {.at = at}, 1); }) && refused([&] { map.door(shape, {.at = at}); }));
+        const std::vector<glm::vec3> points{{0, 0, 0}, {0, 0, 1}, {1, 0, 0}};
+        CHECK(refused([&] { map.add({.points = points, .indices = {}}, {.at = at}); }));
+    }
+    CHECK(w.sources.empty() && w.marks.empty() && w.grounds.empty() && w.doors == 0 && map.problems().empty());
+    // A save of a map with larger tiles can reach further.
+    Map wide({.threads = 0});
+    const auto kept = map.block(shape, {.at = {335500, 0, -335500}});
+    wide.block(shape, {.at = {400000, 0, 0}});
+    const auto before = map.save();
+    CHECK(kept && !map.restore(wide.save()) && map.save() == before && map.problems().size() == 1 && map.problems()[0].contains("The maximum is 335541 m"));
+    CHECK(wide.restore(before) && wide.restore(wide.save()));
+    CHECK(w.sources.size() >= 2);
+    for (const auto& [key, source] : w.sources) // All of them belong to the world and to the two bodies.
+        CHECK(detail::spaceOf(key.second) == 0 && detail::bodyOf(key.first) < 2 && detail::inside(key.second) > 2090000 && detail::inside(key.first) < -2090000);
 }
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"hairlines", hairlines}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"jumps-far", jumpsFar}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"hairlines", hairlines}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"jumps-far", jumpsFar}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}, {"limits", limits}, {"far-away", farAway}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

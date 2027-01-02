@@ -6,12 +6,12 @@
 //   1 to 3 froxels across, down and deep, 4 pivot k, 5 1/log(1 + D/k), 6 D, 7 tile pixels.
 //   8 to 15 where each air part begins, in uint2 elements.
 static const uint FOG_HEADER=8u; // uint2 elements before the first froxel.
-// Parts behind the froxels, which Quality::openSky fills. Each begins with a header of its own. A program that does
-// not know a part never reads it. Matches gpu::detail::AirPart.
+// Parts behind the froxels, which Quality::openSky fills. Each begins with a header of its own. A program that does not
+// use a part never reads it. Matches gpu::detail::AirPart.
 static const uint AIR_FAR=0u;     // The clear air between the camera and a surface.
-static const uint AIR_CLOUDS=1u;  // What clouds leave of the sun around the camera.
-static const uint AIR_SHELTER=2u; // Heights of what keeps rain and snow away from the ground around the camera.
-static const uint AIR_GROUND=3u;  // How wet the ground is, its puddles and its snow.
+static const uint AIR_CLOUDS=1u;  // Shadow of the clouds around the camera.
+static const uint AIR_SHELTER=2u; // Height map of the shelter from rain and snow around the camera.
+static const uint AIR_GROUND=3u;  // Wetness of the ground, its puddles and its snow.
 static const uint AIR_WEATHER=4u; // Rain, snow, dust and a layer of fog in the air beyond the froxels.
 #include "weather-air.slang"
 
@@ -41,8 +41,8 @@ uint cloudHalf(float value) {
 }
 #endif
 // A texel of the map of cloud shadow. low: kilometres above the sea where the shadow of the low clouds begins, mean
-// extinction from there on, all of it, and what they leave of the light. high: what the thin high clouds leave. Those
-// two shares are roots in eight bits.
+// extinction from there on, total optical depth, and transmittance. high: transmittance of the thin high clouds. Those
+// two are square roots in eight bits.
 uint2 cloudPack(float4 low,float high) {
     low.xyz=clamp(low.xyz,0.,65000.);
     uint2 left=uint2(sqrt(saturate(float2(low.w,high)))*255.+.5);
@@ -59,15 +59,16 @@ float shadeHigh(uint2 v) {
     float left=float(v.y>>24)/255.;
     return left*left;
 }
-// How much of brightness b to mix into a, `share` of the way between them, so that equal steps look equal: each changes the
-// result by the same ratio. An even mix of sunlit clouds with dark ones would look like the first until its very end.
+// Share of brightness b to mix into a, at `share` of the transition between them, with perceptually uniform steps: each
+// changes the result by the same ratio. A linear mix of sunlit clouds with dark ones would look like the first almost
+// to its end.
 float evenShare(float a,float b,float share) {
     float r=(b+1e-6)/(a+1e-6);
     return abs(r-1.)<.01 ? share : (pow(r,share)-1.)/(r-1.);
 }
 
-// One value of the clear air in 64 bits: the light as nine bits a channel over a shared exponent, and what is left as
-// eleven, eleven and ten bits.
+// One value of the clear air in 64 bits: the light as nine bits a channel over a shared exponent, and the transmittance
+// as eleven, eleven and ten bits.
 uint2 airPack(float3 light,float3 left) {
     light=clamp(light,0.,65000.);
     float most=max(light.x,max(light.y,light.z));
@@ -78,15 +79,15 @@ uint2 airPack(float3 light,float3 left) {
     return uint2(c.x|(c.y<<9)|(c.z<<18)|(uint(power+15.)<<27),t.x|(t.y<<11)|(t.z<<22));
 }
 
-// The map of what the clouds leave of the sun, AIR_CLOUDS. It looks along the light onto a level plane. Its header:
+// The transmittance of the clouds for the sun, AIR_CLOUDS, projected along the light onto a level plane. Its header:
 //   0 middle of what it covers, x and z in metres of the scene   1 height of the plane there, 1/width in 1/metres
 //   2 metres toward x and z for each metre of height             3 texels along a side, height of the sea in metres
 //   4 share of the light outside of the map, and what is left of the light of the sky below the clouds
-//   5 metres to add to x and z before looking it up              6 and 7 even light that comes through them instead
-//   8 lowest and highest place of the low clouds in kilometres above the sea   7.y and 9 even light above them
+//   5 metres to add to x and z before the lookup                 6 and 7 diffuse light that comes through them instead
+//   8 lowest and highest place of the low clouds in kilometres above the sea   7.y and 9 diffuse light above them
 //   10 to 15 a bolt of lightning at this moment, gpu::detail::FlashHead. See open-sky-flash-surface.slang.
-// It repeats, so its texels rest in the moving air while the camera goes on. See cloudPack for a texel. The count of
-// texels along a side is a power of two.
+// Toroidal addressing: its texels are fixed to the moving air while the camera moves. See cloudPack for a texel. The
+// count of texels along a side is a power of two.
 static const uint CLOUD_HEADER=16u, FLASH_AT=10u;
 
 #ifndef FOG_PASS
@@ -103,15 +104,15 @@ bool fogOn() { return (fogVolume[0].x&35u)!=0u; }
 #endif
 #endif
 
-// A pass that has the volume, or the map of cloud shadow alone, under another name says so in AIR_DATA.
+// A pass that binds the volume, or the map of cloud shadow alone, under another name defines AIR_DATA.
 #ifdef AIR_DATA
 bool airHas(uint part) { return ((AIR_DATA[0].x>>(part+1u))&1u)!=0u; }
-// Its first element. Ask airHas before.
+// Its first element. Valid only if airHas.
 uint airPart(uint part) {
     uint2 pair=AIR_DATA[4u+(part>>1u)];
     return (part&1u)!=0u ? pair.y : pair.x;
 }
-// What the clouds leave of the sun at a place in metres of the scene. The map begins at element `at`.
+// Transmittance of the clouds for the sun at a place in metres of the scene. The map begins at element `at`.
 float cloudSun(float3 p,uint at) {
     float2 middle=asfloat(AIR_DATA[at]), plane=asfloat(AIR_DATA[at+1u]), way=asfloat(AIR_DATA[at+2u]);
     uint2 g=AIR_DATA[at+3u];
@@ -165,13 +166,13 @@ float4 fogIntegrated(float2 pixel,float depth) {
     return lerp(near,far,z-below);
 }
 
-// Light that joins a ray on its way to the eye, already multiplied by the pre-exposure, and what is left of the
-// light behind it. A surface shows as light + left * its own.
+// In-scattered light of a ray, already multiplied by the pre-exposure, and its transmittance. A surface shows as light
+// + left * its own.
 struct AirPath { float3 light, left; };
 
 // The clear air of the open sky, AIR_FAR. Its header: 1/reach (reach in metres of axial depth), columns across, slices,
-// 0. The far side of slice i lies at reach*((i+1)/slices)^2. Between two sides everything grows nearly with the
-// distance, so that is what the blend follows.
+// 0. The far side of slice i lies at reach*((i+1)/slices)^2. Between two sides all values are nearly linear in the
+// distance, so the interpolation uses the distance.
 AirPath airUnpack(uint2 v) {
     AirPath p;
     p.light=float3(v.x&511u,(v.x>>9)&511u,(v.x>>18)&511u)*exp2(float(v.x>>27)-24.);
@@ -209,7 +210,7 @@ AirPath airClear(float2 pixel,float depth) {
     path.left=lerp(path.left,far.left,w);
     return path;
 }
-// Whether this program shows the weather in the air. The cameras of surfaces leave it out while there is none.
+// Whether this program includes the weather in the air. The cameras of surfaces omit it in frames without any.
 bool airWeathers() {
 #ifdef TRANSPORT
     if(!holds(PART_WEATHER)) return false;
@@ -227,7 +228,7 @@ AirPath airWeather(float2 pixel,float depth) {
     path.left=1.;
     WeatherAirFrame w;
     w.more=airWord(at+16u);
-    if(depth<=w.more.w) return path; // Nearer than where it begins, as most of a street is.
+    if(depth<=w.more.w) return path; // Nearer than where it begins.
     float4 ambient=airWord(at);
     w.layer=airWord(at+10u); w.fall=airWord(at+12u); w.dust=airWord(at+14u);
     if(frame.finishBloom.w>=4.) pixel-=frame.jitter.xy*frame.screen.xy;
@@ -254,15 +255,15 @@ AirPath airWeather(float2 pixel,float depth) {
     path.left=1.-gone;
     return path;
 }
-// Weather and fog as far as `depth`: light, and what is left of what is behind. Both lie low and near, so they dim the
-// light of the long way behind them and of clouds.
+// Weather and fog as far as `depth`: light and transmittance. Both are low and near, so they also attenuate the light
+// of the long path behind them and of clouds.
 float4 airNear(float2 pixel,float depth) {
     float4 near=float4(0,0,0,1);
     [branch] if(airWeathers()) {
         AirPath weather=airWeather(pixel,depth);
         near=float4(weather.light,weather.left.x);
     }
-    [branch] if((fogVolume[0].x&1u)!=0u) { // Nearer yet.
+    [branch] if((fogVolume[0].x&1u)!=0u) { // Nearer still.
         float4 fog=fogIntegrated(pixel,depth);
         near=float4(fog.rgb+fog.a*near.rgb,fog.a*near.a);
     }
@@ -291,7 +292,7 @@ AirPath airPath(float2 pixel,float depth) {
     return path;
 }
 
-// 1 where there are no clouds.
+// 1 without clouds.
 float airSunShare(float3 p) {
     [branch] if((fogVolume[0].x&4u)!=0u) return cloudSun(p,airPart(AIR_CLOUDS));
     return 1.;

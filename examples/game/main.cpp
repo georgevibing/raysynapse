@@ -1131,14 +1131,14 @@ HWND createWindow(Window& state, unsigned width, unsigned height) {
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        throw std::runtime_error("Cannot register the window class");
+        throw std::runtime_error("Cannot register the window class. Windows error " + std::to_string(GetLastError()));
     RECT rect{0, 0, LONG(width), LONG(height)};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     HWND handle = CreateWindowW(cls.lpszClassName, L"Night Shift", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                 CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr,
                                 nullptr, cls.hInstance, nullptr);
     if (!handle)
-        throw std::runtime_error("Cannot create the game window");
+        throw std::runtime_error("Cannot create the game window. Windows error " + std::to_string(GetLastError()));
     state.handle = handle;
     SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
     const RAWINPUTDEVICE mouse{0x01, 0x02, 0, handle};
@@ -1160,7 +1160,7 @@ void destroyWindow(Window& state) {
     state.handle = nullptr;
 }
 
-// Returns false once the user asked to close the window.
+// Returns false after a request to close the window.
 bool pump(const Window& window) {
     MSG msg{};
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {

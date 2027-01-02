@@ -1,5 +1,5 @@
 #pragma once
-// Bodies that fall, roll, stack and hit each other, on Windows and in the browser with the same result.
+// Rigid bodies with collision, joints and queries. The result is the same on Windows and in the browser.
 //
 //     engine::physics::World world;
 //     world.add(box({40, 1, 40}), {.at = {0, -.5f, 0}, .motion = Motion::still});
@@ -8,12 +8,12 @@
 //     world.update(seconds);                        // Once a frame.
 //     draw(world.where(crate).matrix());
 //
-// The world moves in steps of one length, whatever the frame rate is, and where() gives a smooth place in between.
+// The world advances in steps of a fixed length, independent of the frame rate. where() interpolates between two steps.
 // Units are metres, kilograms, seconds and radians. Y is up.
 //
-// Wrong settings throw where they are given and say what to change. Nothing throws while the game plays: a call with a
-// body that is gone returns false and does nothing. Call everything from one thread. Questions about the world (ray,
-// sweep, overlap) can come from any thread at any time.
+// Invalid settings throw where they are given, with a message that says what to change. Calls during the game do not
+// throw: a call with the handle of a removed body returns false and has no effect. Changes have to come from one
+// thread. Queries (ray, sweep, overlap) can run on any thread at any time.
 
 #include "shapes.hpp"
 
@@ -35,11 +35,11 @@ namespace engine::physics {
 struct Material {
     Id id{};
     std::string name{};     // For files and tools.
-    float friction = .6f;   // 0 is ice, 1 is rubber. Two materials meet at the root of their product.
-    float bounce = 0;       // From 0 to 1. The larger of the two counts.
-    float density = 1000;   // Kilograms in a cubic metre. Water has 1000, wood 600 and steel 7800.
+    float friction = .6f;   // Coulomb coefficient. A contact uses the geometric mean of both.
+    float bounce = 0;       // Restitution, 0 to 1. A contact uses the larger of the two.
+    float density = 1000;   // Kilograms per cubic metre. Wood has about 600, water 1000, steel 7800.
 };
-// What touches what. Two layers pass through each other when either one ignores the other.
+// Collision layers. Two layers do not collide when either one ignores the other.
 struct Layer {
     Id id{}; // Up to 31.
     std::string name{};
@@ -47,22 +47,26 @@ struct Layer {
 };
 struct Settings {
     glm::vec3 gravity{0, -9.81f, 0};
-    float tick = 1.f / 60;   // Seconds of one step.
-    unsigned mostSteps = 4;  // In one update. A computer that is too slow plays slower instead of stopping for good.
+    float tick = 1.f / 60;   // Length of a step, s.
+    unsigned mostSteps = 4;  // Maximum per update. Time beyond it is dropped, so the simulation slows down when steps cost more than they cover.
     std::vector<Material> materials{};
     std::vector<Layer> layers{};
-    std::uint32_t bodies = 16384;     // The most at once. Smaller games save memory with less.
-    std::uint32_t contacts = 0;       // The most pairs that touch at once, or 0 for four for each body, up to 16384.
-    int threads = -1;                 // Beside the caller. -1 is what suits the computer. A page has none by default.
-    bool urgent = false;              // Windows runs a step before other programs: those threads, and the caller until it is done.
-    int solver = 10, correct = 2;     // Rounds for speeds and for places. More of them for taller stacks and longer chains.
+    std::uint32_t bodies = 16384;     // Capacity. A smaller value uses less memory.
+    std::uint32_t contacts = 0;       // Capacity for touching pairs, about 1.3 KB each. 0 is four for each body, at most 32768, which takes 43 MB.
+    int threads = -1;                 // Worker threads besides the calling thread. -1 chooses by the number of cores. Browser builds without threads use none.
+    bool urgent = false;              // Windows: raises the priority of the worker threads, and of the calling thread during a step.
+    int solver = 10, correct = 2;     // Velocity and position iterations. Tall stacks and long chains need more.
+    float hitSpeed = 1;      // Approach speed at which a pair that already touches reports Contact::Type::hit, m/s.
+    // Typical size of the moving bodies, m, from 0.01 to 100. Sets the length tolerances of the contacts: at 1 two bodies
+    // may overlap by 5 mm. Use about 0.02 for dice and coins.
+    float scale = 1;
 };
 class Full : public std::length_error {
   public:
     using std::length_error::length_error;
 };
 
-// A body in one world. It stays invalid after the body was removed.
+// Handle of a body in one world. It stays invalid after the body was removed.
 struct Body {
     std::uint32_t slot = UINT32_MAX, version = 0, owner = 0;
     bool operator==(const Body&) const = default;
@@ -71,7 +75,7 @@ struct Body {
 enum class Motion : std::uint8_t {
     still,  // Never moves: walls, ground.
     moving, // Falls and is pushed.
-    driven, // Goes where the game says with drive() and pushes what is in the way: lifts, doors.
+    driven, // Kinematic: follows drive() and pushes moving bodies.
 };
 struct BodySettings {
     glm::vec3 at{0};
@@ -79,60 +83,60 @@ struct BodySettings {
     Motion motion = Motion::moving;
     Id layer{};
     Id material{};
-    float mass = 0;          // Kilograms. 0 takes the volume and the density of the material.
-    float inertia = 1;       // Factor. With more of it, thin parts of a chain turn less wildly.
+    float mass = 0;          // Kilograms. 0 derives it from the volume and the density of the material.
+    float inertia = 1;       // Factor on the moment of inertia. Values above 1 stabilize thin bodies in chains.
     glm::vec3 velocity{0};   // Metres a second.
-    glm::vec3 spin{0};       // Radians a second around each axis.
-    float gravity = 1;       // Factor. 0 floats.
-    float drag = .05f, spinDrag = .05f; // The part of the speed that is lost in a second.
-    bool trigger = false;    // Stops nothing and tells who is inside. See visits().
-    bool sweep = true;       // Tests its whole way in each step, so no speed takes it through a wall.
-    bool canSleep = true;    // Costs nothing while it rests.
-    bool asleep = false;     // Rests until something touches it. For piles that are placed with care.
-    glm::bvec3 moves{true}, turns{true}; // Along and around each axis of the world.
-    glm::vec3 belt{0};       // The speed of its surface, for conveyor belts.
-    std::uint32_t group = 0; // Bodies of the same group pass through each other. 0 is no group.
-    std::uint64_t tag = 0;   // Yours.
+    glm::vec3 spin{0};       // Radians a second around each axis. At most a quarter turn per step, 94 rad/s at 60 Hz, because collisions are tested for smaller rotations only.
+    float gravity = 1;       // Factor on the gravity of the world.
+    float drag = .05f, spinDrag = .05f; // Damping rate of the velocity, 1/s.
+    bool trigger = false;    // Has no collision response. Overlaps are reported by visits().
+    bool sweep = true;       // Continuous collision detection: the whole motion of a step is tested, so fast bodies do not tunnel through walls.
+    bool canSleep = true;    // Bodies at rest are not simulated until something wakes them.
+    bool asleep = false;     // Starts asleep.
+    glm::bvec3 moves{true}, turns{true}; // Free axes of translation and rotation, in world space.
+    glm::vec3 belt{0};       // Surface velocity for conveyor belts, in the space of the body, m/s.
+    std::uint32_t group = 0; // Bodies with the same group do not collide. 0 is no group.
+    std::uint64_t tag = 0;   // User data.
 };
 
-// For add() with many at once.
+// One entry of add() for several bodies.
 struct New {
     Shape shape{};
     BodySettings body{};
 };
 
-// Two bodies began to touch, hit again while they touched, or came apart, since the last update.
+// A pair of bodies that began to touch, hit again while touching, or separated since the last update.
 struct Contact {
     enum class Type : std::uint8_t {
         began,
-        hit,   // Faster than 1 metre a second: the other edge of a crate that lands.
+        hit,   // Approach speed above Settings::hitSpeed while already touching.
         ended,
     };
     Type type = Type::began;
     Body a{}, b{};
     std::uint64_t tagA = 0, tagB = 0;
-    // The rest is for `began` and `hit`.
+    // The members below are set for `began` and `hit`.
     Id materialA{}, materialB{};
-    glm::vec3 at{0}, normal{0, 1, 0}; // Where, and the way from a to b.
-    float speed = 0;   // How fast they came together, in metres a second.
-    float slide = 0;   // How fast one moved along the other.
-    float impulse = 0; // How hard, in newton seconds: 10 kg that stop from 3 m/s make 30.
+    glm::vec3 at{0}, normal{0, 1, 0}; // Position, and the normal from a to b.
+    float speed = 0;   // Approach speed along the normal, m/s.
+    float slide = 0;   // Relative speed along the surface, m/s.
+    float impulse = 0; // Estimated contact impulse, N s.
 };
-// Somebody went into a trigger or left it, since the last update.
+// A body that entered or left a trigger since the last update.
 struct Visit {
     Body trigger{}, body{};
     std::uint64_t triggerTag = 0, bodyTag = 0;
     bool entered = true;
 };
-// A body that moved since the last update, where it is now.
+// A body that moved since the last update, with its current pose.
 struct Moved {
     Body body{};
     std::uint64_t tag = 0;
     Pose pose{};
-    bool placed = false; // place() put it there, so nothing should blur or slide on the way.
+    bool placed = false; // Moved by place() or World::shift. Do not interpolate or derive motion vectors across it.
 };
 
-// Which layers a question asks. All of them by default.
+// Restricts a query. The default accepts all layers.
 struct Layers {
     std::uint32_t bits = UINT32_MAX;
     constexpr Layers() = default;
@@ -143,16 +147,16 @@ struct Layers {
 };
 struct Filter {
     Layers layers{};
-    Body ignore{};         // The one who asks.
-    bool triggers = false; // Triggers count too.
+    Body ignore{};         // Body to leave out, usually the one that asks.
+    bool triggers = false; // Include triggers.
 };
 struct Hit {
     Body body{};
     std::uint64_t tag = 0;
-    float distance = 0;       // Along the way.
-    glm::vec3 at{0}, normal{0, 1, 0}; // On the surface, facing the one who asks.
+    float distance = 0;       // Distance along the ray, m.
+    glm::vec3 at{0}, normal{0, 1, 0}; // Position on the surface, and the normal on the side that the query came from.
     Id material{};
-    std::uint32_t part = 0;   // Of a compound, in the order of its list.
+    std::uint32_t part = 0;   // Index of the part of a compound.
 };
 
 // ---- Joints ----
@@ -162,77 +166,78 @@ struct Joint {
     bool operator==(const Joint&) const = default;
     [[nodiscard]] explicit operator bool() const noexcept { return version != 0; }
 };
-// A soft limit or a soft goal. `speed` is how often it swings in a second, `damping` 1 stops without a swing.
+// Spring of a limit or a target. `speed` is the natural frequency in Hz, `damping` the damping ratio. 1 is critically
+// damped.
 struct Spring {
-    float speed = 0; // 0 is stiff.
+    float speed = 0; // 0 is rigid.
     float damping = 1;
 };
-// Places and directions are in the world, at the moment when the joint is made.
+// Positions and directions are in world space at the time of creation.
 struct JointSettings {
-    float force = 0, torque = 0; // Breaks above so many newtons or newton metres. 0 never breaks.
-    bool touch = false;          // The two bodies also hit each other.
-    int rounds = 0;              // Settings::solver for all that hangs together with it, when that is more. For long chains.
+    float force = 0, torque = 0; // The joint breaks above this force (N) or torque (N m). 0 never breaks.
+    bool touch = false;          // Collision between the two bodies stays enabled.
+    int rounds = 0;              // Minimum number of solver iterations for the connected bodies. 0 uses Settings::solver.
     std::uint64_t tag = 0;
 };
-struct Weld {}; // Stiff.
-struct Pin {    // Turns freely around a point.
+struct Weld {}; // Fixes all six degrees of freedom.
+struct Pin {    // Ball joint.
     glm::vec3 at{0};
 };
-struct Hinge { // A door, a wheel, a lever.
+struct Hinge { // Rotation around one axis.
     glm::vec3 at{0}, axis{0, 1, 0};
-    float lowest = -10, highest = 10; // Radians from where it is now. More than half a turn is no limit.
-    Spring spring{};    // At the limits.
-    float friction = 0; // Newton metres.
+    float lowest = -10, highest = 10; // Radians relative to the pose at creation. A range beyond half a turn to each side is unlimited.
+    Spring spring{};    // Spring of the limits.
+    float friction = 0; // Maximum friction torque, N m.
 };
-struct Slider { // A drawer, a lift, a piston.
+struct Slider { // Translation along one axis.
     glm::vec3 axis{0, 1, 0};
-    float lowest = -1e6f, highest = 1e6f; // Metres from where it is now.
+    float lowest = -1e6f, highest = 1e6f; // Metres relative to the pose at creation.
     Spring spring{};
-    float friction = 0; // Newtons.
+    float friction = 0; // Maximum friction force, N.
 };
-struct Rope { // Holds two points at a distance.
+struct Rope { // Limits the distance between two points.
     glm::vec3 a{0}, b{0};
-    float shortest = 0, longest = -1; // Metres. -1 is as long as it is now.
+    float shortest = 0, longest = -1; // Metres. -1 is the distance at creation.
     Spring spring{};
 };
-struct Limb { // A shoulder, a neck: swings in a cone and twists along the bone.
-    glm::vec3 at{0}, axis{0, -1, 0}; // The axis runs along the bone, from a to b.
-    float swing = .8f, twist = .4f;  // Radians to each side.
-    float friction = 0;              // Newton metres.
-    // For a knee, which swings far to one side and hardly across: `side` is the way in which `swing` goes, `aside` is
-    // the angle across, and `middle` turns b from where it is now to the middle of its range, in the world.
+struct Limb { // Cone and twist limits, for shoulders, hips and necks.
+    glm::vec3 at{0}, axis{0, -1, 0}; // The axis points along the bone, from a to b.
+    float swing = .8f, twist = .4f;  // Half angles, radians.
+    float friction = 0;              // Maximum friction torque, N m.
+    // For an elliptic cone, `side` is the direction of the half angle `swing` and `aside` is the half angle across it.
+    // `middle` rotates b, in world space, from its orientation at creation to the centre of the range.
     glm::vec3 side{0};
-    float aside = -1; // The same as `swing`.
+    float aside = -1; // -1 is the same as `swing`.
     glm::quat middle{1, 0, 0, 0};
 };
 
 struct Stats {
     std::uint32_t bodies = 0, awake = 0, joints = 0;
-    std::uint32_t touching = 0;  // Pairs of bodies.
-    std::uint32_t steps = 0;     // In the last update.
-    float milliseconds = 0;      // Of the last step.
-    std::uint32_t threads = 0;   // Beside the caller.
-    std::uint32_t urgent = 0;    // Of them, how many go before other programs. 0 without Settings::urgent, and where the system does not allow it.
+    std::uint32_t touching = 0;  // Pairs of bodies in contact.
+    std::uint32_t steps = 0;     // Steps of the last update.
+    float milliseconds = 0;      // Duration of the last step.
+    std::uint32_t threads = 0;   // Worker threads besides the calling thread.
+    std::uint32_t urgent = 0;    // Worker threads with raised priority. 0 without Settings::urgent or when the system refuses it.
 };
-// What draw() shows, near the eye.
+// Options of World::draw().
 struct Picture {
     glm::vec3 eye{0};
-    float distance = 30;  // From the eye. Meshes have many lines.
+    float distance = 30;  // Maximum distance from `eye`, m. Limits the number of lines of meshes.
     bool shapes = true, contacts = true, joints = true; // Contacts need watch().
-    // The rest is for render::DebugDraw.
+    // The options below need render::DebugDraw.
 
-    // What the colour of a body says.
+    // Meaning of the colour of a body.
     enum class Paint : std::uint8_t { state, layer, material };
     Paint paint = Paint::state;
-    bool questions = true; // What ray(), through(), sweep() and overlap() asked since the last draw(), up to 512. Needs watch().
-    bool centres = false;  // Of the mass, with the three axes.
-    bool speeds = false;   // An arrow as far as a body goes in a quarter of a second.
-    bool bounds = false;   // The box that Jolt keeps around each body to find it fast.
-    Body chosen{};         // In white, with what it is and what it does in words.
-    float fill = .12f;     // How solid the faces are, 0 to 1.
-    float width = 1.5f;    // Of the lines, in pixels.
-    render::DebugDepth depth{}; // Dimmed behind walls.
-    unsigned channel = 0;  // Of the DebugDraw.
+    bool questions = true; // Queries since the last draw(), at most the newest 512. Needs watch().
+    bool centres = false;  // Centres of mass with the axes of the body.
+    bool speeds = false;   // Velocity arrows, scaled to 0.25 s of motion.
+    bool bounds = false;   // Bounding boxes of the broad phase.
+    Body chosen{};         // Highlighted in white, with a label.
+    float fill = .12f;     // Opacity of the faces, 0 to 1.
+    float width = 1.5f;    // Line width, pixels.
+    render::DebugDepth depth{}; // How lines behind other geometry are drawn.
+    unsigned channel = 0;  // Channel of the DebugDraw.
 };
 
 namespace detail {
@@ -240,12 +245,12 @@ struct WorldData;
 struct Access;
 }
 
-// All that moves in a world and how, at one moment. Cheap to copy. See World::save().
+// The state of a world at one moment. Cheap to copy. See World::save().
 class Save {
   public:
     Save() = default;
-    explicit Save(std::span<const std::byte> bytes); // From a file. load() refuses a damaged one.
-    // For a file. The same bytes on Windows and in the browser. Shapes are not in them.
+    explicit Save(std::span<const std::byte> bytes); // From a file. load() rejects damaged data.
+    // For a file. Identical on all platforms. Shapes are not included.
     [[nodiscard]] std::vector<std::byte> bytes() const;
     [[nodiscard]] explicit operator bool() const noexcept { return data != nullptr; }
 
@@ -266,33 +271,33 @@ class World {
 
     // ---- Bodies ----
     Body add(const Shape& shape, const BodySettings& settings = {});
-    bool remove(Body body); // With its joints. What lay on it wakes up.
-    // Many at once, for a part of a level. Faster than one by one, and questions stay fast afterwards. When one is wrong
-    // or there is no room, none is added.
+    bool remove(Body body); // Also removes its joints and wakes the bodies in contact.
+    // Adds several bodies at once. Faster than single calls, and it keeps the broad phase balanced. Throws and adds none
+    // when one of them is invalid or the capacity is exceeded.
     std::vector<Body> add(std::span<const New> bodies);
     unsigned remove(std::span<const Body> bodies);
     [[nodiscard]] bool alive(Body body) const;
     [[nodiscard]] std::uint64_t tag(Body body) const;
     [[nodiscard]] Shape shape(Body body) const;
     [[nodiscard]] Motion motion(Body body) const;
-    [[nodiscard]] float mass(Body body) const; // 0 for a body that does not fall.
+    [[nodiscard]] float mass(Body body) const; // 0 for a body that is not Motion::moving.
 
-    // Where to draw it, between the last two steps. The one in exact() is that of the last step.
+    // Interpolated between the last two steps, for drawing. exact() is the pose of the last step.
     [[nodiscard]] Pose where(Body body) const;
     [[nodiscard]] Pose exact(Body body) const;
     [[nodiscard]] glm::vec3 velocity(Body body) const;
-    [[nodiscard]] glm::vec3 velocityAt(Body body, glm::vec3 at) const; // Of a point of it, given in the world.
+    [[nodiscard]] glm::vec3 velocityAt(Body body, glm::vec3 at) const; // Velocity of a point of the body, given in world space.
     [[nodiscard]] glm::vec3 spin(Body body) const;
-    [[nodiscard]] glm::vec3 centre(Body body) const; // Of its mass, in the world.
+    [[nodiscard]] glm::vec3 centre(Body body) const; // Centre of mass in world space.
     [[nodiscard]] bool awake(Body body) const;
 
-    bool place(Body body, const Pose& pose);  // Puts it there at once. It hits nothing on the way.
-    bool drive(Body body, const Pose& pose);  // Moves a driven body there within the next step and carries who stands on it.
+    bool place(Body body, const Pose& pose);  // Sets the pose without collision tests on the way.
+    bool drive(Body body, const Pose& pose);  // Moves a driven body to the pose over the steps of the next update. Bodies on top of it are carried along.
     bool velocity(Body body, glm::vec3 value);
     bool spin(Body body, glm::vec3 value);
-    bool push(Body body, glm::vec3 impulse);  // Newton seconds, at once: a kick, an explosion.
+    bool push(Body body, glm::vec3 impulse);  // Impulse in N s, applied immediately.
     bool push(Body body, glm::vec3 impulse, glm::vec3 at);
-    bool force(Body body, glm::vec3 newtons); // During the next step. Call it before each one: wind, a rocket.
+    bool force(Body body, glm::vec3 newtons); // Applied during the next step only. Call it before each step for a continuous force.
     bool force(Body body, glm::vec3 newtons, glm::vec3 at);
     bool torque(Body body, glm::vec3 newtonMetres);
     bool gravity(Body body, float factor);
@@ -303,22 +308,22 @@ class World {
     bool belt(Body body, glm::vec3 velocity);
     bool wake(Body body);
     bool sleep(Body body);
-    void wake(glm::vec3 minimum, glm::vec3 maximum); // All in this box.
-    // Pushes everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that
-    // faces it, so a pebble does not fly faster than a crate for being small. Returns how many bodies it moved.
+    void wake(glm::vec3 minimum, glm::vec3 maximum); // All bodies that overlap this box.
+    // Applies a radial impulse within `radius`. `impulse` is in N s per square metre of projected area at the centre
+    // and falls off linearly to 0. Returns the number of bodies affected.
     unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {});
 
     void gravity(glm::vec3 value);
     [[nodiscard]] glm::vec3 gravity() const;
-    // Moves everything there is by so much, at once and without a trace: nothing wakes up, hits or lets go. Places get
-    // less exact with the distance from 0, so a very large world calls this now and then to have the player near it. Whole
-    // metres stay exact. Your camera, lamps and other places have to move by the same.
+    // Moves the origin: adds `by` to all positions, without contacts, wakeups or velocities. Use it in large worlds to
+    // keep the player near 0, where floats are precise. Whole metres avoid rounding. Positions outside of the world,
+    // such as cameras and lights, have to be shifted by the caller.
     void shift(glm::vec3 by);
-    [[nodiscard]] glm::vec3 origin() const; // Where 0 of the beginning is now: the sum of all shifts.
+    [[nodiscard]] glm::vec3 origin() const; // The sum of all shifts.
 
     // ---- Time ----
-    // Once a frame. Takes as many steps as fit in, and keeps the rest for the next time. `each` is called with the length
-    // of the step before every one, for what must act in all of them: forces, a character, input::Actions::step.
+    // Call once per frame. Runs as many steps as fit into the time and keeps the remainder. `each` is called before
+    // every step with its length, for what acts per step: forces, characters, input::Actions::step.
     unsigned update(float seconds) {
         return update(seconds, [](float) {});
     }
@@ -331,42 +336,42 @@ class World {
         finish();
         return count;
     }
-    void step(); // One step, for a game that counts the time itself. Then where() and exact() are the same.
+    void step(); // Runs one step, for a caller with its own clock. where() equals exact() afterwards.
     [[nodiscard]] float tick() const;
-    [[nodiscard]] std::uint64_t steps() const; // Since the world began.
+    [[nodiscard]] std::uint64_t steps() const; // Number of steps since the creation of the world.
 
-    // ---- Save and go back ----
-    // Between two updates. After a load, the world goes on exactly as it did after the save when the game does the same.
+    // ---- Save and load ----
+    // Call between two updates. After a load the simulation continues exactly as after the save, given the same calls.
     [[nodiscard]] Save save() const;
-    // Bodies and joints that were made since go, and those that are gone are back with their old handles. Characters,
-    // vehicles and ragdolls belong to the game: one that is gone stays away, and new characters have to go first.
-    // A save from a file has no shapes. For a body that this world lacks, `shape` gives the one for its tag.
-    // moved() names all bodies then, so that pictures follow at once.
-    // False for a damaged save or a missing shape. Then the world stays as it is, and problems() says why.
+    // Restores bodies and joints with their old handles and removes those created since. Characters, vehicles and
+    // ragdolls are owned by the caller: destroyed ones are not restored, and characters created since the save have to
+    // be destroyed first. A save from a file has no shapes; `shape` returns the shape for the tag of a body that this
+    // world does not have. Afterwards moved() contains all bodies. Returns false for damaged data, a missing shape or a
+    // character created since. The world is then unchanged and problems() has the reason.
     bool load(const Save& save, const std::function<Shape(std::uint64_t tag)>& shape = {});
-    [[nodiscard]] std::vector<Body> bodies() const; // All of them. After a load, their tags say who is who.
-    // A handle that the game wrote into its own file, as slot and version, for this world.
+    [[nodiscard]] std::vector<Body> bodies() const; // All bodies. Use the tags to identify them after a load.
+    // Converts a handle whose slot and version come from a file into a handle of this world.
     [[nodiscard]] Body mine(Body body) const;
     [[nodiscard]] Joint mine(Joint joint) const;
 
-    // ---- What happened since the last update ----
+    // ---- Events since the last update ----
     [[nodiscard]] std::span<const Moved> moved() const;
     [[nodiscard]] std::span<const Contact> contacts() const;
     [[nodiscard]] std::span<const Visit> visits() const;
     [[nodiscard]] std::span<const Joint> broken() const;
-    [[nodiscard]] std::vector<Body> inside(Body trigger) const;  // Who is in it now.
-    [[nodiscard]] std::vector<Body> touching(Body body) const;   // Who touches it now.
+    [[nodiscard]] std::vector<Body> inside(Body trigger) const;  // Bodies in the trigger now.
+    [[nodiscard]] std::vector<Body> touching(Body body) const;   // Bodies in contact now.
 
-    // ---- Questions, from any thread ----
-    // The first thing on the way from `from`. The way has the length.
+    // ---- Queries, from any thread ----
+    // The nearest hit. `way` is the direction multiplied by the length of the ray.
     [[nodiscard]] std::optional<Hit> ray(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const;
-    [[nodiscard]] std::vector<Hit> through(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const; // All, nearest first.
-    // The same with a shape, for thick bullets and to see if something fits.
+    [[nodiscard]] std::vector<Hit> through(glm::vec3 from, glm::vec3 way, const Filter& filter = {}) const; // The nearest hit of each body, sorted by distance.
+    // The same with a shape instead of a ray.
     [[nodiscard]] std::optional<Hit> sweep(const Shape& shape, const Pose& from, glm::vec3 way, const Filter& filter = {}) const;
     [[nodiscard]] std::vector<Body> overlap(const Shape& shape, const Pose& pose, const Filter& filter = {}) const;
 
     // ---- Joints ----
-    // `b` can be empty. Then `a` hangs on the world. Neither has to move.
+    // An empty `b` attaches `a` to the world.
     Joint join(Body a, Body b, const Weld& joint, const JointSettings& settings = {});
     Joint join(Body a, Body b, const Pin& joint, const JointSettings& settings = {});
     Joint join(Body a, Body b, const Hinge& joint, const JointSettings& settings = {});
@@ -375,26 +380,26 @@ class World {
     Joint join(Body a, Body b, const Limb& joint, const JointSettings& settings = {});
     bool remove(Joint joint);
     [[nodiscard]] bool alive(Joint joint) const;
-    // Lets two bodies pass through each other, or no longer: a grenade and the one who throws it. Each `true` needs a
-    // `false`. A joint does it by itself.
+    // Disables or enables collision between two bodies. Calls are counted: each `true` needs a `false`. Bodies
+    // connected by a joint ignore each other already.
     bool ignore(Body a, Body b, bool on = true);
     [[nodiscard]] std::uint64_t tag(Joint joint) const;
-    // Of a hinge in radians, of a slider in metres, from where it was made.
+    // Angle of a hinge (radians) or position of a slider (metres), relative to its creation.
     [[nodiscard]] float value(Joint joint) const;
-    // Turns a hinge or moves a slider with this speed, with at most this torque or force. 0 of it lets go.
+    // Drives a hinge or a slider at this speed, limited to the torque or force `most`. 0 turns the motor off.
     bool motor(Joint joint, float speed, float most);
-    // Goes to a value and stays there, as a spring does.
+    // Drives the joint to a value with a spring.
     bool aim(Joint joint, float value, float most, Spring spring = {2, 1});
-    // Holds b of a limb in this turn, as a sees it: inverse(turn of a) * turn of b. `most` 0 lets go.
+    // Drives a limb to the orientation inverse(turn of a) * turn of b. A `most` of 0 turns the motor off.
     bool aim(Joint joint, glm::quat turn, float most, Spring spring = {4, 1});
 
-    // ---- Look inside ----
-    // Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.
+    // ---- Debug drawing ----
+    // Colours of Paint::state: still is grey, moving yellow, asleep blue, driven purple, trigger green.
     void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
     void draw(render::DebugLines& lines, const Picture& picture = {}) const;
-    void watch(bool contacts, bool questions = false); // Keeps them for draw(). Off by default.
+    void watch(bool contacts, bool questions = false); // Records contacts and queries for draw(). Off by default.
     [[nodiscard]] Stats stats() const;
-    [[nodiscard]] std::span<const std::string> problems() const; // Each once.
+    [[nodiscard]] std::span<const std::string> problems() const; // Each message is listed once.
     [[nodiscard]] const Settings& settings() const;
     [[nodiscard]] std::optional<Id> material(std::string_view name) const;
     [[nodiscard]] std::optional<Id> layer(std::string_view name) const;

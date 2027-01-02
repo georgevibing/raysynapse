@@ -1,4 +1,4 @@
-// The Mixer's own output on a computer: one thread reads files, one feeds the speakers.
+// Output of the Mixer on a computer: one thread reads files and one feeds the speakers.
 #include "hear.hpp"
 #include "output.hpp"
 #include "shelf.hpp"
@@ -18,7 +18,7 @@ void Feed::pull(float* out, std::uint32_t frames, unsigned channels) {
         core.speakers(channels), at = core::BLOCK;
     for (std::uint32_t i = 0; i < frames; ++i, ++at) {
         if (at == core::BLOCK) {
-            // The game writes a frame's commands at once, so they are all here or none is.
+            // Commands are written whole, so the words of each one are available together.
             std::array<std::uint32_t, 32> command;
             while (commands.pull({command.data(), 1})) {
                 const auto count = std::min<std::uint32_t>(command[0] & 0xFFFF, std::uint32_t(command.size()) - 1);
@@ -37,10 +37,8 @@ void Feed::pull(float* out, std::uint32_t frames, unsigned channels) {
     std::array<core::Event, 64> happened;
     while (const auto count = core.events({happened.data(), std::min<std::size_t>(happened.size(), events.room())}))
         events.push({happened.data(), count});
-    if (snapshots.room()) {
-        const auto now = core.snapshot();
-        snapshots.push({&now, 1});
-    }
+    if (reports.room() >= core::reportWords(core.limits().voices))
+        reports.push(core.report());
 }
 
 namespace {
@@ -48,20 +46,22 @@ class Device final : public Backend {
     struct Job {
         std::uint32_t sound = 0, version = 0;
         Source file;
-        bool forget = false; // It is not needed any more.
+        bool forget = false; // Unloaded.
     };
     struct Done {
         Loaded loaded;
         std::shared_ptr<Track> track;
     };
+    const std::uint32_t streams;
     Feed feed;
     std::unordered_map<std::uint32_t, std::shared_ptr<Track>> samples; // By slot. The audio thread reads them.
-    std::vector<std::int16_t> pool; // Of the pieces of long files. Made when the first one is loaded.
-    std::vector<std::uint32_t> attach;
+    std::vector<std::int16_t> pool; // Pool of the streamed pieces. Allocated with the first streamed file.
+    std::vector<std::unique_ptr<core::Core::Tables>> tables; // On their way to the audio thread and back.
+    std::vector<std::uint32_t> attach, told;
     std::mutex mutex;
     std::condition_variable work;
     std::deque<Job> jobs;
-    struct Talk { // A file whose mouth shapes are wanted.
+    struct Talk { // A file whose mouth shapes were requested.
         std::uint32_t sound = 0, version = 0;
         std::shared_ptr<Track> track;
         std::unique_ptr<Hearing> hearing;
@@ -73,11 +73,11 @@ class Device final : public Backend {
     bool quit = false;
     std::thread reader, player;
 
-    // Loads a file in small parts, so that long files that play never wait for it.
+    // Loads files in small parts, so that streams are served in between.
     void read() {
         Shelf shelf;
         Done now;
-        Talk talk; // Listened to while no file has to be loaded.
+        Talk talk; // Processed while no file has to be loaded.
         const auto listen = [&] {
             Spoken part{talk.sound, talk.version, talk.steps};
             bool more = false;
@@ -85,7 +85,7 @@ class Device final : public Backend {
                 if (!talk.hearing)
                     talk.hearing = std::make_unique<Hearing>();
                 more = talk.hearing->step(*talk.track, part.shapes);
-            } catch (const std::exception&) { // Out of memory. The mouth stays shut from here on.
+            } catch (const std::exception&) { // Out of memory. The mouth stays closed from here on.
             }
             talk.steps += std::uint32_t(part.shapes.size() / Mouth::SHAPES);
             if (!more)
@@ -112,12 +112,12 @@ class Device final : public Backend {
                     }
                     if (shelf.empty())
                         work.wait(lock, called);
-                    else if (!work.wait_for(lock, std::chrono::milliseconds(20), called)) // The audio thread cannot call.
+                    else if (!work.wait_for(lock, std::chrono::milliseconds(20), called)) // Polls, because the audio thread must not signal.
                         continue;
                     if (quit)
                         return;
                     if (jobs.empty())
-                        continue; // Somebody speaks.
+                        continue; // Mouth shapes are pending.
                     job = std::move(jobs.front());
                     jobs.pop_front();
                 }
@@ -125,8 +125,14 @@ class Device final : public Backend {
                     shelf.drop(job.sound, job.version);
                     continue;
                 }
-                now.loaded = {job.sound, job.version, job.file.path.empty() ? std::string() : readFile(job.file.path, job.file.bytes)};
-                now.track = std::make_shared<Track>(std::move(job.file.bytes), job.file.whole);
+                now.loaded = {job.sound, job.version};
+                try {
+                    if (!job.file.path.empty())
+                        now.loaded.problem = readFile(job.file.path, job.file.bytes);
+                    now.track = std::make_shared<Track>(std::move(job.file.bytes), job.file.whole, job.file.most);
+                } catch (const std::exception& e) { // Out of memory. An exception that leaves the thread ends the program.
+                    now.loaded.problem = std::string("The file could not be read: ") + e.what();
+                }
             } else if (const std::scoped_lock lock(mutex); quit)
                 return;
             auto& problem = now.loaded.problem;
@@ -136,7 +142,7 @@ class Device final : public Backend {
                 if (problem.empty())
                     problem = now.track->problem;
             } catch (const std::exception& e) { // Out of memory.
-                problem = std::string("It could not be read: ") + e.what();
+                problem = std::string("The file could not be read: ") + e.what();
             }
             if (problem.empty() && now.track->pcm.head)
                 shelf.put(now.loaded.sound, now.loaded.version, now.track);
@@ -146,7 +152,7 @@ class Device final : public Backend {
     }
 
   public:
-    explicit Device(const core::Limits& limits) : feed(limits), reader([this] { read(); }), player([this] { play(feed); }) {}
+    explicit Device(const core::Limits& limits) : streams(limits.streams), feed(limits), reader([this] { read(); }), player([this] { play(feed); }) {}
     ~Device() override {
         {
             const std::scoped_lock lock(mutex);
@@ -182,11 +188,20 @@ class Device final : public Backend {
         parts.clear();
     }
     void send(std::vector<std::uint32_t>& words) override {
-        if (feed.commands.push(words))
-            words.clear();
+        auto count = words.size();
+        if (const std::size_t room = feed.commands.room(); count > room) // As many whole commands as fit.
+            for (count = 0; count + 1 + (words[count] & 0xFFFF) <= room;)
+                count += 1 + (words[count] & 0xFFFF);
+        if (feed.commands.push({words.data(), count}))
+            words.erase(words.begin(), words.begin() + std::ptrdiff_t(count));
     }
     std::uint32_t live() const override { return 1; }
-    void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) override {
+    core::Grow prepare(core::Grow size) override {
+        const auto at = std::uint64_t(reinterpret_cast<std::uintptr_t>(tables.emplace_back(std::make_unique<core::Core::Tables>(size)).get()));
+        size.address[0] = std::uint32_t(at), size.address[1] = std::uint32_t(at >> 32);
+        return size;
+    }
+    void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Report& report) override {
         {
             const std::scoped_lock lock(mutex);
             taken.swap(done);
@@ -197,8 +212,8 @@ class Device final : public Backend {
                 const auto& pcm = d.track->pcm;
                 l.frames = pcm.frames, l.channels = pcm.channels, l.rate = pcm.rate, l.loudness = pcm.loudness, l.peak = pcm.peak;
                 l.bytes = d.track->bytes(), l.format = pcm.format, l.streamed = pcm.head != 0;
-                if (pcm.head && pool.empty()) // The other threads see it after they were told of a long file.
-                    pool.resize(core::POOL), core::put(attach, core::Op::pool, poolAt(pool.data()));
+                if (pcm.head && pool.empty()) // The other threads read it only after the command for a streamed file.
+                    pool.resize(core::poolSize(streams)), core::put(attach, core::Op::pool, poolAt(pool.data()));
                 core::put(attach, core::Op::attach, attachOf(l.sound, l.version, pcm));
                 samples[l.sound] = d.track;
             }
@@ -208,6 +223,11 @@ class Device final : public Backend {
         if (!attach.empty())
             send(attach);
         for (core::Event e; feed.events.pull({&e, 1});) {
+            if (e.what == core::What::grown) {
+                const auto at = std::uintptr_t(std::uint64_t(e.version) << 32 | e.voice);
+                std::erase_if(tables, [&](const auto& t) { return reinterpret_cast<std::uintptr_t>(t.get()) == at; });
+                continue;
+            }
             if (e.what == core::What::dropped) {
                 samples.erase(e.voice);
                 {
@@ -220,12 +240,13 @@ class Device final : public Backend {
         }
         float peak = 0, reduction = 1, cap = 1;
         bool any = false;
-        for (core::Snapshot s; feed.snapshots.pull({&s, 1}); any = true) {
-            snapshot = s;
-            peak = std::max(peak, s.peak), reduction = std::min(reduction, s.reduction), cap = std::min(cap, s.cap);
+        for (std::uint32_t count = 0; feed.reports.pull({&count, 1}); any = true) {
+            told.resize(count - 1), feed.reports.pull(told);
+            report.read(told);
+            peak = std::max(peak, report.peak), reduction = std::min(reduction, report.reduction), cap = std::min(cap, report.cap);
         }
         if (any)
-            snapshot.peak = peak, snapshot.reduction = reduction, snapshot.cap = cap;
+            report.peak = peak, report.reduction = reduction, report.cap = cap;
     }
     OutputState state() const override { return feed.state(); }
     void restart() override { wake(feed); }

@@ -1,6 +1,6 @@
-// Canvas, quality and frame loop for the browser. Your game is in main.cpp. The game itself listens to keys,
-// mouse, gamepads and touch. See ../input.hpp.
-import { check, computer, suggest, tuner, pickQuality, renderSize, qualityLabel, TIERS } from './support.js';
+// Canvas, quality and frame loop for the browser. The game is in main.cpp and reads keys, mouse, gamepads and
+// touch itself. See ../input.hpp.
+import { check, computer, suggest, tuner, pickQuality, progress, renderSize, qualityLabel, TIERS } from './support.js';
 
 const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
@@ -10,31 +10,28 @@ const SAVED = 'quality:' + location.pathname, SLOW = 'quality.slow:' + location.
 let quality, auto;
 // Read by automated checks. state ends at "done" or "failed".
 const status = (window.game = { state: 'loading', frames: 0, error: '', quality: 'high', frameMs: 0 });
-// What the game heard in its last frame.
+// Input of the last frame.
 Object.defineProperty(status, 'input', { get: () => (runtime?._inputGame ? JSON.parse(runtime.UTF8ToString(runtime._inputGame())) : {}) });
 
 let runtime, device, limit = 8192;
-let tune = null; // Lowers the quality when frames come late. Off once the player chooses.
+let tune = null; // Lowers the quality when frames are late. Disabled once the player chooses a preset.
 let snapshotWaiters = []; // Pending live window.game.snapshot() calls observed on the next frame.
-// The cover lifts when the graphics card has drawn this many frames.
+// Number of completed frames before the cover is removed.
 const WARM = 3;
 let covered = true;
-// An open sky has its clouds some frames after the first picture. The cover stays for them, two seconds at most.
+// An open sky generates its clouds during the first frames. The cover stays until they are ready, for at most two
+// seconds.
 let patience = 0;
 function cloudsComing(now) {
   if (!runtime._cloudsComing()) return false;
   patience ||= now + 2000;
   return now < patience;
 }
-// The browser compiles the renderer's programs in the background, at the start and after a
-// change of quality or shader. Drawing sooner would make it compile them at once and freeze
-// the page, so frames wait for it, ten seconds at most.
-let since = 0;
-function preparing(now) {
-  if (!runtime._preparingGame()) return (since = 0), false;
-  since ||= now;
-  return now - since < 10000;
-}
+// The browser compiles the renderer's programs in the background, at the start and after a change of quality or
+// shader. Drawing earlier would force a synchronous compile that blocks the page, so frames wait while programs become
+// ready, and for ten seconds after the last one.
+const compiling = progress();
+const preparing = (now) => compiling(runtime._preparingGame(), now);
 const prepared = () => new Promise((done) => {
   const wait = () => (preparing(performance.now()) ? setTimeout(wait, 8) : done());
   wait();
@@ -54,7 +51,7 @@ function fail(text, steps = []) {
   document.getElementById('cover').hidden = false;
   console.error([text, ...steps].join(' '));
 }
-// Show how much has arrived. Hosts that compress or omit the length leave the bar empty.
+// Report download progress. Hosts that compress or omit the length leave the bar empty.
 async function download(file, progress) {
   const reply = await fetch(file);
   if (!reply.ok) throw Error(`Cannot load ${file}, HTTP ${reply.status}`);
@@ -111,14 +108,14 @@ function fit() {
   report();
 }
 
-// A private page can refuse storage. Manual choices and measurements are scoped to this game.
+// Storage can be unavailable in private browsing. Choices and measurements are stored per game.
 function stored(key, value) {
   try {
     if (value === undefined) return localStorage.getItem(key);
     if (value) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
   } catch {
-    // When storage is off, the choice lasts until the page closes.
+    // Without storage the choice lasts until the page closes.
   }
   return null;
 }
@@ -184,16 +181,16 @@ function reportUpscale(now = performance.now(), force = false) {
   if (line && line.textContent !== text) line.textContent = text;
 }
 
-// The game finds the stick and the button of index.html by their data-input and follows the fingers itself.
+// The game finds the stick and the button of index.html by their data-input attribute and tracks touches itself.
 function listen() {
   const box = document.getElementById('touch');
-  // Shown at once where touch is the main pointer, and from the first touch elsewhere.
+  // Visible at once where touch is the main pointer, and after the first touch elsewhere.
   if (box && matchMedia('(pointer: coarse)').matches) box.hidden = false;
   window.addEventListener('pointerdown', (event) => {
     if (box && event.pointerType === 'touch') box.hidden = false;
     if (box) document.getElementById('hint').hidden = true;
   }, true);
-  // The time away is no part of the game.
+  // Exclude the time in the background from the game clock.
   for (const type of ['blur', 'pagehide']) window.addEventListener(type, () => { last = 0; });
   document.addEventListener('visibilitychange', () => { if (document.hidden) last = 0; });
   if (document.getElementById('quality')) menu();
@@ -208,11 +205,11 @@ function say(text) {
 let last = 0, recent = [];
 function frame(now) {
   if (status.state !== 'playing') return;
-  if (preparing(now)) return (last = 0), void requestAnimationFrame(frame); // The last picture stays.
+  if (preparing(now)) return (last = 0), void requestAnimationFrame(frame); // The canvas keeps the last frame.
   const seconds = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
-  // Late frames lower the quality once or twice, and the page says so. It never rises by itself.
+  // Late frames can lower the quality, which the page reports. It is never raised automatically.
   const lower = last && !document.hidden ? tune?.frame(now - last) : null;
-  // game.frameMs is the middle frame time of the last 120 frames, for reports from other devices.
+  // game.frameMs is the median frame time of the last 120 frames, for reports from other devices.
   if (last && recent.push(now - last) === 120) status.frameMs = Math.round(recent.sort((a, b) => a - b)[60] * 10) / 10, recent = [];
   if (lower) {
     const why = lower.median > 25 ? `frames took ${Math.round(lower.median)} ms` : `${Math.round(lower.late * 100)}% of the frames came late`;
@@ -236,7 +233,7 @@ function frame(now) {
     for (const waiter of snapshotWaiters.splice(0)) waiter.resolve(snap);
   }
   if (++status.frames < WARM || !covered) return void requestAnimationFrame(frame);
-  last = 0; // No time passes in the game behind the cover, and the wait does not count as slow.
+  last = 0; // The game clock does not advance behind the cover, and the wait does not count as a slow frame.
   if (cloudsComing(now)) return void requestAnimationFrame(frame);
   covered = false;
   device.queue.onSubmittedWorkDone().then(() => {
@@ -272,8 +269,9 @@ async function smoke(total) {
   if (status.state !== 'failed') status.state = 'done';
 }
 
-// ?record waits for ./dev measure, which plays frames as fast as they come. frames says how many of the game's own
-// script, or lists them as [held, edges, lookX, lookY]. The first few do not count.
+// ?record waits for ./dev measure, which plays frames without waiting for the display. frames is a number of
+// frames of the game's own script or a list of [held, edges, lookX, lookY]. The first `warm` frames are not
+// counted.
 async function measure(frames, seconds, warm) {
   const list = Array.isArray(frames) ? frames : null, total = list ? list.length : frames, sent = [];
   runtime._recordGame(total, warm);
@@ -284,7 +282,7 @@ async function measure(frames, seconds, warm) {
     if (!ok) return fail(failure()), null;
     ++status.frames;
     if (typeof window.__rsProgress === 'function' && status.frames % 30 === 0) window.__rsProgress(status.frames);
-    // At most two frames wait for the graphics card, as with a display.
+    // At most two frames are in flight, as with a display.
     sent.push(device.queue.onSubmittedWorkDone());
     if (sent.length > 2) await sent.shift();
     await new Promise(requestAnimationFrame);
@@ -296,7 +294,7 @@ async function measure(frames, seconds, warm) {
 }
 
 async function boot() {
-  // Nothing large is requested until the browser is known to work.
+  // Nothing large is requested until WebGPU support is confirmed.
   const support = await check({ gpu: navigator.gpu, secure: window.isSecureContext, agent: navigator.userAgent });
   status.support = { ok: support.ok, slow: !!support.slow, title: support.title, steps: support.steps };
   if (!support.ok) {
@@ -316,7 +314,7 @@ async function boot() {
   device.lost.then(async (info) => {
     const reason = info?.reason || 'unknown';
     const message = info?.message || '';
-    await null; // The renderer hears it too.
+    await null; // Let the device-lost handler of the renderer run first.
     const report = runtime?._lostGame ? JSON.parse(runtime.UTF8ToString(runtime._lostGame())) : null;
     status.deviceLost = { reason, message, report };
     fail(`The graphics device was lost (reason: ${reason}). Reload the page.${message ? ' ' + message : ''}`);
@@ -324,9 +322,9 @@ async function boot() {
   device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message));
   limit = Math.min(limit, device.limits.maxTextureDimension2D);
   const bar = document.getElementById('bar');
-  // The models and fonts are most of the download. The program itself streams in beside them.
+  // The models and fonts are most of the download. The program streams in parallel.
   const [{ default: create }, data] = await Promise.all([import('./game.js'), download('game.data', (part) => { bar.value = part; })]);
-  bar.removeAttribute('value'); // Starting up. The bar moves without a known end.
+  bar.removeAttribute('value'); // Initialising: indeterminate progress.
   runtime = await create({ canvas, preinitializedWebGPUDevice: device, getPreloadedPackage: () => data,
     printErr: (line) => line && console.error(line) });
   fit();
@@ -339,11 +337,11 @@ async function boot() {
   if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed, total > 0 || scripted ? 1 : 0)) throw Error(failure());
   await prepared();
   if (status.state === 'failed') return;
-  // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
+  // ./dev --web injects a script that replaces saved files in the running game through this property.
   Object.defineProperty(status, 'runtime', { value: runtime });
-  // For the developer console of the browser and for scripts: game.console('help'), game.log(), game.profile().
-  // Each is null until the game starts its engine::render::Console, Log or Profiler. game.profile('csv') gives a
-  // row for each frame, and game.profile('trace') what Perfetto opens.
+  // For the browser console and for scripts: game.console('help'), game.log(), game.profile(). Each returns null
+  // until the game starts its engine::render::Console, Log or Profiler. game.profile('csv') has one row per frame
+  // and game.profile('trace') is a Perfetto trace.
   const told = (call) => JSON.parse(runtime.UTF8ToString(call()));
   Object.defineProperties(status, {
     console: { value: (line = 'help') => { runtime.FS.writeFile('/console.txt', String(line)); return told(runtime._consoleGame); } },

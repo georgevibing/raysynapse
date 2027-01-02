@@ -88,7 +88,7 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     draw("off");
     effects.shadows = true;
     draw("maps");
-    effects.contactShadows = {.enabled = true, .lamps = 0};
+    effects.contactShadows = {.enabled = true, .length = .25f, .lamps = 0};
     draw("contacts");
     effects.rayShadows = {.enabled = true, .lamps = 0, .rays = 8};
     draw(config.softwareAdapter ? "fallback" : "on");

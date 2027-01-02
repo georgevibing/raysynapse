@@ -24,8 +24,8 @@ class RayScene {
     static_assert(sizeof(Cut) == 16);
     struct Look {
         bool ready{}, mapped{}, full{};
-        bool empty{};             // Rays have nothing to hit.
-        std::string_view limit{}; // Why cutouts cast from the maps alone on this device.
+        bool empty{};             // No instance that rays can hit.
+        std::string_view limit{}; // Reason why cutouts only use shadow maps on this device.
         std::span<const Cut> cuts{};
     };
     explicit RayScene(Context&);
@@ -43,9 +43,9 @@ class RayScene {
     [[nodiscard]] bool pending() const noexcept;
     void encode(VkCommandBuffer) const;
     void submitted() noexcept;
-    // After every edit, with the size of the scene before it.
+    // Call after every edit, with the vertex and index counts from before it.
     void edited(const render::SceneEdit&, std::size_t vertices, std::size_t indices, const render::Scene&);
-    // The animated vertices changed, whether or not this view traces.
+    // Call when the animated vertices changed, even if this view traces no rays.
     void posed();
     [[nodiscard]] uint64_t bytes() const noexcept;
     [[nodiscard]] uint64_t triangles() const noexcept;

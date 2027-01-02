@@ -1,4 +1,4 @@
-// Input without a device: every press, stick and mouse here is made up.
+// Headless tests with synthetic events.
 #include "backend.hpp"
 #include "hid.hpp"
 #include "input.hpp"
@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -594,7 +595,7 @@ void handover() {
     const auto& later = b.input.step(1.f / 60);
     check(!later.pressed(Do::jump) && !later.released(Do::jump), "nor when it is let go");
 
-    // A game that stops its steps while it is paused does not hear of the pause afterwards.
+    // Events during a pause of the fixed steps are not delivered afterwards.
     for (int i = 0; i < 120; ++i) {
         b.key(Key::space, i % 20 == 0);
         b.frame();
@@ -606,7 +607,7 @@ void handover() {
     check(back.presses(Do::jump) == 0, "presses from a long pause are over");
     near(back.stick(Do::move).x, 1, 1e-6, "but what is held still counts");
     b.key(Key::space, true);
-    b.frame(.4); // One long frame is no pause.
+    b.frame(.4); // A single long frame is not a pause.
     check(b.input.step(1.f / 60).pressed(Do::jump), "a press in a slow frame counts");
 }
 void menuOpensWhileWalking() {
@@ -712,7 +713,7 @@ void remapping() {
     b.input.reset();
     check(b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.save() == "controls 1\n", "back to the start");
 
-    // Ways out, and things that do not fit.
+    // Cancellation, and controls of the wrong type.
     b.input.listen(Do::jump, Source::keyboard);
     press(Key::escape);
     check(!b.input.listening() && !b.input.heard() && !b.input.pressed(Do::pause), "Escape leaves");
@@ -759,12 +760,12 @@ void savedControls() {
 
     const auto before = b.input.save();
     for (const auto* damaged : {"", "x", "controls", "controls x\nbind jump: KeyH", "{\"jump\": 1}"})
-        check(b.input.load(damaged).size() == 1 && b.input.save() == before, "a damaged file changes nothing");
+        check(b.input.load(damaged) == std::vector<std::string>{"The text is not a saved control set. The controls are unchanged"} && b.input.save() == before, "a damaged file changes nothing");
     const auto said = b.input.load("controls 7\nbind jump: KeyH, Pad.leftStick\nbind fly: KeyV\nset rumble: loud\nset hold: 99\nset gyro: 2\ntoggle move: on\n");
-    check(said.size() == 3 && b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.settings().hold == 10, "what fits is used");
+    check(said.size() == 3 && said[0] == "\"bind jump: KeyH, Pad.leftStick\" is not valid here. The default is kept" && b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.settings().hold == 10, "what fits is used");
     check(b.input.save() == "controls 1\nset hold: 10\nbind fly: KeyV\nset gyro: 2\n", "and what is not known is kept:\n" + b.input.save());
 
-    // Any damage: no crash, and the game can be played.
+    // Damaged text: no crash, and the actions stay usable.
     std::mt19937 random(7);
     for (int i = 0; i < 4000; ++i) {
         auto broken = text;
@@ -794,7 +795,7 @@ void recordings() {
         auto late = Device{};
         for (int i = 0; i < 900; ++i) {
             if (random() % 9 == 0) b.key(random() % 2 ? Key::space : Key::w, random() % 2);
-            if (random() % 40 == 0) b.key(Key::p, random() % 2); // Of no action, so of no concern.
+            if (random() % 40 == 0) b.key(Key::p, random() % 2); // Not used by an action, so it is not recorded.
             if (random() % 7 == 0) b.set(Pad::leftStick, {float(random() % 2001) / 1000 - 1, float(random() % 2001) / 1000 - 1});
             if (random() % 11 == 0) b.set(Pad::rightTrigger, {float(random() % 256) / 255, 0});
             b.devices.post(b.devices.mouse(), Mouse::move, vec2(float(random() % 21) - 10, float(random() % 21) - 10));
@@ -821,7 +822,7 @@ void recordings() {
     const auto there = b.devices.list().size();
     check(b.devices.play(tape) && b.devices.playing(), "it plays");
     for (int i = 0; i < 900; ++i) {
-        b.key(Key::space, i % 3 == 0), b.set(Pad::rightTrigger, {1, 0}); // Nobody listens.
+        b.key(Key::space, i % 3 == 0), b.set(Pad::rightTrigger, {1, 0}); // No query in between.
         b.frame();
         second.push_back(digest(b.input, b.input.step(1.f / 60)));
     }
@@ -851,7 +852,81 @@ void recordings() {
     check(b.input.pressed(Do::jump), "and the player plays");
 }
 
-// Gamepads that Windows does not read by itself. Their reports are made here, byte by byte.
+// A recording ends at its limit, says so and can be played.
+void recordingLimit() {
+    Bench b;
+    const auto press = [&](int frames) {
+        for (int i = 0; i < frames; ++i)
+            b.key(Key::space, i % 2 == 0), b.frame();
+    };
+    b.devices.record(true, 400);
+    press(4);
+    check(!b.devices.recordingFull(), "a short recording is complete");
+    press(200);
+    const auto tape = b.devices.recording();
+    check(b.devices.recordingFull() && tape.size() > 400 && tape.size() < 600, "a recording ends at its limit: " + std::to_string(tape.size()));
+    press(20);
+    check(b.devices.recording() == tape && b.devices.recordingFull(), "nothing is added after the limit");
+    check(b.devices.play(tape) && b.devices.playing(), "what was recorded plays");
+    b.devices.stop();
+    b.devices.record(true);
+    check(!b.devices.recordingFull(), "a new recording starts without the mark");
+    b.devices.record(false);
+}
+
+// A backend that reports lifted fingers and keeps what the motors are told.
+struct Fake final : detail::Backend {
+    std::vector<Rumble> sent;
+    using Backend::Backend;
+    void poll() override {}
+    void rumble(Device, const Rumble& effect) override { sent.push_back(effect); }
+    void lift(double seconds, float moved) { lifted(seconds, moved, devices.now()); }
+    static Fake& in(Devices& devices) {
+        auto made = std::make_unique<Fake>(devices);
+        auto& out = *made;
+        attach(devices, std::move(made));
+        return out;
+    }
+};
+void taps() {
+    Bench b;
+    auto& fake = Fake::in(b.devices);
+    const auto tapped = [&](double seconds, float moved) {
+        b.frame();
+        fake.lift(seconds, moved), b.frame();
+        return b.input.pressed(Do::jump);
+    };
+    check(tapped(.1, 3) && tapped(.25, 8), "a short touch is a tap");
+    check(!tapped(.5, 3) && !tapped(.1, 20), "a long touch and a drag are none");
+    auto settings = b.input.settings();
+    settings.touchTap = .6f, settings.touchMove = 30;
+    b.input.settings(settings);
+    check(tapped(.5, 3) && tapped(.1, 20) && !tapped(.7, 3) && !tapped(.1, 40), "the settings decide what a tap is");
+    const auto text = b.input.save();
+    check(text.contains("set touchTap: 0.6") && text.contains("set touchMove: 30"), "and are saved:\n" + text);
+    Actions other(b.devices, game()); // A second player without the touchscreen leaves the limits alone.
+    other.own(b.pad);
+    b.frame(), other.update();
+    fake.lift(.5, 3), b.frame();
+    check(b.input.pressed(Do::jump), "the player who has the touchscreen decides");
+}
+void rumbles() {
+    Bench b;
+    auto& fake = Fake::in(b.devices);
+    const auto shaking = b.devices.connect({.kind = DeviceKind::pad, .name = "Shaking", .rumble = true});
+    b.devices.rumble(shaking, {.low = .2f, .seconds = 90});
+    for (int i = 0; i < 31; ++i)
+        b.devices.rumble(shaking, {.low = .1f, .seconds = 1});
+    b.devices.rumble(shaking, {.low = .9f, .seconds = .5f});
+    b.frame();
+    check(!fake.sent.empty() && fake.sent.back().low == .9f, "a strong effect is felt beside 32 others");
+    for (int i = 0; i < 75; ++i) b.frame(1);
+    check(fake.sent.back().low == .2f && fake.sent.back().seconds > 0, "a long effect lasts for its whole duration");
+    for (int i = 0; i < 20; ++i) b.frame(1);
+    check(fake.sent.back().seconds == 0, "and ends");
+}
+
+// Gamepads that are read without XInput, with synthetic reports.
 void pads() {
     namespace hid = detail::hid;
     using hid::Model;
@@ -872,7 +947,7 @@ void pads() {
     const Report digits{'2', '3', '4', '5', '6', '7', '8', '9'};
     check(hid::checksum('1', digits) == 0xCBF43926, "the sum that every CRC-32 has");
 
-    // Who is it?
+    // Identification.
     using Numbers = std::pair<std::uint16_t, std::uint16_t>;
     check(hid::numbers(R"(\\?\HID#VID_054C&PID_0CE6&MI_03#7&1b2c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})") == Numbers(0x054C, 0x0CE6), "by cable");
     check(hid::numbers(R"(\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&2f&0&0000#{4d1e55b2})") == Numbers(0x054C, 0x09CC), "by Bluetooth");
@@ -944,7 +1019,7 @@ void pads() {
     nintendo[0] = 0x3F;
     check(!hid::read(Model::switchPro, true, nintendo) && !hid::read(Model::switchPro, true, Report{0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}), "not awake yet");
 
-    // What makes them shake.
+    // Motor reports.
     auto out = hid::motors(Model::dualShock4, true, 0, 1, .5f, false);
     check(out.size() == 32 && out[0] == 5 && out[1] == 1 && out[4] == 128 && out[5] == 255, "a DualShock 4 shakes");
     out = hid::motors(Model::dualSense, true, 0, 1, .5f, true);
@@ -957,7 +1032,7 @@ void pads() {
     check(hid::motors(Model::switchPro, true, 0, 1, 1, false) == Report{0x10, 0, 0, 0xC9, 0x40, 0x72, 0, 0xC9, 0x40, 0x72}, "and at full strength");
     check(hid::order(3, 0x03, Report{0x30}) == Report{1, 3, 0, 1, 0x40, 0x40, 0, 1, 0x40, 0x40, 3, 0x30}, "an order");
 
-    // Any bytes: nothing breaks, and no stick leaves its circle.
+    // Arbitrary bytes: no crash, and sticks stay within the unit circle.
     std::mt19937 random(11);
     for (int i = 0; i < 40000; ++i) {
         Report any(random() % 4 ? 64 + random() % 20 : random() % 600);
@@ -1013,7 +1088,7 @@ void pausing() {
 int main() {
     pausing();
     pads();
-    remapping(), savedControls(), recordings();
+    remapping(), savedControls(), recordings(), recordingLimit(), taps(), rumbles();
     handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();
     comingBack();
     names();

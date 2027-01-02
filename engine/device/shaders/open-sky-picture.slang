@@ -19,7 +19,7 @@
 [[vk::binding(8,1)]] Texture2D<float4> shafts;  // What low clouds change in the light of the air, see csCloudShafts.
 [[vk::binding(9,1)]] ConstantBuffer<CloudOver> over;
 #else
-SamplerState around : register(s0); // The wrap sampler of the scene repeats both ways. No row of the tables needs it.
+SamplerState around : register(s0); // The wrap sampler of the scene. Only the azimuth wraps, see viewPlace.
 SamplerState smooth : register(s1);
 Texture2D<float4> through : register(t1);
 Texture2D<float4> view : register(t2);
@@ -76,7 +76,7 @@ SkyResult psOpenSky(SkyVarying i) {
     [branch] if(max(sky.stars[0].w,max(sky.stars[1].w,sky.stars[2].w))>0.) {
         float3 clear=nightClear(through,smooth,d,h);
         light+=nightAir(clear,d,h)*sky.clock.w;
-        if(dot(d,sky.moon.xyz)<cos(sky.moon.w) && skyGround(h,d.y)<=0.) { // The moon hides it.
+        if(dot(d,sky.moon.xyz)<cos(sky.moon.w) && skyGround(h,d.y)<=0.) { // Occluded by the moon.
             float3 m=starMap(d); float band;
             behind=milkyWay(galaxy,smooth,clear,m,band);
             [branch] if(sky.optics.z>0.) {
@@ -86,7 +86,7 @@ SkyResult psOpenSky(SkyVarying i) {
         }
     }
     float3 own=0;
-    [branch] if(sky.own[0].w>0.) { own=skyOwn(discs*(sky.clock.w*highSharp(1.-veil.a))); discs=0; } // They keep their colour at night.
+    [branch] if(sky.own[0].w>0.) { own=skyOwn(discs*(sky.clock.w*highSharp(1.-veil.a))); discs=0; } // These keep their colour at night.
     light=skyColour(light*(1.-veil.a)+(discs+behind)*(sky.clock.w*highSharp(1.-veil.a))+veil.rgb)+own;
     float2 size; shafts.GetDimensions(size.x,size.y);
     if(size.x>1.) {

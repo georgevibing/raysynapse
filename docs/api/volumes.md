@@ -15,89 +15,90 @@ Headers: `engine/device/volume.hpp`
 - `enum class engine::gpu::VolumeTechnique { off, reduced, full }`
 
 ### `engine::gpu::VolumeSource`
-- `glm::vec3 a{0}` — Ends of the line. Equal ends make a ball. Gas let into a volume along a line with round ends. Metres and metres a second in the world. Move it, turn it down to zero and light it again at any time.
+- `glm::vec3 a{0}` — End points of its axis. Equal points make a sphere. Inflow of gas into a volume, in the shape of a capsule. World space, metres and metres a second. Every field can change between frames. A strength of zero turns it off.
 - `glm::vec3 b{0}`
 - `float radius = .1f`
 - `glm::vec3 velocity{0, .7f, 0}`
-- `float strength = 1` — How much comes, 0 to 4. Zero shuts it.
-- `float fuel = 1` — What comes, 0 to 1 each. Smoke alone: no fuel, little heat, much soot.
+- `float strength = 1` — Inflow rate, 0 to 4. Zero turns it off.
+- `float fuel = 1` — fuel and soot 0 to 1, heat 0 to 1.3. Smoke alone: no fuel, little heat, much soot.
 - `float heat = 1`; `float soot = 0`
-- `float breakup = 1` — 1 splits the flow into jets, as over coals. 0 keeps it even, as from a pipe.
+- `float breakup = 1` — Variation of the flow, 0 to 1. 1 splits it into jets, 0 is uniform.
 
-### `engine::gpu::VolumeSolid` — Something that stands in the gas and stops it. The gas does not see anything thinner than a cell.
+### `engine::gpu::VolumeSolid` — An obstacle in the gas.
 - `VolumeShape shape = VolumeShape::capsule`
 - `glm::vec3 a{0}`; `glm::vec3 b{0}`
 - `float radius = .05f`
 - `glm::quat turn{1, 0, 0, 0}`
-- `float burn = 0` — How strongly its skin burns, 0 to 4. VolumePattern says where.
+- `float burn = 0` — Burning rate of its surface, 0 to 4. VolumePattern distributes it.
 
-### `engine::gpu::VolumeMover` — Something that moves through the gas and pushes it along: a limb, a wheel, a falling beam.
+### `engine::gpu::VolumeMover` — A moving object that drags the gas along, in the shape of a capsule.
 - `glm::vec3 a{0}`; `glm::vec3 b{0}`
 - `float radius = .1f`
 - `glm::vec3 velocity{0}` — Metres a second.
 
-### `engine::gpu::VolumePattern` — Where the skin of burning solids lets gas out: a picture of one byte a texel, 0 shut and 255 open. It repeats every `length` metres along a solid and wraps once around it.
+### `engine::gpu::VolumePattern` — Distribution of the gas that burning solids emit: a texture of one byte a texel, from 0 for none to 255 for the full rate. It repeats every `length` metres along a solid and wraps once around it.
 - `std::span<const std::uint8_t> texels{}`
 - `unsigned width = 0`; `unsigned height = 0`
 - `float length = .5f`
 
-### `engine::gpu::FlameLook` — Colours of the light, linear. The default is burning soot as a camera shows it: red where it cools, orange, and yellow where it is hot.
+### `engine::gpu::FlameLook` — Emission colours, linear.
 - `glm::vec3 edge{1, .02f, .0005f}`; `glm::vec3 body{1, .10f, .003f}`
 - `glm::vec3 core{1.3f, .66f, .05f}`
-- `float brightness = 1` — Radiance of the flame. At 1 a flame a hand thick reaches about 3.
-- `glm::vec3 base{.10f, .33f, 1}` — The clean flame at the foot, before there is soot.
+- `float brightness = 1` — Radiance scale. At 1 a flame about 10 cm thick reaches about 3.
+- `glm::vec3 base{.10f, .33f, 1}` — Colour of the soot-free flame near the source.
 - `float baseStrength = .2f`
-- `float haze = 1` — How far hot air bends the light behind it. 1 is what real air does.
+- `float haze = 1` — Strength of refraction by hot air. 1 is physical.
 
 ### `engine::gpu::SmokeLook`
-- `glm::vec3 albedo{.54f}` — Share of the light it scatters. Dark for burning rubber, near 1 for steam.
-- `float density = 1` — How much light a metre of it takes.
-- `float forward = .55f` — How much of the light goes on ahead, -0.9 to 0.9.
-- `float firelight = 6` — How strongly its own flame lights it, times the light of the flame as drawn.
+- `glm::vec3 albedo{.54f}` — Single-scattering albedo. Low for dense black smoke, near 1 for steam.
+- `float density = 1` — Scale of the extinction.
+- `float forward = .55f` — Anisotropy of the phase function, -0.9 to 0.9. Positive scatters forward.
+- `float firelight = 6` — Strength of the light from its own flame, as a multiple of the flame as drawn. Compensates for the display range, which is far below the radiance of a real fire.
 
-### `engine::gpu::VolumeSparks` — Glowing sparks and flakes of ash that fly up where fuel comes in, carried by the gas.
-- `unsigned count = 0` — In the air at most, up to 1024. Zero for none.
-- `float size = .0012f` — Usual radius in metres.
-- `float life = 1.6f` — Usual time in the air in seconds.
-- `float ash = .25f` — Share that is ash: larger, slower and dark.
+### `engine::gpu::VolumeSparks` — Glowing sparks and ash that the gas carries up from sources with fuel.
+- `unsigned count = 0` — Maximum number of live particles, up to 1024. Zero for none.
+- `float size = .0012f` — Typical radius in metres.
+- `float life = 1.6f` — Typical lifetime in seconds.
+- `float ash = .25f` — Fraction that is ash: larger, slower and dark.
 - `float brightness = 1`
 
 ### `engine::gpu::Volume`
-- `std::uint64_t id = 0` — Keeps the gas of a volume while the list around it changes. Zero goes by the place in the list.
-- `glm::vec3 lower{-.4f, 0, -.4f}` — The box the gas lives in, in the world.
+- `std::uint64_t id = 0` — Identifies a volume while the list around it changes. Zero uses its index in the list.
+- `glm::vec3 lower{-.4f, 0, -.4f}` — World-space bounds of the simulation.
 - `glm::vec3 upper{.4f, 1.6f, .4f}`
-- `unsigned cells = 0` — Cells to fill the box with, at most Quality::volumeCells. Zero takes that many.
-- `float scale = 0` — Size of the fire against one in a box 0.8 m wide. Zero goes by the box.
+- `unsigned cells = 0` — Number of cells in the box, at most Quality::volumeCells. Zero uses that maximum.
+- `float scale = 0` — Size of the fire relative to one in a box 0.8 m wide. Zero derives it from the width of the box.
 - `std::span<const VolumeSource> sources{}`
 - `std::span<const VolumeSolid> solids{}`
 - `std::span<const VolumeMover> movers{}`
 - `VolumePattern pattern{}`
-- `glm::vec3 wind{0}` — Metres a second. Change it each frame for gusts.
-- `float rise = 1` — How strongly heat lifts the gas.
-- `float cooling = 1` — How fast heat goes. Higher makes shorter flames.
-- `float turbulence = 1` — How much the gas is stirred.
-- `float roll = 1` — How much the smoke curls over as it climbs.
-- `float fade = 1` — How fast smoke thins out.
-- `bool sharp = true` — Keeps thin flames sharp. False costs less and is softer.
-- `std::span<const unsigned> lamps{}` — Lamps in the list of Pipeline::setLights that take the brightness of the flame next to them, at most four.
+- `glm::vec3 wind{0}` — Metres a second. Can change each frame, for gusts.
+- `float rise = 1` — Scale of the buoyancy, 0 to 10.
+- `float cooling = 1` — Scale of the cooling rate, 0 to 10. Higher values shorten the flames.
+- `float turbulence = 1` — Strength of the turbulence, 0 to 10.
+- `float roll = 1` — Strength of the vorticity in rising smoke, 0 to 4.
+- `float fade = 1` — Scale of the dissipation rate of smoke, 0 to 20.
+- `bool sharp = true` — Preserves thin flames at a higher cost. False is softer.
+- `std::span<const unsigned> lamps{}` — Indices into the list of Pipeline::setLights of at most four lamps whose intensity follows the brightness of the nearby flame.
 - `float lampScale = 1`
 - `FlameLook flame{}`
 - `SmokeLook smoke{}`
 - `VolumeSparks sparks{}`
 - `unsigned seed = 0`
-- `float rate = 60` — Steps a second, 15 to 120.
-- `bool steady = false` — Keep every step while far away or out of sight. False slows it down there.
-- `bool reset = false` — Start again with clean air.
+- `float rate = 60` — Simulation steps a second, 15 to 120.
+- `bool steady = false` — Keep the full rate when distant or out of sight. False reduces it there.
+- `bool reset = false` — Restart from clear air.
 
 ### `engine::gpu::VolumeState`
 - `VolumeTechnique technique = VolumeTechnique::off`
 - `std::string_view reason = "Set Quality::volumes above zero"` — Empty with the full technique.
-- `unsigned volumes = 0` — In the last view, whether they were in sight or not.
-- `unsigned drawn = 0` — In sight.
-- `unsigned waiting = 0` — Not lit yet. A browser takes some frames to say whether it has memory for them.
-- `unsigned hazeWaiting = 0` — Drawn, but without their heat haze yet. A browser says later whether it has memory for that, too.
-- `unsigned slowed = 0` — Far away or out of sight, with fewer steps a second.
-- `unsigned steps = 0` — Taken for the last frame, all volumes together.
+- `unsigned volumes = 0` — In the last view, including those out of sight.
+- `unsigned drawn = 0` — Visible ones.
+- `unsigned waiting = 0` — Not simulated yet. A browser confirms the memory for them some frames later.
+- `unsigned hazeWaiting = 0` — Drawn without heat haze until a browser confirms the memory for it.
+- `unsigned slowed = 0` — Distant or out of sight, at a reduced step rate.
+- `unsigned steps = 0` — Simulation steps for the last frame, over all volumes.
+- `unsigned moversSkipped = 0` — Movers that reach a box and have no effect on its gas, beyond the 16 strongest of each.
 - `glm::uvec3 cells{0}` — Of the largest one.
 - `unsigned layerScale = 1` — Scene pixels across a pixel of the layer the last view drew them in.
-- `std::uint64_t bytes = 0` — Graphics memory.
+- `std::uint64_t bytes = 0` — GPU memory.

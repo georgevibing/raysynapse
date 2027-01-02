@@ -3,13 +3,15 @@
 //   node weather.mjs --check <player> <new folder>
 //     measures in a browser what makes rain and snow believable: roofs keep drops off, rain hardly shows against the sky,
 //     puddles lie level, snow lies on what faces up, a moment looks the same played or sought, dry weather changes nothing,
-//     a rainy noon is as bright as real ones, and falling snow does not colour the light
+//     a rainy noon is as bright as real ones, falling snow does not colour the light, and each material takes water as it says
+//   node weather.mjs --native <kit-check-weather> <new folder>
+//     measures the last of these in the native player, with Direct3D 12 or Vulkan
 //   node weather.mjs --web <player> <new folder> <name>...   draws some of its pictures, or "blue hour", the one of the guide
 // Windows draws the weather with the sky, see open-sky.mjs.
 // Needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -19,7 +21,14 @@ import { PNG } from 'pngjs';
 const still = 'width=640 height=360 step=0 temporal=0 mirrors=0 ao=0 bloom=0 nosky=1 ambient=.4 sunlight=0 ev=1 frames=2 time=100';
 const under = 'x=-6.6 y=1.7 yaw=-90 pitch=0', drops = 'rain=50 bright=6 veil=6 splashes=0';
 const slab = 'y=4.5 z=17 yaw=0 pitch=-89 fov=60';
+// Four pieces of green ground from above, one for each value of Material::wetting. Without rain nothing falls into the picture.
+const greens = `${still} x=72 y=4.5 z=18 yaw=0 pitch=-89 fov=60`;
+const stated = {
+  'greens dry': greens, 'greens damp': `${greens} wet=.2`, 'greens wet': `${greens} wet=1`, 'greens puddles': `${greens} wet=1 puddles=1`,
+  'greens unstated wet': `${greens} wet=1 unstated=1`, 'greens unstated puddles': `${greens} wet=1 puddles=1 unstated=1`,
+};
 const measured = {
+  ...stated,
   roof: `${still} ${under} z=-1.8 ${drops}`, 'roof without': `${still} ${under} z=-1.8 ${drops} time=101`, // A second later: drops would have moved on.
   open: `${still} ${under} z=8 ${drops}`, 'open without': `${still} ${under} z=8 ${drops} detail=0`,
   level: `${still} ${slab} x=27 wet=1 puddles=1`, 'level without': `${still} ${slab} x=27 wet=1`,
@@ -35,9 +44,11 @@ const measured = {
   'sky without': 'width=960 height=540 step=0 temporal=0 mirrors=0 ao=0 bloom=0 closed=0 sun=50 time=100 frames=2 rain=20 splashes=0 detail=0',
 };
 // The picture of the guide. The sun is as much stronger than the lamps as a real one, and the sky gives half of their light.
-const shown = {
-  'blue hour': 'width=1920 height=1080 time=1500 step=.04 frames=200 auto=1 far=100000 x=-1.2 y=1.65 z=8 rain=10 wind=3 wind-z=1 wet=1 puddles=.5 lamps=1 sunlight=4000 sun=-2.8 azimuth=180 compensation=0',
-};
+const hour = 'width=1920 height=1080 time=1500 step=.04 frames=200 auto=1 far=100000 x=-1.2 y=1.65 z=8 rain=10 wind=3 wind-z=1 wet=1 puddles=.5 lamps=1 sunlight=4000 sun=-2.8 azimuth=180 compensation=0';
+const shown = { 'blue hour': hour };
+// What ScreenReflections::maxThickness decides: how dark the road is below a car and before a railing 23 metres away.
+for (const [name, where] of [['street', ''], ['car', 'x=1 y=1.4 z=2.5 yaw=13 pitch=-8'], ['railing', 'railing=1']])
+  for (const metres of [.1, 1, 3]) shown[`${name} ${metres} m`] = `${hour} ${where} thick=${metres}`;
 
 // Light on a white card in the open at noon, in lux, for millimetres of rain an hour. Real days lie around these numbers.
 const noon = [[.5, 13000], [2, 9000], [10, 3700], [40, 1300]];
@@ -107,6 +118,18 @@ async function light(page, settings, file) {
   return sums;
 }
 const bright = ([r, g, b]) => .2126 * r + .7152 * g + .0722 * b;
+// Whether each material takes water as it says. The ground of all four is equally green and rough.
+function wettings(made, want) {
+  const part = (from, to) => [.134, .378, .622, .866].map((x) => compare(made[`greens ${from}`], made[`greens ${to}`], [x - .07, .3, x + .07, .7]));
+  const [automatic, sealed, porous, foliage] = part('dry', 'damp');
+  want(sealed.most <= 1, 'a sealed surface keeps its colour until a film forms', sealed.most);
+  want(porous.mean > 1.5 * automatic.mean && automatic.mean > 2 * foliage.mean, 'a porous one darkens most, then an automatic one, and leaves the least', porous.mean, automatic.mean, foliage.mean);
+  const filled = part('wet', 'puddles');
+  want(filled.slice(0, 3).every(({ mean }) => mean > 1), 'puddles stand on green ground that is no foliage', ...filled.slice(0, 3).map(({ mean }) => mean));
+  want(filled[3].most <= 1, 'and none on foliage', filled[3].most);
+  const control = part('unstated wet', 'unstated puddles')[3];
+  want(control.mean > 1, 'which has them too when its material says nothing', control.mean);
+}
 async function check(player, out) {
   mkdirSync(out);
   const made = {}, file = (name) => join(out, `${name.replaceAll(' ', '-')}.png`);
@@ -148,13 +171,24 @@ async function check(player, out) {
     const seen = bright(made.noon[i]) / bright(made.sun) * Math.sin(40 * Math.PI / 180) * 133000;
     want(Math.abs(Math.log2(seen / lux)) < 1 / 3, `noon under ${rain} mm/h has about ${lux} lux`, seen);
   });
+  wettings(made, want);
   const tint = made.flakes[0] / made.flakes[2] / (made.still[0] / made.still[2]);
   want(Math.abs(tint - 1) < .03, 'falling snow leaves the colour of the light as it is', tint);
   assert.deepEqual(failed, []);
 }
 
+// The pictures of `stated` from the native player, which makes the folder itself.
+function native(player, out) {
+  writeFileSync(`${out}.txt`, Object.entries(stated).map(([name, settings]) => `${name} | ${settings}\n`).join(''));
+  assert.equal(spawnSync(resolve(player), [out, `${out}.txt`], { stdio: 'inherit' }).status, 0, 'The player failed');
+  const made = Object.fromEntries(Object.keys(stated).map((name) => [name, PNG.sync.read(readFileSync(join(out, `${name}.png`)))])), failed = [];
+  wettings(made, (ok, what, ...numbers) => { console.log(`${ok ? 'ok     ' : 'FAILED '} ${what}: ${numbers.map((n) => n.toFixed(3)).join(', ')}`); if (!ok) failed.push(what); });
+  assert.deepEqual(failed, []);
+}
+
 const [way, ...rest] = process.argv.slice(2);
 if (way === '--check' && rest.length === 2) await check(...rest);
+else if (way === '--native' && rest.length === 2) native(...rest);
 else if (way === '--web' && rest.length > 2) {
   const [player, out, ...names] = rest;
   mkdirSync(out);
@@ -162,6 +196,6 @@ else if (way === '--web' && rest.length > 2) {
     for (const name of names) console.log(name, JSON.stringify((await shoot(page, { ...measured, ...shown }[name], join(out, `${name.replaceAll(' ', '-')}.png`))).state));
   });
 } else {
-  console.error('Usage: node weather.mjs --check <player> <new folder> | --web <player> <new folder> <name>...');
+  console.error('Usage: node weather.mjs --check <player> <new folder> | --native <player> <new folder> | --web <player> <new folder> <name>...');
   process.exitCode = 2;
 }

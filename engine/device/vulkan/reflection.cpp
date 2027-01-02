@@ -39,9 +39,7 @@ ReflectionPass::ReflectionPass(Context& ctx, EffectContext& effects, const Quali
 }
 
 VkDeviceSize ReflectionPass::mirrorBytes(unsigned width, unsigned height) const noexcept {
-    if (!mirrored || !detail::canMirror(width, height, unsigned(samples), resolves))
-        return 0;
-    return detail::mirrorBytes(width, height, unsigned(samples), resolves);
+    return mirrored ? detail::mirrorBytes(width, height, unsigned(samples), resolves) : 0;
 }
 
 ReflectionPass::Camera::Camera(Context& ctx, EffectContext& effects, const ReflectionPass& pass, VkExtent2D size, bool reserveMirror) {

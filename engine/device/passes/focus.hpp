@@ -18,7 +18,7 @@ namespace engine::gpu::passes::focus {
     return detail::focusTechnique(enabled, reserved);
 }
 
-// The first two belong to the resolve. The blur makes the others.
+// The first two belong to the resolve, the others to the blur.
 enum class Texture : unsigned {
     picture, feedback, level0, level1, level2, level3, shares, ranges, reach, behind, front, count
 };
@@ -61,15 +61,15 @@ struct Step {
 
     [[nodiscard]] constexpr bool composite() const { return kernel == Kernel::composite; }
     [[nodiscard]] constexpr bool framed() const { return kernel != Kernel::level; } // Reads detail::FocusFrame.
-    [[nodiscard]] constexpr bool blends() const { return kernel == Kernel::gather || composite(); } // Between texels.
+    [[nodiscard]] constexpr bool blends() const { return kernel == Kernel::gather || composite(); } // Uses linear filtering.
     [[nodiscard]] constexpr bool usesFeedback() const {
         return std::ranges::find(reads, Texture::feedback) != reads.end();
     }
     [[nodiscard]] constexpr Program program() const { return programs[unsigned(kernel)]; }
 };
 
-// The order of the blur, with the images in the order of their shader slots. The composite blends into the picture and
-// keeps its alpha for the meter. It neither samples the picture nor writes a storage image.
+// The order of the passes, with the images in the order of their shader slots. The composite blends into the image and
+// keeps its alpha for exposure metering. It does not sample the image or write a storage image.
 namespace bindings {
 using enum Texture;
 template<Texture... images>
@@ -137,8 +137,8 @@ inline constexpr auto slots = [] {
     }
 }
 
-// Quality::focusBlur: near and far layers of their own, laid over the resolved picture before the display mapping. See
-// docs/game-optics.md. A view has no images until its lens opens for the first time.
+// Quality::focusBlur: depth of field with separate near and far layers, composited over the resolved image before tone
+// mapping. See docs/game-optics.md. A view has no images until its aperture opens for the first time.
 template<rhi::EffectDevice Gpu>
 class FocusPass {
   public:
@@ -159,14 +159,14 @@ class FocusPass {
     }
     [[nodiscard]] bool ready() const { return !views.empty(); }
 
-    // Before the frame records anything. Another size waits for the graphics card where the API needs it.
+    // Call before the frame records anything. Another size blocks until the GPU is idle where the API needs it.
     void prepare(Gpu& gpu, unsigned slot, glm::uvec2 size) {
         auto& view = views.at(slot);
         if (view && view->size == size)
             return;
         if (view)
             gpu.idle();
-        view.reset(); // The old images give way first. A failed allocation starts again.
+        view.reset(); // The old images are released first. If the allocation fails, the next call starts again.
         View next{.size = size, .frame = gpu.block({sizeof(detail::FocusFrame), name})};
         const auto sizes = detail::focusSizes(size.x, size.y);
         next.images.reserve(textureCount - outside.size());
@@ -178,10 +178,10 @@ class FocusPass {
             next.tables[step.index].create(gpu, step.usesFeedback() ? histories : 1, 1, slots[step.index], 0);
         view = std::move(next);
     }
-    // Only while no submitted work reads the images.
+    // No submitted work may be reading the images.
     void release(unsigned slot) { views.at(slot).reset(); }
-    // The owner of a history gives it up and keeps it until submitted work is over. Every frame in flight has its own
-    // tables, so nothing waits.
+    // The owner of a history releases it, and keeps it alive for submitted work. Every frame in flight has its own tables,
+    // so nothing blocks.
     void forget(unsigned slot) {
         if (auto& view = views.at(slot))
             for (const auto& step : steps)
@@ -189,8 +189,8 @@ class FocusPass {
                     view->tables[step.index].release(turn);
     }
 
-    // `feedback` is the resolved history of this frame, one of two that take turns. `shown` draws into `picture`, which
-    // then rests as it did before.
+    // `feedback`: the resolved history of this frame, one of two that alternate. `shown` draws into `picture`, which
+    // returns to its rest state.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned slot, unsigned turn, const detail::FocusFrame& frame,
                 const Lent& picture, const Lent& feedback, const typename Gpu::Target& shown) {
         auto& view = views.at(slot);

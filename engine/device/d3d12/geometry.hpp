@@ -22,8 +22,8 @@ struct Layout {
     std::span<const Volume> volumes;
     bool hitRecords = false;
     bool bakedLight = false; // Quality::bakedLight: also upload Scene::baked.
-    // Quality::lobes: each material table holds its six lobe maps (space 2) after its three. Kept apart from the
-    // maps, because an empty scene has none yet and its first material needs the room.
+    // Quality::lobes: each material table holds six lobe maps (space 2) after its three maps. A separate flag, because an
+    // empty scene has no lobe maps yet.
     bool lobed = false;
     std::span<const render::LobeMaps> lobes;
     bool writableVertices = false; // Fixed GPU poses write directly into the scene tail.
@@ -31,9 +31,13 @@ struct Layout {
 
 // Synchronous one-level RGBA16F upload. The caller retains the CPU data.
 Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::span<const uint16_t> rgba);
-// Synchronous upload of tightly packed levels, largest first. The last piece counts for the layers that have none.
+// Synchronous upload of tightly packed levels, largest first. Layers without data repeat the last entry.
 Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigned levels, unsigned layers, DXGI_FORMAT format,
                       std::span<const std::span<const std::byte>> texels, const char* name);
+
+// Staging memory of one batch of a scene upload. More data waits for the copy of the batch before it. A multiple of the
+// stride of every scene stream.
+inline constexpr size_t uploadPiece = size_t(96) << 20;
 
 struct UploadBatch {
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -56,14 +60,14 @@ struct Retired {
     Descriptors heap;
     UINT table = UINT32_MAX;
     UINT64 bytes = 0;
-    ComPtr<ID3D12Heap> place; // The memory of an image that streams.
-    Resource staging;         // What an image that streams was copied from.
+    ComPtr<ID3D12Heap> place; // Heap of a streamed image.
+    Resource staging;         // Upload buffer of a streamed image.
 };
 
-// Memory for images that change their mip levels while the game runs. Asking Windows for it or giving it back can take
-// 40 ms, so what a finished frame leaves behind serves the next image.
+// Recycled memory for images whose mip levels change at run time. Creating or destroying a heap can stall for tens of
+// milliseconds.
 struct ImageMemory {
-    static constexpr UINT64 LIMIT = 64ull << 20; // Bytes of each kind that wait for use at most.
+    static constexpr UINT64 LIMIT = 64ull << 20; // Maximum number of idle bytes of each kind.
     template <class T> struct Spare {
         ComPtr<T> memory;
         UINT64 bytes = 0;
@@ -97,9 +101,9 @@ struct ImageMemory {
 };
 
 struct SceneChange {
-    // Bytes staged for this edit. A picture counts here with the padding of its rows, so this is more than the other adapters report.
+    // Bytes staged for this edit. Includes the row padding of textures, so it is higher than on the other backends.
     UINT64 uploaded = 0;
-    bool grew = false;           // A buffer or the descriptor heap was replaced by a larger one. A new material alone need not do that.
+    bool grew = false;           // A buffer or the descriptor heap was replaced by a larger one. A new material does not always require that.
     bool heapReplaced = false;   // The caller must write its reserved views again.
     std::vector<UINT> materials; // Materials whose table was written.
     std::vector<Descriptors> tables; // With heapReplaced, an empty heap of the new size for each view.
@@ -111,7 +115,7 @@ struct Geometry {
     UINT tableFirst = 0, tableEnd = 0;            // Material tables occupy [tableFirst, tableEnd).
     std::vector<UINT> spareTables;
     std::vector<render::MaterialMaps> maps;       // Texture of every material slot.
-    render::FallbackMaps fallback;                // Where the last edit found them.
+    render::FallbackMaps fallback;                // Result of the last edit.
     std::vector<render::LobeMaps> lobeMaps;       // With Quality::lobes, its lobe maps.
     static constexpr UINT LOBED_STRIDE = 3 + UINT(std::tuple_size_v<render::LobeMaps>);
     UINT stride = 3;                              // Descriptors per material table, or LOBED_STRIDE.
@@ -125,13 +129,13 @@ struct Geometry {
     D3D12_VERTEX_BUFFER_VIEW bakedView{}, skyView{}, lampsView{};
     static constexpr UINT SKY = 4, LAMPS = 5;
     void lightViews(UINT count, bool varying);
-    Resource numbers; // 0, 1, 2 and so on: which object each copy of a draw is. Room for more than there are.
+    Resource numbers; // Ascending object indices, read per instance. The capacity exceeds the draw count.
     D3D12_VERTEX_BUFFER_VIEW numbersView{};
-    static constexpr UINT NUMBERS = 3; // The slot that the programs of the scene read them from.
+    static constexpr UINT NUMBERS = 3; // Vertex slot of `numbers` in the scene programs.
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
     std::vector<Resource> textures;
-    std::vector<ComPtr<ID3D12Heap>> places; // The memory of textures that stream. Null for the others.
+    std::vector<ComPtr<ID3D12Heap>> places; // Heaps of streamed textures. Null for the others.
     ImageMemory spareImages;
     struct TextureSlot {
         std::uint64_t sourceBytes = 0;
@@ -146,7 +150,7 @@ struct Geometry {
     std::vector<bool> twoSided;
     bool instanceRuns = false;
 
-    [[nodiscard]] auto formats() const noexcept { return textureInfo | std::views::transform(&TextureSlot::gpuFormat); } // As uploaded.
+    [[nodiscard]] auto formats() const noexcept { return textureInfo | std::views::transform(&TextureSlot::gpuFormat); } // After transcoding.
 
     [[nodiscard]] TextureStats textureStats() const noexcept {
         TextureStats out;

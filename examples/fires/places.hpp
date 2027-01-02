@@ -23,7 +23,7 @@ using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 struct Fires {
     std::vector<gpu::Volume> volumes;
     std::vector<render::lights::Light> lamps;
-    // A volume looks at its lists while Pipeline::setVolumes runs, so they live here.
+    // Each volume only refers to its lists. They have to exist while Pipeline::setVolumes runs, so they live here.
     std::vector<std::vector<gpu::VolumeSource>> sources;
     std::vector<std::vector<gpu::VolumeSolid>> solids;
     std::vector<std::vector<gpu::VolumeMover>> movers;
@@ -50,7 +50,7 @@ struct Fires {
     }
     // Any other lamp. It lights the smoke too.
     void other(const render::lights::Light& light) { lamps.push_back(light); }
-    // The lists have moved while more was added. Point at them once they are complete.
+    // Adding elements can reallocate the lists. Set the views once the lists are complete.
     std::span<const gpu::Volume> finish() {
         for (std::size_t i = 0; i < volumes.size(); ++i) {
             volumes[i].sources = sources[i];
@@ -64,7 +64,7 @@ struct Fires {
 
 inline constexpr vec3 firelight{1, .40f, .10f};
 
-// The holes in burning bark: cracks along the grain, each open for a different stretch.
+// Gas vents in burning bark: cracks along the grain, each open for a different length.
 struct Bark {
     static constexpr unsigned width = 96, height = 48;
     std::vector<std::uint8_t> texels;
@@ -151,7 +151,7 @@ inline void logs(Fires& out, const Bark& bark, float burn, vec3 wind) {
     v.pattern = bark.pattern();
     v.wind = wind;
     v.seed = 42;
-    v.flame.brightness = .5f; // The picture is exposed for the night.
+    v.flame.brightness = .5f; // Matches the night exposure.
     v.lampScale = 7;
     v.sparks = {.count = 110, .size = .0007f};
     out.lamp({-.07f, .50f, .05f}, 6, .9f * firelight);
@@ -198,7 +198,7 @@ inline void yard(Fires& out, float burn, vec3 wind, std::span<const gpu::VolumeM
                           {movers.begin(), movers.end()});
         v.wind = wind;
         v.seed = unsigned(i);
-        v.scale = .75f; // The box is wide to leave room for the smoke. The fire is not.
+        v.scale = .75f; // The size of the fire. The box is wider, to leave room for the smoke.
         v.rise = 1.2f;
         v.cooling = .7f;
         v.flame.brightness = .2f;
@@ -256,7 +256,7 @@ inline void tyres(Fires& out, float time, float burn, vec3 wind) {
         out.other({.position = d.world({x * .8f, .62f, -2.12f}), .range = 7, .intensity = {4.f, .10f, .05f}, .radius = .08f});
     }
     out.other({.position = {-2.5f, 4.6f, -3}, .range = 16, .intensity = vec3(16, 14, 11), .radius = .12f}); // Over the yard.
-    // The box goes with the car. What it leaves behind is gone, so it reaches far back.
+    // The box moves with the car. Smoke outside of it is lost, so it extends far back.
     const vec3 middle = d.at - glm::normalize(d.velocity) * 2.6f;
     auto& v = out.add(middle + vec3(-5, -.05f, -5), middle + vec3(5, 4.4f, 5), std::move(rubber), {}, std::move(body));
     v.scale = 4;

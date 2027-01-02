@@ -14,7 +14,7 @@
 
 namespace engine::gpu::passes::weather {
 
-// Of the map of what keeps rain away. The program for a flash reads no picture.
+// Bindings for the rain occlusion map. The program for lightning reads no image.
 inline constexpr std::array<rhi::Slot, 2> shelterSlots{{
     {.number = 3, .access = rhi::BindingAccess::sample, .place = 3, .texel = rhi::Texel::exact},
     {21, rhi::BindingAccess::storageReadWrite},
@@ -24,11 +24,11 @@ inline constexpr std::array<rhi::Slot, 3> behindSlots{{
     {21, rhi::BindingAccess::storageWrite},
     {.number = 23, .access = rhi::BindingAccess::sample, .place = 10, .texel = rhi::Texel::exact},
 }};
-// What lights the drops, and with `distant` the shells around them. The first seven without shadow pages.
+// Lighting of the drops, or of the distant layers if `distant`. Only the first seven without shadow pages.
 [[nodiscard]] constexpr std::array<rhi::Slot, 11> dropSlots(bool distant) {
     using enum rhi::BindingAccess;
     return {{
-        {.number = 0, .access = uniform, .block = true}, // The camera of the scene.
+        {.number = 0, .access = uniform, .block = true}, // Camera constants of the scene.
         {.number = 3, .access = sample, .place = 4, .texel = rhi::Texel::exact},
         {.number = 5, .access = storageRead, .space = 1},
         {12, storageRead, 8},
@@ -50,9 +50,9 @@ inline constexpr std::array<rhi::Slot, 5> shownSlots{{
     {25, rhi::BindingAccess::sampler},
 }};
 
-// Rain, snow and shelter with Quality::weather only. Each view keeps a map of what stands above the ground around it, drawn
-// from above like a shadow page. Its heights go into the air of the view, where every program of the camera reads them. See
-// shaders/weather-rain.slang, detail::DropFrame and docs/rain-and-snow.md.
+// Quality::weather: rain, snow and their occlusion by geometry. Each view keeps a height map of its surroundings, drawn
+// from above like a shadow page. The heights are stored in the air buffer of the view, which every camera program reads.
+// See shaders/weather-rain.slang, detail::DropFrame and docs/rain-and-snow.md.
 template<rhi::EffectDevice Gpu>
 class Falling {
     using Source = typename Gpu::Source;
@@ -63,21 +63,21 @@ class Falling {
     using Volume = AirVolume<Gpu>;
 
   public:
-    // What a view lends for the light on its drops. The pages only when it has them.
+    // Borrowed from the view to light its drops. Pages only if the view has them.
     struct Loans {
-        Source frame, lights, air; // The first one has the constants of the camera.
+        Source frame, lights, air; // `frame`: the camera constants.
         Lent normals;
         Source pageTable;
         Lent pageDepth;
-        std::optional<Lent> sky; // Its first bytes give the light from all around, which only the graphics card knows.
+        std::optional<Lent> sky; // Starts with the ambient light, if only the GPU knows it.
     };
-    // What roof() did in this frame.
+    // What roof() has updated in this frame.
     struct Mapped {
         bool drawn = false, shaded = false;
         [[nodiscard]] bool any() const { return drawn || shaded; }
     };
 
-    // `scenes`: one for each number of samples that a scene can have. `count`: views.
+    // `scenes`: one entry per sample count that a scene can have. `count`: number of views.
     void create(Gpu& gpu, std::span<const typename Gpu::SceneLayout> scenes, unsigned count, bool pages) {
         paged = pages;
         const auto lit = pages ? nearSlots.size() : 7;
@@ -110,8 +110,8 @@ class Falling {
     [[nodiscard]] bool ready() const { return !views.empty(); }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
 
-    // Memory for the map of a view or for its drops. The steps below ask for it as well. An API that has to know before a frame
-    // records anything asks first.
+    // Allocates the occlusion map of a view, or its drops. The steps below also call this. An API that must allocate before
+    // recording calls it first.
     void reserveRoof(Gpu& gpu, unsigned index) {
         auto& view = views.at(index);
         if (!above) {
@@ -127,7 +127,7 @@ class Falling {
     }
     void reserveDrops(Gpu& gpu, unsigned index) {
         auto& view = views.at(index);
-        if (!shine) { // The last of them.
+        if (!shine) { // Created last.
             constexpr std::uint64_t many = std::uint64_t(detail::dropBytes) * detail::dropCapacity, light = 16ull * detail::behindAcross * detail::behindDown;
             falling = gpu.buffer({.bytes = many, .label = "Drops", .corners = true});
             behind = gpu.buffer({light, "Light behind drops"});
@@ -139,9 +139,10 @@ class Falling {
             view.drops = gpu.block({.bytes = sizeof(detail::DropFrame), .label = "Drop constants", .corners = true});
     }
 
-    // Draws the map of what keeps rain away when the plan of a view asks for it, and finds what keeps the light of a flash away
-    // when the strike, the heights or the metre of the eye are new. `draws` gets the open marks and the constants of a shadow
-    // page, and draws what is in the map with the programs of one. `motion` is that of detail::PageFrame.
+    // Draws the rain occlusion map when the plan of a view requests it. Computes the occlusion of a lightning flash when
+    // the strike, the heights or the camera position, rounded to whole metres, changes. `draws` gets the open marks and
+    // the constants of a shadow page, and draws the casters with shadow page programs. `motion` is that of
+    // detail::PageFrame.
     Mapped roof(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned index, const detail::ShelterPlan::View& plan, const detail::FlashHead& strike,
               glm::vec3 eye, glm::vec2 motion, const auto& draws) {
         auto& view = views.at(index);
@@ -189,8 +190,8 @@ class Falling {
         return now;
     }
 
-    // The part of the weather in the air of a view, between begin() and record() of that. `sky` starts with the light from
-    // everywhere, which an open sky knows on the graphics card alone, or is null.
+    // Adds the weather to the air of a view, between begin() and record() of the air. `sky` starts with the ambient light,
+    // if only the GPU knows it, or is null.
     void share(Gpu& gpu, Volume& air, unsigned index, const detail::AirTable& table, const detail::WeatherWork& now, const Source* sky, Mapped roof) {
         const auto& view = views.at(index);
         const Held next{air.moves(), index, view.generation};
@@ -215,8 +216,8 @@ class Falling {
         }
     }
 
-    // Over the finished light of a view. `scene` is its picture with the distance of every pixel in w, and `turn` says which of
-    // two that take turns.
+    // Draws over the finished light of a view. `scene`: its image with depth in alpha. `turn`: index of that image if two
+    // alternate.
     void drops(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned index, unsigned turn, const detail::DropPlan& plan, const Loans& loans,
                const Lent& scene, const typename Gpu::Target& target, rhi::Extent size) {
         const auto count = checkedDrops(plan.count, plan.drops);
@@ -263,14 +264,14 @@ class Falling {
         recorder.give(borrowed);
     }
 
-    // The weather in front of the sky, where nothing wrote depth. The fog has the same for what its froxels hold.
+    // The weather in front of the sky, where no depth was written. The fog handles the range of its froxels.
     void background(typename Gpu::Scene&& scene, unsigned samples, bool reversed) const {
         const auto found = std::ranges::find(horizons, samples, &Horizon::samples);
         if (found == horizons.end())
             throw std::logic_error("The weather has no program for a scene with this many samples");
         scene.draw(found->program, reversed);
     }
-    // Only while no submitted work can read the buffers of the view.
+    // No submitted work may be reading the buffers of the view.
     void release(unsigned index) {
         auto& view = views.at(index);
         if (view.heights)
@@ -279,11 +280,11 @@ class Falling {
         held = {};
         roofTables.release(index), unbind(index);
     }
-    // Let go of what drops() borrowed for a view. The owner of that keeps it for submitted work.
+    // Forgets what drops() borrowed for a view. The owner keeps it alive for submitted work.
     void unbind(unsigned index) { behindTables.release(index), nearTables.release(index), distantTables.release(index), shownTables.release(index); }
-    // The same for all views, when the light buffer, the air, the shadow pages or the pictures of all are others now.
+    // The same for all views, when the light buffer, the air, the shadow pages or shared images are replaced.
     void unbind() { behindTables.unbind(), nearTables.unbind(), distantTables.unbind(), shownTables.unbind(); }
-    // The commands of the last view never ran, so no map in them was drawn, and the air holds nothing of it.
+    // The commands of the last view were abandoned, so its map was not drawn and the air does not contain it.
     void lost() noexcept {
         for (auto& view : views)
             view.generation = 0, view.shade = {}, view.blank = true;
@@ -296,9 +297,9 @@ class Falling {
         std::optional<typename Gpu::Block> page, drops;
         unsigned generation = 0;
         detail::ShadeHeld shade;
-        bool blank = false; // Nobody wrote the heights.
+        bool blank = false; // The heights are not written yet.
     };
-    // The heights in the air.
+    // The heights stored in the air buffer.
     struct Held {
         unsigned moves = 0, view = 0, generation = 0;
         bool operator==(const Held&) const = default;
@@ -310,11 +311,11 @@ class Falling {
     };
     std::vector<Horizon> horizons;
     rhi::LiveTables<Gpu> roofTables, behindTables, nearTables, distantTables, shownTables;
-    std::optional<typename Gpu::Image> above, shine; // One for all views, as the two below.
+    std::optional<typename Gpu::Image> above, shine; // Shared by all views, like the two below.
     Buffer falling, behind;
     std::vector<View> views;
     Held held;
-    unsigned tiled = 0; // The moves of the air that got the ground.
+    unsigned tiled = 0; // AirVolume::moves() at the last upload of the ground.
     std::uint64_t bytes = 0;
     bool paged = false;
 };

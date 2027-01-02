@@ -1,6 +1,6 @@
 #pragma once
-// What Pipeline::setTerrainLayers hands each backend: the layers' maps by kind, the factors
-// the terrain_layers program reads and the RGBA8 weight map. Shared by D3D12 and WebGPU.
+// Data that Pipeline::setTerrainLayers passes to each backend: the layers' maps by kind, the
+// factors that the terrain_layers program reads and the RGBA8 weight map.
 
 #include "../render/terrain-layers.hpp"
 #include "../render/terrain.hpp"
@@ -19,13 +19,14 @@ struct TerrainPlacementData {
     glm::vec4 grid;   // World x and z of sample (0, 0), samples a metre, layer count.
     glm::vec4 extent; // Columns, rows, 1 / columns, 1 / rows.
     struct Layer {
-        glm::vec4 base, factors; // Base colour; roughness, metallic, normal scale, repeats a metre.
+        glm::vec4 base, factors; // Base colour and Material::wetting; roughness, metallic, normal scale, repeats a metre.
     } layers[4];
 };
 static_assert(sizeof(TerrainPlacementData) == 160);
 
-// The most materials one Pipeline draws with terrain layers, and the largest weight map side.
-inline constexpr unsigned maxTerrainMaterials = 4;
+// Maximum number of materials with terrain layers in one Pipeline, and maximum side of the weight map. Each descriptor
+// table of a pipeline reserves five places for every material. The images exist only for the materials in use.
+inline constexpr unsigned maxTerrainMaterials = 32;
 inline constexpr std::uint32_t maxTerrainWeightSide = 8192; // WebGPU's default maxTextureDimension2D.
 
 struct TerrainPack {
@@ -70,7 +71,7 @@ inline TerrainPack packTerrain(const render::TerrainLayers& layers, const render
     for (std::size_t i = 0; i < 4; ++i) {
         const auto& layer = layers.layers[std::min(i, layers.layers.size() - 1)];
         const auto& m = layer.material;
-        pack.placement.layers[i] = {glm::vec4(glm::vec3(m.base), 1),
+        pack.placement.layers[i] = {glm::vec4(glm::vec3(m.base), float(m.wetting)),
                                     {m.roughness, m.metallic, m.normal < 0 ? 0.f : m.normalScale, 1 / layer.tiling}};
     }
     pack.weights = terrainWeights(terrain, 0, 0, pack.columns, pack.rows);
@@ -89,7 +90,7 @@ inline TerrainPlacementData terrainDefaultPlacement() {
     p.grid = {0, 0, 1, 1};
     p.extent = {1, 1, 1, 1};
     for (auto& layer : p.layers)
-        layer = {glm::vec4(1), {1, 0, 0, 1}};
+        layer = {glm::vec4(1, 1, 1, float(render::Wetting::automatic)), {1, 0, 0, 1}};
     return p;
 }
 } // namespace engine::gpu::detail

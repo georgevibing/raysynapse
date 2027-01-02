@@ -660,7 +660,7 @@ class Game {
                 slot.kickSpeed += (-70 * slot.kick - 7 * slot.kickSpeed) * dt * .5f;
                 slot.kick += slot.kickSpeed * dt * .5f;
             }
-            // It bobs up out of the deep, and goes back there when nobody comes for it.
+            // Rises out of the deep water, and sinks again when it is not collected.
             const float rise = tied ? 1.f : std::clamp((slot.age - .1f * float(i % 5)) * 1.5f, 0.f, 1.f);
             if (!slot.up && rise > .55f) {
                 slot.up = true;

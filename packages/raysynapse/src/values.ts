@@ -126,7 +126,7 @@ class Reader {
     for (let left = this.#number(); left > 0; --left) this.#names.push(this.#words());
     this.#at = 5;
   }
-  #broken(): never { return fail('asset', 'These bytes are damaged, or they are something else'); }
+  #broken(): never { return fail('asset', 'The data is damaged or is not a saved value'); }
   #step(size: number): number {
     const at = this.#at;
     if (at + size > this.#bytes.length) this.#broken();

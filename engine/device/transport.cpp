@@ -4,6 +4,7 @@
 #include "passes/temporal.hpp"
 #include "passes/weather.hpp"
 #include "../render/sun-tiles.hpp"
+#include "ranges.hpp"
 #include "raster-options.hpp"
 #include "terrain-layers.hpp"
 #include "../materials/sky.hpp"
@@ -15,6 +16,7 @@
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <iterator>
+#include <limits>
 
 namespace engine::gpu {
 namespace {
@@ -40,7 +42,7 @@ constexpr PictureLayerName layerNames[] = {
     {PictureLayer::depth, "depth", "Distance. Near is white"},
     {PictureLayer::motion, "motion", "Movement since the last frame"},
     {PictureLayer::history, "history", "Reuse of earlier frames. Red has none"},
-    {PictureLayer::faults, "faults", "Light that is no number or below zero, in magenta"},
+    {PictureLayer::faults, "faults", "Light that is NaN, infinite or negative, in magenta"},
 };
 } // namespace
 std::span<const PictureLayerName> pictureLayers() noexcept { return layerNames; }
@@ -215,7 +217,8 @@ void Pipeline::prepareMirror(Packet& packet, const ScreenReflections& settings) 
     }
 }
 
-// What a caller asked for. Each device then adds what it prepared, and its own reasons for a refusal.
+// Stores the requested settings. Each backend then adds what it prepared, and its own reasons for a
+// refusal.
 void Pipeline::adopt(const Quality& quality) {
     outputPass = quality.outputPass;
     bloomPyramid = quality.bloomPyramid;
@@ -339,7 +342,7 @@ void Pipeline::prepareLobes(Packet& packet, const render::Scene& scene) {
     const auto keeps = [&](const render::Material& m) { return packet.keepsLobes(m); };
     if (std::ranges::none_of(scene.materials, keeps))
         return;
-    // Behind the lights, and behind the body shade where there is some, which stands in the same list.
+    // Appended to the lights, or to the body shade where there is some, in the same buffer.
     if (packet.lightWords.data() != shadeWords.data())
         shadeWords.assign(packet.lightWords.begin(), packet.lightWords.end());
     packet.lobeOffset = detail::appendLobes(shadeWords, scene, packet.instances, keeps);
@@ -358,17 +361,17 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
     auto& view = cullingViews[slot];
     cullingReason.clear();
     if (const auto* const wait = cullingWaits(slot))
-        cullingReason = wait; // For memory, because its programs are there.
+        cullingReason = wait; // The programs are ready, so this waits for memory.
     else if (effects.finish.debug == Finish::layers)
         cullingReason = "Finish::layers counts every surface";
     else if (scene.draws.size() > hidden::MOST)
         cullingReason = "The scene has more than " + std::to_string(hidden::MOST) + " draws";
     if (cullingReason.empty()) {
         const auto draws = packet.ranges.empty() ? std::span<const render::Draw>(scene.draws) : std::span<const render::Draw>(packet.ranges);
-        const auto standing = packet.picked.of(clusters::Lists::CAMERA); // Clusters have a test of their own.
+        const auto standing = packet.picked.of(clusters::Lists::CAMERA); // Clusters have their own occlusion test.
         for (const auto id : packet.opaque) {
             const unsigned triangles = draws[id].indexCount / 3;
-            // A small emitter draws larger than its box.
+            // An emitter of a few pixels is drawn larger than its bounds.
             if (triangles >= hidden::LEAST && packet.instances[id].detail.w != 2 &&
                 (!packet.store || std::ranges::none_of(standing, [&](const auto& bin) { return bin.draw == id; })))
                 plan.add(id, packet.viewBounds[id], triangles);
@@ -380,9 +383,9 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
         plan.begin(0);
 }
 
-// Everything that reads the posed vertices of this frame. Whatever comes from clusters does not: those pose their own
-// corners. Nor do contact shadows, light points, fog, body shade and the blur of skin, which read depth or joints.
-// Rays meet the whole mesh. The views of one window frame share the pose of the first, which cannot know the others.
+// Passes that read the posed vertices of this frame. Draws from clusters do not: clusters skin their own vertices.
+// Nor do contact shadows, light points, fog, body shade and subsurface blur, which read depth or joints. Ray tracing
+// needs the whole mesh. The views of one window frame share the pose of the first, which cannot know the others.
 const char* Pipeline::posesAll(const Packet& packet, const Effects& effects) const {
     return packet.target != UINT32_MAX                       ? "A render target poses every triangle"
            : tracing() || automaticPages                     ? "Quality::tracing poses every triangle"
@@ -392,7 +395,8 @@ const char* Pipeline::posesAll(const Packet& packet, const Effects& effects) con
                                                              : nullptr;
 }
 
-// Traced shadows meet a version of each body, wherever it stands, and the maps beside them cast from triangles too.
+// Traced shadows need a detail level of every body at any position, and the shadow maps beside them draw triangles
+// too.
 const char* Pipeline::posesCasters(const Packet& packet, const Lighting& light, const Effects& effects) const {
     const auto& rays = effects.rayShadows;
     const bool traces = rays.enabled && raysReady() && !effects.jointFiltering && !packet.shadowWords.empty() &&
@@ -400,8 +404,8 @@ const char* Pipeline::posesCasters(const Packet& packet, const Lighting& light, 
     return traces ? "Effects::rayShadows poses triangles for its rays" : nullptr;
 }
 
-// Which animated draws the rays of this view meet, and the simplest version of each that looks the same where it stands and
-// wherever its shadow falls. One whose clusters stream keeps its map.
+// Selects the animated draws in the ray tracing scene of this view, and the coarsest level of each whose error is
+// invisible at its position and throughout its shadow. Bodies with streamed clusters keep their shadow maps.
 void Pipeline::chooseRays(Packet& packet, const Lighting& light, const Effects& effects) {
     const render::Zone scope("Select ray shadows");
     packet.rayBodies.clear(), packet.rayLevels.clear();
@@ -451,7 +455,7 @@ void Pipeline::preparePose(Packet& packet, const Effects& effects) {
         for (const auto id : ids)
             poseNeed.add(scene, id, draws[id]);
     };
-    // A draw that stands for those from clusters in a view stays in its list. It reads no vertices.
+    // The representative draw of a cluster bin stays in the list of a view. It reads no vertices.
     const auto rest = [&](std::span<const unsigned> ids, std::span<const render::Draw> draws, unsigned view) {
         const auto standing = packet.store ? packet.picked.of(view) : std::span<const clusters::Lists::Bin>();
         for (const auto id : ids)
@@ -505,16 +509,16 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     const auto& meshes = scene.clusters.meshes;
     clusterStore->follow(scene.clusters);
     if (scene.clusters.empty()) {
-        geometryWait = UNDRAWN; // For models that come later. Until then virtualGeometry() says there are none.
+        geometryWait = UNDRAWN; // For models added later. Until then virtualGeometry() reports that there are none.
         return;
     }
     const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
     if (geometryDraws.size() <= slot)
         geometryDraws.resize(slot + 1), geometryKept.resize(slot + 1), geometryBodies.resize(slot + 1), geometryWorth.resize(slot + 1);
-    // What the view has of them.
+    // Animated models in the view.
     bool must = false, seen = false, ready = true;
     std::uint64_t triangles = 0, detail = 0;
-    float places = 0; // In the lists, for the simplest versions of all of them.
+    float places = 0; // List entries for the coarsest levels of all of them.
     posedDraws.clear();
     for (const auto id : packet.opaque) {
         const auto mesh = packet.choices[id].mesh;
@@ -532,21 +536,21 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     }
     auto& worth = geometryWorth[slot];
     const bool alone = clusterStore->bodiesAlone(), wants = worth.wants(must, triangles, packet.view.reset);
-    // The first clusters wait for the pieces of every body in view and for the longest list, so that all of that does
-    // not arrive in one frame. After a cut they wait for the pieces alone. Nobody sees a slow frame there.
+    // The first clusters wait for the pages of every body in view and for the longest list, so that they do not all
+    // arrive in one frame. After a cut they wait for the pages alone, because a slow frame is not noticeable there.
     const bool early = alone && !(worth.hurries |= packet.view.reset);
     ready &= !early || geometryBegun();
     const bool coming = wants && !must && !worth.posed && !ready, draws = wants && !coming;
-    const bool idle = alone && !draws; // The programs and their buffers can wait for a view that gains from them.
-    if (draws || (coming && clusterStore->fits)) { // Who has to ask for the room asks early.
-        std::ranges::sort(posedDraws); // Whoever finds no room then does not change with the camera.
+    const bool idle = alone && !draws; // The programs and their buffers can wait for a view that benefits from them.
+    if (draws || (coming && clusterStore->fits)) { // Reserves the capacity early.
+        std::ranges::sort(posedDraws); // Sorted so that the draws without capacity do not change with the camera.
         std::size_t joints = 0;
         const glm::mat4* last = nullptr;
         const auto count = [&](const Packet::Body* body) {
             if (body && body->joints.data() != std::exchange(last, body->joints.data()))
                 joints += body->joints.size();
         };
-        if (shadowSet && !posesAll(packet, effects)) { // A body that the view does not show may still cast a shadow into it.
+        if (shadowSet && !posesAll(packet, effects)) { // A body outside the view can still cast a shadow into it.
             for (const auto& body : packet.bodies)
                 count(&body);
         } else {
@@ -560,12 +564,12 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     if (!geometryWait && effects.finish.debug == Finish::layers)
         geometryWait = "Finish::layers counts the detail levels";
     const bool levels = geometryWait;
-    if (!alone) { // What detail levels drew into the shadow pages stays there until something in a page changes.
+    if (!alone) { // Shadow pages keep the detail levels drawn into them until a page changes.
         const auto absent = std::exchange(geometryAbsent, levels ? UINT32_MAX : clusterStore->missing() + clusterStore->coming());
         geometryStale |= absent > geometryAbsent;
     }
     worth.hurries &= coming;
-    // A body that streams would show coarse pieces first at a later change, so it changes at once.
+    // A streaming body would show coarse pages first at a later switch, so it switches at once.
     const bool first = !std::exchange(worth.posed, draws && !levels) && !packet.view.reset && !clusterStore->streams();
     geometryCasts = draws && !levels && !first;
     const char* const whole = !wants ? FEW : coming ? COMING : first ? FEW : nullptr; // Why no body in view draws from clusters.
@@ -590,7 +594,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
             if (choice.mesh == clusters::NONE)
                 keep(choice.refused);
             else if (!clusterStore->has(choice.mesh))
-                keep(clusterStore->coming() ? clusters::COMING : "Its clusters found no room");
+                keep(clusterStore->coming() ? clusters::COMING : "There is no free memory for its clusters. Raise Quality::virtualGeometry or load fewer models");
             else if (!draws && clusterStore->data(choice.mesh).body)
                 keep(whole);
         }
@@ -608,7 +612,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     if (!idle) {
         const float limit = effects.screenReflections.maxRoughness;
         const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
-        // Whether it cuts holes or can reflect decides which program draws it.
+        // Cutout and reflective draws use different programs.
         packet.picked.add(*clusterStore, geometryHolds(objects, 4), scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
             const auto& instance = packet.instances[id];
             return unsigned(holes(id)) +
@@ -648,7 +652,7 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
     if (!slot && geometryShadows.draws)
         out.reason += (out.reason.empty() ? "" : ". ") + std::to_string(geometryShadows.draws) +
                       (geometryShadows.draws == 1 ? " shadow" : " shadows") + " from triangles: " + geometryShadows.why;
-    if (slot < geometryBodies.size() && geometryBodies[slot]) { // The counters are those of an older frame.
+    if (slot < geometryBodies.size() && geometryBodies[slot]) { // The counters belong to an older frame.
         out.technique = GeometryTechnique::levels, out.reason = geometryBodies[slot];
         return out;
     }
@@ -661,7 +665,7 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
         coarser = (std::max)(coarser, std::bit_cast<float>(counts[clusters::COARSER]));
         out.full |= counts[clusters::FULL] != 0;
     }
-    // A shadow page keeps what it shows until it draws again.
+    // A shadow page keeps its content until it draws again.
     for (unsigned i = 0; shadowSet && i < pageCount; ++i)
         if (shadowSet->holds(i)) {
             out.full |= geometryPages.torn(i);
@@ -674,8 +678,8 @@ void Pipeline::prepareGeometryPages(Packet& packet, const Lighting& light, const
     const render::Zone scope("Prepare cluster shadows");
     auto& picked = packet.picked;
     picked.changes.assign(packet.changes.begin(), packet.changes.end());
-    // Bodies cast from clusters where the view draws them from clusters and nothing else reads their vertices. One that the
-    // view does not show hands over its matrices here, with those of this frame that the view has already.
+    // Bodies cast from clusters where the view draws them from clusters and nothing else reads their vertices. A body
+    // outside the view supplies its matrices here, with those of this frame that the view already has.
     if (geometryCasts) {
         const char* const all = posesAll(packet, effects);
         const char* const whole = all ? all : posesCasters(packet, light, effects);
@@ -691,7 +695,7 @@ void Pipeline::prepareGeometryPages(Packet& packet, const Lighting& light, const
                         if (!body)
                             continue;
                         castSeen[id] = true;
-                        // Without room for its matrices its triangles cast.
+                        // Without space for its matrices the body casts from triangles.
                         const char* const why = whole                                 ? whole
                                                 : !packet.store->settled(choice.mesh) ? COMING
                                                 : picked.posed(id)                    ? nullptr
@@ -708,11 +712,12 @@ void Pipeline::prepareGeometryPages(Packet& packet, const Lighting& light, const
         // Warm tiles can outlive the fitted maps that receivers still sample during admission.
         if (tiled)
             geometryPages.casters(change, packet.choices);
-        // A page that never drew may take a triangle for each texel, and no more than its draws have.
+        // A page that has never been drawn may take one triangle per texel, and no more than its
+        // draws have.
         const auto still = picked.weight(*packet.store, packet.choices, change.draws), moving = picked.weight(*packet.store, packet.choices, change.movers);
         const float guess = (std::min)(float(still.triangles + moving.triangles), picked.side * picked.side);
         picked.page(std::size_t(&change - picked.changes.data()), geometryPages.expects(change.slot, guess), aim, geometryPages.begins(change.slot, change.key));
-        // The pages of a turn share a list. Casters without clusters take no place in it, so they ask for no longer one.
+        // The pages of one turn share a list. Casters without clusters take no entry, so they do not enlarge it.
         const auto room = geometryHolds(picked.parts[picked.turns() - 1].seeds.size() + still.draws + moving.draws);
         for (auto* ids : {&change.draws, &change.movers})
             picked.add(*packet.store, room, renderer.source(), packet.instances, packet.choices, *ids,
@@ -828,7 +833,7 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
         if (!planes.empty() && mirrorAvailable(unsigned(&target - targets.data())))
             out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples, reconstruction);
     }
-    const bool late = !targets.empty() && !targetStorage(0); // The images of another set draw, or none.
+    const bool late = !targets.empty() && !targetStorage(0); // The images of another set are in use, or none.
     if (reconstruction || !planes.empty() || late || preparedOptions.active[unsigned(detail::Option::Quality_scatterBlur)])
         chargeViewStorage(out);
     return out;
@@ -890,7 +895,8 @@ void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float dist
         throw std::invalid_argument("Pipeline::selectRaster needs enough Quality::shadowPages for 1..4 cascades and positive metres, or both zero");
     if (reach != 0 && (!cascades || !std::isfinite(reach) || reach <= distance || cascades + render::shadows::WIDE_MAPS > reservedPageCount))
         throw std::invalid_argument("Pipeline::selectRaster needs a reach beyond the distance of its cascades and two more of Quality::shadowPages, or zero");
-    // Without reserved pages there is nothing to size, so a level that casts no sun may name any size.
+    // Without reserved pages the size has no effect, so any value is accepted for a level without sun
+    // shadows.
     const auto side = pageSide && pageCount ? pageSide : reservedPageSize;
     if (side > reservedPageSize || (pageSide && !render::shadows::capacity(pageSide)))
         throw std::invalid_argument("Pipeline::selectRaster needs a supported pageSide within Quality::pageSize. Use zero for the reserved size");
@@ -920,7 +926,7 @@ void Pipeline::initializeUpscale(const Quality& quality, bool sceneReaders) {
     input.output = {width, height};
     input.requestedSamples = upscaleRequestedSamples;
     input.offSamples = activeRaster.sceneSamples;
-    input.temporalSampling = false; // No view asks for a history yet.
+    input.temporalSampling = false; // No view has requested a history yet.
     (void)planUpscale(UINT32_MAX, input, view);
 }
 bool Pipeline::compositeSnapshot() const noexcept {
@@ -1146,7 +1152,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
             up.state.requestedSamples = upscaleRequestedSamples;
         }
     }
-    ++targetTries; // Before the change of the samples: another set is another try.
+    ++targetTries; // Before the change of the sample count, because another set is another attempt.
 #ifdef __EMSCRIPTEN__
     configureTargets(list);
 #else
@@ -1188,7 +1194,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
             input.output = {targets[i].width, targets[i].height};
             input.requestedSamples = upscaleRequestedSamples;
             input.offSamples = activeRaster.sceneSamples;
-            input.temporalSampling = false; // No view asks for a history yet.
+            input.temporalSampling = false; // No view has requested a history yet.
             (void)planUpscale(i, input, *view);
         }
     }
@@ -1217,7 +1223,7 @@ void Pipeline::endBatch() {
 }
 
 void Pipeline::setHud(const Hud& hud) {
-    // Any declared target will do here. It can get its picture between now and the draw.
+    // Any declared target is accepted. Its image can be drawn between now and the draw.
     std::array<uint8_t, maxTargets> declared;
     declared.fill(1);
     storeHud(hud, std::span(declared).first(targets.size()));
@@ -1240,7 +1246,7 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
     presentTargets(hud, clear);
     endBatch();
     renderer.reset();
-    windowLight = DiffuseLight::off; // The targets have the store of bounce light to themselves.
+    windowLight = DiffuseLight::off; // The targets have exclusive use of the bounce light store.
 }
 
 void Pipeline::setSunCascades(unsigned cascades, float distance, float reach) {
@@ -1371,7 +1377,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
     const auto& weather = effects.weather;
     const auto slot = target == UINT32_MAX ? 0u : 1 + target;
     const auto numbers = render::weather::derive(weather);
-    auto looks = numbers; // Of the drops alone, so that visibility means what it says.
+    auto looks = numbers; // Of the drops alone, so that the configured visibility stays exact.
     looks.rain *= effects.weatherLook.veil;
     const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
     weatherEyes.resize(std::max<std::size_t>(weatherEyes.size(), slot + 1));
@@ -1383,7 +1389,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
     work.ground = shown && effects.groundWater.any();
     auto lean = detail::fallLean(weather, numbers);
     if (work.drops.count || work.ground) {
-        // What has fallen stays where it fell when the wind turns later.
+        // Accumulated precipitation does not move when the wind changes later.
         if (weather.precipitation <= 0 && pending.eye.lastLean)
             lean = *pending.eye.lastLean;
         pending.eye.lastLean = lean;
@@ -1425,8 +1431,9 @@ std::uint64_t Pipeline::setTerrainLayers(unsigned material, const render::Terrai
     if (slot < 0) {
         slot = int(std::ranges::count_if(terrainSlots, [](int s) { return s >= 0; }));
         if (slot >= int(detail::maxTerrainMaterials))
-            throw std::invalid_argument("Pipeline::setTerrainLayers takes at most 4 materials; " + m.name +
-                                        " would be the fifth");
+            throw std::invalid_argument("Pipeline::setTerrainLayers has layers for " + std::to_string(slot) + " materials, and " + m.name +
+                                        " would be one more. Use at most " + std::to_string(detail::maxTerrainMaterials) +
+                                        " materials with layers in a pipeline");
     }
     const auto bytes = layTerrain(material, unsigned(slot), pack);
     terrainSlots[material] = slot;
@@ -1483,7 +1490,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     render::checkTopology(scene);
     detail::checkShaders(scene, shaderCount);
     detail::checkImages(scene, change.textures);
-    // Everything that can refuse the edit has to do it before the device changes.
+    // Every check that can refuse the edit runs before the device changes.
     renderer.checkGrowth(true);
     for (const auto& view : views)
         view->renderer.checkGrowth(true);
@@ -1515,8 +1522,8 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     return storage;
 }
 
-// Images that show the same with other mip levels. Nothing on screen starts again. Only the shadow of a surface that an
-// image cuts out can look different.
+// Replaces images by the same content with other mip levels. No history restarts. Only the shadow of an alpha-tested
+// surface can change.
 SceneStorage Pipeline::editLevels(const render::SceneEdit& change) {
     const auto& scene = renderer.source();
     if (!change.vertices.empty() || !change.indices.empty() || !change.draws.empty() ||
@@ -1614,7 +1621,8 @@ Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, gl
         report.light = {};
         return given;
     }
-    // Every view of a frame has the sun of the window, or shadow pages that they share would differ.
+    // Every view of a frame uses the sun of the window. Otherwise the shadow pages that they share
+    // would differ.
     const bool window = target == UINT32_MAX;
     if (window || !skyWindow)
         skyEye = eye.y;
@@ -1623,7 +1631,7 @@ Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, gl
     auto lighting = given;
     lighting.direction = report.light.direction;
     lighting.radiance = report.light.radiance;
-    if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky, where clouds let it through.
+    if (weatherReserved && effects.weather.any()) { // Dense precipitation scatters sunlight over the whole sky, in the parts that clouds transmit.
         const auto numbers = render::weather::derive(effects.weather);
         const auto light = detail::weatherLight(detail::weatherAir(effects.weather, numbers, false, &effects.openSky.air), skyEye, lighting.direction, lighting.radiance);
         lighting.radiance *= light.beam;
@@ -1733,7 +1741,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Use a single sample for linear measurements");
 }
 
-// Which of the marked draws show an outline here, in the order of the outlines, and where they are.
+// Selects the marked draws whose outline is visible, in the order of the outlines, and their
+// region.
 void Pipeline::prepareOutlines(Packet& packet, const Effects& effects, const render::Perspective& camera,
                                glm::uvec2 size) {
     auto& marked = packet.outlined;
@@ -1767,13 +1776,17 @@ void Pipeline::prepareOutlines(Packet& packet, const Effects& effects, const ren
 render::ShadowView lightView(const Lighting& light, const Effects& effects) {
     validateLighting(light);
     detail::validateFinish(effects.finish);
-    const auto valid = [](float f) { return f >= 0 && std::isfinite(f); };
-    if (!std::isfinite(effects.center.x) || !std::isfinite(effects.center.y) ||
-        !std::isfinite(effects.center.z) || !valid(effects.extent) || effects.extent < .001f ||
-        !valid(effects.bias) || !valid(effects.penumbra) || !valid(effects.indirect) ||
-        !valid(effects.bounceRadius) || !valid(effects.feedback) || effects.feedback >= 1 ||
-        !valid(effects.reflections) || !effects.samples || effects.samples > 64)
-        throw std::invalid_argument("Invalid bounds, shadow, indirect or temporal parameters");
+    if (!std::isfinite(effects.center.x) || !std::isfinite(effects.center.y) || !std::isfinite(effects.center.z))
+        throw std::invalid_argument("Effects::center is not finite. Use a position in metres");
+    detail::requireRange("Effects::extent", effects.extent, .001f, std::numeric_limits<double>::infinity(), " metres");
+    detail::requireRange("Effects::bias", effects.bias, 0);
+    detail::requireRange("Effects::penumbra", effects.penumbra, 0);
+    detail::requireRange("Effects::indirect", effects.indirect, 0);
+    detail::requireRange("Effects::bounceRadius", effects.bounceRadius, 0);
+    detail::requireRange("Effects::reflections", effects.reflections, 0);
+    detail::requireRange("Effects::samples", effects.samples, 1, 64);
+    if (!(effects.feedback >= 0 && effects.feedback < 1)) // At 1 the history would never take a new frame.
+        throw std::invalid_argument("Effects::feedback is " + detail::shortNumber(effects.feedback) + ". Use at least 0 and less than 1");
     const auto dir = glm::normalize(light.direction);
     const auto up = std::abs(dir.y) < .98f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
     const auto d = effects.extent;
@@ -1925,6 +1938,8 @@ void validateQuality(const Quality& quality) {
     if (quality.temporalHistory != TemporalHistory::automatic && quality.temporalHistory != TemporalHistory::output &&
         quality.temporalHistory != TemporalHistory::surface)
         throw std::invalid_argument("Unknown Quality::temporalHistory. Select automatic, output or surface");
+    if (quality.anisotropy < 1 || quality.anisotropy > 16)
+        throw std::invalid_argument("Quality::anisotropy is " + std::to_string(quality.anisotropy) + ". Use 1 for trilinear filtering, up to 16");
     // Pair exclusions are shared with the portable test and the compatibility guide.
     if (quality.indirectSurfaces && !quality.photometric)
         throw std::invalid_argument("Quality::indirectSurfaces requires Quality::photometric");
@@ -2046,8 +2061,6 @@ void validateQuality(const Quality& quality) {
     if (!quality.shaders.empty()) {
         if (!quality.photometric || quality.tracing != Tracing::raster)
             throw std::invalid_argument("Quality::shaders requires Quality::photometric and Tracing::raster");
-        if (quality.shaders.size() > maxShaders)
-            throw std::invalid_argument("Use at most 16 host shaders");
         for (size_t i = 0; i < quality.shaders.size(); ++i) {
             const auto& name = quality.shaders[i];
             const bool valid = !name.empty() && name.size() <= 32 && std::ranges::all_of(name, [](char c) {
@@ -2059,13 +2072,8 @@ void validateQuality(const Quality& quality) {
         }
     }
     detail::checkPictures(quality.hostPictures);
-    if (quality.lobes) {
-        if (!quality.photometric || quality.tracing != Tracing::raster)
-            throw std::invalid_argument("Quality::lobes requires Quality::photometric with Tracing::raster");
-        if (quality.shaders.size() >= maxShaders)
-            throw std::invalid_argument("Quality::lobes needs one of the 16 host shader slots. Use at most 15 "
-                                        "host shaders");
-    }
+    if (quality.lobes && (!quality.photometric || quality.tracing != Tracing::raster))
+        throw std::invalid_argument("Quality::lobes requires Quality::photometric with Tracing::raster");
     if (quality.scatterBlur && !quality.lobes)
         throw std::invalid_argument("Quality::scatterBlur requires Quality::lobes");
     if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
@@ -2118,15 +2126,18 @@ void configurePhotometry(Constants& frame, const Effects& effects, bool environm
                       : glm::vec4(0);
 }
 void validateFinish(const Finish& finish) {
-    if (!std::isfinite(finish.temperature) || finish.temperature < -1.f || finish.temperature > 1.f ||
-        !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
-        !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
-        !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
-        !(finish.sharpen >= 0.f && finish.sharpen <= 1.f) ||
-        !*pictureLayerName(PictureLayer(finish.debug)) || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
-        !(finish.defocus >= 0 && finish.defocus <= render::LensBlur::widest) || !(finish.shutter >= 0 && finish.shutter <= render::LensBlur::longest) ||
-        !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= render::LensBlur::widest))
-        throw std::invalid_argument("Invalid display finish parameters");
+    requireRange("Finish::temperature", finish.temperature, -1, 1);
+    requireRange("Finish::contrast", finish.contrast, .5, 2);
+    requireRange("Finish::saturation", finish.saturation, 0, 2);
+    requireRange("Finish::bloom", finish.bloom, 0, 1);
+    requireRange("Finish::sharpen", finish.sharpen, 0, 1);
+    if (!(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)))
+        throw std::invalid_argument("Finish::focusDistance is " + shortNumber(finish.focusDistance) + ". Use a finite distance above 0 metres");
+    requireRange("Finish::defocus", finish.defocus, 0);
+    requireRange("Finish::shutter", finish.shutter, 0);
+    requireRange("Finish::maxBlurPixels", finish.maxBlurPixels, 1, render::LensBlur::widest, " pixels");
+    if (finish.debug < 0 || !*pictureLayerName(PictureLayer(finish.debug)))
+        throw std::invalid_argument("Finish::debug is " + std::to_string(finish.debug) + ", and no PictureLayer has this number. Set Finish::layer");
 }
 bool showsHistory(const Constants& frame) noexcept {
     return frame.ambientExposure.w == 1.f && frame.reserved[0].y == 0.f && frame.finishBloom.x == 0.f &&
@@ -2166,7 +2177,9 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             // The pyramid runs in the output pass. The resolve then adds no glow of its own.
             {pyramidBloom(f) ? 0.f : f.bloom, float(f.debug), finishMode, temporalFlags},
             {lighting.fogColor, lighting.fogDensity},
-            {f.focusDistance, f.defocus, f.shutter, f.maxBlurPixels},
+            // The resolve scales the radius of the blur and squares the length of a streak. Both have to stay finite, and
+            // maxBlurPixels limits them far earlier.
+            {f.focusDistance, std::min(f.defocus, 1e6f), std::min(f.shutter, 1e6f), f.maxBlurPixels},
             effects.probes,
             {},
             cutawayData(effects.cutaways, turn)};

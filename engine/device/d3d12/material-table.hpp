@@ -8,12 +8,12 @@
 
 namespace engine::gpu::d3d12 {
 
-// The image views of all materials in a heap that shaders do not see. Each new render target copies them into a heap of its
-// own. That costs less than making a view of every image again, and a heap that shaders see cannot be the source of a copy.
+// Image views of all materials in a heap that is not shader-visible. Each new render target copies them into its own heap,
+// which costs less than creating every view again. A shader-visible heap cannot be the source of a copy.
 class MaterialTable {
   public:
     // Fills the material tables of `to`, which has the layout of `geometry`. `maps` names the first three images of every
-    // material. The first call after forget() also makes the views. Throws when Windows refuses the heap for them.
+    // material. The first call after forget() also creates the views. Throws when the device refuses their heap.
     void copy(ID3D12Device& device, const Geometry& geometry, std::span<const render::MaterialMaps> maps, const Descriptors& to) {
         if (runs.empty())
             make(device, geometry, maps);
@@ -24,7 +24,7 @@ class MaterialTable {
     void forget() noexcept { runs.clear(); }
 
   private:
-    // Views that follow each other in both heaps.
+    // Descriptors that are contiguous in both heaps.
     struct Run {
         UINT from, to, count;
     };
@@ -52,7 +52,7 @@ class MaterialTable {
     }
 
     Descriptors views;
-    std::vector<Run> runs; // None while the views are missing or out of date.
+    std::vector<Run> runs; // Empty while the views are missing or out of date.
 };
 
 } // namespace engine::gpu::d3d12

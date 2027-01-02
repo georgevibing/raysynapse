@@ -73,7 +73,7 @@ test('snapshot and comparison restore camera attachments and have no allocation 
   assert.match(body(part, 'void progress('), /around\.at\.cost\(shared\.fsr\.tier\(\), asked\.render, asked\.output, asked\.compares\)/);
   assert.match(body(part, 'void progress('), /gpu\.request\(wanted\(asked\.render, asked\.output, asked\.compares\), \{\}\)/);
   const policy = readFileSync(new URL('../upscaling/policy.cpp', import.meta.url), 'utf8');
-  assert.match(policy, /portableSupport\([^;]+input\.compositeSnapshot\)/);
+  assert.match(policy, /portableSupport\([^;]+input\.compositeSnapshot, budget\)/);
   assert.match(policy, /fresh = [^;]*snapshot != input\.compositeSnapshot;/);
   assert.match(transport, /view\.part->prepare\(choice\.render, choice\.output, input\.availableBytes, input\.compositeSnapshot\)/);
 });

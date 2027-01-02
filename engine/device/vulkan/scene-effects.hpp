@@ -9,9 +9,10 @@
 namespace engine::gpu::vk {
 struct SceneEffects : passes::SceneEffects<EffectContext, std::unique_ptr<ClusterPass>> {};
 
-// The vertices of the scene for a pose, all or those from the first skinned one on. `direct`: programs write them, and otherwise a
-// copy does. Frames that are on their way can still draw the last pose, copy it or build trees from it. A frame that builds trees
-// need not have posed itself, so no wait for the last pose covers it.
+// The scene vertices as the target of a pose: all of them, or those from the first skinned vertex. `direct`: written by
+// compute shaders, otherwise by copies. Frames in flight can still draw the previous pose, copy it or build acceleration
+// structures from it. The barrier includes those stages, because a frame that builds acceleration structures need not
+// have posed the vertices itself.
 [[nodiscard]] inline EffectContext::Lent lentVertices(const Context& context, const Geometry& geometry, bool direct = false) {
     constexpr auto compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, copies = VK_PIPELINE_STAGE_TRANSFER_BIT;
     constexpr auto rays = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
@@ -26,7 +27,7 @@ struct SceneEffects : passes::SceneEffects<EffectContext, std::unique_ptr<Cluste
     return lent;
 }
 
-// What a device of Vulkan lets a program use.
+// Device limits for shaders.
 [[nodiscard]] inline passes::effects::Limits largest(const Context& context) {
     const auto& most = context.properties.limits;
     return {.buffers = std::min(most.maxPerStageDescriptorStorageBuffers, most.maxDescriptorSetStorageBuffers),
@@ -39,10 +40,10 @@ struct SceneEffects : passes::SceneEffects<EffectContext, std::unique_ptr<Cluste
             .attributes = most.maxVertexInputAttributes};
 }
 
-// The effects live in the memory of the device. As the first base it comes before them and goes after them.
+// Owns the device context. As the first base it is constructed before the effects and destroyed after them.
 struct Card {
     Context context;
-    EffectContext effects; // For what is written once for every graphics API.
+    EffectContext effects; // For the effects that all graphics APIs share.
     Card(const Config& config, bool rays) : context(config, rays), effects(context, config.shaderDirectory) {}
 };
 } // namespace engine::gpu::vk

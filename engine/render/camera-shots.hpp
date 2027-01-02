@@ -10,23 +10,23 @@
 #include <utility>
 #include <vector>
 
-// Film shots: a camera that moves through keys, a rail it can ride on and a list of shots with cuts.
-// The keys are yours. Times are in seconds, lengths in metres and focal lengths in millimetres.
+// Cinematic cameras: keyframed shots, rails and sequences of shots with cuts. Times are in seconds, lengths in metres
+// and focal lengths in millimetres.
 namespace engine::camera {
-// One moment of a shot. Between two keys everything travels on one smooth curve.
+// A keyframe of a shot. All parameters are interpolated with a smooth curve.
 struct Key {
-    float at = 0; // Seconds since the start of the shot. Every key comes later than the one before.
+    float at = 0; // Seconds since the start of the shot, strictly increasing.
     glm::vec3 eye{0};
     glm::vec3 target{0, 0, -1};
     float roll = 0;
     float focal = 35;
-    float stop = 0;                 // The f-number. 0 keeps everything sharp.
-    std::optional<glm::vec3> focus{}; // What is sharp. Without it the target is.
-    bool rest = false;              // The camera comes to rest here. Without it the first and the last key are in motion.
+    float stop = 0;                 // Aperture as an f-number. 0 disables depth of field.
+    std::optional<glm::vec3> focus{}; // Focus point. Defaults to the target.
+    bool rest = false;              // Zero velocity at this key. Otherwise the first and the last key keep their velocity.
 };
 
 namespace shot_detail {
-// A curve through the points of the keys. It never swings far past a key, and two equal keys stand still.
+// Cubic Hermite interpolation with limited tangents, which reduces overshoot. Equal keys give a constant value.
 template <class T, class Read>
 [[nodiscard]] T curve(std::span<const Key> keys, std::size_t i, float t, const Read& read) {
     const auto size = [](const T& v) {
@@ -58,7 +58,7 @@ template <class T, class Read>
 namespace shot_detail {
 inline void check(std::span<const Key> keys) {
     if (keys.empty())
-        throw std::invalid_argument("A shot needs a key");
+        throw std::invalid_argument("A shot needs at least one key");
     for (std::size_t i = 1; i < keys.size(); ++i)
         if (!(keys[i].at > keys[i - 1].at))
             throw std::invalid_argument("Key " + std::to_string(i) + " of a shot must come later than the key before it");
@@ -66,7 +66,7 @@ inline void check(std::span<const Key> keys) {
         if (const float way = glm::distance(keys[i].eye, keys[i].target); !(way > 0) || !std::isfinite(way))
             throw std::invalid_argument("Key " + std::to_string(i) + " of a shot needs a target away from its eye");
 }
-// For keys that were checked. A shot from Blender has one for every picture.
+// For validated keys. Uses a binary search, since imported shots can have one key per frame.
 [[nodiscard]] inline State at(std::span<const Key> keys, float time) {
     std::size_t i = 0;
     if (keys.size() > 2)
@@ -82,7 +82,7 @@ inline void check(std::span<const Key> keys) {
     lens.stop = open > 1e-3f ? 1 / open : 0;
     const auto eye = read(glm::vec3(0), [](const Key& k) { return k.eye; });
     auto target = read(glm::vec3(0), [](const Key& k) { return k.target; });
-    // Between two keys that look opposite ways the target passes through the eye. The view of the key holds.
+    // If the interpolated target coincides with the eye, use the view direction of the key.
     const auto ahead = keys[i].target - keys[i].eye;
     if (glm::distance(target, eye) < 1e-3f * glm::length(ahead))
         target = eye + ahead;
@@ -92,17 +92,15 @@ inline void check(std::span<const Key> keys) {
 }
 } // namespace shot_detail
 
-// The camera `time` seconds into a shot. The same time always gives the same picture. Before the first
-// key and after the last one it stands still.
+// Camera at `time` seconds into a shot. Deterministic. Constant before the first key and after the last one.
 [[nodiscard]] inline State sample(std::span<const Key> keys, float time) {
     shot_detail::check(keys);
     if (std::isnan(time))
-        throw std::invalid_argument("The time of a shot is not a number");
+        throw std::invalid_argument("The time of a shot must not be NaN");
     return shot_detail::at(keys, time);
 }
 
-// The same camera beside something that stands or moves in the world, like a door or a ship.
-// `place` turns and moves. It must not scale.
+// Transforms a camera by a rigid transform, for shots relative to a moving object. `place` must not contain scale.
 [[nodiscard]] inline State within(const glm::mat4& place, State s) {
     const auto put = [&](glm::vec3 p) { return glm::vec3(place * glm::vec4(p, 1)); };
     const auto axes = glm::mat3(place) * s.axes();
@@ -116,21 +114,21 @@ inline void check(std::span<const Key> keys) {
     return out;
 }
 
-// A smooth path through points, measured in metres. Slide a camera along it at a steady speed, or let it
-// follow someone from the nearest place on the rail.
+// A smooth path through points, parameterized by arc length in metres, for movement at constant speed or for following
+// a subject.
 class Rail {
-    static constexpr int steps = 32; // Between two points.
+    static constexpr int steps = 32; // Segments between two points.
     std::vector<glm::vec3> path;
     std::vector<float> metres;
 
   public:
     explicit Rail(std::span<const glm::vec3> points) {
         if (points.size() < 2)
-            throw std::invalid_argument("A rail needs two points");
+            throw std::invalid_argument("A rail needs at least two points");
         for (std::size_t i = 1; i < points.size(); ++i)
             if (!(glm::distance(points[i], points[i - 1]) > 1e-4f))
                 throw std::invalid_argument("Point " + std::to_string(i) + " of a rail lies on the point before it");
-        // A key for each point. Its time is the root of the distance, which keeps loops out of tight bends.
+        // Centripetal parameterization (square root of the distance) avoids loops in tight bends.
         std::vector<Key> keys;
         float at = 0;
         for (std::size_t i = 0; i < points.size(); ++i) {
@@ -148,13 +146,13 @@ class Rail {
             }
     }
     [[nodiscard]] float length() const { return metres.back(); }
-    // The place this many metres from the start. It stops at both ends.
+    // Position at this distance in metres from the start, clamped to both ends.
     [[nodiscard]] glm::vec3 at(float far) const {
         const auto next = std::upper_bound(metres.begin() + 1, metres.end() - 1, far) - metres.begin();
         const float gap = metres[next] - metres[next - 1];
         return glm::mix(path[next - 1], path[next], gap > 0 ? std::clamp((far - metres[next - 1]) / gap, 0.f, 1.f) : 1.f);
     }
-    // How far along the rail its nearest place to `point` is.
+    // Distance along the rail of the point closest to `point`.
     [[nodiscard]] float nearest(glm::vec3 point) const {
         float best = 0, least = std::numeric_limits<float>::max();
         for (std::size_t i = 1; i < path.size(); ++i) {
@@ -168,20 +166,20 @@ class Rail {
     }
 };
 
-// One shot of a film.
+// One shot of a sequence.
 struct Shot {
-    std::span<const Key> keys; // Must outlive the film, unless the film keeps their owner.
-    float seconds = 0;         // 0 ends with the last key.
-    float shutter = 180;       // Motion blur, as Lens::shutter.
+    std::span<const Key> keys; // Must outlive the film, unless the film holds their owner.
+    float seconds = 0;         // 0 uses the time of the last key.
+    float shutter = 180;       // As Lens::shutter.
     float handheld = 0;        // As State::handheld.
-    float frame = 16.f / 9;    // The picture that always fits, as Lens::frame.
+    float frame = 16.f / 9;    // As Lens::frame.
 };
 
-// Plays shots one after another with a cut between them. Offer its state() to a director while it plays.
+// Plays a sequence of shots with cuts between them. Offer its state() to a director while playing() is true.
 class Film {
     std::vector<Shot> shots;
     std::shared_ptr<const void> owner;
-    std::vector<float> starts{0}; // One more than there are shots. The last is the length.
+    std::vector<float> starts{0}; // Start time per shot, then the total length.
     float now = 0, before = 0;
     std::size_t current = 0;
     std::uint64_t cuts = 0;
@@ -198,11 +196,11 @@ class Film {
 
   public:
     Film() = default;
-    // `keep` is what the keys live in, if the film shall hold on to it.
+    // `keep` can share ownership of the keys, so that they live as long as the film.
     explicit Film(std::span<const Shot> list, std::shared_ptr<const void> keep = {})
         : shots(list.begin(), list.end()), owner(std::move(keep)) {
         for (std::size_t i = 0; i < shots.size(); ++i) {
-            shot_detail::check(shots[i].keys); // Names a key that is out of order.
+            shot_detail::check(shots[i].keys); // Reports the first invalid key.
             const float time = shots[i].seconds > 0 ? shots[i].seconds : shots[i].keys.back().at;
             if (!(time > 0) || !std::isfinite(time))
                 throw std::invalid_argument("Shot " + std::to_string(i) + " has no length. Set its seconds");
@@ -214,18 +212,18 @@ class Film {
     [[nodiscard]] std::size_t shot() const { return current; }
     [[nodiscard]] bool playing() const { return on; }
 
-    // Starts, or goes to another moment. The next update shows exactly that moment, with a cut.
+    // Starts or seeks. The next update shows exactly this time, with a cut.
     void play(float seconds = 0) {
         if (shots.empty())
-            throw std::logic_error("A film without shots cannot play");
+            throw std::logic_error("A film needs at least one shot to play");
         enter(seconds);
         ++cuts;
         on = first = true;
     }
-    // Skips the rest. Without an offer the camera of the game takes over.
+    // Ends playback.
     void stop() { on = false; }
 
-    // Once a frame, also while nothing plays. After the last shot playing() is false.
+    // Call once per frame, also while nothing plays. playing() becomes false after the last shot.
     void update(float seconds) {
         before = now;
         if (!on)
@@ -237,12 +235,12 @@ class Film {
         enter(now + seconds);
         on = now < length();
     }
-    // True in the one frame that reaches this moment. Start a line of speech or a door with it.
+    // True in the frame that reaches this time, for triggering events such as sound.
     [[nodiscard]] bool passed(float at) const { return before < at && at <= now; }
 
     [[nodiscard]] State state() const {
         if (shots.empty())
-            throw std::logic_error("A film without shots has no picture");
+            throw std::logic_error("A film needs at least one shot to show");
         const auto& shot = shots[current];
         auto s = shot_detail::at(shot.keys, now - starts[current]);
         s.lens.shutter = shot.shutter, s.lens.frame = shot.frame;

@@ -8,8 +8,8 @@
 #include <memory>
 
 namespace engine::gpu::d3d12 {
-// Compute pass over a bounded immutable bind stream, for a host that records its own lists. The destination remains a vertex
-// buffer with the existing resource flags. Copies of a pass share its buffers.
+// Compute deformation of an immutable bind-pose stream, for a host that records its own command lists. The destination
+// remains a vertex buffer with its existing resource flags. Copies of a pass share its buffers.
 class BendPass {
   public:
     void create(Context& context, const std::filesystem::path& shaderDirectory,

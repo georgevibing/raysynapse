@@ -1,5 +1,5 @@
-// Light that every lamp of the view sends toward the eye from a point in the air, through the lists of its tiles.
-// Volumetric fog and falling rain share it. Needs air-light.slang first.
+// In-scattered light of all lamps of the view at a point in the air, from the lists of its tiles. Shared by volumetric
+// fog and falling rain. Include air-light.slang first.
 float3 fogLights(float3 p,float3 ray,float sigma,float g,float2 pixel,float viewDepth) {
     uint count=lightSet[0];
     if(count==0u) return 0;

@@ -1,7 +1,7 @@
 #pragma once
-// Live fire and smoke in the frame of the Pipeline: the caller's data, the plan of a frame that both backends
-// follow, and the constants of volume-step.slang, volume.slang and volume-light.slang. Needs GLM alone.
-// Reserve Quality::volumes, stage engine_stage_volumes and call Pipeline::setVolumes each frame. See docs/volumes.md.
+// Simulated fire and smoke for the Pipeline: the caller's data, the per-frame plan that every backend executes, and
+// the constants of volume-step.slang, volume.slang and volume-light.slang. Needs GLM alone. Reserve Quality::volumes,
+// stage engine_stage_volumes and call Pipeline::setVolumes each frame. See docs/volumes.md.
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -23,15 +23,15 @@ namespace engine::gpu {
 inline constexpr unsigned maxVolumes = 16, maxVolumeSources = 8, maxVolumeSolids = 16, maxVolumeMovers = 16,
                           maxVolumeLamps = 4, maxVolumeSparks = 1024;
 
-// Gas let into a volume along a line with round ends. A burner, a gap between coals, the mouth of a pipe.
-// Metres and metres a second in the world. Move it, turn it down to zero and light it again at any time.
+// Inflow of gas into a volume, in the shape of a capsule. World space, metres and metres a second. Every
+// field can change between frames. A strength of zero turns it off.
 struct VolumeSource {
-    glm::vec3 a{0}, b{0};             // Ends of the line. Equal ends make a ball.
+    glm::vec3 a{0}, b{0};             // End points of its axis. Equal points make a sphere.
     float radius = .1f;
     glm::vec3 velocity{0, .7f, 0};
-    float strength = 1;               // How much comes, 0 to 4. Zero shuts it.
-    float fuel = 1, heat = 1, soot = 0; // What comes, 0 to 1 each. Smoke alone: no fuel, little heat, much soot.
-    float breakup = 1;                // 1 splits the flow into jets, as over coals. 0 keeps it even, as from a pipe.
+    float strength = 1;               // Inflow rate, 0 to 4. Zero turns it off.
+    float fuel = 1, heat = 1, soot = 0; // fuel and soot 0 to 1, heat 0 to 1.3. Smoke alone: no fuel, little heat, much soot.
+    float breakup = 1;                // Variation of the flow, 0 to 1. 1 splits it into jets, 0 is uniform.
     bool operator==(const VolumeSource&) const = default;
 };
 
@@ -40,111 +40,116 @@ enum class VolumeShape : std::uint8_t {
     cylinder, // From a to b with flat ends.
     box,      // Centre a, half sizes b, edges rounded by radius, turned by `turn`.
 };
-// Something that stands in the gas and stops it. The gas does not see anything thinner than a cell.
+// An obstacle in the gas. Parts thinner than a cell have no effect.
 struct VolumeSolid {
     VolumeShape shape = VolumeShape::capsule;
     glm::vec3 a{0}, b{0};
     float radius = .05f;
     glm::quat turn{1, 0, 0, 0};
-    float burn = 0; // How strongly its skin burns, 0 to 4. VolumePattern says where.
+    float burn = 0; // Burning rate of its surface, 0 to 4. VolumePattern distributes it.
     bool operator==(const VolumeSolid&) const = default;
 };
-// Something that moves through the gas and pushes it along: a limb, a wheel, a falling beam.
+// A moving object that drags the gas along, in the shape of a capsule. A volume takes the 16 with the most effect of those
+// that reach its box: large and fast ones first. VolumeState::moversSkipped counts the others.
 struct VolumeMover {
     glm::vec3 a{0}, b{0};
     float radius = .1f;
     glm::vec3 velocity{0}; // Metres a second.
 };
-// Where the skin of burning solids lets gas out: a picture of one byte a texel, 0 shut and 255 open. It repeats
-// every `length` metres along a solid and wraps once around it. Copied when it changes.
+// Distribution of the gas that burning solids emit: a texture of one byte a texel, from 0 for none to 255 for
+// the full rate. It repeats every `length` metres along a solid and wraps once around it. Copied when it
+// changes.
 struct VolumePattern {
     std::span<const std::uint8_t> texels{};
     unsigned width = 0, height = 0;
     float length = .5f;
 };
-// Colours of the light, linear. The default is burning soot as a camera shows it: red where it cools, orange, and
-// yellow where it is hot.
+// Emission colours, linear. The defaults approximate burning soot as a camera records it: red at the cool edge,
+// then orange, and yellow at the hot core.
 struct FlameLook {
     glm::vec3 edge{1, .02f, .0005f}, body{1, .10f, .003f}, core{1.3f, .66f, .05f};
-    float brightness = 1;                // Radiance of the flame. At 1 a flame a hand thick reaches about 3.
-    glm::vec3 base{.10f, .33f, 1};       // The clean flame at the foot, before there is soot.
+    float brightness = 1;                // Radiance scale. At 1 a flame about 10 cm thick reaches about 3.
+    glm::vec3 base{.10f, .33f, 1};       // Colour of the soot-free flame near the source.
     float baseStrength = .2f;
-    float haze = 1;                      // How far hot air bends the light behind it. 1 is what real air does.
+    float haze = 1;                      // Strength of refraction by hot air. 1 is physical.
     bool operator==(const FlameLook&) const = default;
 };
 struct SmokeLook {
-    glm::vec3 albedo{.54f};  // Share of the light it scatters. Dark for burning rubber, near 1 for steam.
-    float density = 1;       // How much light a metre of it takes.
-    float forward = .55f;    // How much of the light goes on ahead, -0.9 to 0.9.
-    // How strongly its own flame lights it, times the light of the flame as drawn. Volume::lampScale does the
-    // same for the ground. A real fire is far brighter than any screen shows it.
+    glm::vec3 albedo{.54f};  // Single-scattering albedo. Low for dense black smoke, near 1 for steam.
+    float density = 1;       // Scale of the extinction.
+    float forward = .55f;    // Anisotropy of the phase function, -0.9 to 0.9. Positive scatters forward.
+    // Strength of the light from its own flame, as a multiple of the flame as drawn. Compensates for the
+    // display range, which is far below the radiance of a real fire. Volume::lampScale has the same role for
+    // surfaces.
     float firelight = 6;
     bool operator==(const SmokeLook&) const = default;
 };
 
-// Glowing sparks and flakes of ash that fly up where fuel comes in, carried by the gas. They go dark, bounce off
-// solids and leave the box.
+// Glowing sparks and ash that the gas carries up from sources with fuel. They cool down, bounce off solids and
+// disappear at the bounds of the box.
 struct VolumeSparks {
-    unsigned count = 0;   // In the air at most, up to 1024. Zero for none.
-    float size = .0012f;  // Usual radius in metres.
-    float life = 1.6f;    // Usual time in the air in seconds.
-    float ash = .25f;     // Share that is ash: larger, slower and dark.
+    unsigned count = 0;   // Maximum number of live particles, up to 1024. Zero for none.
+    float size = .0012f;  // Typical radius in metres.
+    float life = 1.6f;    // Typical lifetime in seconds.
+    float ash = .25f;     // Fraction that is ash: larger, slower and dark.
     float brightness = 1;
     bool operator==(const VolumeSparks&) const = default;
 };
 
 struct Volume {
-    // Keeps the gas of a volume while the list around it changes. Zero goes by the place in the list.
+    // Identifies a volume while the list around it changes. Zero uses its index in the list.
     std::uint64_t id = 0;
-    // The box the gas lives in, in the world. A moving box keeps its gas in place.
+    // World-space bounds of the simulation. The gas keeps its world position when the box moves.
     glm::vec3 lower{-.4f, 0, -.4f}, upper{.4f, 1.6f, .4f};
-    // Cells to fill the box with, at most Quality::volumeCells. Zero takes that many. They are cubes, so a
-    // smaller box has finer ones.
+    // Number of cells in the box, at most Quality::volumeCells. Zero uses that maximum. Cells are cubes,
+    // so a smaller box has a finer resolution.
     unsigned cells = 0;
-    // Size of the fire against one in a box 0.8 m wide. Larger fires move more slowly for their size, as real
-    // ones do. Zero goes by the box. Set it where the box is wide only to leave room for the smoke.
+    // Size of the fire relative to one in a box 0.8 m wide. Larger fires move more slowly for their size, as
+    // in reality. Zero derives it from the width of the box. Set it when the box is wide only to contain the
+    // smoke.
     float scale = 0;
     std::span<const VolumeSource> sources{};
     std::span<const VolumeSolid> solids{};
     std::span<const VolumeMover> movers{};
     VolumePattern pattern{};
-    glm::vec3 wind{0};    // Metres a second. Change it each frame for gusts.
-    float rise = 1;       // How strongly heat lifts the gas.
-    float cooling = 1;    // How fast heat goes. Higher makes shorter flames.
-    float turbulence = 1; // How much the gas is stirred.
-    float roll = 1;       // How much the smoke curls over as it climbs.
-    float fade = 1;       // How fast smoke thins out.
-    bool sharp = true;    // Keeps thin flames sharp. False costs less and is softer.
-    // Lamps in the list of Pipeline::setLights that take the brightness of the flame next to them, at most four.
-    // They keep their colour. Where no volume draws they also keep the intensity you gave them.
+    glm::vec3 wind{0};    // Metres a second. Can change each frame, for gusts.
+    float rise = 1;       // Scale of the buoyancy, 0 to 10.
+    float cooling = 1;    // Scale of the cooling rate, 0 to 10. Higher values shorten the flames.
+    float turbulence = 1; // Strength of the turbulence, 0 to 10.
+    float roll = 1;       // Strength of the vorticity in rising smoke, 0 to 4.
+    float fade = 1;       // Scale of the dissipation rate of smoke, 0 to 20.
+    bool sharp = true;    // Preserves thin flames at a higher cost. False is softer.
+    // Indices into the list of Pipeline::setLights of at most four lamps whose intensity follows the brightness
+    // of the nearby flame. They keep their colour. Where no volume draws they also keep the supplied intensity.
     std::span<const unsigned> lamps{};
     float lampScale = 1;
     FlameLook flame{};
     SmokeLook smoke{};
     VolumeSparks sparks{};
     unsigned seed = 0;
-    float rate = 60;     // Steps a second, 15 to 120.
-    bool steady = false; // Keep every step while far away or out of sight. False slows it down there.
-    bool reset = false;  // Start again with clean air.
+    float rate = 60;     // Simulation steps a second, 15 to 120.
+    bool steady = false; // Keep the full rate when distant or out of sight. False reduces it there.
+    bool reset = false;  // Restart from clear air.
 };
 
 enum class VolumeTechnique {
     off,     // Nothing draws. VolumeState::reason says why.
-    reduced, // The same gas in fewer cells, with fewer steps along a ray.
+    reduced, // The same gas with fewer cells and fewer steps along a ray.
     full,
 };
 struct VolumeState {
     VolumeTechnique technique = VolumeTechnique::off;
     std::string_view reason = "Set Quality::volumes above zero"; // Empty with the full technique.
-    unsigned volumes = 0;    // In the last view, whether they were in sight or not.
-    unsigned drawn = 0;      // In sight.
-    unsigned waiting = 0;    // Not lit yet. A browser takes some frames to say whether it has memory for them.
-    unsigned hazeWaiting = 0; // Drawn, but without their heat haze yet. A browser says later whether it has memory for that, too.
-    unsigned slowed = 0;     // Far away or out of sight, with fewer steps a second.
-    unsigned steps = 0;      // Taken for the last frame, all volumes together.
+    unsigned volumes = 0;    // In the last view, including those out of sight.
+    unsigned drawn = 0;      // Visible ones.
+    unsigned waiting = 0;    // Not simulated yet. A browser confirms the memory for them some frames later.
+    unsigned hazeWaiting = 0; // Drawn without heat haze until a browser confirms the memory for it.
+    unsigned slowed = 0;     // Distant or out of sight, at a reduced step rate.
+    unsigned steps = 0;      // Simulation steps for the last frame, over all volumes.
+    unsigned moversSkipped = 0; // Movers that reach a box and have no effect on its gas, beyond the 16 strongest of each.
     glm::uvec3 cells{0};     // Of the largest one.
     unsigned layerScale = 1; // Scene pixels across a pixel of the layer the last view drew them in.
-    std::uint64_t bytes = 0; // Graphics memory.
+    std::uint64_t bytes = 0; // GPU memory.
 };
 
 namespace detail {
@@ -155,7 +160,7 @@ inline void need(bool good, const char* what) {
 inline bool finite(glm::vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 inline bool within(float v, float low, float high) { return v >= low && v <= high; } // False for NaN.
 
-inline constexpr unsigned volumeAxis = 256; // Cells a side may have.
+inline constexpr unsigned volumeAxis = 256; // Maximum cells along a side.
 inline void validateVolumeGrid(unsigned count, unsigned cells) {
     need(count <= maxVolumes, "Quality::volumes takes at most 16 volumes");
     need(!count || (cells >= 4096 && cells <= 1u << 24), "Quality::volumeCells must be 4096 to 16777216");
@@ -168,7 +173,6 @@ inline void validateVolume(const Volume& v, std::size_t lights) {
     need(v.scale == 0 || within(v.scale, .05f, 1000), "Volume::scale must be 0, or 0.05 to 1000");
     need(v.sources.size() <= maxVolumeSources, "A volume takes at most 8 sources");
     need(v.solids.size() <= maxVolumeSolids, "A volume takes at most 16 solids");
-    need(v.movers.size() <= 4096, "A volume looks at no more than 4096 movers");
     need(v.lamps.size() <= maxVolumeLamps, "Volume::lamps takes at most 4 lamps");
     for (const auto& s : v.sources) {
         need(finite(s.a) && finite(s.b) && finite(s.velocity) && within(s.radius, 1e-4f, 1e4f),
@@ -231,12 +235,12 @@ struct VolumeView {
 };
 static_assert(sizeof(VolumeView) == 16 * 25);
 
-// The cells of a box: cubes, as small as the number allows, in fours along each axis for the groups of the
-// shaders and the half-size light.
+// The grid of a box: cubic cells, as small as the number of cells allows, in multiples of four along each
+// axis for the shader groups and the half-resolution light.
 struct VolumeCells {
     glm::uvec3 count{0};
-    float spacing = 0; // Metres.
-    float scale = 1;   // Metres of a unit of the solver's own space.
+    float spacing = 0; // Cell size in metres.
+    float scale = 1;   // Metres per unit of the solver's normalized space.
 };
 inline VolumeCells volumeCells(const Volume& v, unsigned limit) {
     const auto size = v.upper - v.lower;
@@ -253,7 +257,8 @@ inline VolumeCells volumeCells(const Volume& v, unsigned limit) {
     }
     return out;
 }
-// For a device or a level without room: an eighth of the cells, so half on each axis, and no more than 65536.
+// For a device or a quality level with less memory: an eighth of the cells, so half on each axis, and at most
+// 65536.
 inline unsigned reducedCells(unsigned cells) { return std::clamp(cells / 8, 4096u, 65536u); }
 inline constexpr std::uint64_t volumeSparkBytes = maxVolumeSparks * 48; // Spark in volume-step.slang.
 // Textures and buffers of one volume: two of the gas, the velocity and the pressure, the solids, the light at half
@@ -269,7 +274,7 @@ struct VolumeRect {
     // The pixels of a layer that is `across` times smaller.
     [[nodiscard]] VolumeRect over(int across) const { return {low / across, (high + across - 1) / across}; }
 };
-// Join rectangles that overlap, so no pixel is drawn twice.
+// Merges overlapping rectangles, so no pixel is drawn twice.
 inline void joinRects(std::vector<VolumeRect>& rects) {
     std::erase_if(rects, [](const VolumeRect& r) { return r.empty(); });
     for (std::size_t i = 0; i < rects.size();) {
@@ -284,25 +289,26 @@ inline void joinRects(std::vector<VolumeRect>& rects) {
         i = joined ? 0 : i + 1;
     }
 }
-// What a backend does for one volume in one view.
+// Work of a backend for one volume in one view.
 struct VolumeJob {
     unsigned slot = 0;
     glm::uvec3 cells{0};
-    bool renew = false;      // The textures are missing or have another size.
+    bool renew = false;      // The textures are missing or have a different size.
     bool voxels = false;     // The solids changed.
     std::span<const VolumeStep> steps{};
     VolumeView view{};
     bool visible = false;
     VolumeRect rect{};       // Scene pixels that its box covers.
-    float distance = 0;      // To its middle along the view, as blended surfaces are sorted.
+    float distance = 0;      // Axial distance to its centre, the sort key of blended surfaces.
     [[nodiscard]] bool bends() const { return visible && view.up.w > 0; }
 };
 struct VolumeFrame {
     std::vector<VolumeJob> jobs; // Farthest first.
     unsigned layerScale = 1;
-    bool follows = false; // A lamp takes the light of a flame.
+    bool follows = false; // A lamp follows a flame.
     [[nodiscard]] bool any() const { return std::ranges::any_of(jobs, &VolumeJob::visible); }
-    // Of the layer that a view with volumes drew them in. Without any, or without the memory, nothing did.
+    // Scale of the layer that a view with volumes used. Empty without visible volumes or without the
+    // memory for the layer.
     [[nodiscard]] std::optional<unsigned> drawnScale() const { return jobs.empty() ? std::nullopt : std::optional(layerScale); }
     // The join samples the scene only through heat haze. Include every group on either side of glass.
     [[nodiscard]] bool needsSceneCopy() const { return std::ranges::any_of(jobs, &VolumeJob::bends); }
@@ -341,7 +347,7 @@ void interleave(std::span<const unsigned> ids, const VolumeFrame& frame, std::si
         surfaces(ids.subspan(at));
 }
 
-// The volumes of a pipeline between frames. Holds no graphics objects.
+// State of the volumes of a pipeline between frames. Holds no graphics objects.
 class VolumePlan {
   public:
     void reserve(unsigned count, unsigned cells, bool reduced) {
@@ -354,7 +360,8 @@ class VolumePlan {
         slots.resize(count);
     }
     [[nodiscard]] unsigned capacity() const { return most; }
-    // A device without room makes everything again in fewer cells. Without room for those it draws none.
+    // On a device without the memory everything restarts with fewer cells. If those do not fit either,
+    // no volume draws.
     void shrink(std::string_view why) {
         technique = technique == VolumeTechnique::full ? VolumeTechnique::reduced : VolumeTechnique::off;
         reason = why;
@@ -370,6 +377,7 @@ class VolumePlan {
             if (late >> slot & 1)
                 ++out.waiting, out.steps -= unsigned(slots[slot].steps.size());
             out.hazeWaiting += (cool & ~late) >> slot & 1;
+            out.moversSkipped += slots[slot].moversSkipped;
             if (const auto n = slots[slot].count; std::uint64_t(n.x) * n.y * n.z > std::uint64_t(out.cells.x) * out.cells.y * out.cells.z)
                 out.cells = n;
         }
@@ -381,9 +389,10 @@ class VolumePlan {
     [[nodiscard]] glm::uvec2 patternSize(unsigned slot) const { return slots[slot].patternSize; }
     [[nodiscard]] std::uint64_t patternVersion(unsigned slot) const { return slots[slot].patternVersion; }
 
-    // Goes up with every list in which the gas moves on or looks different.
+    // Incremented by every list that advances the gas or changes its appearance.
     [[nodiscard]] std::uint64_t version() const { return changes; }
-    // Whether a view that drew `last` shows the same again. A step or haze that still waits changes the picture later.
+    // Whether a view that drew `last` gives the same image again. A pending step or pending haze still changes it
+    // later.
     [[nodiscard]] bool rests(std::uint64_t last) const {
         return last == changes && !cool && std::ranges::all_of(order, [&](unsigned slot) { return slots[slot].steps.empty(); });
     }
@@ -399,7 +408,7 @@ class VolumePlan {
         for (auto& s : slots)
             s.used = false;
         const auto before = std::exchange(order, {});
-        // Volumes that were here before keep their slot. Then new ones take what is free.
+        // Existing volumes keep their slot. New ones take free slots.
         std::vector<unsigned> chosen(list.size(), most);
         for (std::size_t i = 0; i < list.size(); ++i)
             for (unsigned k = 0; k < most; ++k)
@@ -417,7 +426,7 @@ class VolumePlan {
                     chosen[i] = k;
                 }
         taken = slow = seen = late = cool = 0;
-        if (technique == VolumeTechnique::off) // The device had no room.
+        if (technique == VolumeTechnique::off) // The device had no memory.
             return;
         bool moves = seconds > 0 && !list.empty();
         for (std::size_t i = 0; i < list.size(); ++i) {
@@ -434,18 +443,19 @@ class VolumePlan {
     }
 
     struct Scene {
-        glm::mat4 vp{1};       // With the subpixel shift and the depth direction that draws.
+        glm::mat4 vp{1};       // With the subpixel jitter and the depth direction of the camera pass.
         glm::vec3 eye{0};
-        glm::vec3 ambient{0};  // Light from everywhere.
+        glm::vec3 ambient{0};  // Ambient light.
         glm::uvec2 size{0};    // Scene pixels.
         float gain = 1;        // Pre-exposure.
-        float phase = .5f;     // Where in a step a ray looks, 0 to 1.
+        float phase = .5f;     // Sample position within a ray step, 0 to 1.
         unsigned samples = 1;
         bool orthographic = false, fog = false, haze = true, shown = true;
         unsigned layerScale = 1;
         float stepScale = 1;
     };
-    // Lamp is render::lights::Light. Its intensity and place choose what lights the smoke.
+    // Lamp is render::lights::Light. Its intensity and position select the lamps that light the
+    // smoke.
     template <class Lamp>
     void frame(VolumeFrame& out, const Scene& scene, std::span<const Lamp> lamps) {
         out.jobs.clear();
@@ -474,7 +484,8 @@ class VolumePlan {
         }
         std::ranges::stable_sort(out.jobs, [&](const auto& a, const auto& b) { return a.distance > b.distance; });
     }
-    // Slots, one bit each, whose cells a browser may still refuse. They take no part in this frame, and their steps stay to do.
+    // Slots, one bit each, whose cells a browser may still refuse. They are skipped in this frame, and their steps stay
+    // pending.
     void wait(VolumeFrame& out, std::uint32_t which) {
         late = which;
         std::erase_if(out.jobs, [&](const VolumeJob& job) {
@@ -484,13 +495,13 @@ class VolumePlan {
         });
         out.follows = std::ranges::any_of(out.jobs, [](const VolumeJob& job) { return job.view.follow.x > 0; });
     }
-    // A browser may still refuse the image that heat bends. What is hot draws without its haze in this frame.
+    // A browser may still refuse the image for heat haze. Hot gas draws without haze in this frame.
     void waitForHaze(VolumeFrame& out) {
         for (auto& job : out.jobs)
             cool |= unsigned(job.bends()) << job.slot, job.view.up.w = 0;
     }
-    // The passes of a frame reached the graphics card, for the slots that took part. `earlier`: those among them whose solids
-    // still have their earlier pattern.
+    // Confirms that the passes of a frame were submitted, for the slots that took part. `earlier`: those among them
+    // whose solids still have their earlier pattern.
     void recorded(std::uint32_t done = ~0u, std::uint32_t earlier = 0) noexcept {
         for (unsigned i = 0; i < slots.size(); ++i) {
             auto& s = slots[i];
@@ -526,17 +537,17 @@ class VolumePlan {
         bool used = false, fresh = true, renew = true, voxels = true;
         glm::uvec3 count{0};
         float spacing = 0, scale = 1;
-        glm::ivec3 lattice{0}, next{0}, first{0}; // The lower corner in cells: of the gas, after `steps`, when it was new.
-        double time = 0, owed = 0;       // Seconds of the gas in its own scale, steps not taken yet.
-        float step = 0;                  // Time step of the last step, in its own scale.
-        float foot = 0;                  // Height of the lowest fire above the box.
-        float pixels = -1;               // Largest side on screen since the last call. Below 0: not drawn yet.
+        glm::ivec3 lattice{0}, next{0}, first{0}; // Lower corner in cells: of the gas, after `steps`, and at creation.
+        double time = 0, owed = 0;       // Simulated seconds in its own time scale, pending steps.
+        float step = 0;                  // Duration of the last step, in the same scale.
+        float foot = 0;                  // Height of the lowest fire above the bottom of the box.
+        float pixels = -1;               // Largest extent on screen since the last call. Below 0: not drawn yet.
         std::vector<VolumeStep> steps;
         // Keep only the selected inputs, never the caller's borrowed spans.
         Volume recipe;
         std::array<VolumeSource, maxVolumeSources> sources;
         std::array<VolumeMover, maxVolumeMovers> movers;
-        unsigned sourceCount = 0, moverCount = 0;
+        unsigned sourceCount = 0, moverCount = 0, moversSkipped = 0;
         std::vector<VolumeSolid> solids;
         float patternLength = 0;
         std::vector<std::uint8_t> texels;
@@ -545,7 +556,7 @@ class VolumePlan {
         unsigned lampCount = 0;
     };
     static std::uint64_t key(const Volume& v, std::size_t place) { return v.id ? v.id : ~std::uint64_t(place); }
-    // What fill() shows of a volume beside its gas, without a step.
+    // Inputs of fill() beside the gas, which need no simulation step.
     struct Look {
         float scale, step, foot, lampScale;
         FlameLook flame;
@@ -561,7 +572,7 @@ class VolumePlan {
     }
 
     void advance(Slot& s, const Volume& v, double seconds, bool restoring = false) {
-        if (!s.steps.empty()) { // The last call was never drawn. Its steps are still to do.
+        if (!s.steps.empty()) { // The last call was never drawn. Its steps are still pending.
             s.fresh = s.fresh || s.steps.front().control.w > 0;
             s.owed += double(s.steps.size());
             s.time -= double(s.steps.size()) * s.step;
@@ -576,7 +587,7 @@ class VolumePlan {
         if (start) {
             s.first = lattice;
             s.time = 0;
-            s.owed = 1; // Something to look at in the first frame.
+            s.owed = 1; // One step, so that the first frame is not empty.
             shift = glm::ivec3(0);
         }
         const bool changed = s.solids.size() != v.solids.size() || !std::ranges::equal(s.solids, v.solids);
@@ -608,7 +619,7 @@ class VolumePlan {
             std::ranges::copy(v.sources, s.sources.begin());
         }
 
-        // A fire that is small on screen or out of sight takes fewer steps.
+        // Fires that are small on screen or out of sight run at a reduced step rate.
         float share = 1;
         if (!v.steady && s.pixels >= 0)
             share = s.pixels >= 140 ? 1.f : s.pixels >= 40 ? .5f : .25f;
@@ -639,17 +650,34 @@ class VolumePlan {
         base.wind = glm::vec4(v.wind / root, 0);
         base.control = {phase(v.seed), v.sharp ? 1.f : 0.f, v.roll, 0};
         base.gas = {v.rise, v.cooling, v.turbulence, v.fade};
-        base.anchor = glm::vec4(glm::vec3(lattice - s.first) * h, .35f); // A third of the last pressure is a good start.
+        base.anchor = glm::vec4(glm::vec3(lattice - s.first) * h, .35f); // Initial guess of the pressure: .35 of the last one.
         base.pattern = {std::max(1e-4f, v.pattern.length / s.scale), s.texels.empty() ? 0.f : 1.f, start ? 1.f : 0.f, 0};
         base.sparks = {float(v.sparks.count), v.sparks.size / s.scale, v.sparks.life / root, v.sparks.ash};
-        unsigned movers = 0;
         const auto top = origin + glm::vec3(s.count) * s.spacing;
-        for (const auto& m : v.movers) {
-            if (movers == maxVolumeMovers)
-                break;
+        reaching.clear();
+        for (unsigned i = 0; i < v.movers.size(); ++i) {
+            const auto& m = v.movers[i];
+            const auto low = glm::min(m.a, m.b), high = glm::max(m.a, m.b);
             const auto room = glm::vec3(m.radius + 2 * s.spacing) + glm::abs(m.velocity) * float(1 / rate);
-            if (glm::any(glm::lessThan(glm::max(m.a, m.b) + room, origin)) || glm::any(glm::greaterThan(glm::min(m.a, m.b) - room, top)))
+            if (glm::any(glm::lessThan(high + room, origin)) || glm::any(glm::greaterThan(low - room, top)))
                 continue;
+            // Side area of the capsule inside the box, times its speed. A still mover also displaces gas, as much as one at
+            // 1 m/s, the usual speed of the rising gas.
+            const auto inside = glm::max(glm::min(high + m.radius, top) - glm::max(low - m.radius, origin), glm::vec3(0));
+            reaching.push_back({glm::length(inside) * m.radius * (1 + glm::length(m.velocity)), i});
+        }
+        if (!restoring)
+            s.moversSkipped = unsigned(reaching.size() - std::min<std::size_t>(reaching.size(), maxVolumeMovers));
+        if (reaching.size() > maxVolumeMovers) {
+            std::ranges::nth_element(reaching, reaching.begin() + maxVolumeMovers, [](const auto& a, const auto& b) {
+                return a.first != b.first ? a.first > b.first : a.second < b.second;
+            });
+            reaching.resize(maxVolumeMovers);
+            std::ranges::sort(reaching, {}, &std::pair<float, unsigned>::second); // The gas takes them in the order of the list.
+        }
+        unsigned movers = 0;
+        for (const auto& [effect, index] : reaching) {
+            const auto& m = v.movers[index];
             if (!restoring)
                 s.movers[movers] = m;
             base.mover[3 * movers] = {place(m.a), m.radius / s.scale};
@@ -674,7 +702,7 @@ class VolumePlan {
             base.solid[4 * i + 2] = {e.turn.x, e.turn.y, e.turn.z, e.turn.w};
             base.solid[4 * i + 3] = {e.burn, 0, 0, 0};
         }
-        // While paused, a box or a solid that moves takes its new place with the next step.
+        // While paused, a moved box or solid takes its new position with the next step.
         for (int i = 0; i < steps; ++i) {
             auto step = base;
             s.time += dt;
@@ -694,9 +722,9 @@ class VolumePlan {
         return float(h >> 8) * (6.283185307f / 16777216.f);
     }
 
-    // The rays of the picture, from the matrix that draws it.
+    // View rays, from the matrix of the camera pass.
     struct Rays {
-        glm::dvec3 middle, right, up, forward; // Through the middle of the picture. A metre of axial depth long.
+        glm::dvec3 middle, right, up, forward; // Through the image centre, per metre of axial depth.
         glm::dvec3 eye;
         glm::vec4 depth;
         glm::mat4 vp;
@@ -706,7 +734,7 @@ class VolumePlan {
                 const auto p = back * glm::dvec4(x, y, z, 1);
                 return glm::dvec3(p) / p.w;
             };
-            // Depth may run either way, so take the direction that leads away from the eye.
+            // The depth direction may be reversed, so select the direction away from the eye.
             const auto a = at(0, 0, .25), b = at(0, 0, .75);
             if (scene.orthographic) {
                 forward = glm::normalize(glm::dot(a - eye, a - eye) < glm::dot(b - eye, b - eye) ? b - a : a - b);
@@ -716,7 +744,8 @@ class VolumePlan {
                 up = onto(at(0, 1, .25)) - centre;
                 middle = centre - eye;
             } else {
-                // The axis is square to the picture: every point of one depth lies on one plane.
+                // The axis is perpendicular to the image plane: all points of one depth lie on one
+                // plane.
                 const auto x = at(1, 0, .5) - at(-1, 0, .5), y = at(0, 1, .5) - at(0, -1, .5);
                 forward = glm::normalize(glm::cross(x, y));
                 const auto c = at(0, 0, .5) - eye;
@@ -730,7 +759,7 @@ class VolumePlan {
             const auto one = glm::dmat4(scene.vp) * glm::dvec4(eye + forward, 1), two = glm::dmat4(scene.vp) * glm::dvec4(eye + 2. * forward, 1);
             depth = glm::vec4(two.z - one.z, 2 * one.z - two.z, two.w - one.w, 2 * one.w - two.w);
         }
-        // Pixels that a box covers, a little wide.
+        // Pixels that a box covers, slightly enlarged.
         [[nodiscard]] VolumeRect cover(glm::vec3 low, glm::vec3 high, glm::uvec2 size) const {
             glm::vec2 a(1e9f), b(-1e9f);
             unsigned behind = 0;
@@ -747,13 +776,13 @@ class VolumePlan {
             }
             if (behind == 8)
                 return {};
-            if (behind) // The box reaches behind the eye, so it may cover everything.
+            if (behind) // The box crosses the camera plane, so assume that it covers everything.
                 return inFront(low, high) ? VolumeRect{{0, 0}, glm::ivec2(size)} : VolumeRect{};
             const auto s = glm::vec2(size);
             const auto from = glm::clamp(a * s - 1.f, glm::vec2(0), s), to = glm::clamp(b * s + 2.f, glm::vec2(0), s);
             return {glm::ivec2(from), glm::ivec2(to)};
         }
-        // Whether a box that reaches behind the eye still touches the picture: not all of it outside one side.
+        // Whether a box that crosses the camera plane intersects the view: not entirely outside one side.
         [[nodiscard]] bool inFront(glm::vec3 low, glm::vec3 high) const {
             for (int side = 0; side < 4; ++side) {
                 bool all = true;
@@ -778,13 +807,14 @@ class VolumePlan {
         v.origin = glm::vec4(low, s.scale);
         v.anchor = glm::vec4(glm::vec3((s.steps.empty() ? s.lattice : s.next) - s.first) * h, s.foot);
         v.time = {float(s.time) + ahead, ahead, scene.gain, scene.phase};
-        // Rays start at the eye. In an orthographic view they start beside it.
+        // Rays start at the eye, and in an orthographic view at an offset from it.
         const auto eye = glm::vec3((rays.eye + (scene.orthographic ? rays.middle : glm::dvec3(0)) - glm::dvec3(low)) / double(s.scale));
         const double across = scene.orthographic ? 1 / double(s.scale) : 1.;
         v.eye = glm::vec4(eye, scene.orthographic ? 1.f : 0.f);
         v.forward = glm::vec4(scene.orthographic ? rays.forward : rays.middle, scene.stepScale);
         v.right = glm::vec4(rays.right * across, float(scene.layerScale));
-        // Air bends light by 0.00022 of the change of heat along the way. In pixels, for the height of the picture.
+        // Refraction of hot air: 0.00022 per unit of temperature gradient along the ray. In pixels, for the height
+        // of the image.
         const float focal = scene.orthographic ? 0.f : .5f * float(scene.size.y) / float(glm::length(rays.up));
         v.up = glm::vec4(rays.up * across, scene.haze ? .00022f * look.flame.haze * focal : 0.f);
         v.depth = rays.depth;
@@ -797,13 +827,14 @@ class VolumePlan {
         v.foot = glm::vec4(look.flame.base, 0);
         v.smoke = glm::vec4(look.smoke.albedo, look.smoke.forward);
         v.follow = {float(s.lampCount), look.lampScale, look.smoke.firelight, 0};
-        v.sparks = {float(look.sparks.count), look.sparks.brightness, .012f / std::sqrt(s.scale), 0}; // About a shutter of 1/80 s.
+        v.sparks = {float(look.sparks.count), look.sparks.brightness, .012f / std::sqrt(s.scale), 0}; // Streaks for a shutter of about 1/80 s.
         const auto end = std::span(s.lamps).first(s.lampCount);
         for (unsigned i = 0; i < s.lampCount; ++i) {
             v.own[int(i)] = s.lamps[i];
             v.beside[i] = glm::vec4(s.lamps[i] < lamps.size() ? (lamps[s.lamps[i]].position - low) / s.scale : glm::vec3(0), 0);
         }
-        // The strongest lamps at the middle of the box light the smoke. Its own flame does already.
+        // The strongest lamps at the centre of the box light the smoke, except its own, which are
+        // already included.
         const auto half = .5f * glm::vec3(s.count) * s.spacing;
         const auto middle = low + half;
         std::array<std::pair<float, unsigned>, 4> best{};
@@ -834,9 +865,10 @@ class VolumePlan {
     VolumeTechnique technique = VolumeTechnique::off;
     std::string_view reason = "Set Quality::volumes above zero";
     unsigned most = 0, taken = 0, slow = 0, seen = 0;
+    std::vector<std::pair<float, unsigned>> reaching; // Movers that reach the box of one volume: effect and index in its list.
     std::uint64_t changes = 0; // See version().
     std::uint32_t late = 0, cool = 0; // See wait() and waitForHaze().
-    unsigned limit = 0; // Cells of a volume.
+    unsigned limit = 0; // Maximum cells of a volume.
     std::vector<Slot> slots;
     std::vector<unsigned> order; // Slots in the order of the caller's list.
 };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Asks RenderDoc, or a tool of the graphics API, to record frames. None is needed to build or to run.
+// Requests frame captures from RenderDoc or a tool of the graphics API. Neither is needed to build or
+// to run.
 #include "capture-recorder.hpp"
 #include <array>
 #include <cstdint>
@@ -12,10 +13,11 @@ namespace engine::gpu {
 namespace {
 namespace fs = std::filesystem;
 
-// The functions of RenderDoc from version 1.1.2 on, in their order. It only ever adds some at the end.
+// RenderDoc API function table from version 1.1.2 on, in declaration order. Later versions only append
+// entries.
 struct RenderDoc {
     std::array<void*, 11> others;
-    void (*setFile)(const char* path); // Without an extension, in UTF-8.
+    void (*setFile)(const char* path); // UTF-8, without an extension.
     const char* (*file)();
     std::uint32_t (*count)();
     std::uint32_t (*get)(std::uint32_t index, char* path, std::uint32_t* length, std::uint64_t* time);
@@ -39,7 +41,7 @@ std::string plain(fs::path file) { return words(file.replace_extension()); }
 
 fs::path target(const fs::path& asked, const wchar_t* extension) {
     if (asked.empty())
-        throw std::invalid_argument("A capture needs the name of a file");
+        throw std::invalid_argument("The path of the capture file is empty");
     auto file = fs::absolute(asked).lexically_normal();
     file.replace_extension(extension);
     fs::create_directories(file.parent_path());
@@ -55,7 +57,7 @@ fs::path target(const fs::path& asked, const RenderDoc& tool) {
 CaptureAnswer nobody() { return {CaptureTool::none, detail::captureAdvice(), {}}; }
 
 std::mutex guard;
-fs::path opened; // The file between beginCapture and endCapture.
+fs::path opened; // Destination of the capture started by beginCapture.
 } // namespace
 
 CaptureTool captureTool() noexcept {
@@ -90,12 +92,12 @@ CaptureAnswer captureFrames(const fs::path& asked, unsigned frames) {
 CaptureAnswer beginCapture(const fs::path& asked) {
     const std::lock_guard lock(guard);
     if (!opened.empty())
-        throw std::logic_error("beginCapture came twice without endCapture");
+        throw std::logic_error("beginCapture was called again before endCapture");
     if (const auto* const tool = renderDoc()) {
         auto file = target(asked, *tool);
         tool->begin(nullptr, nullptr);
         if (!tool->running())
-            throw std::runtime_error("RenderDoc could not begin a capture. Its log says why");
+            throw std::runtime_error("RenderDoc could not begin a capture. See the RenderDoc log for the cause");
         opened = std::move(file);
         return {CaptureTool::renderDoc, "RenderDoc records", opened};
     }
@@ -116,20 +118,20 @@ CaptureAnswer endCapture() {
     if (!tool && !own)
         return nobody();
     if (file.empty())
-        throw std::logic_error("endCapture came without beginCapture");
+        throw std::logic_error("endCapture was called without beginCapture");
     if (!tool) {
         own->end();
         return {own->tool, std::string(captureToolName(own->tool)) + " recorded to " + words(file), file};
     }
     const auto before = tool->count();
     if (!tool->end(nullptr, nullptr))
-        throw std::runtime_error("RenderDoc could not record. Its log says why");
+        throw std::runtime_error("RenderDoc could not complete the capture. See the RenderDoc log for the cause");
     const auto after = tool->count();
     std::uint32_t length = 0;
     if (after > before && tool->get(after - 1, nullptr, &length, nullptr) && length && length <= 65536) {
         std::string name(length, '\0');
         if (tool->get(after - 1, name.data(), &length, nullptr))
-            name.resize(name.find_last_not_of('\0') + 1); // It counts the zero at the end.
+            name.resize(name.find_last_not_of('\0') + 1); // The length includes the terminating zero.
         else
             name.clear();
         if (!name.empty())

@@ -13,7 +13,7 @@ import { compileFunction } from 'node:vm';
 export const BASIS = Object.freeze({
   version: 'v1_50_0_2',
   commit: 'b76a431c6a39c07fe8bb2edf1cbf44781150ed6b',
-  // The same files from two servers. The hashes below decide, not the address.
+  // Two mirrors of the same files. The hashes below verify the content.
   addresses: Object.freeze([
     'https://raw.githubusercontent.com/BinomialLLC/basis_universal/b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
     'https://cdn.jsdelivr.net/gh/BinomialLLC/basis_universal@b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
@@ -142,7 +142,7 @@ async function fetchPinned(dir, list, { offline = process.env.RAYSYNAPSE_OFFLINE
     mkdirSync(dirname(dest), { recursive: true });
     let reply, url, lost;
     try {
-      // A server is busy at times. The other one has the same file, and a moment later both may answer.
+      // Retry on the other mirror, with a delay after each round.
       for (const wait of [2, 6, 20, 0]) {
         for (const address of BASIS.addresses) {
           url = address + remotePath, reply = undefined;

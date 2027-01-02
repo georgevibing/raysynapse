@@ -83,9 +83,26 @@ A `weather::Front` moves the border of two weathers over the land.
 
 ### Wet and snowy surfaces
 
-Every opaque material takes part. Rough stone gets dark, a film fills its pits, hollows on level ground become puddles with rings where drops land, and water runs off slopes and down walls. Snow lies on what faces up. `fx.groundWater` holds what the ground remembers, so you can have a wet street after the rain.
+Every opaque material takes part. Rough stone gets dark, a film closes over it, hollows on level ground become puddles with rings where drops land, and water runs off slopes and down walls. Snow lies on what faces up. `fx.groundWater` holds what the ground remembers, so you can have a wet street after the rain.
 
-Switch it off for somebody indoors and for water with `stage::Look::weathers = false`, or `DrawStyle::weathers` in your own policy. A surface shader that defines `OWN_WEATHER` is left alone and can call `groundCover` itself.
+Switch it off for somebody indoors and for water with `stage::Look::weathers = false`, or `DrawStyle::weathers` in your own policy. A [surface shader](shaders.md) that defines `OWN_WEATHER` is left alone.
+
+### Say how a material takes water
+
+Say what your plants are, and what takes more or less water than its roughness suggests. Each layer of [layered terrain](terrain.md#layers) has its own:
+
+| `Material::wetting` | For | In the rain |
+|---|---|---|
+| `automatic`, the default | Stone, concrete, asphalt, metal | The rougher it is, the darker it gets, except metal. A film and puddles form |
+| `sealed` | Skin, leather, matte paint, rough plastic, glazed tiles, tyres | Keeps its colour. A film and puddles form |
+| `porous` | Cloth, earth, bare wood, smooth sandstone | Gets darkest. A film and puddles form |
+| `foliage` | Grass and leaves | Gets a little darker. No film and no puddle |
+
+```cpp
+scene.materials[lawn].wetting = render::Wetting::foliage;
+```
+
+In Blender, give the material the custom property `raysynapseWetting` with one of these words, and export custom properties. A [surface shader](shaders.md) sets `s.wetting`, also to a mix, and `s.height` from a height map.
 
 ### Change how it looks
 
@@ -128,7 +145,7 @@ The weather builds one more variant of each camera program that you stage, also 
 - **Snow has no depth.** It colours and smooths the surface, ends in a line at its edges and leaves no tracks. Paint those with [painted pictures](painted-pictures.md).
 - **No drops on the lens, no sounds and no presets.** They belong to your game.
 - **Glass, hair and eyes stay dry.**
-- **Grass is told by its colour.** Rough green ground carries no water. A dry, brown lawn gets puddles like bare earth. Set `weathers = false` for it, or lower `puddles`.
+- **Nothing is told by its colour.** Grass whose material does not say so gets puddles, and dark joints in a picture fill no sooner than the stones. Only a surface shader can give a height.
 - **All views share the drift of the air.** One with a wind or a time of its own needs its own `Weather::drift` and `carried = true`, or it moves the drops of the others.
 - **Photometric raster only.** `Quality::atmosphere` and `Quality::tracing` are refused by name.
 - **Both devices draw the same.** `pipeline.weatherState()` says how many drops there are, how far one sees, and in `reason` why something is missing.
@@ -139,8 +156,8 @@ The weather builds one more variant of each camera program that you stage, also 
 
 - **`Quality::weather requires ...`.** Set `q.photometric = true` and `q.outputPass = true`.
 - **`Effects::weather requires Quality::weather`.** Set `q.weather = true` before the pipeline is created.
-- **`Missing shader weather-...`,** or in the browser **`Quality::weather needs code that this player was linked without`.** Call `engine_stage_weather(game)`, then rebuild and relink the player.
-- **`Weather::precipitation must be in [0, 150]`** and messages like it name the field and its range. The last good frame stays until you correct it.
+- **`Missing shader weather-...`,** or in the browser **`Quality::weather is not linked into this player`.** Call `engine_stage_weather(game)`, then rebuild and relink the player.
+- **`Weather::precipitation must be in [0, 300]`** and messages like it name the field and its range. The last good frame stays until you correct it.
 - **The drops hang in the air.** `fx.weather.seconds` stands still.
 - **It rains, but one hardly sees it.** Rain shows against dark things and near lamps, and almost not against the sky. Raise `veil` or the rain.
 - **Rain under a blue sky with hard shadows.** Give `fx.openSky` the result of `weatherSky`, or lower `Lighting::radiance` yourself.

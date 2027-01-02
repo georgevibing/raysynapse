@@ -95,7 +95,7 @@ async function restore({ repository, revision }, log = console.log) {
   return folder;
 }
 
-// Read previous template files either from the cached renderer folder or from git at the old commit (M11).
+// Read previous template files either from the cached renderer folder or from git at the old commit.
 function previousTemplateSource(old, repository) {
   const cached = full(old) && folderOf(old);
   if (cached && existsSync(join(cached, 'examples/starter/template'))) {
@@ -231,7 +231,7 @@ function updateAgentFiles(prevSource, nextRoot) {
 function findOfflineDocs(settings, pinned) {
   const local = pinned ? null : read('raysynapse.local.json')?.renderer;
   const cachedRenderer = full(settings.renderer?.revision) ? folderOf(settings.renderer.revision) : null;
-  // M12: when linked to a local checkout via raysynapse.local.json, prefer its live docs/api
+  // When linked to a local checkout via raysynapse.local.json, prefer its live docs/api
   // and docs/recipes so renderer edits never serve a stale copy from .raysynapse/.
   const roots = [
     ...(local ? [[join(resolve(project, local), 'docs/api'), join(resolve(project, local), 'docs/recipes')]] : []),
@@ -566,7 +566,7 @@ async function upgrade(settings, rest) {
   }
   const folder = await restore({ repository, revision }, log);
   const text = readFileSync(configPath, 'utf8');
-  const next = full(old) && text.includes(old) ? text.replace(old, revision) // Keeps your formatting.
+  const next = full(old) && text.includes(old) ? text.replace(old, revision) // Preserves the formatting of the file.
     : JSON.stringify({ ...settings, renderer: { ...settings.renderer, revision } }, null, 2) + '\n';
   writeFileSync(configPath, next);
   const prevSource = previousTemplateSource(old, repository);

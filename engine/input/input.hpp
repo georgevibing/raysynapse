@@ -1,6 +1,6 @@
 #pragma once
-// Ask for "jump", not for the space bar. Actions turn keys, mouse, gamepads and touch into what the player
-// wants to do, with the feel of the sticks and the timing of presses taken care of.
+// Action-based input. Actions map keys, mouse, gamepads and touch to what the game reacts to, and apply dead zones,
+// response curves and press timing.
 //
 //     enum class Do { move, look, jump, pause };
 //
@@ -11,12 +11,13 @@
 //         {Do::jump, "jump", Type::button, {Key::space, Pad::south, Touch::tap}},
 //     });
 //
-//     devices.poll();  // Once a frame.
+//     devices.poll();  // Once per frame.
 //     input.update();
 //     if (input.pressed(Do::jump)) ...
-//     const glm::vec2 way = input.stick(Do::move), turn = input.look(Do::look); // Turn is in radians.
+//     const glm::vec2 way = input.stick(Do::move), turn = input.look(Do::look); // `turn` is in radians.
 //
-// Wrong definitions throw where they are made and name the action. Nothing here throws while the game plays.
+// Invalid definitions throw in the constructor of Actions and in Actions::bind, and name the action. Queries do not
+// throw.
 
 #include "controls.hpp"
 #include "shape.hpp"
@@ -37,32 +38,32 @@
 namespace engine::input {
 // ---- Devices ----
 
-// Keep it to talk about one device. It stays invalid after the device was unplugged.
+// Handle of a device. It stays invalid after the device was disconnected.
 struct Device {
     std::uint32_t slot = UINT32_MAX, version = 0;
     bool operator==(const Device&) const = default;
     explicit operator bool() const noexcept { return slot != UINT32_MAX; }
 };
 enum class DeviceKind : std::uint8_t { keyboard, mouse, touch, pad, joystick };
-// Whose letters are on the buttons.
+// Labels printed on the buttons.
 enum class Family : std::uint8_t { generic, xbox, playstation, nintendo, steam };
 struct DeviceInfo {
     DeviceKind kind = DeviceKind::pad;
     Family family = Family::generic;
     std::string name;
-    std::uint16_t vendor = 0, product = 0; // USB numbers, or 0 where they are not known.
-    bool rumble = false, triggerRumble = false, motion = false, wireless = false; // What this one can do.
-    float battery = -1; // From 0 to 1, or -1 where it is not known.
+    std::uint16_t vendor = 0, product = 0; // USB IDs, or 0 when unknown.
+    bool rumble = false, triggerRumble = false, motion = false, wireless = false; // Capabilities.
+    float battery = -1; // 0 to 1, or -1 when unknown.
     Device id{};        // Set by Devices.
     bool operator==(const DeviceInfo&) const = default;
 };
 
 struct Event {
     enum class Type : std::uint8_t {
-        control,   // `control` of `device` changed to `value`, or moved by it.
+        control,   // The value of `control` changed, or, for a relative control, `value` is the distance moved.
         connected, // `device` is new.
-        lost,      // `device` is gone. What it held is let go.
-        focusLost, // The player looks at another window. Everything is let go.
+        lost,      // `device` was disconnected. Its controls are released.
+        focusLost, // The window lost the focus. All controls are released.
     };
     Type type = Type::control;
     double time = 0; // Seconds on the clock of Devices.
@@ -71,22 +72,22 @@ struct Event {
     glm::vec2 value{0}; // Buttons, triggers and axes use x. Up and right are positive.
 };
 
-// The window of the game. Fill in the one of your platform.
+// The window to read from. Only the member for the current platform is used.
 struct Window {
     void* window = nullptr;        // Windows: the HWND.
     std::string canvas = "#view";  // Browser: a CSS selector.
-    bool directPads = true;        // Windows: PlayStation and Switch gamepads that do not come through Steam.
+    bool directPads = true;        // Windows: reads PlayStation and Switch gamepads directly when Steam does not provide them.
 };
-// A finger or a pen on the picture.
+// A finger or a pen in contact with the picture.
 struct Contact {
     std::uint32_t id = 0;
-    glm::vec2 at{0};    // Pixels from the left and the top of the picture.
-    float pressure = 0; // From 0 to 1, or 0 where the screen cannot tell.
+    glm::vec2 at{0};    // Pixels from the top left corner of the picture.
+    float pressure = 0; // 0 to 1, or 0 when the screen does not report it.
     bool pen = false;
 };
 struct Rumble {
-    float low = 0, high = 0;                 // The heavy and the light motor, from 0 to 1.
-    float leftTrigger = 0, rightTrigger = 0; // Where DeviceInfo::triggerRumble says that there are motors.
+    float low = 0, high = 0;                 // Low-frequency and high-frequency motor, 0 to 1.
+    float leftTrigger = 0, rightTrigger = 0; // Used only with DeviceInfo::triggerRumble.
     float seconds = .1f;
     bool operator==(const Rumble&) const = default;
 };
@@ -95,78 +96,82 @@ namespace detail {
 struct Backend;
 }
 
-// What is plugged in, and what happened since the last frame. A game with its own window code, a test or a
-// replay adds devices and events itself.
+// The connected devices and the events since the last frame. Applications with their own window code, tests and replays
+// can connect devices and post events themselves.
 class Devices {
   public:
-    Devices(); // Without any. Add your own with connect and post.
+    Devices(); // No platform devices. Use connect() and post().
     explicit Devices(const Window& window);
     ~Devices();
     Devices(const Devices&) = delete;
     Devices& operator=(const Devices&) = delete;
 
-    void poll();                  // Once a frame, before Actions::update. Takes the time from the computer.
-    void advance(double seconds); // In place of poll, for tests and replays that bring their own time.
-    [[nodiscard]] double now() const { return time; } // Seconds, at the last poll or advance.
-    [[nodiscard]] std::span<const Event> events() const { return current; } // Since the one before.
+    void poll();                  // Call once per frame before Actions::update. Uses the system clock.
+    void advance(double seconds); // Alternative to poll() with a given time step, for tests and replays.
+    [[nodiscard]] double now() const { return time; } // Time of the last poll() or advance(), s.
+    [[nodiscard]] std::span<const Event> events() const { return current; } // Events since the previous poll() or advance().
 
-    [[nodiscard]] std::span<const DeviceInfo> list() const { return infos; } // Connected now.
+    [[nodiscard]] std::span<const DeviceInfo> list() const { return infos; } // Connected devices.
     [[nodiscard]] const DeviceInfo* find(Device device) const;
-    [[nodiscard]] Device keyboard() const { return infos[0].id; } // These three are always there.
+    [[nodiscard]] Device keyboard() const { return infos[0].id; } // Keyboard, mouse and touch always exist.
     [[nodiscard]] Device mouse() const { return infos[1].id; }
     [[nodiscard]] Device touch() const { return infos[2].id; }
 
     Device connect(DeviceInfo info);
     void disconnect(Device device);
-    // Without a time it happened now. A button or key is 1 or 0. Repeats of a held key are ignored.
+    // Without `at` the event happens now. Buttons and keys have the value 1 or 0. Repeated presses of a held key are
+    // ignored.
     void post(Device device, Control control, glm::vec2 value, std::optional<double> at = {});
     void post(Device device, Control control, float value, std::optional<double> at = {}) { post(device, control, glm::vec2(value, 0), at); }
     void focusLost();
 
-    // Hold the mouse for a camera that turns with it: the pointer hides and never reaches the edge of the screen.
-    // A browser does so at the next click. Escape or another window ends it at any time, so show your menu when
-    // captured() turns false.
+    // Captures the mouse for camera control: the pointer is hidden and its motion is unbounded. Browsers start the
+    // capture at the next click. Escape or a loss of focus can end it at any time, in which case captured() returns
+    // false.
     void capture(bool on);
     [[nodiscard]] bool captured() const { return holding; }
-    // Where the pointer is, in pixels from the left and the top. Nothing while it is held or elsewhere.
+    // Position of the pointer, pixels from the top left. Empty while captured or outside of the window.
     [[nodiscard]] std::optional<glm::vec2> pointer() const { return holding ? std::nullopt : pointerAt; }
     [[nodiscard]] std::span<const Contact> contacts() const { return contactList; }
 
-    // Effects add up to the strongest. They stop by themselves, and when the player looks at another window.
+    // Simultaneous effects combine by maximum. They end after their duration and when the window loses the focus. Of more
+    // than 32 the weakest is dropped.
     void rumble(Device device, Rumble effect);
     void stopRumble();
 
-    // The device whose button or key went down since the last frame. Let a new player join with it.
+    // The device whose button or key was pressed since the last frame. Used to let additional players join.
     [[nodiscard]] std::optional<Device> pressed() const;
 
-    // Write down all that happens, as text, and play it back: for a test, a demo or a report of a mistake.
-    // Keys that no action uses are left out. While a recording plays, the real devices are not heard.
-    void record(bool on);
-    [[nodiscard]] std::string recording() const; // Since record(true), up to record(false) or now.
-    bool play(std::string_view recording);       // False when this is none, and then nothing changes.
-    void stop();                                 // Ends it. The player is heard again.
+    // Records all events as text and plays them back, for tests, demos and bug reports. Keys that no action uses are
+    // not recorded. During playback the events of real devices are ignored. The recording is kept in memory and ends by
+    // itself when it is longer than `limit` bytes.
+    void record(bool on, std::size_t limit = 256u << 20);
+    [[nodiscard]] bool recordingFull() const { return full; } // The last recording ended at its limit. What was recorded can be played.
+    [[nodiscard]] std::string recording() const; // The recording since record(true), up to record(false) or now.
+    bool play(std::string_view recording);       // Returns false, without any change, when the text is not a valid recording.
+    void stop();                                 // Ends the playback.
     [[nodiscard]] bool playing() const { return bool(played); }
-    // The real device whose button went down since the last frame while a recording plays. End a demo with stop().
+    // The real device whose button was pressed during playback since the last frame. Use it to end a demo with stop().
     [[nodiscard]] std::optional<Device> interrupted() const { return interrupting; }
 
-    // Listen to what the player writes, for a name or a console. typed() is what came since the last poll, in
-    // UTF-8 as their own keyboard makes it, with "\b" for backspace and "\n" for Enter. A held key repeats.
-    // events() goes on as before, so let the game rest meanwhile. A browser keeps its shortcuts with Ctrl and Cmd.
-    // It opens no keyboard on a touchscreen.
+    // Text input, for names and consoles. typed() is the UTF-8 text since the last poll in the keyboard layout of the
+    // user, with "\b" for backspace and "\n" for Enter. Held keys repeat. events() continues to report the keys.
+    // Browser shortcuts with Ctrl and Cmd keep working. No on-screen keyboard is opened.
     void write(bool on);
     [[nodiscard]] bool writing() const { return listens; }
     [[nodiscard]] std::string_view typed() const { return written; }
 
-    // Keeps the page from acting on a control, such as F1 for the help of the browser. Actions do so for theirs.
+    // Prevents the default action of the browser for a control, such as F1. Actions do this for their own controls.
     void use(Control control);
 
-    // What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
+    // The label of a key in the keyboard layout of the user, when the system provides it. Key::w is "Z" on a French
+    // keyboard.
     [[nodiscard]] std::string label(Key key) const;
 
   private:
     struct Motor {
         Device device;
-        std::vector<std::pair<Rumble, double>> effects; // Each until a time.
+        std::vector<std::pair<Rumble, double>> effects; // With their end times.
         Rumble sent{.seconds = 0};
         double at = 0;
     };
@@ -180,13 +185,15 @@ class Devices {
     std::uint32_t slots = 0;
     std::uint64_t polls = 0;
     struct Tape;
-    std::shared_ptr<Tape> tape, played; // The one that is written and the one that plays.
-    std::string recorded;               // The one that is finished.
-    std::string arriving, written;      // Text for the next poll, and of the last one.
+    std::shared_ptr<Tape> tape, played; // The recording in progress, and the one that is playing.
+    std::string recorded;               // The last finished recording.
+    bool full = false;                  // It ended at its limit.
+    float tapSeconds = .3f, tapPixels = 10; // Limits of Touch::tap. From the settings of the player who uses the touchscreen.
+    std::string arriving, written;      // Text for the next poll, and text of the last one.
     std::optional<Device> interrupting;
-    std::array<bool, 256> needed{};     // Keys that an action uses.
-    bool virtualTime = true, wanted = false, holding = false, listens = false; // Its own time until a window or poll brings the real one.
-    std::unique_ptr<detail::Backend> backend; // Goes first.
+    std::array<bool, 256> needed{};     // Keys used by an action.
+    bool virtualTime = true, wanted = false, holding = false, listens = false; // The time is virtual until a window or poll() provides the real one.
+    std::unique_ptr<detail::Backend> backend; // Last member, so that it is destroyed first.
 
     [[nodiscard]] double clock() const;
     void move();
@@ -197,7 +204,7 @@ class Devices {
 
 // ---- Actions ----
 
-// The number of an action or of a set of actions. Any enum of yours works.
+// Identifier of an action or a set. Converts from any enum.
 struct Id {
     std::uint16_t value = 0;
     constexpr Id() = default;
@@ -207,34 +214,36 @@ struct Id {
 };
 
 enum class Type : std::uint8_t {
-    button, // Jump, fire, open the menu.
-    axis,   // One direction and its opposite: throttle and brake, zoom.
-    stick,  // Two directions with a strength: walk, steer a cursor through a menu.
-    look,   // Turn a camera. A mouse says how far, a stick how fast, and look() joins them.
+    button, // For jump, fire or a menu.
+    axis,   // One dimension with a sign, for throttle and brake or zoom.
+    stick,  // Two dimensions with a magnitude up to 1, for movement and menu navigation.
+    look,   // Camera rotation. look() combines the distance of a mouse with the speed of a stick.
 };
 struct Action {
     Id id;
-    std::string name; // In saved controls. Letters, digits, spaces and - _ .
+    std::string name; // Identifier in saved controls. Letters, digits, spaces and - _ .
     Type type = Type::button;
     std::vector<Binding> bindings;
-    Id set{};            // Sets can be turned on and off together. Set 0 is on from the start.
-    bool toggle = false; // One press starts it and the next one ends it. Offer this for everything that is held.
+    Id set{};            // Actions of a set are enabled together. Set 0 is enabled initially.
+    bool toggle = false; // A press turns the action on and the next press turns it off. Useful as an accessibility option for held actions.
 };
 
-// What a player can tune. Copy it into your settings screen.
+// User preferences. Can be edited by a settings screen.
 struct Settings {
     StickShape leftStick, rightStick;
     bool swapSticks = false;
-    PressPoints triggers;        // Triggers, and sticks used as buttons.
-    float mouseTurn = .001f;     // Radians for each count of the mouse. A full turn is 20 cm at 800 dpi.
-    float touchTurn = .004f;     // Radians for each pixel of a finger, or of a mouse that drags.
-    glm::vec2 stickTurn{3, 2};   // Radians a second at the edge of the stick, sideways and up.
-    float lookCurve = 1.5f;      // For sticks that turn the camera. 1 is even.
+    PressPoints triggers;        // Press and release points of triggers, and of sticks used as buttons.
+    float mouseTurn = .001f;     // Radians per mouse count. A full turn is 20 cm at 800 dpi.
+    float touchTurn = .004f;     // Radians per pixel of a touch or of a mouse drag.
+    glm::vec2 stickTurn{3, 2};   // Radians per second at full deflection, horizontal and vertical.
+    float lookCurve = 1.5f;      // Factor on StickShape::curve for sticks that turn the camera.
     bool invertLookX = false, invertLookY = false;
-    float hold = .4f, tap = .2f; // Seconds. A press is a tap up to `tap` and a long press from `hold`.
-    float doubleTap = .3f;       // Longest pause between two taps.
-    float repeatDelay = .5f, repeatEvery = .1f; // For menus.
-    float rumble = 1;            // 0 turns it off. Offer this.
+    float hold = .4f, tap = .2f; // Seconds. A press up to `tap` is a tap, and from `hold` a long press.
+    float doubleTap = .3f;       // Maximum time between two taps, s.
+    float touchTap = .3f;        // Maximum duration of a touch that counts as Touch::tap, s.
+    float touchMove = 10;        // Maximum movement of a finger during Touch::tap, in pixels at a display scale of 100 %.
+    float repeatDelay = .5f, repeatEvery = .1f; // Seconds, for repeated() and navigate().
+    float rumble = 1;            // Factor on the strength. 0 turns it off.
     bool operator==(const Settings&) const = default;
 };
 
@@ -243,32 +252,32 @@ struct Table;
 struct Sets;
 }
 
-// The actions of one player at one moment. Copy it to keep the moment.
+// The state of the actions of one player at one moment. Copyable.
 class State {
   public:
     // Buttons.
-    [[nodiscard]] bool pressed(Id action) const { return presses(action) > 0; } // Went down since the last update.
-    [[nodiscard]] unsigned presses(Id action) const;  // How often. A slow frame can hold two.
-    [[nodiscard]] bool down(Id action) const;         // Is held, or was for a moment since the last update.
-    [[nodiscard]] bool released(Id action) const;     // The player let go.
-    [[nodiscard]] bool cancelled(Id action) const;    // It ended without the player: a menu opened or the pad is gone.
-    [[nodiscard]] float heldFor(Id action) const;     // Seconds. 0 when it is up.
-    [[nodiscard]] bool longPressed(Id action) const;  // True once, when it has been held for Settings::hold.
-    [[nodiscard]] float longPress(Id action) const;   // From 0 to 1 on the way there, to draw a ring that fills.
-    [[nodiscard]] bool tapped(Id action) const;       // Let go within Settings::tap.
-    [[nodiscard]] bool doubleTapped(Id action) const; // The second of two taps went down.
-    [[nodiscard]] bool repeated(Id action) const;     // On the press and then again and again while it is held.
-    // True once for a press up to `seconds` ago. Ask while the character can jump, and a jump that was pressed
-    // just before landing still counts.
+    [[nodiscard]] bool pressed(Id action) const { return presses(action) > 0; } // Pressed since the last update.
+    [[nodiscard]] unsigned presses(Id action) const;  // Number of presses since the last update.
+    [[nodiscard]] bool down(Id action) const;         // Held now, or at any time since the last update.
+    [[nodiscard]] bool released(Id action) const;     // Released by the user.
+    [[nodiscard]] bool cancelled(Id action) const;    // Ended for another reason, for example because its set was disabled or the device was disconnected.
+    [[nodiscard]] float heldFor(Id action) const;     // Seconds, or 0 when released.
+    [[nodiscard]] bool longPressed(Id action) const;  // True once, when it was held for Settings::hold.
+    [[nodiscard]] float longPress(Id action) const;   // Progress towards a long press, 0 to 1.
+    [[nodiscard]] bool tapped(Id action) const;       // Released within Settings::tap.
+    [[nodiscard]] bool doubleTapped(Id action) const; // Pressed for the second of two taps.
+    [[nodiscard]] bool repeated(Id action) const;     // True on the press and then at the repeat rate while held.
+    // Returns true once for a press within the last `seconds`. Used to accept a jump that was pressed shortly before
+    // landing.
     bool take(Id action, float seconds = .1f);
 
-    // The other types.
-    [[nodiscard]] float axis(Id action) const;      // From -1 to 1.
-    [[nodiscard]] glm::vec2 stick(Id action) const; // Up to 1 long. Up and right are positive.
+    // ---- Axes, sticks and camera ----
+    [[nodiscard]] float axis(Id action) const;      // -1 to 1.
+    [[nodiscard]] glm::vec2 stick(Id action) const; // Magnitude up to 1. Up and right are positive.
     [[nodiscard]] glm::vec2 look(Id action) const;  // Radians since the last update. Right and up are positive.
-    // Of an axis since the last update: the notches of a wheel, and `perSecond` for each second at full strength.
+    // Amount since the last update: the notches of a wheel plus `perSecond` times the time for a held control.
     [[nodiscard]] float change(Id action, float perSecond = 5) const;
-    // Steps through a menu from a stick: -1, 0 or 1 to the right and up, repeated while it is held.
+    // Menu navigation with a stick: -1, 0 or 1 to the right and up, repeated while held.
     [[nodiscard]] glm::ivec2 navigate(Id action) const;
 
     [[nodiscard]] double now() const { return time; }
@@ -277,11 +286,11 @@ class State {
     struct Claim {
         std::uint16_t action, binding;
     };
-    struct Held { // A button that is down.
+    struct Held { // A pressed button.
         Device device;
         Control control;
         double since;
-        bool chord; // It belongs to a chord, so nothing else sees it.
+        bool chord; // Part of a chord. Other bindings ignore it.
         std::vector<Claim> claims;
     };
     struct Analog {
@@ -289,18 +298,18 @@ class State {
         Control control;
         glm::vec2 value;
     };
-    struct Now { // One action.
+    struct Now { // State of one action.
         std::uint16_t holding = 0, presses = 0, releases = 0, taps = 0, streak = 0;
         bool down = false, cancelled = false, dropped = false, taken = true;
         double pressedAt = -1e9, releasedAt = -1e9;
-        float before = 0, finished = 0; // Seconds held at the last update, and in all when it ended.
+        float before = 0, finished = 0; // Duration at the last update, and total duration at the release.
         glm::vec2 value{0}, amount{0};
-        glm::ivec2 way{0}, moved{0};    // For navigate.
+        glm::ivec2 way{0}, moved{0};    // For navigate().
         double wayAt = 0;
-        bool asleep = false;            // Pushed since before its set was turned on, so it moves no cursor yet.
+        bool asleep = false;            // Held since before its set was enabled. Does not navigate until it is released.
     };
     std::shared_ptr<detail::Table> table;
-    std::shared_ptr<const detail::Sets> sets; // Those of its own moment. A step runs a little behind.
+    std::shared_ptr<const detail::Sets> sets; // The enabled sets at this moment. The steps can lag behind the frame.
     std::vector<Now> actions;
     std::vector<Held> held;
     std::vector<Analog> analogs, amounts;
@@ -311,8 +320,8 @@ class State {
     void start(double now);
     void process(const Event& event);
     void finish();
-    void cancel(Device device); // Of one device, or of all for a device that is none.
-    void keep(std::span<const Device> mine); // And cancel all others.
+    void cancel(Device device); // Cancels the controls of one device, or of all for an empty one.
+    void keep(std::span<const Device> mine); // Cancels the controls of all other devices.
     void use(std::shared_ptr<const detail::Sets> next);
     void forgetSticks();
     void press(Device device, Control control, double at);
@@ -328,79 +337,80 @@ class State {
     friend class Actions;
 };
 
-// What the player used last. Show the buttons of this one.
+// The type of device used last. Shows which prompts to display.
 enum class Source : std::uint8_t { keyboard, pad, touch, joystick };
 struct Prompt {
-    Binding binding;     // Empty when the action has none for this source.
+    Binding binding;     // Empty when the action has no binding for this source.
     Source source = Source::keyboard;
     Family family = Family::generic;
-    std::string text;    // "Space", "A" or "Cross". Draw your own picture for it where you have one.
+    std::string text;    // "Space", "A" or "Cross". Applications can show an icon instead.
 };
 
-// A new control that a player chose. See Actions::listen.
+// The result of rebinding. See Actions::listen.
 struct Change {
     Id action;
-    Control from, to;       // Which button, key or stick gave way to which. `from` is empty when one is added.
+    Control from, to;       // The replaced and the new control. `from` is empty when a binding is added.
     Binding before, after;
-    std::vector<Id> others; // Actions of the same set that use the new one already.
+    std::vector<Id> others; // Actions of the same set that already use the control.
 };
 
-// The actions of one player. The questions of State are answered for the last update.
+// The actions of one player. The queries of State refer to the last update.
 class Actions : public State {
   public:
     Actions(Devices& devices, std::vector<Action> actions, const Settings& settings = {});
     Actions(const Actions&) = delete;
     Actions& operator=(const Actions&) = delete;
 
-    void update(); // Once a frame, after Devices::poll.
-    // For a game that moves in steps of the same length: call it for each step and ask what it returns.
-    // Every press reaches exactly one step, at any frame rate. Turn the camera from update() all the same.
+    void update(); // Once per frame, after Devices::poll.
+    // For a fixed time step: call it for each step and query the returned state. Each press is reported by exactly one
+    // step, independent of the frame rate. Use update() for the camera.
     State& step(float seconds);
 
-    // A set that is turned on later is asked first. What it uses, the sets below it do not see. With `only` they see
-    // nothing at all, as under a menu. A button that is already down starts nothing in a new set.
+    // The set enabled last has the highest priority. Controls it uses are hidden from the lower sets. With `only`, all
+    // controls are hidden from them, as for a modal menu. A button that is already held does not trigger actions of a
+    // newly enabled set.
     void enable(Id set, bool only = false);
     void disable(Id set);
     [[nodiscard]] bool enabled(Id set) const;
 
     [[nodiscard]] std::span<const Action> list() const;
     [[nodiscard]] const Settings& settings() const;
-    [[nodiscard]] std::optional<Id> action(std::string_view name) const; // From a file or a text.
+    [[nodiscard]] std::optional<Id> action(std::string_view name) const; // Finds an action by its name.
     void settings(const Settings& settings);
-    void toggle(Id action, bool on); // See Action::toggle.
-    [[nodiscard]] std::vector<std::string> problems() const; // Questions about actions that are not there or of another type.
+    void toggle(Id action, bool on); // Changes Action::toggle of an action and releases it.
+    [[nodiscard]] std::vector<std::string> problems() const; // Queries for unknown actions or with the wrong type.
 
     [[nodiscard]] Source source() const { return used; }
-    // For the device in use, or for another one where this action has nothing on it.
+    // For the current source, or for another one when the action has no binding for it.
     [[nodiscard]] Prompt prompt(Id action) const;
     [[nodiscard]] Prompt prompt(Id action, Source source) const;
 
-    // The words for a control, as in a prompt. "" for an empty one.
+    // Display name of a control, empty for an empty one.
     [[nodiscard]] std::string text(const Binding& binding) const;
 
-    // Let players choose their controls. After listen() the next key, button or stick that fits is the new one,
-    // and nothing else hears it. Escape or the time ends the wait. `slot` counts the controls that the action has
-    // for this source, and one more than there are adds one. `part` is the direction of four keys: 0 up, 1 left,
-    // 2 down, 3 right. Of a pair it is 0 or 1.
+    // Interactive rebinding. After listen() the next suitable key, button or stick is captured and hidden from all
+    // actions. Escape or the timeout cancels. `slot` is the index among the bindings of the action for this source; one
+    // past the last adds a binding. `part` selects a control of a composite binding: 0 up, 1 left, 2 down, 3 right, or
+    // 0 and 1 of a pair.
     void listen(Id action, Source source, unsigned slot = 0, unsigned part = 0, float seconds = 8);
     void stopListening();
-    [[nodiscard]] float listening() const; // Seconds that are left. 0 when it is over.
-    [[nodiscard]] std::optional<Change> heard(); // Once. Look at `others`, ask the player and call bind.
-    // The others get the control that became free, so nobody is left without one. With `share` both use the new one.
-    bool bind(const Change& change, bool share = false); // False when the action has changed since.
-    void bind(Id action, std::vector<Binding> bindings); // All of them. Throws like the constructor.
-    void reset(Id action); // To what the game made.
-    void reset();          // All controls and toggles. The settings stay.
-    [[nodiscard]] std::vector<Id> without(Source source) const; // Actions that this source cannot reach.
+    [[nodiscard]] float listening() const; // Seconds left, or 0 when it is not listening.
+    [[nodiscard]] std::optional<Change> heard(); // Returns the result once. Check `others`, then call bind().
+    // Conflicting actions receive the replaced control, so that they keep a binding. With `share` both use the new one.
+    bool bind(const Change& change, bool share = false); // Returns false when the action has changed since listen().
+    void bind(Id action, std::vector<Binding> bindings); // Replaces all bindings. Throws like the constructor.
+    void reset(Id action); // Restores the default bindings.
+    void reset();          // Restores all bindings and toggles. The settings do not change.
+    [[nodiscard]] std::vector<Id> without(Source source) const; // Actions without a binding for this source.
 
-    // The player's changes and settings as text. Keep it where your game keeps its files. Loading starts from what
-    // the game made and returns what could not be used. When the text is no saved controls, nothing changes.
+    // Serializes the changes of the user and the settings as text. load() applies them to the defaults and returns the
+    // entries that could not be used. Invalid text changes nothing.
     [[nodiscard]] std::string save() const;
     std::vector<std::string> load(std::string_view saved);
 
-    void rumble(Rumble effect); // On the pad that the player uses, as strong as the settings allow.
+    void rumble(Rumble effect); // On the current gamepad, scaled by Settings::rumble.
 
-    // For several players. The first call limits this one to the devices that it owns.
+    // For local multiplayer. Restricts this object to the given devices. Without a call it uses all.
     void own(Device device);
     void disown(Device device);
 
@@ -410,7 +420,7 @@ class Actions : public State {
     State steps;
     struct Pending {
         Event event;
-        std::shared_ptr<const detail::Sets> sets; // As they were when it happened.
+        std::shared_ptr<const detail::Sets> sets; // The enabled sets at the time of the event.
     };
     std::vector<Pending> pending;
     bool stepping = false;
@@ -418,24 +428,24 @@ class Actions : public State {
     Source used = Source::keyboard, wanted = Source::keyboard;
     Device usedDevice{}, wantedDevice{};
     double switched = -1e9;
-    std::uint64_t seen = UINT64_MAX; // The poll that the last update read.
+    std::uint64_t seen = UINT64_MAX; // Number of the poll that the last update processed.
 
     void notice(const Event& event);
     void turn(Id set, bool on, bool only);
-    void hand(double now); // What waits, to the steps.
+    void hand(double now); // Passes the pending events to the steps.
     struct Wait {
         Id action;
         Source source;
         unsigned slot, part;
         double until;
-        std::vector<Analog> rest; // Where triggers and sticks were at first.
+        std::vector<Analog> rest; // Initial values of triggers and sticks.
         float wheel = 0;
     };
     std::optional<Wait> waiting;
     std::optional<Change> chosen;
     void hear(const Event& event);
-    void rebuilt(); // The controls are others now.
+    void rebuilt(); // Called after the bindings changed.
     [[nodiscard]] std::string text(const Binding& binding, Family family) const;
-    [[nodiscard]] std::size_t index(Id action, const char* question) const; // Or as many as there are.
+    [[nodiscard]] std::size_t index(Id action, const char* question) const; // Returns the number of actions when it is not found.
 };
 } // namespace engine::input

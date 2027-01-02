@@ -5,29 +5,29 @@ export type Doing = 'standing' | 'going' | 'waiting' | 'crossing' | 'arrived' | 
 export type Is = 'complete' | 'ends' | 'notLoaded' | 'none';
 export type Why = 'nothing' | 'unreachable' | 'noGround' | 'notLoaded';
 
-/** Who walks. */
+/** Dimensions and abilities of an agent. */
 export interface Body {
   /** @defaultValue 0.3 */
   radius: number;
   /** @defaultValue 1.8 */
   height: number;
   /**
-   * How high it climbs without a jump.
+   * Highest step without a jump, in metres.
    * @defaultValue 0.4
    */
   step: number;
   /**
-   * Radians. Ground that is steeper is no ground.
+   * Radians. Steeper surfaces are not walkable.
    * @defaultValue 0.87
    */
   slope: number;
   /**
-   * Its height when it crouches, for ways under low ceilings. 0 never crouches.
+   * Height when crouched, in metres, for passages under low ceilings. 0 never crouches.
    * @defaultValue 0
    */
   crouched: number;
   /**
-   * How far it jumps, in metres.
+   * Jump range, in metres.
    * @defaultValue 0
    */
   jumpAcross: number;
@@ -37,50 +37,61 @@ export interface Body {
    */
   jumpDown: number;
   /**
-   * Onto something, or over it.
+   * Onto an obstacle, or over it.
    * @defaultValue 0
    */
   jumpUp: number;
+  /**
+   * Metres per second. Maximum horizontal speed of a jump: a wider one goes higher instead.
+   * @defaultValue 5
+   */
+  runUp: number;
+  /**
+   * Metres per second. A jump is left out where walking between its ends takes no longer.
+   * @defaultValue 3.5
+   */
+  walking: number;
 }
 
 export interface Settings {
   get body(): Body;
   set body(value: Input<Body>);
   /**
-   * Up to 15 more, such as a dog or a giant. Each has ground of its own in the same world. See
-   * `Who.body`.
+   * Up to 255 more sizes of body, the range of `Who.body`. Each has its own ground in the same
+   * world.
    */
   get others(): readonly Body[];
   set others(value: readonly Input<Body>[]);
   /**
-   * Metres. How finely the ground is measured. 0 is a third of the smallest radius, or less when a
-   * low step and a steep slope need it.
+   * Metres. Horizontal size of a voxel. 0 is a third of the smallest radius, or less when a low step
+   * and a steep slope need it.
    * @defaultValue 0
    */
   cell: number;
   /**
-   * The same for heights. 0 is half a cell.
+   * Metres. Vertical size of a voxel. 0 is half a cell.
    * @defaultValue 0
    */
   rise: number;
   /**
-   * Cells on a side of the squares that are built and changed as one. 16 to 96.
+   * Cells per side of a tile, the unit of building and streaming. 16 to 96. Ground and obstacles can
+   * be 2,097,136 tiles from the origin in x and z, and at most 1,000 km.
    * @defaultValue 64
    */
   tile: number;
   /**
-   * Square metres. Smaller islands are left out, such as the top of a cupboard.
+   * Square metres. Smaller islands are left out.
    * @defaultValue 0.64
    */
   smallest: number;
   /**
-   * Polygons that one update() goes through, for the paths of find() and of crowds.
+   * Maximum number of polygons searched per update(), for find() and for crowds.
    * @defaultValue 2000
    */
   searched: number;
 }
 
-/** What different walkers may do and like. */
+/** Permissions and preferences of an agent in a search. */
 export interface Who {
   /**
    * 0 is `Settings.body`, and 1 the first of `Settings.others`.
@@ -88,33 +99,33 @@ export interface Who {
    */
   body: number;
   /**
-   * The price of a metre where it has to crouch, times that of the ground.
+   * Cost factor per metre where it has to crouch.
    * @defaultValue 2
    */
   crouching: number;
   /**
-   * The price of a jump, times the seconds that it takes. `never` does not jump.
+   * Cost factor per second of a jump.
    * @defaultValue 2
    */
   jumping: number;
   /**
-   * One bit for each key. Doors that are closed open for these.
+   * One bit per key. A closed door with one of these keys can be passed.
    * @defaultValue 0
    */
   keys: number;
-  /** One bit for each kind of link that it can use. All of them, if you do not say. */
+  /** One bit per kind of link that it can use. All by default. */
   links: number;
   /**
-   * Metres in a second, to weigh the seconds of a link against a walk around.
+   * Metres per second. Weighs the seconds of a link against a detour on foot.
    * @defaultValue 3.5
    */
   speed: number;
 }
 
-/** How far from a point its ground may be. */
+/** Search range from a point to its ground. */
 export interface Reach {
   /**
-   * Metres to any side.
+   * Metres, horizontally.
    * @defaultValue 1
    */
   side: number;
@@ -130,7 +141,7 @@ export interface Reach {
   down: number;
 }
 
-/** A way that is no ground: a jump, a ladder, a lift. */
+/** A connection that is not ground, such as a ladder, a jump or a lift. */
 export interface LinkSettings {
   /** @defaultValue [0, 0, 0] */
   get from(): Vector3Tuple;
@@ -139,12 +150,12 @@ export interface LinkSettings {
   get to(): Vector3Tuple;
   set to(value: Vec3);
   /**
-   * How long it takes. The search weighs it against walking.
+   * Duration of the crossing. The search weighs it against walking.
    * @defaultValue 1
    */
   seconds: number;
   /**
-   * Your number below 32, for `Who.links`.
+   * Defined by the caller, below 32. For `Who.links`.
    * @defaultValue 0
    */
   kind: number;
@@ -154,7 +165,7 @@ export interface LinkSettings {
    */
   both: boolean;
   /**
-   * How many of a crowd can be on it at once, all in one direction.
+   * Maximum number of crowd members on it at once, all in one direction.
    * @defaultValue 1
    */
   room: number;
@@ -169,7 +180,7 @@ export interface LinkSettings {
    */
   gap: number;
   /**
-   * Seconds that one usually stands there first, for a lift or a ship. Only the search counts them.
+   * Typical waiting time in front of it, in seconds, for a lift or a ship. Only the search uses it.
    * @defaultValue 0
    */
   wait: number;
@@ -177,7 +188,7 @@ export interface LinkSettings {
 
 export interface Stats {
   /**
-   * Squares with ground, of all bodies.
+   * Tiles with ground, of all bodies.
    * @defaultValue 0
    */
   readonly tiles: number;
@@ -187,12 +198,12 @@ export interface Stats {
    */
   readonly polygons: number;
   /**
-   * Parts of the ground with no way between them.
+   * Unconnected parts of the ground.
    * @defaultValue 0
    */
   readonly islands: number;
   /**
-   * Stretches of an edge from which somebody can jump, of all bodies.
+   * Segments of edges with a possible jump, of all bodies.
    * @defaultValue 0
    */
   readonly jumps: number;
@@ -202,12 +213,12 @@ export interface Stats {
    */
   readonly waiting: number;
   /**
-   * Polygons that the last update() went through for paths.
+   * Polygons searched in the last update().
    * @defaultValue 0
    */
   readonly searched: number;
   /**
-   * How often update() ran.
+   * Number of calls of update().
    * @defaultValue 0
    */
   readonly step: number;
@@ -223,32 +234,33 @@ export interface AgentSettings {
   get at(): Vector3Tuple;
   set at(value: Vec3);
   /**
-   * 0 is that of its body, which is `Who.body`. It cannot be more.
+   * Metres. 0 takes the radius of its body (`Who.body`), which is also the maximum.
    * @defaultValue 0
    */
   radius: number;
   /**
-   * Metres in a second.
+   * Metres per second.
    * @defaultValue 3.5
    */
   speed: number;
   /**
-   * Of the speed, where it has to crouch.
+   * Fraction of `speed` where it has to crouch.
    * @defaultValue 0.5
    */
   creep: number;
   /**
-   * Metres in a second, for each second. Also how it stops.
+   * Metres per second squared, also for braking.
    * @defaultValue 8
    */
   acceleration: number;
   /**
-   * Radians in a second, for `facing`.
+   * Radians per second, for `facing`.
    * @defaultValue 12
    */
   turning: number;
   /**
-   * Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
+   * Priority in avoidance: lighter agents yield to heavier ones. At 1000 it yields to nobody, for
+   * example the player.
    * @defaultValue 1
    */
   weight: number;
@@ -264,7 +276,7 @@ export interface AgentSettings {
    */
   crosses: boolean;
   /**
-   * Your number for it. The crowd only hands it back.
+   * Caller-defined value. The crowd only returns it.
    * @defaultValue 0
    */
   tag: number;
@@ -272,12 +284,12 @@ export interface AgentSettings {
 
 export interface Go {
   /**
-   * How near is there, in metres.
+   * Distance to the goal that counts as arrival, in metres.
    * @defaultValue 0.1
    */
   stop: number;
   /**
-   * Of the speed: .4 to stroll.
+   * Factor on the speed, for example .4 to stroll.
    * @defaultValue 1
    */
   pace: number;
@@ -285,22 +297,23 @@ export interface Go {
 
 export interface CrowdSettings {
   /**
-   * How many members it takes.
+   * Maximum number of members.
    * @defaultValue 4096
    */
   most: number;
   /**
-   * So many next to look() avoid others with full care. Without look() all do.
+   * Number of agents nearest to look() with full avoidance. Without look() all have it.
    * @defaultValue 50
    */
   near: number;
   /**
-   * So many after them do it with less care. All others only keep out of each other.
+   * Number of agents after those with reduced avoidance. All others use the fewest neighbours and
+   * the lowest update rate.
    * @defaultValue 200
    */
   middle: number;
   /**
-   * How much they like to pass each other on the right.
+   * Weight of the preference to pass each other on the right.
    * @defaultValue 0.75
    */
   sideways: number;
@@ -312,7 +325,7 @@ export interface Picture {
   get eye(): Vector3Tuple;
   set eye(value: Vec3);
   /**
-   * From the eye.
+   * Metres from the eye.
    * @defaultValue 40
    */
   distance: number;
@@ -323,7 +336,7 @@ export interface Picture {
   /** @defaultValue true */
   obstacles: boolean;
   /**
-   * Whose ground. See `Who.body`.
+   * Body whose ground is drawn. See `Who.body`.
    * @defaultValue 0
    */
   body: number;
@@ -341,15 +354,15 @@ export interface Room {
 
 export interface VolumeSettings {
   /**
-   * Of a ball around the whole body. It nowhere touches the level, nor leaves the rooms.
+   * Metres. Bounding sphere of the body. Routes keep it clear of the level and inside the rooms.
    * @defaultValue 0.5
    */
   radius: number;
   get rooms(): readonly Room[];
   set rooms(value: readonly Input<Room>[]);
   /**
-   * Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and four cells
-   * are always found, and of two cells if they lie along x, y and z.
+   * Metres. Size of a voxel. 0 is half the radius. Gaps of two radii and four cells are always
+   * found, and of two radii and two cells if they lie along x, y and z.
    * @defaultValue 0
    */
   cell: number;
@@ -359,7 +372,7 @@ export interface VolumeSettings {
    */
   built: boolean;
   /**
-   * Places that one `Map.update`() goes through for find() and for flocks.
+   * Maximum number of nodes searched per `Map.update`(), for find() and for flocks.
    * @defaultValue 500
    */
   searched: number;
@@ -367,12 +380,12 @@ export interface VolumeSettings {
 
 export interface VolumeStats {
   /**
-   * Of 64 cells on a side, that are there.
+   * Loaded cubes, of 64 cells per side.
    * @defaultValue 0
    */
   readonly cubes: number;
   /**
-   * Parts with no way between them. The inside of a closed house or rock is one too.
+   * Unconnected parts, including closed interiors.
    * @defaultValue 0
    */
   readonly islands: number;
@@ -382,7 +395,7 @@ export interface VolumeStats {
    */
   readonly waiting: number;
   /**
-   * Places that the last update went through for routes.
+   * Nodes searched in the last update.
    * @defaultValue 0
    */
   readonly searched: number;
@@ -392,33 +405,33 @@ export interface VolumeStats {
 
 export interface FlyerSettings {
   /**
-   * The middle of its body.
+   * Centre of its body.
    * @defaultValue [0, 0, 0]
    */
   get at(): Vector3Tuple;
   set at(value: Vec3);
   /**
-   * 0 is that of the volume. It cannot be more.
+   * Metres. 0 takes the radius of the volume, which is also the maximum.
    * @defaultValue 0
    */
   radius: number;
   /**
-   * Metres in a second.
+   * Metres per second.
    * @defaultValue 6
    */
   speed: number;
   /**
-   * Metres in a second, for each second. Also how it stops, and how narrow its curves are.
+   * Metres per second squared, also for braking. Limits how narrow its curves are.
    * @defaultValue 10
    */
   acceleration: number;
   /**
-   * Radians in a second, for `facing`.
+   * Radians per second, for `facing`.
    * @defaultValue 6
    */
   turning: number;
   /**
-   * Lighter ones make way for heavier ones. 1000 makes way for nobody.
+   * Priority in avoidance: lighter agents yield to heavier ones. At 1000 it yields to nobody.
    * @defaultValue 1
    */
   weight: number;
@@ -428,7 +441,7 @@ export interface FlyerSettings {
    */
   driven: boolean;
   /**
-   * Your number for it. The flock only hands it back.
+   * Caller-defined value. The flock only returns it.
    * @defaultValue 0
    */
   tag: number;
@@ -436,12 +449,12 @@ export interface FlyerSettings {
 
 export interface FlockSettings {
   /**
-   * How many members it takes.
+   * Maximum number of members.
    * @defaultValue 4096
    */
   most: number;
   /**
-   * How much they like to pass each other on the right.
+   * Weight of the preference to pass each other on the right.
    * @defaultValue 0.5
    */
   sideways: number;
@@ -486,6 +499,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['jumpAcross', 'f32'],
     ['jumpDown', 'f32'],
     ['jumpUp', 'f32'],
+    ['runUp', 'f32'],
+    ['walking', 'f32'],
   ]],
   ['Settings', [
     ['body', 'struct', 'Body'],

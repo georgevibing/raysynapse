@@ -17,7 +17,7 @@
 // picture-steps.hpp go on from there.
 namespace engine::gpu::passes::frame {
 
-// For a hook that an API has no use for.
+// For a hook that an API does not use.
 struct Nothing {
     template<class... Given> constexpr void operator()(Given&&...) const {}
 };
@@ -29,28 +29,28 @@ struct Content {
     const Packet& packet;
     const mixed::Camera& camera;
     mixed::Recording& work;
-    const scene::Shaders &shaders, &lobed; // For the sun, shadows and skin, and for what the camera shades.
+    const scene::Shaders &shaders, &lobed; // `shaders`: for the sun, shadows and skin. `lobed`: for what the camera shades.
 
     Solids& solids;
     scene::Draws opaque;                   // Without the thin parts.
     const Thin& thin;
     bool overlay;                          // The strips of the thin parts draw over the finished picture instead.
     scene::Draws blended;
-    std::span<const std::uint8_t> seeing;  // Which shaders of a game read what is behind them.
+    std::span<const std::uint8_t> seeing;  // Which host shaders read what is behind them.
 
-    // How it draws, as somebody has measured it on this API.
+    // Draw order options, chosen per API from measurements.
     scene::Early early;
     scene::Capture capture;
     scene::Blending blending;
 
-    // Lists that the steps fill. An adapter keeps them, so that a frame allocates nothing.
-    transparency::Lists& late;             // Empty but for the skin of an adapter that sorts it out beforehand.
+    // Lists that the steps fill. The backend keeps them, to avoid allocations per frame.
+    transparency::Lists& late;             // Empty except for skin, on a backend that sorts it out in advance.
     detail::ReceiverDraws& receivers;
     visibility::Rounds& rounds;
     FrameStats::Totals* counts;
 };
 
-// What follows joints in this frame, and who lends its vertices. See scene::pose().
+// What is deformed in this frame, and the buffer with its vertices. See scene::pose().
 template<class Tail, class All>
 struct Pose {
     bool skins, bends;
@@ -58,88 +58,88 @@ struct Pose {
     All all;
 };
 
-// The effects, and the work that the view has planned for them before its first command.
+// The effects, and the work that the view planned for them before its first command.
 template<class Gpu, class Clusters, class Settings, class Sky, class Rain, class Picks, class Trace, class Bounce, class Posing>
 struct Effects {
     const Settings& settings;
     ViewEffects<Gpu>& parts;               // See effect-set.hpp.
     SceneEffects<Gpu, Clusters>& kept;
-    Has has;                               // Lights, bounce light, pages and the sun. The rest follows from this view.
+    Has has;                               // Lights, bounce light, pages and the sun. The rest is derived from this view.
 
-    Sky* sky;                              // Null without an open one.
-    Rain* rain;                            // Null in a game without weather.
+    Sky* sky;                              // Null without an open sky.
+    Rain* rain;                            // Null without weather.
     Picks* picks;                          // Null while no clusters draw.
-    Trace* trace;                          // Of reflections, with what it keeps for this view. Both can be null in a view without any.
+    Trace* trace;                          // Reflections, with their state for this view. Both can be null in a view without reflections.
     typename Trace::View* traced;
-    unsigned turn;                         // Of the two histories, the one that this frame writes.
+    unsigned turn;                         // Index of the history that this frame writes.
 
-    const detail::VolumeFrame& smoke;      // It has asked for its memory.
+    const detail::VolumeFrame& smoke;      // Its memory is already requested.
     volume::Pending& gas;
     fog::Pending& mist;
     const Bounce& bounce;
     Posing pose;                           // A Pose.
-    typename Gpu::Target picture;          // The colour of the camera, for effects that draw on it.
-    rhi::Piece<Gpu> pageTable{};           // Of the shadow pages. Direct3D 12 alone keeps it with the lights.
+    typename Gpu::Target picture;          // Colour of the camera, for effects that draw on it.
+    rhi::Piece<Gpu> pageTable{};           // Of the shadow pages. Only Direct3D 12 stores it with the lights.
 };
 
-// What every API does in its own way.
+// What each API implements itself.
 template<class Before, class After, class DrawSky, class Strips, class Pages, class Above, class Reads, class Copied, class Copy, class Mirror,
          class Clouds, class Snapshot, class Masks>
 struct Hooks {
-    // before(step) and after(step) stand around every step. The first says whether there is work after all, and the second
-    // whether the view goes on.
+    // before(step) and after(step) run around every step. `before` returns whether the step has work, and `after` whether
+    // the view continues.
     Before before;
     After after;
-    DrawSky drawSky;   // drawSky(mirrored): what stands behind the surfaces of an open place.
+    DrawSky drawSky;   // drawSky(mirrored): the background of an open scene.
     Strips strips;     // strips(on), see scene::thin().
     Pages pages;       // pages(): scene::shadowPages() with the view of the pages.
     Above above;       // See scene::air().
     Mirror mirror;     // mirror(loans), see scene::reflections().
     Clouds clouds;     // clouds(): over the solid scene.
-    Reads reads;       // reads(behind) and copied(), see scene::front(). In the end nothing is behind.
+    Reads reads;       // reads(behind) and copied(), see scene::front(). The last call has nothing behind.
     Copied copied;
     Copy copy;         // copy(distance): scene::copy() with the images of the copy.
-    Snapshot snapshot; // snapshot() and masks(): what an upscaler takes before and after what stands in front.
+    Snapshot snapshot; // snapshot() and masks(): what an upscaler stores before and after the blended surfaces.
     Masks masks;
 };
 
-// What only some APIs do. A new one starts without all of it, and gives what it turns out to need.
+// What only some APIs implement. All of it is optional.
 //
-//                        Direct3D 12   browser   Vulkan
-//   hits                      x                            The probes and occlusion can follow hardware rays.
-//   trees, rays, posed        x                    x       So can shadows, whose trees hold the pose of this frame.
-//   adjust                    x                            Two experiments, off by default, hide a word in the constants.
-//   tested                                         x       The object test ends inside the pass of the camera.
-//   behind, apart                                  x       A card that blends all targets of a pass alike changes the pass
-//   covered, later                                 x       behind the sky, and draws emitters in one more at the end.
-//   all                                   x                It measures time by passes, so the name says all that one holds.
+//                        Direct3D 12   WebGPU   Vulkan
+//   hits                      x                           Probes and occlusion can use hardware rays.
+//   trees, rays, posed        x                   x       Shadows can too. Their trees hold the pose of this frame.
+//   adjust                    x                           Two opt-in experiments store a flag in the constants.
+//   tested                                        x       The object test ends inside the camera pass.
+//   behind, apart                                 x       A device without independent blending changes the camera pass
+//   covered, later                                x       after the sky, and draws emitters in another pass at the end.
+//   all                                  x                Timings are per pass, so the label names all of its content.
 template<class Hits = Nothing, class Trees = Nothing, class Rays = Nothing, class Posed = Nothing, class Adjust = Nothing, class Tested = Nothing,
          class Behind = Nothing, class Covered = Nothing>
 struct Own {
-    Hits hits{};       // hits(): the three buffers of hardware rays for this step, or nothing. `before` can make them.
-    Trees trees{};     // trees(): the ray structures of the camera and of traced shadows.
+    Hits hits{};       // hits(): the three buffers of hardware rays for this step, or none. `before` can create them.
+    Trees trees{};     // trees(): the acceleration structures of the camera and of traced shadows.
     Rays rays{};       // rays(): traced shadows, see scene::shadowRays().
-    Posed posed{};     // posed(moved): the vertices of this frame are there.
-    Adjust adjust{};   // adjust(numbers): the constants of light points and of occlusion.
-    Tested tested{};   // tested(): the solid surfaces have drawn.
-    Behind behind{};   // behind(keeps): the sky has drawn, and fog comes next. `keeps`: a later pass needs the depth.
-    Covered covered{}; // covered(keeps): in the last place of what stands in front, and before it closes.
-    bool apart = false; // The pass of the camera ends behind the sky, and another one goes on.
+    Posed posed{};     // posed(moved): the vertices of this frame are written.
+    Adjust adjust{};   // adjust(constants): for light points and occlusion.
+    Tested tested{};   // tested(): the solid surfaces are drawn.
+    Behind behind{};   // behind(keeps): the sky is drawn and fog comes next. `keeps`: a later pass needs the depth.
+    Covered covered{}; // covered(keeps): after all blended surfaces, before the pass closes.
+    bool apart = false; // The camera pass ends after the sky, and another pass continues.
     bool later = false; // covered() needs the camera depth.
-    const char* all = "Opaque"; // The pass of the camera when the blended surfaces share it.
+    const char* all = "Opaque"; // Label of the camera pass when the blended surfaces share it.
 };
 
-// All that an adapter gives for the body, in four parts. Nothing in it outlives the walk.
+// Everything that a backend provides for the frame, in four parts. Used only during the call.
 template<class Content, class Effects, class Hooks, class Own = frame::Own<>>
 struct Body {
     Content content;
     Effects effects;
     Hooks hooks;
     Own own{};
-    std::uint64_t solved = 0; // Returned: what scene::bounce() used behind its grid.
+    std::uint64_t solved = 0; // Returned: scratch bytes that scene::bounce() used behind its grid.
 };
 
-// Records a view up to its finished scene and closes its last pass. False when it ends early.
+// Records a view up to its finished scene and closes its last pass. Returns false if it ends early.
 template<Api api, scene::RunsEffects View, class On>
 [[nodiscard]] bool record(View& view, On& on) {
     using rhi::Look;
@@ -154,9 +154,9 @@ template<Api api, scene::RunsEffects View, class On>
     const glm::uvec2 area{packet.temporal.width, packet.temporal.height};
     const bool copies = now.surfaces.copies.first, blurs = now.surfaces.scatter == ScatterMode::blur;
     const bool cloudy = now.opened && now.pictured && effects.sky->marched();
-    // Something reads the finished solid surfaces or covers them all.
+    // Something reads the finished solid surfaces, or covers all of them.
     const bool split = copies || blurs || cloudy || effects.smoke.any() || content.camera.view.upscale;
-    const bool keeps = own.later || content.camera.keepsDepth(false); // The depth of the camera, until the end of the scene.
+    const bool keeps = own.later || content.camera.keepsDepth(false); // Keeps the camera depth until the end of the scene.
     const auto hits = [&]() -> std::span<const typename View::Gpu::Source> {
         if constexpr (std::is_void_v<decltype(own.hits())>)
             return {};
@@ -250,11 +250,11 @@ template<Api api, scene::RunsEffects View, class On>
                 },
                 [&] { effects.parts.fog.background(view.scene(), content.camera.view.reverse); },
                 [&] { effects.rain->background(view.scene(), view.samples(), content.camera.view.reverse); });
-            if (split) // Otherwise the blended surfaces go on in this pass.
+            if (split) // Otherwise the blended surfaces continue in this pass.
                 view.close();
             return;
         }
-        case Step::skin: // Where something has read the depth of the camera, every one of these has written its own first.
+        case Step::skin: // If a pass has read the camera depth, all skin surfaces have written theirs before.
             return scene::skin(view, content.shaders, content.late.skin, counts, effects.parts.scatter, packet.scatter, numbers.vp, area,
                                effects.picture);
         case Step::snapshot: return hooks.snapshot();

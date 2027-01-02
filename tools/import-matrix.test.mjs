@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Automated glTF 2.0 import support matrix tests:
 // - Verifies every fixture in IMPORT_MATRIX against decoded SCENE002/SKIN0002 bytes.
-// - Derives both Game status and Browser viewer drop (pack-glb.mjs) status from the live runs (I5, I6).
+// - Derives both Game status and Browser viewer drop (pack-glb.mjs) status from the live runs.
 // - Verifies full report parity (refusals, clips, notes, dropped, frozen, leftOut) between the
 //   browser viewer ("In a game" via model-report.mjs) and the game importer (engine/animation/model.mjs).
 // - Verifies docs/import-support.md matches the live-derived table verbatim (zero drift).

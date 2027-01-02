@@ -29,7 +29,7 @@ export function modelKind(bytes, name = '') {
 
 const plain = (path) => path.replaceAll('\\', '/');
 const last = (path) => plain(path).split('/').at(-1);
-/** Where a file that a model names can be, nearest first. The names in a model are often from another computer. */
+/** Candidate paths of a file that a model names, nearest first. The stored path is often from another computer. */
 export function places(files, model) {
   const out = [], stem = last(model).replace(/\.\w+$/, '');
   for (const file of files.map(plain).filter(Boolean)) if (!/^(?:\/|\w+:)/.test(file)) out.push(file.replace(/^(?:\.\/)+/, ''));
@@ -38,7 +38,7 @@ export function places(files, model) {
   return [...new Set(out)];
 }
 
-/** Read files next to a model on this computer. Upper and lower case do not have to match. */
+/** Read files next to a model on this computer. Case-insensitive. */
 export function beside(model) {
   return async (path) => {
     let at = dirname(model);
@@ -54,17 +54,17 @@ export function beside(model) {
     try {
       return readFileSync(at);
     } catch {
-      return null; // A folder.
+      return null; // A directory.
     }
   };
 }
 
 const padded = (size) => Math.ceil(size / 4) * 4;
-/** The file of a glTF JSON and its parts, each a Uint8Array that starts at a multiple of four. */
+/** A GLB from a glTF JSON and its chunks, each a Uint8Array that starts at a multiple of four. */
 export function writeGlb(json, parts) {
   const size = parts.reduce((sum, part) => sum + padded(part.length), 0);
   json.buffers = size ? [{ byteLength: size }] : undefined;
-  for (const [key, value] of Object.entries(json)) if (Array.isArray(value) && !value.length) delete json[key]; // glTF has no empty lists.
+  for (const [key, value] of Object.entries(json)) if (Array.isArray(value) && !value.length) delete json[key]; // glTF does not allow empty arrays.
   const text = new TextEncoder().encode(JSON.stringify(json)), length = padded(text.length);
   const out = new Uint8Array(20 + length + (size ? 8 + size : 0)), words = new DataView(out.buffer);
   [0x46546c67, 2, out.length, length, 0x4e4f534a].forEach((word, i) => words.setUint32(i * 4, word, true));
@@ -80,13 +80,13 @@ export function writeGlb(json, parts) {
   return out;
 }
 
-// The pictures of one model, each stored once.
+// Images of one model, each stored once.
 class Pictures {
   constructor(json, parts, name, read) {
     Object.assign(this, { json, parts, name, read, notes: [], found: [], files: new Map(), size: parts.reduce((sum, part) => sum + padded(part.length), 0) });
     Object.assign(json, { images: [], textures: [], samplers: [] });
   }
-  /** Find a picture by the names in the model, or take the bytes inside it. */
+  /** Find an image by the names in the model, or take the embedded bytes. */
   async find(files, inside) {
     const label = last(files.find(Boolean) ?? 'a picture');
     let bytes = inside?.length ? inside : null;
@@ -133,7 +133,7 @@ class Pictures {
     const { width, height, data } = PNG.sync.read(Buffer.from(bytes));
     return (picture.pixels = { width, height, data });
   }
-  /** Put a picture into the file. Returns the reference that a glTF material holds. */
+  /** Add an image to the file. Returns the glTF texture reference for a material. */
   use(picture, { move, clamp = [false, false] } = {}) {
     const { json } = this;
     if (picture.image === undefined) {
@@ -160,14 +160,14 @@ class Pictures {
   }
 }
 
-/** Some tools write more behind the end of a PNG, which its readers refuse. */
+/** Some tools write data after the end of a PNG, which decoders reject. */
 function pngOnly(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (let at = 8; at + 12 <= bytes.length; at += 12 + view.getUint32(at)) if (view.getUint32(at + 4) === 0x49454e44) return bytes.subarray(0, at + 12);
   return bytes;
 }
 
-// A picture at another size, bilinear and repeating.
+// Bilinear resize with repeat addressing.
 function resized(image, width, height) {
   if (image.width === width && image.height === height) return image.data;
   const out = new Uint8Array(width * height * 4);
@@ -182,7 +182,7 @@ function resized(image, width, height) {
     }
   return out;
 }
-/** Make a picture of several. fill(out, at, ...sources) writes one pixel. */
+/** Combine several images. fill(out, at, ...sources) writes one pixel. */
 function combined(images, fill) {
   const width = Math.max(...images.filter(Boolean).map((image) => image.width)), height = Math.max(...images.filter(Boolean).map((image) => image.height));
   const from = images.map((image) => image && resized(image, width, height)), data = new Uint8Array(width * height * 4);
@@ -190,7 +190,7 @@ function combined(images, fill) {
   return { width, height, data };
 }
 const luma = (data, at) => Math.round(data[at] * 0.2126 + data[at + 1] * 0.7152 + data[at + 2] * 0.0722);
-/** One number of a picture: the channel that the model names, or its brightness. */
+/** One channel of an image: the one that the model names, or the luminance. */
 const grey = ({ channel }) => (channel ? (data, at) => data[at + 'rgba'.indexOf(channel)] : luma);
 
 // The materials that scene.cpp and usd.mjs describe, as glTF materials.
@@ -207,13 +207,13 @@ async function finish(json, bin, name, read) {
   const material = async (m, textured) => {
     const map = (slot) => (textured && m[slot] !== null && found[m[slot]] ? m[slot] : null), title = m.name || 'A material';
     const surface = { metallicFactor: m.metal, roughnessFactor: m.roughness }, out = { name: m.name || undefined, pbrMetallicRoughness: surface };
-    // A picture takes the place of the colour. Many tools leave a grey there that they never show.
+    // A base colour map replaces the base colour. Many exporters leave a grey there that they ignore.
     const base = map('baseMap');
-    let picture = base === null ? null : found[base], alpha = m.opacity || 1; // Nobody draws a material that cannot be seen. Tools write 0 for "not used".
+    let picture = base === null ? null : found[base], alpha = m.opacity || 1; // An opacity of 0 is treated as unset, because exporters write it for an unused value.
     const cut = map('opacityMap');
     if (cut !== null && (base === null || alike(base, cut))) {
       const mask = await pictures.pixels(found[cut]), pixels = picture && (await pictures.pixels(picture));
-      // The mask is in the alpha of its picture, or in its brightness.
+      // The mask is in the alpha of its image, or in its luminance.
       const { channel } = maps[cut], value = grey(maps[cut]);
       let own = false;
       for (let i = 3; i < mask.data.length && !own && (channel ?? 'a') === 'a'; i += 4) own = mask.data[i] < 250;
@@ -230,7 +230,7 @@ async function finish(json, bin, name, read) {
           soft += a > 25 && a < 230;
         }
         if (clear && m.cutoff > 0) Object.assign(out, { alphaMode: 'MASK', alphaCutoff: m.cutoff });
-        else if (clear) out.alphaMode = soft * 80 > picture.pixels.data.length ? 'BLEND' : 'MASK'; // More than one pixel in twenty.
+        else if (clear) out.alphaMode = soft * 80 > picture.pixels.data.length ? 'BLEND' : 'MASK'; // Blended when more than 1 in 20 pixels is translucent.
         alpha = 1;
       }
     } else if (cut !== null) pictures.note(`${title}: The opacity map is placed differently from the colour map, so it is left out.`);
@@ -238,7 +238,7 @@ async function finish(json, bin, name, read) {
     if (picture) surface.baseColorTexture = pictures.use(picture, maps[base ?? cut]);
     surface.baseColorFactor = [...(picture ? (m.tint ?? [1, 1, 1]).map((x) => Math.min(Math.max(x, 0), 1)) : m.base), alpha];
 
-    // glTF keeps roughness in green and metal in blue of one picture.
+    // glTF stores roughness in green and metalness in blue of one image.
     const rough = map('roughnessMap'), gloss = rough === null ? map('glossMap') : null, metal = map('metalMap'), main = rough ?? gloss ?? metal;
     if (main !== null) {
       let packed;
@@ -260,7 +260,7 @@ async function finish(json, bin, name, read) {
     }
     const bumps = map('normalMap');
     if (bumps !== null) {
-      // Older files put a height map here. A normal map points up on average, so it is blue.
+      // Older files store a height map here. A tangent-space normal map has a mostly blue average.
       const { data } = m.normals ? { data: [] } : await pictures.pixels(found[bumps]);
       let red = 0, blue = 0;
       for (let i = 0; i < data.length; i += 4 * 7) {
@@ -272,7 +272,7 @@ async function finish(json, bin, name, read) {
     }
     const shade = map('occlusionMap');
     if (shade !== null) {
-      // glTF reads it from red.
+      // glTF reads occlusion from red.
       const value = grey(maps[shade]), elsewhere = 'gba'.includes(maps[shade].channel ?? 'r');
       out.occlusionTexture = pictures.use(elsewhere ? await once(`${found[shade].label} ${maps[shade].channel}`, async () => combined([await pictures.pixels(found[shade])], (data, at, a) => data.fill(value(a, at), at, at + 3).fill(255, at + 3, at + 4))) : found[shade], maps[shade]);
     }
@@ -292,7 +292,7 @@ async function finish(json, bin, name, read) {
   };
   json.materials = [];
   for (const m of materials) json.materials.push(await material(m, true));
-  // A mesh without a UV map cannot show pictures, and may share its material with one that can.
+  // A mesh without UVs cannot sample textures. It gets a copy of its material without them.
   const bare = new Map();
   for (const primitive of json.meshes.flatMap((mesh) => mesh.primitives)) {
     const index = primitive.material, made = json.materials[index];
@@ -333,7 +333,7 @@ async function scene(kind, bytes, name, read) {
   return { glb, notes: [...notes, ...more] };
 }
 
-// One mesh from plain lists of numbers.
+// One mesh from plain arrays.
 async function mesh({ positions, normals, uvs, colours, indices, picture }, name, read) {
   const json = { asset: { version: '2.0', generator: 'RaySynapse' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: last(name).replace(/\.\w+$/, ''), mesh: 0 }], accessors: [], bufferViews: [] };
   const parts = [];
@@ -361,7 +361,7 @@ async function mesh({ positions, normals, uvs, colours, indices, picture }, name
   return { glb: writeGlb(json, pictures.parts), notes: pictures.notes };
 }
 
-// The direction that a triangle faces, as long as twice its area.
+// Normal of a triangle, with twice its area as the length.
 const facing = (p, a, b, c) => {
   const [ux, uy, uz, vx, vy, vz] = [0, 1, 2].map((k) => p[b + k] - p[a + k]).concat([0, 1, 2].map((k) => p[c + k] - p[a + k]));
   return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
@@ -387,7 +387,7 @@ function readStl(bytes) {
     positions = Float32Array.from(found.slice(0, found.length - (found.length % 9)));
   }
   if (!positions.length) throw new ImportError('It holds no triangles.', fix);
-  // The normals in many files are wrong or zero. The corners say which way a triangle faces.
+  // Normals are often wrong or zero in these files. The winding gives the facing of a triangle.
   const normals = new Float32Array(positions.length);
   for (let i = 0; i < positions.length; i += 9) {
     const n = facing(positions, i, i + 3, i + 6);
@@ -467,7 +467,7 @@ function readPly(bytes) {
   const positions = gather(pick('x', 'y', 'z'), 3), indices = split ? null : Uint32Array.from(corners);
   let normals;
   if (pick('nx', 'ny', 'nz').includes(undefined)) {
-    // Smooth: every vertex faces the mean of its triangles, larger ones more.
+    // Smooth normals: the area-weighted mean of the adjacent triangles.
     const shared = new Float64Array(count * 3), points = gatherPoints(pick('x', 'y', 'z'), count);
     for (let i = 0; i < corners.length; i += 3) {
       const n = facing(points, corners[i] * 3, corners[i + 1] * 3, corners[i + 2] * 3);
@@ -492,14 +492,14 @@ function gatherPoints(fields, count) {
   return out;
 }
 
-// The extras of a scene and of its joints that carry what readVrm() found.
+// Key in the extras of a scene and of its joints for the result of readVrm().
 export const LIVING = 'raysynapseLiving';
-// A VRM avatar is a .glb with more settings. Version 0 faces the other way.
+// A VRM avatar is a .glb with extensions. Version 0 faces the opposite direction.
 function vrm(bytes) {
   const json = glbJson(bytes);
   if (!json?.extensionsUsed?.some((name) => /^VRM/.test(name))) return null;
   const old = !!json.extensions?.VRM, ours = (name) => !/^VRM/.test(name);
-  // Its expressions and springs travel with the model to compileRig, which finds the joints by these numbers.
+  // Its expressions and springs go to compileRig, which finds the joints by these indices.
   const living = readVrm(json);
   if (living) {
     const mark = (node) => {

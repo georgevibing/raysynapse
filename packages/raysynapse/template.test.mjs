@@ -45,3 +45,14 @@ test('leaves have both sides', () => {
   const { out, in: back } = faces((build) => build.leaves(1, 50, 0.2, white));
   assert.deepEqual([out, back], [100, 100]);
 });
+
+test('the starter and the example can be walked by touch, with the controls that their pages draw', () => {
+  for (const [controls, page] of [['template/src/controls.ts', 'template/index.html'], ['../../examples/typescript/controls.ts', '../../examples/typescript/index.html']]) {
+    const [code, html] = [controls, page].map((file) => readFileSync(join(import.meta.dirname, file), 'utf8'));
+    assert.match(code, /^ *walk: .*'Touch\.stick'/m, controls);
+    for (const name of new Set(code.match(/Touch\.(?:stick|button\d+)/g))) assert.ok(html.includes(`data-input="${name}"`), `${page} has no element for ${name}`);
+    const knob = html.match(/#stick div \{([^}]*)\}/)?.[1] ?? '';
+    assert.match(knob, /transform: translate\(.*var\(--x, 0\).*var\(--y, 0\)/, `The knob of ${page} follows the finger`);
+    assert.doesNotMatch(knob, /transition/, `The knob of ${page} follows without a delay`);
+  }
+});

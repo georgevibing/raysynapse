@@ -16,8 +16,7 @@ using ParticleInput = particle::BatchInput<Resource>;
 // Context must outlive the batch. Submit all consumers before the next run,
 // load or teardown. Link engine::device, which has the functions.
 //
-// Every call copies what it gets, so the caller's memory is free when it
-// returns. New rules and poses reach the graphics card with the next run.
+// Every call copies its arguments. New rules and poses are uploaded with the next run.
 class ParticleBatch {
   public:
     static constexpr auto entries = particle::entries;

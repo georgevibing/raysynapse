@@ -6,8 +6,8 @@
 #include <optional>
 #include <string>
 
-// The nine programs of FSR 3.1 between a composed picture and its sharp result. reconstruction.hpp has their plan, their
-// histories and the notice of AMD, and ../upscaling/fsr31.hpp their bindings.
+// The nine programs of FSR 3.1 from the composed image to the sharp result. Their schedule, histories and the AMD licence
+// are in reconstruction.hpp, and their bindings in ../upscaling/fsr31.hpp.
 namespace engine::gpu::passes::reconstruction {
 namespace detail {
 using Tier = UpscaleFormatTier;
@@ -24,7 +24,7 @@ using Tier = UpscaleFormatTier;
     default: return rhi::Format::none;
     }
 }
-// The bindings of a program in the order of its sources: the constants of the frame come first.
+// The bindings of a program in the order of its sources, starting with the frame constants.
 struct Slots {
     std::array<rhi::Slot, 14> all{};
     unsigned count = 0;
@@ -58,7 +58,7 @@ struct Slots {
 
 inline constexpr auto imageCount = unsigned(std::ranges::count_if(allocations, [](const auto& own) { return own.levels != 0; }));
 inline constexpr auto bufferCount = unsigned(allocations.size()) - imageCount;
-// Where an allocation is among the images or among the buffers.
+// Index of each allocation among the images or the buffers.
 inline constexpr auto places = [] {
     std::array<unsigned, allocations.size()> made{};
     unsigned images = 0, buffers = 0;
@@ -66,16 +66,16 @@ inline constexpr auto places = [] {
         made[i] = allocations[i].levels ? images++ : buffers++;
     return made;
 }();
-// Zeros go over them again on a cut, while the other histories stay.
+// Cleared on a camera cut. The other histories are kept.
 [[nodiscard]] constexpr bool cut(Resource name) { return name == Resource::lumaSummary || name == Resource::previousAccumulation; }
 } // namespace detail
 
-// All memory of one size, for an adapter that counts it before it asks. The last image is an exposure of one.
+// All memory of one size, for a backend that computes it before the request. The last image is a constant exposure of one.
 struct Wanted {
     std::array<rhi::ImageDesc, detail::imageCount + 1> images{};
     std::array<rhi::BufferDesc, detail::bufferCount> buffers{};
 };
-// With `traced` a test can copy what each step leaves.
+// With `traced` a test can copy the output of each step.
 [[nodiscard]] inline Wanted wanted(UpscaleFormatTier tier, Extent render, Extent output, bool traced = false) {
     Wanted made;
     unsigned next = 0;
@@ -91,12 +91,12 @@ struct Wanted {
     return made;
 }
 
-// Once for a pipeline. A browser compiles them behind the programs of its first picture.
+// Created once for a pipeline. WebGPU compiles the programs after those of the first frame.
 template<rhi::EffectDevice Gpu>
 class Programs {
   public:
-    // The only place that chooses between the narrow and the wide formats. The adapter finds out whether programs can store
-    // into r8, r16f and rg16f. Bindings, files and images follow tier().
+    // Selects the narrow or the wide formats, from whether the device supports storage writes to r8, r16f and rg16f.
+    // Bindings, files and images follow tier().
     void create(Gpu& gpu, UpscaleFormatTier formats) {
         if (formats != UpscaleFormatTier::narrow && formats != UpscaleFormatTier::wide)
             throw std::invalid_argument("FSR needs a tier of formats");
@@ -109,9 +109,9 @@ class Programs {
         }
         tierOf = formats;
     }
-    // None before all of them were created.
+    // None until all programs are created.
     [[nodiscard]] UpscaleFormatTier tier() const { return tierOf; }
-    // Of all of them. No view may record before they are ready.
+    // The state of all programs. No view may record before they are ready.
     [[nodiscard]] rhi::Compiled state(Gpu& gpu) const {
         auto all = rhi::Compiled::ready;
         for (const auto& kernel : kernels)
@@ -131,16 +131,16 @@ class Programs {
     UpscaleFormatTier tierOf = UpscaleFormatTier::none;
 };
 
-// What the renderer lends for a frame. The programs read the first four and write all of the result, whose content before
-// that is gone. The colour has the render size and the result that of the output. The others are as large as `scene`.
+// Inputs from the renderer for a frame. The programs read the first four and overwrite the whole result. The colour has the
+// render size and the result the output size. The others have the size of `scene`.
 template<class Gpu>
 struct Loans {
     const typename Gpu::Lent &color, &depth, &motion, &masks, &result;
     Extent scene;
-    const typename Gpu::Lent* exposure = nullptr; // One texel. Without it the picture has its exposure already.
+    const typename Gpu::Lent* exposure = nullptr; // One texel. Null if the image is already exposed.
 };
 
-// The histories of one view. An adapter asks for a size, and accepts it in the frame in which its own images change to it.
+// The histories of one view. A backend requests a size, and accepts it in the frame in which its own images change to it.
 template<rhi::EffectDevice Gpu>
 class View {
     using Recorder = typename Gpu::Recorder;
@@ -149,8 +149,8 @@ class View {
     using State = rhi::State;
 
   public:
-    // Whether the memory of this size is there. A browser says that some frames later, so call it again until it does. What
-    // was accepted before goes on drawing, also after a no. The call after that one asks again.
+    // Whether the memory for this size is available. WebGPU answers some frames later, so repeat the call until then. The
+    // accepted size stays in use meanwhile and after a refusal. The next call after a refusal requests it again.
     [[nodiscard]] rhi::Fit prepare(Gpu& gpu, const Programs<Gpu>& programs, Extent render, Extent output, bool traced = false) {
         idle("Another size of FSR");
         if (now && now->fits(render, output)) {
@@ -170,9 +170,9 @@ class View {
             refused = next->memory.missing(), next.reset();
         return answer;
     }
-    // What the last no was about, as far as the API says it.
+    // The resource of the last refusal, if the API reports it.
     [[nodiscard]] const char* missing() const { return refused; }
-    // Frames go with the size of the last yes from now on, and start without a history.
+    // Switches to the last available size, without a history.
     void accept(Gpu& gpu) {
         idle("Another size of FSR");
         if (!next)
@@ -188,8 +188,8 @@ class View {
     [[nodiscard]] Extent render() const { return now ? now->plan.render : Extent{}; }
     [[nodiscard]] Extent output() const { return now ? now->plan.output : Extent{}; }
 
-    // Returns the ticket of this frame. Only submitted() makes its histories those that the next one reads.
-    // `after` sees each step when it is over.
+    // Returns the ticket of this frame. Its histories become valid for the next frame in submitted(). `after` is called
+    // after each step.
     std::uint64_t record(Gpu& gpu, Recorder& recorder, const Programs<Gpu>& programs, const Loans<Gpu>& loans, const fsr::Constants& camera,
                          auto&& after) {
         if (!now)
@@ -242,11 +242,11 @@ class View {
     std::uint64_t record(Gpu& gpu, Recorder& recorder, const Programs<Gpu>& programs, const Loans<Gpu>& loans, const fsr::Constants& camera) {
         return record(gpu, recorder, programs, loans, camera, [](Pass, unsigned) {});
     }
-    // One of these two for each ticket, before the next frame. They say whether it is the one that waits.
+    // Call one of these two for each ticket, before the next frame. Returns whether the ticket is the pending one.
     [[nodiscard]] bool submitted(std::uint64_t ticket) noexcept { return recording.submitted(ticket); }
     [[nodiscard]] bool discarded(std::uint64_t ticket) noexcept { return recording.discard(ticket); }
     [[nodiscard]] std::uint64_t pending() const noexcept { return recording.pending(); }
-    // The next frame shows another scene. It keeps the last colour and brightness, as AMD does.
+    // The next frame shows another scene. Previous colour and luminance are kept, as in the SDK of AMD.
     void reset() { recording.reset(); }
     // The upscaler is off.
     void release(Gpu& gpu) {
@@ -254,7 +254,7 @@ class View {
         next.reset();
         leave(gpu);
     }
-    // An own resource of a traced view, by its name.
+    // A resource of a traced view, by name.
     [[nodiscard]] const typename Gpu::Image& image(Resource name, unsigned previous) const { return now->image(index(name, previous)); }
     [[nodiscard]] const typename Gpu::Buffer& buffer(Resource name, unsigned previous) const { return now->buffer(index(name, previous)); }
 
@@ -267,14 +267,14 @@ class View {
         [[nodiscard]] const typename Gpu::Buffer& buffer(unsigned i) const { return memory.buffers[detail::places[i]]; }
         [[nodiscard]] const typename Gpu::Image& one() const { return memory.images.back(); }
     };
-    // Where the own images and buffers are while a frame records. All of them rest in `read` between two frames.
+    // States of the view's images and buffers during a frame. All of them are in `read` between frames.
     class Order {
       public:
         explicit Order(const Held& of) : held(of) { at.fill(State::read); }
         // The frame loaded this buffer, so it is open.
         void loaded(unsigned i) { opened[i] = true; }
         void next() { ++step; }
-        // What the next program does with one. It can write several levels of the same image.
+        // The access of the next program. It can write several levels of one image.
         void need(unsigned i, fsr::BindingKind kind) {
             if (std::exchange(seen[i], step) == step)
                 return;
@@ -336,7 +336,7 @@ class View {
         for (const auto& info : fsr::passes)
             tables[unsigned(info.pass)].create(gpu, 1, 2, detail::slots(info, tier), info.reductionConstants ? unsigned(sizeof(fsr::ReductionConstants)) : 0);
     }
-    // Everything of a new size, and on a cut what must not go on.
+    // Clears all resources of a new size, and on a camera cut those that must not persist.
     void clear(Gpu& gpu, Recorder& recorder, const Frame& frame, const Source& constants, Order& order) {
         const bool fresh = !frame.history.valid;
         if (fresh) {
@@ -359,7 +359,7 @@ class View {
         }, [&](unsigned i) {
             if (!fresh)
                 recorder.end();
-            // A copy in this list. What the processor writes would reach a browser's history even if the list never runs.
+            // A copy in this list. A queue write would change the history in WebGPU even if the list is never submitted.
             constexpr auto size = sizeof(fsr::Constants::startInfo);
             const auto from = gpu.part(constants, offsetof(fsr::Constants, startInfo), size);
             const std::array start{rhi::Piece<Gpu>{.from = &from, .size = size}};
@@ -382,7 +382,7 @@ class View {
     }
 
     std::optional<Held> now, next;
-    std::array<rhi::LiveTables<Gpu>, std::size(fsr::passes)> tables; // For both turns of the histories.
+    std::array<rhi::LiveTables<Gpu>, std::size(fsr::passes)> tables; // For both history indices.
     typename Gpu::Block block;
     Recording recording;
     const char* refused = nullptr;

@@ -1,6 +1,6 @@
 import { MeshoptEncoder } from 'meshoptimizer';
 
-// Vertices a GPU transforms for a list of triangles, with a first in, first out cache of 24.
+// Vertices a GPU transforms for a list of triangles, with a FIFO cache of 24 entries.
 export function transformed(indices, size = 24) {
   const seen = new Map();
   let count = 0;
@@ -9,14 +9,14 @@ export function transformed(indices, size = 24) {
   return count;
 }
 
-// The same triangles in an order that reuses vertices the GPU has just transformed. Vertices keep
-// their numbers and each triangle its winding. Returns the input when it is as good already.
+// Orders triangles for the post-transform vertex cache. Vertices keep their numbers and triangles their winding.
+// Returns the input when its order is at least as good.
 export async function orderTriangles(indices) {
   await MeshoptEncoder.ready;
   return reorder(indices);
 }
 
-// The same without waiting, once MeshoptEncoder.ready has settled.
+// Synchronous version, once MeshoptEncoder.ready has settled.
 export function reorder(indices) {
   if (indices.length < 6) return indices;
   const packed = Uint32Array.from(indices);

@@ -16,7 +16,7 @@ float noise(float2 p) {
     f = f * f * (3 - 2 * f);
     return lerp(lerp(hash(i), hash(i + float2(1, 0)), f.x), lerp(hash(i + float2(0, 1)), hash(i + 1), f.x), f.y);
 }
-// Eyes lose colours in the dark and see what is left in blue.
+// Blue shift of night vision (Purkinje effect).
 float3 nightEye(float3 color, float3 tint, float share) {
     return lerp(color, dot(color, float3(.24, .68, .08)) * tint, share);
 }

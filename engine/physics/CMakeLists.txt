@@ -1,4 +1,4 @@
-# Physics for games: bodies, characters, vehicles, joints and questions about the world. See docs/physics.md.
+# Rigid body physics: bodies, characters, vehicles, joints and queries. See docs/physics.md.
 set(warnings -Wall -Wextra -Wpedantic -Werror)
 if(MSVC)
     set(warnings /W4 /WX /utf-8)
@@ -8,7 +8,7 @@ include(jolt.cmake)
 add_library(engine-physics STATIC shapes.cpp world.cpp threads.cpp queries.cpp joints.cpp draw.cpp character.cpp vehicle.cpp save.cpp breakable.cpp water.cpp $<TARGET_OBJECTS:engine-jolt>)
 add_library(engine::physics ALIAS engine-physics)
 target_link_libraries(engine-physics PUBLIC engine::render)
-# What the two share: the settings that change how Jolt lays out its data and rounds its numbers.
+# Shared compile definitions that affect the data layout and the floating-point behaviour of Jolt.
 target_include_directories(engine-physics SYSTEM PRIVATE "${jolt_SOURCE_DIR}")
 target_compile_definitions(engine-physics PRIVATE $<TARGET_PROPERTY:engine-jolt,INTERFACE_COMPILE_DEFINITIONS>)
 target_compile_options(engine-physics PRIVATE ${warnings} $<TARGET_PROPERTY:engine-jolt,INTERFACE_COMPILE_OPTIONS>
@@ -28,7 +28,7 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME engine-physics-${test} COMMAND engine-physics-${test})
     endforeach()
-    if(TARGET engine-animation) # Characters that fall.
+    if(TARGET engine-animation) # Ragdolls.
         add_executable(engine-physics-ragdoll-tests ragdoll-tests.cpp)
         target_link_libraries(engine-physics-ragdoll-tests PRIVATE engine::physics engine::animation)
         target_compile_options(engine-physics-ragdoll-tests PRIVATE ${warnings})
@@ -37,7 +37,7 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME engine-physics-ragdoll-tests COMMAND engine-physics-ragdoll-tests)
     endif()
-    if(TARGET engine-stage) # Objects of a stage and levels.
+    if(TARGET engine-stage) # Scene objects and levels.
         add_executable(engine-physics-stage-tests stage-tests.cpp)
         target_link_libraries(engine-physics-stage-tests PRIVATE engine::physics engine::stage)
         target_compile_options(engine-physics-stage-tests PRIVATE ${warnings})

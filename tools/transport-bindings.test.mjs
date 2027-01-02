@@ -120,8 +120,8 @@ for (const [backend, extension, inspect] of [
     const stock = readFileSync(shaded);
     check(stock);
     assert.throws(() => check(readFileSync(plain)), /missing occlusion field/);
-    // Ninja tracks the selected Slang includes. The ordinary program must
-    // ignore this file, including an invalid edit while the trial is off.
+    // Ninja tracks the selected Slang includes. The ordinary program must ignore this file,
+    // including an invalid edit while the option is off.
     const untouched = stamp(plain), original = stamp(shaded);
     writeFileSync(panel, '#error "panel edit test"\n');
     build();

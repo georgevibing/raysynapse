@@ -13,32 +13,32 @@
 #include <utility>
 #include <vector>
 
-// What lies between the scene and an upscaler, whoever made that: the picture that it takes, the masks that tell it where not
-// to trust its history, and the draw that finishes its result. Without a result the same draw is the spatial filter.
-// bridge::Masks orders the steps around the blended surfaces of the scene.
+// The passes between the scene and an upscaler, independent of its vendor: its input image, the masks for invalid history
+// and the draw that finishes its result. Without a result, the same draw is the spatial filter. bridge::Masks orders the
+// passes around the blended surfaces of the scene.
 namespace engine::gpu::passes::upscale {
 using bridge::Constants, bridge::Extent;
 
-// The images that belong to the view. Its adapter makes them, counts them and lets go of them together with the upscaler, and
-// lends them to the steps below and to that upscaler. The second one is there for a view that compares pictures.
+// Images that belong to the view. The backend creates, counts and releases them together with the upscaler, and lends them
+// to the passes below and to that upscaler. `before` exists only for a view that compares images.
 enum class Picture : unsigned { composed, before, result, mask, count };
 struct Image {
     const char* label;
     rhi::Format format;
-    bool shown;         // As large as what the view shows, as the images of its camera are. Otherwise as what that draws of them.
-    bool stored, drawn; // How it is filled.
+    bool shown;         // At display resolution, like the images of the camera. Otherwise at render resolution.
+    bool stored, drawn; // Written as a storage image, and as a render target.
 };
 inline constexpr std::array images{
     Image{"Upscale composed color", rhi::Format::rgba16f, false, true, false},
     Image{"Upscale composite snapshot", rhi::Format::rgba16f, false, true, true},
-    Image{"Upscale sharp result", rhi::Format::rgba16f, true, true, true}, // Sharp light, and the depth of the surface in alpha.
+    Image{"Upscale sharp result", rhi::Format::rgba16f, true, true, true}, // Sharpened light, with surface depth in alpha.
     Image{"Upscale reactive/transparency mask", rhi::Format::rg8, true, false, true}, // The scene draws into it too.
 };
 static_assert(images.size() == unsigned(Picture::count));
 
-// What the steps use. `before` holds one thing after the other: the reflected light of the last frame, its clouds as this
-// frame lights them, and the scene without what is blended over it. The clouds follow, as upscaling::CloudInputs names them.
-// Only the upscaler itself reads the depth.
+// Resources of the steps. `before` is used in turn for the reflected light of the last frame, its clouds lit as in this
+// frame, and the scene without its blended surfaces. The clouds follow, in the order of upscaling::CloudInputs. Only the
+// upscaler itself reads the depth.
 enum class Resource : unsigned {
     frame, colour, motion, reflected, before, composed, result, exposure, sky, drift, high, air, fibres, cells, wide, optics, mask, shown, depth, count
 };
@@ -67,7 +67,7 @@ inline constexpr std::array reflections{frame, reflected, motion, before}, compo
     snapshot{frame, colour, motion, stores(Resource::before, 3)}, compose{frame, colour, motion, stores(Resource::composed, 3)},
     display{frame, colour, motion, result};
 inline constexpr std::array linear{frame, colour, motion, result, exposure};
-inline constexpr std::array coverage{frame}, remember{reflected}; // The first one needs nothing, but a table is never empty.
+inline constexpr std::array coverage{frame}, remember{reflected}; // `coverage` needs no resource, but a table must not be empty.
 inline constexpr std::array earlier{sky, drift, cloud(Resource::air, 0), cloud(Resource::fibres, 1), cloud(Resource::cells, 2),
                                     cloud(Resource::wide, 3), cloud(Resource::optics, 4), stores(Resource::before, 10)};
 inline constexpr std::array clouds{sky, drift, cloud(Resource::high, 0), cloud(Resource::before, 1),
@@ -82,13 +82,13 @@ struct Step {
     const char *file, *entry, *label;
     std::span<const Read> reads;
     std::span<const rhi::Slot> others{}; // Constants and samplers.
-    Resource into = Resource::count;     // What it draws into. One that stores says so in its reads.
+    Resource into = Resource::count;     // Its render target. A step with storage writes lists them in its reads.
     rhi::Format target = rhi::Format::none;
     rhi::Blend blend = rhi::Blend::none;
 };
 inline constexpr const char *vertexFile = "upscale-bridge-vs", *vertexEntry = "vsBridge";
-// In the order of a frame, which is that of Program. The scene blends its surfaces after the snapshot, and the upscaler comes
-// after `compose`.
+// In frame order, which is that of Program. The scene blends its surfaces after the snapshot, and the upscaler runs after
+// `compose`.
 inline constexpr std::array steps{
     Step{Program::reflections, "upscale-reflection-mask", "reflectionMask", "Upscale reflection masks", bindings::reflections, bindings::sizes,
          Resource::mask, rhi::Format::rg8, rhi::Blend::most},
@@ -100,7 +100,7 @@ inline constexpr std::array steps{
          rhi::Format::rg8, rhi::Blend::most},
     Step{Program::coverage, "upscale-reactive", "reactive", "Upscale compositor coverage", bindings::coverage, {}, Resource::mask,
          rhi::Format::rg8, rhi::Blend::most},
-    // The depth in alpha belongs to the snapshot and stays.
+    // Alpha holds the depth of the snapshot and is kept.
     Step{Program::remember, "upscale-reflection-snapshot", "reflectionSnapshot", "Upscale reflection snapshot", bindings::remember, {},
          Resource::before, rhi::Format::rgba16f, rhi::Blend::light},
     Step{Program::compose, "upscale-compose", "main", "Upscale compose", bindings::compose, bindings::sizes},
@@ -112,14 +112,14 @@ inline constexpr std::array steps{
 static_assert(steps.size() == unsigned(Program::count));
 [[nodiscard]] constexpr const Step& step(Program program) { return steps[unsigned(program)]; }
 
-// Which programs go together. The spatial filter takes the finish alone. Vulkan marks gas while the scene draws, without the
-// program for the coverage.
+// Groups of programs. The spatial filter needs the finish only. Vulkan marks gas during the scene draws, without the
+// coverage program.
 inline constexpr std::array finishes{Program::display, Program::linear};
 inline constexpr std::array masks{Program::reflections, Program::snapshot, Program::composite, Program::remember, Program::compose};
 inline constexpr std::array gas{Program::coverage};
 inline constexpr std::array clouds{Program::drift, Program::clouds}; // Only for an open sky.
 
-// How a step uses what it reads, in the words of the graph. An adapter lends each of them so.
+// How a step uses a resource, as a graph state. The backend lends it in that state.
 [[nodiscard]] constexpr graph::State state(const Step& step, const Read& read) {
     using enum rhi::BindingAccess;
     const auto stage = step.target == rhi::Format::none ? graph::Stage::compute : graph::Stage::fragment;
@@ -130,8 +130,8 @@ inline constexpr std::array clouds{Program::drift, Program::clouds}; // Only for
                                                                           : graph::Access::uniformRead, graph::Layout::general};
 }
 
-// What the steps take from the frame on each side of the blended surfaces, and around the upscaler, which has its own list. A
-// view without reflections or clouds uses less of it.
+// What the steps take from the frame before and after the blended surfaces, and around the upscaler, which has its own
+// list. A view without reflections or clouds uses less of it.
 struct Use {
     Resource of;
     Outside outside;
@@ -151,11 +151,11 @@ inline constexpr std::array aroundUpscaler{
     Use{Resource::composed, {"Composed picture", written, written, true}}, Use{Resource::result, {"Sharp picture", seen, seen}},
     Use{Resource::shown, {"Shown or linear picture", colour, colour, true}}};
 
-// What all views of a pipeline have in common.
+// Shared by all views of a pipeline.
 template<rhi::EffectDevice Gpu>
 class Programs {
   public:
-    // With `later` a browser compiles them behind the programs of the first picture. `state` says when they are there.
+    // With `later` WebGPU compiles them after the programs of the first frame. `state` reports when they are ready.
     void add(Gpu& gpu, std::span<const Program> some, bool later = false) {
         for (const auto program : some) {
             const auto& of = step(program);
@@ -177,7 +177,7 @@ class Programs {
             throw std::logic_error("This program of the upscaling was not created");
         return kernels[unsigned(program)];
     }
-    // Of all that were added.
+    // Of all programs that were added.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu) const {
         auto last = rhi::Compiled::ready;
         for (const auto& kernel : kernels)
@@ -196,9 +196,9 @@ class Programs {
     std::array<typename Gpu::Kernel, steps.size()> kernels;
 };
 
-// The steps of one view, with their tables and the clouds that its last frame drew. Each one asks its adapter for what it
-// uses: `lend(resource, state)` returns a Lent for a Resource and how the step uses it, in the words of the graph. What a step
-// draws into is a target that rests as such, except the kept picture, which `lend` has to hand over as well.
+// The steps of one view, with their tables and the clouds of its last frame. `lend(resource, state)` returns a Lent for a
+// Resource and the graph state in which the step uses it. Render targets rest in that state, except for the kept image,
+// which `lend` also has to provide.
 template<rhi::EffectDevice Gpu>
 class View {
   public:
@@ -209,7 +209,7 @@ class View {
     using CloudInputs = upscaling::CloudInputs<Source, Source>;
 
     View(Gpu& owner, const Programs<Gpu>& shared) : gpu(owner), programs(shared) {}
-    // Its tables, and for a view that compares pictures those for the clouds of an open sky.
+    // Creates the tables, including those for the clouds of an open sky if the view compares images.
     void create(bool compares) {
         using namespace bindings;
         if (!tables.ready()) {
@@ -228,7 +228,8 @@ class View {
         }
     }
     [[nodiscard]] bool ready() const { return tables.ready(); }
-    // Lets go of what the adapter lent, which keeps it until no frame reads it. The clouds start again. The tables stay.
+    // Forgets what the backend lent, which stays alive until no frame reads it. Resets the cloud history and keeps the
+    // tables.
     void release() {
         tables.release(0), skies.release(0);
         if (std::exchange(placed, false))
@@ -236,12 +237,12 @@ class View {
         inputs = {}, cut();
     }
 
-    // Before the blended surfaces: adds to the mask where reflected light has changed since the last frame, or the clouds.
+    // Call before the blended surfaces: marks where reflected light or the clouds have changed since the last frame.
     void reflections(Recorder& recorder, const auto& lend, const Target& mask, const Constants& area) {
         draw(recorder, Program::reflections, lend, mask, area.render, &area);
     }
-    // After the sky of this frame, which keeps its images until it plans the next one. A view that compares nothing has no
-    // place for the clouds of the last frame, so it can only take a sky without high ones.
+    // Call after the sky of this frame, which keeps its images until its next plan. A view that compares nothing cannot
+    // store the clouds of the last frame, so it accepts only a sky without high clouds.
     [[nodiscard]] bool take(const CloudInputs& of, bool compares) {
         inputs = {}, recorded = false;
         if (!of.active)
@@ -251,13 +252,13 @@ class View {
         inputs = of;
         return true;
     }
-    // Says whether it recorded anything. `cut` compares with nothing.
+    // Returns whether it recorded anything. `cut` ignores the history.
     bool drift(Recorder& recorder, const auto& lend, const Target& mask, const Constants& area, bool cut) {
         recorded = true;
         pending = inputs.active ? *inputs.high : detail::HighFrame{};
         if (!inputs.active)
             return false;
-        // This frame's light on the clouds of the last one, so only what moved differs.
+        // The clouds of the last frame in the light of this one, so that only motion makes a difference.
         const auto values = upscaling::cloudConstants(pending, last, inputs.used, valid && !cut);
         if (!values.mode.x)
             return false;
@@ -275,8 +276,8 @@ class View {
     }
     void snapshot(Recorder& recorder, const auto& lend, const Constants& area) { store(recorder, Program::snapshot, lend, area.render, &area); }
 
-    // After them: marks what they changed, and all that gas can reach. Then the reflected light of this frame takes the place
-    // of the kept picture.
+    // Call after the blended surfaces: marks what they changed and everything that gas can reach. The reflected light of
+    // this frame then replaces the kept image.
     void composite(Recorder& recorder, const auto& lend, const Target& mask, const Constants& area) {
         draw(recorder, Program::composite, lend, mask, area.render, &area);
     }
@@ -297,13 +298,13 @@ class View {
         draw(recorder, Program::remember, lend, before, area.render, nullptr);
     }
 
-    // What the upscaler takes, and what the view shows. `linear` leaves the display to the output pass.
+    // The input of the upscaler, and the displayed image. With `linear` the output pass does the tone mapping.
     void compose(Recorder& recorder, const auto& lend, const Constants& area) { store(recorder, Program::compose, lend, area.render, &area); }
     void finish(Recorder& recorder, const auto& lend, const Target& target, const Constants& area, bool linear) {
         draw(recorder, linear ? Program::linear : Program::display, lend, target, area.output, &area);
     }
 
-    // The clouds of this frame are those that the next one compares with, once the graphics card has it.
+    // Call after submission. The clouds of this frame are then the reference for the next one.
     void submitted() {
         if (std::exchange(recorded, false))
             last = pending, valid = true;
@@ -338,7 +339,7 @@ class View {
         };
         for (const auto& read : of.reads)
             sources[bound++] = read.of == Resource::drift                       ? drawn
-                               : read.of == Resource::result && !area->fromFsr ? sources[1] // The spatial filter reads the picture.
+                               : read.of == Resource::result && !area->fromFsr ? sources[1] // The spatial filter reads the scene image.
                                                                                : borrow(read.of, state(of, read));
         static_assert(bindings::display[1].of == Resource::colour && bindings::linear[1].of == Resource::colour);
         if (of.into == Resource::before)
@@ -357,11 +358,11 @@ class View {
     const Programs<Gpu>& programs;
     rhi::LiveTables<Gpu> tables, skies;
     typename Gpu::Block constants{};
-    Source drawn{};               // Where the constants of this frame are.
-    std::vector<rhi::Area> parts; // Of the gas in this frame. Its memory stays.
+    Source drawn{};               // The constants of this frame.
+    std::vector<rhi::Area> parts; // Screen areas of the gas in this frame. Reused to avoid allocations.
     CloudInputs inputs{};
     detail::HighFrame last{}, pending{};
-    bool placed = false; // The constants have their memory.
+    bool placed = false; // The constants are allocated.
     bool valid = false, recorded = false;
 };
 

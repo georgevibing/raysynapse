@@ -136,7 +136,7 @@ void poses(bool again) {
     same(w.frame(), "body60 drop", "A version without room gets new memory");
 }
 
-// A frame that is given up after it wrote its trees into a list.
+// A frame that is discarded after it recorded its builds.
 void lostFrames(bool again) {
     auto w = cast(again);
     w.casters[3].levels = w.simpler;

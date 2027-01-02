@@ -81,13 +81,13 @@ for (std::size_t i = 0; i < 9; ++i) path[4 * i + 2] = 255;
 drawn.paint(30, 41, 3, 3, path);
 ```
 
-`edit` replaces heights over a rectangle of samples; `paint` replaces weights. Both check everything first and change nothing on failure, so the last good terrain keeps drawing. The next `sync` sends only the drawn chunks whose vertices change.
+`edit` replaces heights over a rectangle of samples; `paint` replaces weights. Both check everything first, so the last good terrain keeps drawing on failure. The next `sync` sends only the drawn chunks whose vertices change.
 
 <a id="textured-layers"></a>
 
 ### Layers
 
-Up to four textured layers are blended per pixel by your weight map: red weighs layer 0, green layer 1, blue layer 2 and alpha layer 3. Each layer is an ordinary material with base colour, normal and ORM maps, plus the metres one repeat covers. The weight map is sampled per pixel, so a 1 m path keeps its width and contrast on coarse chunks.
+Your weight map blends up to four textured layers: red weighs layer 0, green layer 1, blue layer 2 and alpha layer 3. Each layer is an ordinary material with base colour, normal and ORM maps and its own [`Material::wetting`](rain-and-snow.md#say-how-a-material-takes-water), plus the metres one repeat covers. The map is sampled per pixel, so a 1 m path stays sharp on coarse chunks.
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -96,7 +96,7 @@ Up to four textured layers are blended per pixel by your weight map: red weighs 
 // CMake: engine_stage_terrain_layers(game), and quality.shaders lists gpu::terrainLayersShader.
 render::TerrainLayers layers;
 layers.textures = {grassColour, grassNormal, rockColour, rockNormal}; // Caller's images, any count.
-layers.layers.push_back({{.name = "grass", .roughness = .9f, .albedo = 0, .normal = 1}, 2}); // 2 m a repeat.
+layers.layers.push_back({{.name = "grass", .roughness = .9f, .albedo = 0, .normal = 1, .wetting = render::Wetting::foliage}, 2}); // 2 m a repeat.
 layers.layers.push_back({{.name = "rock", .roughness = .7f, .albedo = 2, .normal = 3}, 4});
 scene.materials.push_back({.name = "Ground", .shader = 0}); // Index of "terrain_layers" in Quality::shaders.
 render::TerrainScene drawn(scene, terrain, groundMaterial); // A terrain built with Heights::weights.
@@ -109,8 +109,9 @@ pipeline.paintTerrainLayers(groundMaterial, terrain, column, row, columns, rows)
 
 [Hills](../examples/hills/main.cpp) generates four layers in [ground.hpp](../examples/hills/ground.hpp).
 
-- **Maps.** Every layer has a map of each kind or none does, and maps of one kind share size, mip count and format. Normal and ORM maps must be linear. ORM is occlusion, roughness and metallic in red, green and blue. UASTC needs `ENGINE_BASIS_TRANSCODER`.
+- **Maps.** Every layer has a map of each kind or none does. Maps of one kind share size, mip count and format. Normal and ORM maps must be linear. ORM holds occlusion, roughness and metallic. UASTC needs `ENGINE_BASIS_TRANSCODER`.
 - **Weights.** The channels are normalized per pixel; where all are zero layer 0 shows. The weight map may be at most 8,192 samples a side.
+- **The ground's own material.** Its colour, maps, roughness, metalness and `wetting` have no effect under layers. Set them on each layer.
 - **When to call it.** Call `setTerrainLayers` at setup or on a loading screen, and again after recreating the pipeline. Use `paintTerrainLayers` during play.
 
 ### The cheap fallback: weights as vertex colours
@@ -150,7 +151,7 @@ It costs no texture or upload, but a thin path fades with distance. Without a ho
 - **Sun cascades under a low sun** leave a few dark specks on curved ground ([sun shadow limits](sun-shadows.md#limits)).
 - **Layers stretch on steep slopes,** twice as long at 60°, because maps are projected straight down. There is no triplanar projection. Use a separate cliff mesh where necessary.
 - **Layers repeat** every `tiling` metres. Paint variation into the weights.
-- **Layers are refused with** ray tracing, `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster` or `Quality::atmosphere`. At most four materials have layers in one pipeline. No UASTC layer has been drawn yet.
+- **Layers are refused with** ray tracing, `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster` or `Quality::atmosphere`. At most 32 materials have layers in one pipeline.
 - **Layers and other effects.** With [ambient occlusion](ambient-occlusion.md) layered ground gets no contact shade but still occludes other objects. Light probes on layered ground remain unverified.
 - **A custom pass** that draws layered terrain must bind the layers itself. [How it works](engineering/how-it-works.md#terrain) lists the steps.
 
@@ -166,7 +167,7 @@ Input errors throw `std::invalid_argument` naming the field and change nothing.
 - **An edit, paint or `sync` fails.** The terrain keeps drawing what it drew. A `sync` that the device rejects keeps the change and sends it on the next call.
 - **A second scene uses the same terrain.** It is refused naming the terrain. Build a second `Terrain`.
 - **The pipeline cannot take scene edits.** `Terrain chunks change through scene edits, which need Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false`. With the forward Device, `sync` does not compile.
-- **Layers are refused.** The message names the layer and the mismatch or the field the program does not draw, such as blending, emission or `lobes`. So are a terrain without weights, UASTC without the transcoder and a fifth layered material.
+- **Layers are refused.** The message names the layer and the mismatch or the field the program does not draw, such as blending, emission or `lobes`. So are a terrain without weights, UASTC without the transcoder and a 33rd layered material.
 - **The ground draws white.** Call `setTerrainLayers`, also after recreating the pipeline.
 - **The WebGPU device limit check fails.** Use a stock material.
 - **Turn layers off.** Give the ground a stock material.

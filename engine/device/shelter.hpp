@@ -1,6 +1,6 @@
 #pragma once
-// What keeps rain and snow away from the ground around a camera: which draws belong in the map of heights from above,
-// and when it has to be drawn again. GPU-free. The map itself is drawn by passes/falling.hpp.
+// Occlusion of precipitation around a camera: selects the draws of the top-down height map and decides when it must
+// be drawn again. GPU-free. The map itself is drawn by passes/falling.hpp.
 #include "../render/error-scale.hpp"
 #include "../render/renderer.hpp"
 #include "../render/shadow-pages.hpp"
@@ -13,18 +13,18 @@
 
 namespace engine::gpu::detail {
 
-// Follows every draw of the scene for all views. Whatever moves is left out until it has stood still for a while, so
-// a door that opens draws the map twice and a car that drives by never does.
+// Tracks every draw of the scene for all views. A moving draw is excluded until it has been static for a while. So
+// an opening door redraws the map twice, and a passing vehicle never does.
 class ShelterPlan {
   public:
     struct View {
         ShelterView place;
         std::vector<unsigned> draws;       // In the map, by draw ID.
         std::vector<render::Draw> ranges;  // Their triangles, by draw ID.
-        unsigned generation = 0;           // Counts up when the map has to be drawn. 0 before the first one.
-        unsigned seen = 0;                 // Generation of `objects` that it was made of.
+        unsigned generation = 0;           // Incremented when the map must be drawn. 0 before the first time.
+        unsigned seen = 0;                 // Generation of `objects` that it was built from.
     };
-    // Views between two looks at the scene, and looks that something must stand still for.
+    // Views between two scans of the scene, and the scans for which a draw must be static.
     static constexpr unsigned every = 8, settle = 6;
 
     void reset() { *this = {}; }
@@ -45,7 +45,7 @@ class ShelterPlan {
         for (unsigned i = 0; i < objects.size(); ++i)
             if (objects[i].rests() && box.intersects(objects[i].bounds))
                 next.push_back(i);
-        // A change far away is none here.
+        // Changes outside the range of the map are ignored.
         std::uint64_t stamp = 1469598103934665603ull;
         for (const auto id : next)
             stamp = mix(mix(stamp, id), objects[id].stamp);
@@ -66,7 +66,7 @@ class ShelterPlan {
     struct Object {
         std::uint64_t stamp = 0;
         render::Bounds bounds{};
-        unsigned rested = 0; // Looks since it last changed.
+        unsigned rested = 0; // Scans since it last changed.
         bool casts = false;
         [[nodiscard]] bool rests() const { return casts && rested >= settle; }
     };
@@ -106,7 +106,7 @@ class ShelterPlan {
             revision += (changed && was) || object.rests() != was;
         }
     }
-    // A texel is a hand wide, so any version of a mesh that stays within half of that will do.
+    // A texel is 12.5 cm wide, so any detail level with an error below half of that is sufficient.
     static void simplest(render::Draw& draw, const render::shadows::State& state, const glm::mat4& world) {
         if (state.levels.empty()) {
             if (state.indexCount)
@@ -128,7 +128,7 @@ class ShelterPlan {
     unsigned calls = 0, revision = 0;
 };
 
-// The camera of a view a frame ago.
+// Camera of a view in the last frame.
 struct WeatherEye {
     render::Perspective camera{};
     double seconds = 0;
@@ -136,18 +136,19 @@ struct WeatherEye {
     VeilTrack veil{};
     std::optional<glm::vec2> lastLean; // Last accepted direction of rain or snow in this view.
 };
-// What a view draws of the weather.
+// Weather inputs of one view.
 struct WeatherWork {
-    WeatherMediumFrame medium{}; // What is in the air. Its ambient light is still missing.
-    bool misty = false;          // Something is.
+    WeatherMediumFrame medium{}; // Airborne media. The ambient light is set later.
+    bool misty = false;          // `medium` is not empty.
     DropPlan drops{};
-    const ShelterPlan::View* shelter = nullptr; // Null while nothing falls and the ground is dry.
-    bool ground = false;                        // Surfaces are wet, dusty or under snow.
+    const ShelterPlan::View* shelter = nullptr; // Null without precipitation on dry ground.
+    bool ground = false;                        // Surfaces are wet, dusty or covered with snow.
     std::array<std::uint32_t, 16> header{};     // Of AIR_GROUND.
     glm::vec3 ambient{0};
 
-    // The same for a view that draws the clouds of `sky` itself. See rainOfClouds. shown.y: how much of them it takes from the
-    // picture of the whole sky instead. That has their rain on the far plane alone, so before surfaces the air keeps it.
+    // The same for a view that draws the clouds of `sky` itself. See rainOfClouds. shown.y: fraction of the clouds that
+    // comes from the whole-sky image instead. That image has their rain on the far plane only, so the medium in front
+    // of surfaces keeps it.
     [[nodiscard]] WeatherWork beside(const render::OpenSky& sky, glm::vec2 shown) const {
         auto work = *this;
         auto& air = work.medium.air;

@@ -79,7 +79,8 @@ Form meshOf(Address points, unsigned count, Address indices, unsigned corners, A
     const auto all = view<glm::vec3>(points, count);
     if (indices)
         return Form(mesh(all, view<std::uint32_t>(indices, corners), each));
-    // Three points a triangle. Corners at one place are one, so that nothing trips over the edge between two triangles.
+    // Three points a triangle. Merge equal corners, so that the mesh has shared edges and no ghost collisions between
+    // triangles.
     struct Hash {
         std::size_t operator()(const glm::vec3& p) const { return std::hash<float>()(p.x) * 31 * 31 + std::hash<float>()(p.y) * 31 + std::hash<float>()(p.z); }
     };

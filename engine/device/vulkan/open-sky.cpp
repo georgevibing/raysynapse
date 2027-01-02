@@ -11,7 +11,8 @@ constexpr auto written = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAG
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto readDepth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
-// Stars read the tables while their corners are placed, and copies take the light. The effects order compute and pixels only.
+// The vertex stage of the stars reads the tables, and copies read the light. The effects only add barriers for compute
+// and fragment shaders.
 void share(VkCommandBuffer cmd) {
     VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;

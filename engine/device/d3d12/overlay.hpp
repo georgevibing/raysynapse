@@ -1,6 +1,6 @@
 #pragma once
 
-// What the forward views and the debug shapes upload, and how others read a render target.
+// Upload memory of the forward views and debug shapes, and the view for sampling a render target.
 
 #include "display.hpp"
 #include "pipeline.hpp"

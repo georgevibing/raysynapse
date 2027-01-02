@@ -50,7 +50,7 @@ export function readGame(project, rules = GAME_RULES) {
   } catch (error) {
     fail('RS-IMPORT-GAME-JSON', `game.json is not valid JSON. ${error.message}`);
   }
-  // A misspelt key would otherwise be ignored without a word.
+  // Report a misspelt key instead of ignoring it.
   const only = (value, where, keys) => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('RS-IMPORT-GAME-VALUE', `In game.json ${where} must be a { } group.`);
     const extra = Object.keys(value).find((key) => !keys.includes(key));
@@ -100,6 +100,7 @@ export function readGame(project, rules = GAME_RULES) {
       need(values.roughness === undefined || number(values.roughness, R.roughness.min, R.roughness.max), where + ' "roughness"', 'a number from 0 to 1');
       need(values.metallic === undefined || number(values.metallic, R.metallic.min, R.metallic.max), where + ' "metallic"', 'a number from 0 to 1');
       need(values.glow === undefined || numbers(values.glow, 3, R.glow.min, R.glow.max), where + ' "glow"', 'three numbers from 0 to 65504');
+      need(values.wetting === undefined || R.wetting.includes(values.wetting), where + ' "wetting"', '"automatic", "sealed", "porous" or "foliage"');
       materials.push({ model: file, name, ...values });
     }
   }

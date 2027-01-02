@@ -205,7 +205,7 @@ void sizes() {
         up.size({95, 65}, {143, 97}), up.frame();
     require(gpu.alive() == both - own && !gpu.kept(), "One of many sizes keeps its memory");
 
-    // After a no the old size stays, and the next call asks again.
+    // After a refusal the old size stays in use, and the next call retries.
     const auto room = std::exchange(gpu.world->memory, gpu.bytes());
     const auto alive = gpu.alive();
     require(up.view.prepare(gpu, up.programs, half, full) == rhi::Fit::no && gpu.alive() == alive, "A no leaves something");
@@ -214,7 +214,7 @@ void sizes() {
     require(up.story() == programs("narrow", false), "A no costs the picture its history");
     gpu.world->memory = room;
     require(up.view.prepare(gpu, up.programs, half, full) == rhi::Fit::yes, "It asks again");
-    // Back to the size that draws. Nobody needs the other one any more.
+    // Back to the size in use. The other one is released.
     require(up.view.prepare(gpu, up.programs, {95, 65}, {143, 97}) == rhi::Fit::yes && gpu.alive() == alive, "A size that nobody accepted stays");
     up.view.accept(gpu);
     up.frame();

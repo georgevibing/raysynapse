@@ -48,7 +48,8 @@ struct Pen {
     }
 };
 constexpr float half = 3.14159265f;
-// The simple shapes inside of one, each from the centre of its own mass and with its scale. Jolt gives triangles only for these.
+// Collects the leaf shapes, each relative to its own centre of mass, with its scale. Jolt provides triangles only for
+// leaf shapes.
 template <class Leaf> void parts(const JPH::Shape& shape, const Pose& centre, JPH::Vec3 scale, Leaf&& leaf) {
     switch (shape.GetSubType()) {
     case JPH::EShapeSubType::StaticCompound:
@@ -122,12 +123,12 @@ void outline(Pen& pen, const JPH::Shape& shape, const Pose& centre, JPH::Vec3 sc
             JPH::uint corners[JPH::ConvexHullShape::cMaxPointsInHull];
             const auto count = std::min(hull.GetFaceVertices(face, JPH::uint(std::size(corners)), corners), JPH::uint(std::size(corners)));
             for (JPH::uint i = 0; i < count; ++i)
-                if (const auto a = corners[i], b = corners[(i + 1) % count]; a < b) // Two faces share an edge.
+                if (const auto a = corners[i], b = corners[(i + 1) % count]; a < b) // Each edge is shared by two faces.
                     pen.line(centre * to(scale * hull.GetPoint(a)), centre * to(scale * hull.GetPoint(b)));
         }
         return;
     }
-    default: { // Triangles near the eye.
+    default: { // Triangles near the camera.
         JPH::Shape::GetTrianglesContext context;
         const auto near = JPH::AABox(to(pen.eye), pen.reach);
         shape.GetTrianglesStart(context, near, to(centre.at), to(centre.turn), scale);
@@ -155,12 +156,12 @@ glm::vec4 stateColour(const Slot& slot) {
            : slot.body->IsActive()            ? glm::vec4(1, .8f, .2f, 1)
                                               : glm::vec4(.3f, .6f, 1, 1);
 }
-// Far apart for numbers that follow each other.
+// Hash that gives consecutive indices distinct colours.
 glm::vec4 numberColour(std::uint32_t number) {
     const float hue = 6 * glm::fract(.08f + .61803399f * float(number));
     return {glm::clamp(glm::abs(hue - 3) - 1, .25f, 1.f), glm::clamp(2 - glm::abs(hue - 2), .25f, 1.f), glm::clamp(2 - glm::abs(hue - 4), .25f, 1.f), 1};
 }
-// From green over yellow to red.
+// Green to yellow to red.
 glm::vec4 warmth(float share) {
     share = glm::clamp(share, 0.f, 1.f);
     return {glm::min(1.f, 2 * share + .2f), glm::min(1.f, 2 - 2 * share), .2f, 1};
@@ -180,7 +181,7 @@ struct Brush {
     float reach;
     [[nodiscard]] bool near(glm::vec3 at) const { return glm::length(at - picture.eye) < reach; }
 
-    void solid(const JPH::Shape& whole, const Pose& centre, const render::DebugStyle& style) const { // From the centre of its mass.
+    void solid(const JPH::Shape& whole, const Pose& centre, const render::DebugStyle& style) const { // `centre` is the pose of the centre of mass.
         parts(whole, centre, JPH::Vec3::sOne(), [&](const JPH::Shape& part, const Pose& at, JPH::Vec3 scale) { simple(part, at, scale, style); });
     }
     void simple(const JPH::Shape& shape, const Pose& centre, JPH::Vec3 scale, const render::DebugStyle& style) const {
@@ -219,12 +220,12 @@ struct Brush {
                 if (style.fill > 0)
                     draws.polygon(std::span(points).first(count), faces);
                 for (JPH::uint i = 0; i < count; ++i)
-                    if (corners[i] < corners[(i + 1) % count]) // Two faces share an edge.
+                    if (corners[i] < corners[(i + 1) % count]) // Each edge is shared by two faces.
                         draws.line(points[i], points[(i + 1) % count], edges);
             }
             return;
         }
-        default: { // Triangles near the eye.
+        default: { // Triangles near the camera.
             JPH::Shape::GetTrianglesContext context;
             shape.GetTrianglesStart(context, JPH::AABox(to(picture.eye), reach), to(centre.at), to(centre.turn), scale);
             constexpr int most = 256;
@@ -240,7 +241,7 @@ struct Brush {
         }
     }
 
-    // Where the two bodies hold each other, how far the joint lets them go, and where it is in that range.
+    // Draws the anchor points, the limits and the current value of a joint.
     void joint(const WorldData& world, const Tie& tie) const {
         const auto& one = *tie.constraint->GetBody1();
         const auto& two = *tie.constraint->GetBody2();
@@ -248,11 +249,11 @@ struct Brush {
             const auto whole = JPH::Mat44(body.GetCenterOfMassTransform().ToMat44()) * own;
             return Pose{to(whole.GetTranslation()), glm::quat_cast(glm::mat3(to(whole.GetAxisX()), to(whole.GetAxisY()), to(whole.GetAxisZ())))};
         };
-        // The axes of a pin, a rope and a weld are those of the body.
+        // Pins, ropes and welds have no axes of their own, so the axes of the body are used.
         const auto a = frame(one, tie.constraint->GetConstraintToBody1Matrix()), b = frame(two, tie.constraint->GetConstraintToBody2Matrix());
         if (!near(a.at) && !near(b.at))
             return;
-        // Violet, and red as it comes close to breaking.
+        // Violet, turning red towards the breaking load.
         const auto [push, turn] = WorldData::effort(tie);
         const float share = glm::clamp(std::max(tie.settings.force > 0 ? push / (tie.settings.force * world.settings.tick) : 0,
                                                 tie.settings.torque > 0 ? turn / (tie.settings.torque * world.settings.tick) : 0), 0.f, 1.f);
@@ -296,7 +297,7 @@ struct Brush {
         }
         case Tie::Type::limb: {
             const auto& limb = static_cast<const JPH::SwingTwistConstraint&>(*tie.constraint);
-            // Half angles, as the turn of a swing is kept in an ellipse of them.
+            // The swing limit is an ellipse in the half angles of the rotation.
             const float e1 = std::sin(.5f * limb.GetNormalHalfConeAngle()), e2 = std::sin(.5f * limb.GetPlaneHalfConeAngle());
             constexpr int parts = 24;
             std::array<glm::vec3, parts> ring;
@@ -319,7 +320,7 @@ struct Brush {
         }
         case Tie::Type::weld:
         case Tie::Type::pin:
-            draws.line(a.at, b.at, now); // Nothing, unless it gives.
+            draws.line(a.at, b.at, now); // Not visible while the joint holds.
         }
     }
 };
@@ -341,7 +342,7 @@ void World::draw(render::DebugDraw& draws, const Picture& picture) const {
     if (!finite(picture.eye) || !(picture.distance > 0) || !draws.enabled())
         return;
     const Brush brush{draws, picture, std::min(picture.distance, 1e5f)};
-    // What is rare first, and the nearest bodies before the far ones, because there is only room for so many lines.
+    // The number of lines is limited: the rarer items are drawn first, then the bodies from near to far.
     if (picture.contacts)
         for (const auto& dot : data->dots)
             if (brush.near(dot.at)) {
@@ -353,7 +354,7 @@ void World::draw(render::DebugDraw& draws, const Picture& picture) const {
             const auto style = styleOf(picture, question.found.empty() ? glm::vec4(.5f, .75f, 1, 1) : glm::vec4(1, .35f, .3f, 1));
             for (const auto& dot : question.found)
                 draws.cross(dot.at, .06f, style);
-            // The way of what a camera asks for itself, or a shot from the eye, would fill the picture.
+            // Skips queries that pass through the camera, which would cover the view.
             const float around = question.shape.solid() ? .5f * glm::length(question.shape.maximum() - question.shape.minimum()) : 0;
             const float along = glm::dot(question.way, question.way);
             const float part = along > 0 ? glm::clamp(glm::dot(picture.eye - question.from, question.way) / along, 0.f, 1.f) : 0;
@@ -443,7 +444,7 @@ void Vehicle::draw(render::DebugDraw& draws, const Picture& picture) const {
     for (unsigned i = 0; i < wheels(); ++i) {
         const auto now = wheel(i);
         const auto& made = settings().wheels[i];
-        // Sliding sideways by a fifth of a radian is as bad as a locked wheel.
+        // A slip angle of 0.2 rad has the same colour as a locked wheel.
         const float slides = std::max(std::abs(now.slip), std::abs(now.slide) * 5);
         const auto style = styleOf(picture, now.touches ? warmth(slides) : glm::vec4(.6f, .6f, .6f, 1), true);
         const glm::vec3 side(.5f * made.width, 0, 0);
@@ -451,7 +452,7 @@ void Vehicle::draw(render::DebugDraw& draws, const Picture& picture) const {
         if (!now.touches)
             continue;
         draws.cross(now.at, .08f, style);
-        if (carried > 0) // An arrow of half a metre is an even share.
+        if (carried > 0) // 0.5 m is the average load of all wheels.
             draws.arrow(now.at, now.at + now.normal * glm::min(1.5f, .5f * now.load / carried), styleOf(picture, {.4f, .8f, 1, 1}));
     }
     const int in = gear();
@@ -468,7 +469,7 @@ void Character::draw(render::DebugDraw& draws, const Picture& picture) const {
     const glm::vec3 up(0, 1, 0);
     const auto colour = ground().steep ? glm::vec4(1, .4f, .2f, 1) : grounded() ? glm::vec4(.3f, 1, .4f, 1) : glm::vec4(1, .8f, .2f, 1);
     draws.capsule(feet + s.radius * up, feet + (height() - s.radius) * up, s.radius, styleOf(picture, colour, true));
-    draws.circle(feet + s.stair * up, up, 1.1f * s.radius, styleOf(picture, {.6f, .6f, .6f, 1})); // The highest step.
+    draws.circle(feet + s.stair * up, up, 1.1f * s.radius, styleOf(picture, {.6f, .6f, .6f, 1})); // Maximum step height.
     if (const auto& below = ground())
         draws.arrow(below.at, below.at + .4f * below.normal, styleOf(picture, colour));
     const auto speed = velocity();
@@ -513,7 +514,7 @@ void World::draw(render::DebugLines& lines, const Picture& picture) const {
         return;
     Pen pen{lines, picture.eye, std::min(picture.distance, 1e5f)};
     const auto near = [&](glm::vec3 at, float more = 0) { return glm::length(at - pen.eye) < pen.reach + more; };
-    if (picture.contacts) // First, because there is only room for so many lines.
+    if (picture.contacts) // Drawn first because the number of lines is limited.
         for (const auto& dot : data->dots)
             if (near(dot.at)) {
                 pen.colour = {1, .3f, .1f, 1};

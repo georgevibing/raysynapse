@@ -273,7 +273,7 @@ void check(const gpu::Config& config, const fs::path& output) {
         if (!setup.setPalette(0, pose) || setup.setPalette(0, std::span(pose).first(1)))
             throw std::runtime_error("Failed palette validation");
         draw(pipeline, "skin-moved");
-        // Nobody sees the actor, so no pose is written for it.
+        // The actor is outside every view, so no pose is written for it.
         scene.nodes[1].visible = false;
         scene.updateWorld();
         draw(pipeline, "skin-off");

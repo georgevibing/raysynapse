@@ -152,7 +152,7 @@ struct StudioTimestamps {
         if (!queries)
             return;
         list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp);
-        if (stamp == SCENE_START) // A frame without the shade passes counts them as nothing.
+        if (stamp == SCENE_START) // Without shade passes their interval is empty.
             for (const auto none : {SHADE_START, SHADE_END})
                 list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, none);
         if (stamp == FRAME_END)
@@ -184,20 +184,19 @@ struct StudioTimestamps {
 };
 #endif
 
-// The root signature of the programs that draw the scene, and the numbers of the arguments that not all of them have. Zero
-// without one.
+// Root signature of the scene programs and the indices of its optional parameters. Zero when absent.
 struct SceneRoot {
     ComPtr<ID3D12RootSignature> mesh;
-    UINT fogVolume = 0;      // Of the fog volume, or a header that says off.
-    UINT reflectTable = 0;   // The next one is what moved in the mirror, or the distance behind a surface.
-    UINT occlusionField = 0; // Of ambient occlusion.
-    UINT clusterRoot = 0;    // Quality::virtualGeometry: what is drawn, the pool and the tree, for its vertex programs.
-    UINT pictures = 0;       // Of Quality::hostPictures.
+    UINT fogVolume = 0;      // Fog volume, or a header marked off.
+    UINT reflectTable = 0;   // Followed by mirror motion or the distance behind a surface.
+    UINT occlusionField = 0; // Ambient occlusion.
+    UINT clusterRoot = 0;    // Quality::virtualGeometry: draw list, pool and hierarchy for the vertex programs.
+    UINT pictures = 0;       // Quality::hostPictures.
 
-    // The registers stand in passes/scene-table.hpp. Those of the maps of a material, the rays and the clusters are of this
-    // API alone. With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2: the scene colour
-    // table (t10 on) is unbounded.
-    void create(ID3D12Device& gpu, const passes::scene::SceneTable& scene, bool lobes, bool clusters, bool hostPictures) {
+    // Registers are declared in passes/scene-table.hpp. Those of material maps, rays and clusters are specific to D3D12.
+    // With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2, because the scene colour table
+    // (t10 on) is unbounded.
+    void create(ID3D12Device& gpu, const passes::scene::SceneTable& scene, bool lobes, bool clusters, bool hostPictures, UINT anisotropy) {
         using passes::scene::Reads;
         const auto slot = [](Reads reads) -> const rhi::Slot& { return passes::scene::row(reads).slot; };
         std::array<D3D12_DESCRIPTOR_RANGE, passes::scene::rows.size()> ranges;
@@ -220,13 +219,13 @@ struct SceneRoot {
         made[MATERIAL] = table(materialRanges[0]);
         made[MATERIAL].DescriptorTable.NumDescriptorRanges = lobes ? 2 : 1;
         static_assert(passes::scene::row(Reads::radianceMap).slot.place == passes::scene::row(Reads::normalDepth).slot.place + 1);
-        made[SUN] = image(Reads::normalDepth, 2); // With the radiance map behind it.
+        made[SUN] = image(Reads::normalDepth, 2); // Followed by the radiance map.
         for (UINT i = 0; i < 4; ++i)
             made[HIERARCHY + i] = descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 6 + i);
-        made[MAPS] = table(maps); // Of all materials for rays, or the scene colour, or terrain layers.
+        made[MAPS] = table(maps); // All material maps for rays, the scene colour, or terrain layers.
         if (made.size() > LOCALS)
             made[LOCALS] = descriptor(slot(Reads::lightSet)), made[ATLAS] = image(Reads::irradianceAtlas);
-        if (made.size() > PAGE_TABLE) // With the atmosphere also when there are no pages.
+        if (made.size() > PAGE_TABLE) // The atmosphere layout includes the page parameters even without pages.
             made[PAGE_TABLE] = descriptor(slot(Reads::shadowTable)), made[DEPTH_PAGES] = image(Reads::shadowAtlas);
         if (made.size() > ATMOSPHERE)
             made[ATMOSPHERE] = image(Reads::atmosphereAtlas);
@@ -235,7 +234,7 @@ struct SceneRoot {
             made.push_back(parameter);
             return UINT(made.size() - 1);
         };
-        if (lit && !hazy) // Rays from the camera leave it alone.
+        if (lit && !hazy) // Not read by the ray-traced camera.
             fogVolume = add(descriptor(slot(Reads::fogVolume)));
         if (scene.has(Reads::reflectionImage)) // One result for all raster materials. Use the environment as an inert binding when off.
             reflectTable = add(image(Reads::reflectionImage)), add(image(Reads::reflectedMotion));
@@ -253,25 +252,25 @@ struct SceneRoot {
         std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
         scene.each([&](const auto& row) {
             if (row.slot.access == rhi::BindingAccess::sampler)
-                samplers.push_back(sampler(row.slot, lit ? rhi::Filter::anisotropic : rhi::Filter::linear, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
+                samplers.push_back(sampler(row.slot, rhi::Filter::anisotropic, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, anisotropy));
         });
         mesh = signature(gpu, made, samplers);
     }
 };
 
 struct TransportStates : SceneRoot, ScenePrograms {
-    // None for a field, which always shows its own. Shared with a raster that has as many samples.
+    // Null with a field, which supplies its own resolve. Shared between rasters with the same sample count.
     std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;
-    bool detailed = false; // It keeps finer detail beside the history.
+    bool detailed = false; // The resolve keeps a finer detail history.
 
     void create(EffectContext& shared, Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality,
                 bool hasThin = false, bool withClusters = false, bool marks = false) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        // What a shader sees behind its surface has a place in every signature here, that of MAPS.
-        SceneRoot::create(*ctx.gpu.Get(), passes::scene::cameraTable(quality, {.rays = trace}), quality.lobes, withClusters, !quality.hostPictures.empty());
-        // Files say whether a build has the shorter programs, and those of the experiment for light points.
+        // The scene colour always has a root parameter in this signature: MAPS.
+        SceneRoot::create(*ctx.gpu.Get(), passes::scene::cameraTable(quality, {.rays = trace}), quality.lobes, withClusters, !quality.hostPictures.empty(), ctx.anisotropy);
+        // The available shader files determine whether the short and the light-point variants exist.
         ScenePrograms::create(ctx, dir, mesh,
                               {.quality = quality,
                                .traits = sceneTraits,
@@ -292,7 +291,7 @@ struct TransportStates : SceneRoot, ScenePrograms {
 } // namespace d3d12
 
 namespace d3d12 {
-// The effects live in the memory of the card. As the first base it comes before them and goes after them.
+// Owns the device context. As the first base it is constructed before the effects and destroyed after them.
 struct Card {
     Context context;
     explicit Card(const Context::Choice& choice) : context(choice) {}
@@ -341,6 +340,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     d3d12::TemporalPair temporal;
     // A view without a history binds this pair to the reconstruction root. The stock path reads neither.
     d3d12::TemporalPair noDetail;
+    passes::view::HistoryWait historyWait; // Of the window. Each render target has its own.
+    passes::view::MirrorWait mirrorWait;
     UINT64 submittedBytes = 0;
     bool submittedFiner = false;
     Raster primary;
@@ -380,14 +381,14 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     bool lastContact = false;
     unsigned lastContactLamps = 0;
     bool lastOutlined = false;
-    d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on a card that can trace.
+    d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on devices with DXR 1.1.
     RayShadowState lastRays;
-    d3d12::Descriptors apart; // Where the scene draws its two images.
-    // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
+    d3d12::Descriptors apart; // RTVs for the two images of the scattering pass.
+    // Quality::virtualGeometry: the cluster store, the reason for a fallback and the clusters of the current view.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
     clusters::Current standing;
-    d3d12::ComPtr<ID3D12CommandSignature> gatheredDraws; // The commands of both.
+    d3d12::ComPtr<ID3D12CommandSignature> gatheredDraws; // Indirect draws of clusters and of the occlusion test.
     std::string cullingReason;
     std::vector<unsigned> own, stand;
     passes::DrawOrder drawOrder;
@@ -395,9 +396,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     uint64_t lastDiffuseTail = 0;
     uint64_t lightPrefix = 0; // Point offset on a pipeline without a diffuse grid.
     const d3d12::Resource& localData() const { return lightBuffer.buffer().resource; }
-    // Room for what the largest view so far keeps there.
+    // Grows the light buffer to the largest view so far.
     void reserveLight(uint64_t bytes) {
-        if (lightBuffer.reserve(shared(), bytes)) // A table would hold on to the old one.
+        if (lightBuffer.reserve(shared(), bytes)) // Descriptor tables of these passes reference the old buffer.
             lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), falling.unbind(), volumes.unbind(), diffuse.unbind();
     }
     detail::PointDepthCoverage depthCoverage;
@@ -414,7 +415,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         });
     }
     bool submissionFailed = false;
-    // The solid scene behind transmissive surfaces (Quality::lobes) and those of `seeing`, and the lobe program.
+    // Copy of the opaque scene for transmissive surfaces (Quality::lobes) and the shaders in `seeing`, and the lobe
+    // program.
     std::unique_ptr<d3d12::SceneColour> colour;
     std::vector<uint8_t> seeing; // Host shaders that call behind, by Quality::shaders index, or empty.
     std::vector<uint8_t> lobedHosts; // Those staged with LOBES, or empty.
@@ -424,9 +426,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     D3D12_INDEX_BUFFER_VIEW splitView{};
     D3D12_VERTEX_BUFFER_VIEW widthView{};
     tx::Lists late;
-    detail::ReceiverDraws receivers; // Of the reflection pass.
+    detail::ReceiverDraws receivers; // Receivers of the reflection pass.
     d3d12::Resource shadowDepth;
-    d3d12::Resource shadowStill; // The depth of what stands still, with Quality::movingShadows. Waits to be copied from.
+    d3d12::Resource shadowStill; // Depth of static casters, with Quality::movingShadows. Rests in COPY_SOURCE.
     UINT pageCapacity = 0;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
     bool reverse = false;
@@ -438,7 +440,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     d3d12::DiffusePass diffuse{bounce};
     // Optional, created by the first nonempty setHud, render target set or present. A window frame and a present keep quads
     // of their own, since each has frames in flight of its own.
-    Hud hud; // Of the window's draw. A present brings its own.
+    Hud hud; // For window frames. A present supplies its own.
     void ensureHud() {
         if (!hudPass.ready())
             hudPass.create(shared(), 2);
@@ -451,31 +453,31 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     // Optional offscreen views, created by the first configureTargets or presentTargets.
     std::unique_ptr<d3d12::TargetSet> views;
     std::vector<render::MaterialMaps> bound; // Scene textures per material. Empty with live maps.
-    d3d12::MaterialTable materialTable; // Their views, for the next render targets.
+    d3d12::MaterialTable materialTable; // Views of these textures for new render targets.
     bool bent = false;
     passes::deform::Frame posing;
     std::filesystem::path shaderDirectory;
-    std::string airName; // Before the name of a program that knows the air of an open sky or weather. Empty without either.
-    std::optional<d3d12::EffectContext> effectContext; // For what is written once for every graphics API.
+    std::string airName; // Shader name prefix for an open sky or weather. Empty without either.
+    std::optional<d3d12::EffectContext> effectContext; // Context of the effects that all graphics APIs share.
     d3d12::EffectContext& shared() { return effectContext ? *effectContext : effectContext.emplace(context, shaderDirectory); }
-    d3d12::Descriptors linearView; // Of the linear picture that the frame draws into.
+    d3d12::Descriptors linearView; // RTV of the linear picture.
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
     d3d12::AdaptiveResolve adaptive;
 #endif
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
-    bool occlusionQueried = false; // Whether its program for hardware rays was looked for.
+    bool occlusionQueried = false; // Whether the hardware ray program has been looked up.
     bool readableDepth = false;
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads what the
     // fog and the open sky put into `air`, or a header that says off.
-    d3d12::EffectContext::Buffer noClouds; // Zeros, for bounce light that knows clouds where there are none.
-    detail::VolumeFrame smoke; // What it does for the view being recorded.
-    UINT skyMaps = 0; // First of its descriptors in the heap of each view.
+    d3d12::EffectContext::Buffer noClouds; // Zero-filled cloud input for bounce light without clouds.
+    detail::VolumeFrame smoke; // Volumes of the view being recorded.
+    UINT skyMaps = 0; // First sky descriptor in the heap of each view.
     d3d12::OpenSkyPass openSky; // Quality::openSky.
     passes::weather::Falling<d3d12::EffectContext> falling; // Quality::weather.
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
     d3d12::ReflectionView windowReflection; // Empty while the profile has no reflections.
-    // Of the window at slot zero, then of the targets.
+    // Slot 0 is the window, followed by the render targets.
     d3d12::ReflectionView& reflectionView(unsigned slot) { return slot ? views->targets.at(slot - 1).reflection : windowReflection; }
     bool mirrors = false, temporalMirror = false;
     bool upscalePrepared = false; // Optional history allocations may be refused without losing the frame.
@@ -492,7 +494,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         glm::vec2 clipPlanes{};
     };
     std::shared_ptr<const d3d12::UpscaleShared> upscaleShared;
-    std::vector<UpscaleView> upscales; // Window, then target generation's slots.
+    std::vector<UpscaleView> upscales; // The window, then the render targets.
     UINT reflectBase = 0;
     Output request;
     OutputState state;
@@ -520,11 +522,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
 
     Impl(render::Scene& scene, const Config& config, Quality& quality)
         : Card({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
-                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, .reservedMiB = config.reservedMiB,
                    .vendorUpscaling = &config.vendorUpscaling, .prepareVendors = quality.upscale.has_value(),
                    .startVendors = d3d12::PipelineVendors::start}),
           scene(scene), skin(scene) {
         using namespace d3d12;
+        context.anisotropy = quality.anisotropy;
+        context.spare = [this] {
+            const auto known = card();
+            return known ? std::optional(known->spare()) : std::nullopt;
+        };
         detail::checkSkinSource(scene, quality.skinning, quality.computeBend);
         moving = detail::movingShaders(config.shaderDirectory, quality, sceneTraits.layerVertices);
         seeing = detail::seeingShaders(config.shaderDirectory, quality);
@@ -569,7 +576,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         clusterReason = plan.noClusters ? plan.noClusters : "", cullingReason = plan.noHiding ? plan.noHiding : "";
         if (plan.picks) {
             clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
-            picks.open({.paced = false}, po::viewSlots); // A second round costs next to nothing here.
+            picks.open({.paced = false}, po::viewSlots); // Not paced, because a second round costs little here.
             picks.add(shared(), false);
         }
         if (plan.hiding)
@@ -720,8 +727,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const UINT profiles = alternate ? 2 : 1;
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
         if (colour) {
-            const auto add = [&](UINT samples, bool reflections) {
-                sceneCopy.add(shared(), po::viewSlots, samples, reflections, reflections, colour->seeing);
+            const auto add = [&](UINT samples, bool reflective) {
+                sceneCopy.add(shared(), po::viewSlots, samples, reflective, reflective, colour->seeing);
             };
             add(quality.sceneSamples, quality.lobes && quality.screenReflections);
             if (alternate && alternate->profile.sceneSamples != quality.sceneSamples)
@@ -778,7 +785,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (quality.debugDraw)
             debugShapes.create(shared(), po::viewSlots);
-        if (primary.states.fogVolume) // The signature keeps its place, also for a camera that follows rays.
+        if (primary.states.fogVolume) // The root signature declares the fog volume, also for a ray-traced camera.
             air.create(shared());
         if (!airName.empty())
             noClouds = shared().buffer({.bytes = detail::fogSampleOffset, .label = "No clouds", .zeroed = true});
@@ -863,7 +870,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 return false;
         }
         context.drain();
-        fog.unbind(), falling.unbind(), volumes.unbind(); // A table would hold on to the old pool.
+        fog.unbind(), falling.unbind(), volumes.unbind(); // Descriptor tables of these passes reference the old pool.
         shadowDepth = std::move(next);
         shadowStill = std::move(still);
         pageSlices(layers);
@@ -875,7 +882,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         context.diagnostics();
         return true;
     }
-    std::vector<D3D12_RESOURCE_BARRIER> pageBarriers; // Memory for d3d12::PageView.
+    std::vector<D3D12_RESOURCE_BARRIER> pageBarriers; // Scratch storage for d3d12::PageView.
     d3d12::Resource pageUpload() {
         return context.buffer(pageCapacity * sizeof(detail::PageFrame),
                               D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Shadow updates");
@@ -896,7 +903,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         using namespace d3d12;
         const auto size = set.profile.shadowResolution;
         const bool shared = &set != &primary && size == primary.profile.shadowResolution;
-        auto list = passes::view::pictures({size, size}, 1); // The light keeps the same three.
+        auto list = passes::view::pictures({size, size}, 1); // The sun map uses the same three images.
         for (auto& image : list)
             image.label = "Sun map";
         set.lightDepth = shared ? primary.lightDepth : drawnImage(context, list[passes::view::Picture::depth], {});
@@ -972,13 +979,18 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (pictures)
             pictures.views(shared(), table);
     }
-    // The blur of a render target counts against what all of them may hold. Without room it draws the edge.
-    bool scatterFits(UINT slot, UINT w, UINT h) const {
-        return passes::scatter::fits(slot, scatter.fits(slot, w, h), {w, h}, primary.profile.sceneSamples,
+    // The scatter blur of a render target counts towards the shared target budget. Without room the view uses
+    // ScatterMode::edge.
+    bool scatterFits(UINT slot, UINT w, UINT h) {
+        const bool resident = scatter.fits(slot, w, h);
+        auto known = resident || !slot ? std::nullopt : card();
+        if (known)
+            known->drop(scatter.bytes(slot));
+        return passes::scatter::fits(slot, resident, {w, h}, primary.profile.sceneSamples,
                                      views ? views->targets.size() : 0, passes::temporal::targetBudget,
                                      [&](unsigned i, bool replacing) {
                                          return views->targets[i].imageBytes + (replacing ? 0 : scatter.bytes(1 + i));
-                                     });
+                                     }, known);
     }
     void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
         using namespace d3d12;
@@ -1002,6 +1014,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         using namespace d3d12;
         requireUsable();
         hideWaits.retry();
+        historyWait.retry();
+        if (views)
+            for (auto& target : views->targets)
+                target.historyWait.retry();
         picks.retry(farthest);
         (void)detail::SkinUpload{scene}; // The tail must describe the edited scene.
         skins.follows(scene);
@@ -1009,7 +1025,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto vertices = geometry.vbv.SizeInBytes / sizeof(render::Vertex);
         const auto indices = geometry.ibv.SizeInBytes / sizeof(std::uint32_t);
         if (!change.textures.empty())
-            materialTable.forget(); // Before the edit, because one that fails can already have replaced an image.
+            materialTable.forget(); // Before the edit, because a failed one can already have replaced an image.
         auto result = geometry.edit(context, heap, scene, change, views ? views->targets.size() : 0);
         if (!change.textures.empty() || !result.materials.empty() || geometry.materialOffset.size() != bound.size())
             materialTable.forget();
@@ -1069,7 +1085,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         start = timestamps[cursor].queries.Get();
 #endif
         const auto charge = d3d12::measureMaps(*context.gpu.Get(), plan, firstMaterial, geometry.compression);
-        sets->budget.replace(charge, [&](auto spare) {
+        sets->budget.replace(charge, localHeadroom(), [&](auto spare) {
             auto next = geometry.replacePlanned(context, sets->originals, plan, firstMaterial,
                                                 std::move(spare), start);
             reservedViews(next->heap);
@@ -1078,30 +1094,66 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         });
         sets->hidden = false;
     }
-    std::optional<UINT64> localHeadroom(UINT64 leaving = 0, UINT64 promised = 0) const noexcept {
-        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-        if (FAILED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
-            return std::nullopt;
-        return passes::view::Card{info.Budget, info.CurrentUsage, leaving, promised}.free();
+    std::optional<UINT64> localHeadroom() const noexcept {
+        const auto local = context.localMemory();
+        return local ? std::optional(local->free()) : std::nullopt;
     }
-    // What the views ask for. Every committed buffer is rounded up, and a binding holds at most 128 MiB. Without an answer
-    // about free memory there may be none for the larger history.
-    passes::view::Room viewRoom(std::optional<UINT64> free) const {
+    // GPU memory with the optional parts of all views, also those that are created on first use. Empty if the driver does not
+    // report it.
+    std::optional<passes::view::Card> card() {
+        const auto local = context.localMemory();
+        if (!local)
+            return {};
+        passes::view::Card all{.budget = local->budget, .used = local->used};
+        for (unsigned slot = 0; slot != 1 + (views ? views->targets.size() : 0); ++slot) {
+            const auto& pair = stockDetail(slot);
+            all.promised += pair.plan.charge;
+            all.histories += pair.plan.charge + pair.allocationBytes;
+            all.optional += reflectionView(slot).mirrorBytes + (slot ? scatter.bytes(slot) : 0) + upscaleBytes(slot);
+        }
+        all.optional += all.histories + rayShadows.scene.bytes() + (volumes.ready() ? volumes.bytes() : 0);
+        return all;
+    }
+    UINT64 upscaleBytes(unsigned slot) const {
+        return slot < upscales.size() && upscales[slot].part ? upscales[slot].part->bytes() : 0;
+    }
+    // For a plan that replaces all images of the render targets.
+    void dropTargets(std::optional<passes::view::Card>& known) const {
+        if (known && views)
+            for (const auto& target : views->targets) {
+                const auto pair = target.temporal.plan.charge + target.temporal.allocationBytes, parts = pair + target.reflection.mirrorBytes;
+                known->leaving += target.imageBytes - parts;
+                known->drop(parts, pair);
+            }
+    }
+    // Largest buffer of a finer history. A view of it has at most 2^27 elements of 8 bytes.
+    UINT64 historyLimit() const {
+        return (std::min)(context.largestBuffer, UINT64(8) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP);
+    }
+    // Requirements of the views. Committed buffers are rounded up to the placement alignment. The larger history needs a
+    // known amount of free memory.
+    passes::view::Room viewRoom(const std::optional<passes::view::Card>& known) const {
         return {.samples = primary.profile.sceneSamples,
                 .reflections = profile.screenReflections,
                 .mirrors = mirrors,
                 .blends = temporalMirror,
-                .finer = profile.temporalScale != TemporalScale::off,
-                .history = free ? profile.temporalHistory : TemporalHistory::output,
-                .limit = UINT64(1) << 27,
+                .finer = profile.temporalScale != TemporalScale::off && primary.states.detailed,
+                .history = known ? profile.temporalHistory : TemporalHistory::output,
+                .limit = historyLimit(),
                 .unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
-                .free = free};
+                .card = known};
     }
     d3d12::CardSizes cardSizes() const { return d3d12::CardSizes(*context.gpu.Get()); }
-    // The window's pair, or none when nothing fits. The view then draws the stock resolve.
-    d3d12::TemporalPair prepareHistory(unsigned w, unsigned h, UINT64 leaving, UINT64 promised = 0) const {
-        const auto bytes = passes::view::windowHistory({w, h}, viewRoom(localHeadroom(leaving, promised)));
-        return bytes ? historyPair(bytes, upscalePrepared) : d3d12::TemporalPair{};
+    // The history of the window as planned, or the small one, or none when the device refuses both. The view then draws the
+    // stock resolve.
+    d3d12::TemporalPair windowHistory(UINT64 planned, unsigned w, unsigned h) {
+        d3d12::TemporalPair next;
+        historyWait.retry();
+        (void)historyWait.reserve(planned, {w, h}, [&](UINT64 bytes) {
+            next = historyPair(bytes, true);
+            return next.bytes != 0;
+        });
+        return next;
     }
     d3d12::TemporalPair historyPair(UINT64 bytes, bool optional = false) const {
         d3d12::TemporalPair pair;
@@ -1118,30 +1170,29 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         pair.allocationBytes = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
         return pair;
     }
-    d3d12::ReflectionView reflectWindow(unsigned w, unsigned h, UINT64 leaving, UINT64 promised = 0) {
-        if (!profile.screenReflections)
-            return {};
-        d3d12::ReflectionView next(shared(), reflect, w, h);
-        if (passes::view::windowMirror({w, h}, viewRoom(localHeadroom(leaving, promised)), cardSizes()).mirror)
-            next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse);
-        return next;
+    d3d12::ReflectionView reflections(unsigned w, unsigned h) {
+        return profile.screenReflections ? d3d12::ReflectionView(shared(), reflect, w, h) : d3d12::ReflectionView{};
     }
-    // Give prospective targets what the view profile keeps. Their pictures are charged already and resident, unless only the
-    // profile changes. The card may have less room than the budget leaves. `holds` is for the images of a mirrored camera. The
-    // caller clears them unless they are zeroed.
-    void furnish(std::vector<d3d12::TargetView>& next, std::span<passes::view::Share> shares, UINT64 leaving, d3d12::NewMemory holds) {
-        using namespace d3d12;
-        if (profile.screenReflections)
-            for (auto& view : next)
-                view.reflection = ReflectionView(shared(), reflect, view.shape.width, view.shape.height);
-        std::vector<RenderTarget> shapes;
-        for (const auto& view : next)
-            shapes.push_back(view.shape);
-        passes::view::divide(shapes, shares, viewRoom(localHeadroom(leaving)), cardSizes());
+    // Returns false when the device refuses the mirrored camera. The view then keeps its screen-space reflections. With
+    // NewMemory::unknown the caller submits ReflectionView::clearMirror() before any other use of the images.
+    bool addMirror(d3d12::ReflectionView& view, unsigned w, unsigned h, d3d12::NewMemory holds = d3d12::NewMemory::zeroed) {
+        try {
+            view.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse, holds);
+            return true;
+        } catch (const NoMemory&) {
+            view = {}; // Its images are free before others take their place.
+            view = reflections(w, h);
+            return false;
+        }
+    }
+    // Creates the optional parts of prospective targets as planned. `holds` applies to the images of a mirrored camera.
+    void furnish(std::vector<d3d12::TargetView>& next, std::span<const passes::view::Share> shares, d3d12::NewMemory holds) {
+        for (auto& view : next)
+            view.reflection = reflections(view.shape.width, view.shape.height);
         for (std::size_t i = 0; i != next.size(); ++i) {
-            const auto& shape = shapes[i];
+            auto& view = next[i];
             const auto& share = shares[i];
-            auto& pair = next[i].temporal;
+            auto& pair = view.temporal;
             // Provider fallback checks resident pairs before prepareDetail.
             // Keep those eager. All others wait for their first temporal view.
             if (share.history && upscalePrepared) {
@@ -1150,9 +1201,88 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 pair.plan = {share.history, passes::temporal::pairBytes(share.history, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)};
             }
             if (share.mirror)
-                next[i].reflection.addMirror(context, shared(), reflect, shape.width, shape.height, primary.profile.sceneSamples, reverse, holds);
-            next[i].imageBytes = share.pictures + pair.plan.charge + pair.allocationBytes + share.mirror;
+                (void)addMirror(view.reflection, view.shape.width, view.shape.height, holds);
+            view.imageBytes = share.pictures + pair.plan.charge + pair.allocationBytes + view.reflection.mirrorBytes;
         }
+    }
+    // The share of a view in a new plan, for a part that it does not have: its history, or its mirror. `again`: the part was
+    // refused before. Targets that create their history on first use take part.
+    passes::view::Share shareAgain(unsigned slot, bool mirror, bool again) {
+        auto room = viewRoom(card());
+        room.again = again;
+        if (!slot)
+            return passes::view::windowShare({width, height}, room, cardSizes(), {.bare = mirror, .mirrored = !mirror});
+        std::vector<RenderTarget> shapes;
+        std::vector<passes::view::Share> shares;
+        for (const auto& target : views->targets) {
+            const auto& plan = target.temporal.plan;
+            shapes.push_back(target.shape);
+            shares.push_back({.pictures = target.residentBytes(), .bare = !plan.perBuffer, .mirrored = true});
+            if (room.card) {
+                room.card->leaving += target.residentBytes(); // The plan charges these images, which exist already.
+                room.card->drop(plan.charge, plan.charge);
+            }
+        }
+        auto& share = shares[slot - 1];
+        (mirror ? share.mirrored : share.bare) = false;
+        passes::view::divide(shapes, shares, room, cardSizes());
+        return share;
+    }
+    // The temporal history of a view. A render target creates it with its first temporal view. A refused one returns after the
+    // plan has had room for it for a while.
+    bool prepareDetail(unsigned slot) {
+        auto& pair = stockDetail(slot);
+        if (pair.bytes)
+            return true;
+        // An upscaler releases the history, and its policy creates it again.
+        if (!viewRoom({}).finer || (slot < upscales.size() && upscales[slot].policy.missesHistory()))
+            return false;
+        auto* const target = slot ? &views->targets[slot - 1] : nullptr;
+        auto& wait = target ? target->historyWait : historyWait;
+        const auto make = [&](UINT64 bytes) {
+            auto next = bytes ? historyPair(bytes, true) : d3d12::TemporalPair{};
+            if (target)
+                target->setHistory(std::move(next));
+            else
+                pair = std::move(next);
+            return pair.bytes != 0;
+        };
+        const auto size = target ? rhi::Extent{target->shape.width, target->shape.height} : rhi::Extent{width, height};
+        return wait.reserve(shareAgain(slot, false, wait.refused()).history, size, make) || make(0);
+    }
+    // For a view that was configured without the mirrored camera that its scene needs.
+    void returnMirror(unsigned slot) {
+        if (!mirrors || !profile.screenReflections)
+            return;
+        auto* const target = slot ? &views->targets[slot - 1] : nullptr;
+        const unsigned w = target ? target->shape.width : width, h = target ? target->shape.height : height;
+        (target ? target->mirrorWait : mirrorWait).next(shareAgain(slot, true, true).mirror != 0, [&] {
+            d3d12::ReflectionView next;
+            try {
+                next = reflections(w, h);
+                next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse);
+            } catch (const NoMemory&) {
+                return false; // The present images stay in use.
+            }
+            context.drain(); // Submitted frames read the present images.
+            unbindResolve(slot), falling.unbind(slot);
+            if (target)
+                target->imageBytes += next.mirrorBytes;
+            reflectionView(slot) = std::move(next);
+            rebindView(slot);
+            return true;
+        });
+    }
+    // The descriptors of the pictures and reflections of a view, in every table that holds them.
+    void rebindView(unsigned slot) {
+        if (slot) {
+            auto& target = views->targets[slot - 1];
+            return postViews(primary, target.heap, &target);
+        }
+        const auto& shown = lazyRaster() ? *raster : primary;
+        postViews(shown, heap);
+        if (sets && sets->budget.active())
+            postViews(shown, sets->budget.active()->heap);
     }
     struct ViewParts {
         d3d12::TemporalPair history;
@@ -1167,34 +1297,39 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto old = std::exchange(profile, next);
         try {
             const auto sizes = cardSizes();
-            auto leaving = temporal.allocationBytes + windowReflection.bytes(sizes);
-            if (views)
-                for (const auto& target : views->targets)
-                    leaving += target.temporal.allocationBytes + target.reflection.bytes(sizes);
             const auto make = [&] {
                 ViewParts made;
-                // Save the new profile while SR owns this view. Do not silently
-                // reconstruct stock histories that releaseStock() deliberately freed.
-                if (!upscalePrepared || (stockImage(0, 0) && stockImage(0, 1)))
-                    made.history = prepareHistory(width, height, leaving);
-                made.reflection = reflectWindow(width, height, leaving);
-                if (!views)
-                    return made;
-                auto& parts = made.targets;
+                made.reflection = reflections(width, height);
                 std::vector<RenderTarget> shapes;
-                for (const auto& target : views->targets)
-                    shapes.push_back(target.shape);
-                auto shares = passes::view::charge(shapes, viewRoom({}), sizes);
+                if (views)
+                    for (const auto& target : views->targets)
+                        shapes.push_back(target.shape);
+                // Most images of the targets stay, so their memory counts as free and is charged again.
+                auto room = viewRoom(card());
+                dropTargets(room.card);
+                if (room.card) {
+                    room.card->leaving += windowReflection.bytes(sizes);
+                    room.card->drop(temporal.allocationBytes + windowReflection.mirrorBytes, temporal.allocationBytes);
+                }
+                auto shares = passes::view::charge(shapes, room, sizes);
+                auto& parts = made.targets;
                 parts.resize(shapes.size());
                 for (size_t i = 0; i < parts.size(); ++i) {
                     parts[i].shape = shapes[i];
-                    // An upscaler gave these pictures up.
+                    // Stock histories released for an upscaler are not charged.
                     const auto list = passes::view::pictures({shapes[i].width, shapes[i].height}, primary.profile.sceneSamples);
                     for (const UINT image : {TargetView::HISTORY0, TargetView::HISTORY1})
                         if (upscalePrepared && !views->targets[i].images[image])
                             shares[i].bare = true, shares[i].pictures -= sizes.of(list[image]);
                 }
-                furnish(parts, shares, leaving, NewMemory::zeroed); // No list runs here that could clear them.
+                // Save the new profile while SR owns this view. Do not silently
+                // reconstruct stock histories that releaseStock() deliberately freed.
+                const bool owned = upscalePrepared && !(stockImage(0, 0) && stockImage(0, 1));
+                const auto own = passes::view::divide({width, height}, {.bare = owned}, shapes, shares, room, sizes);
+                made.history = windowHistory(own.history, width, height);
+                if (own.mirror)
+                    (void)addMirror(made.reflection, width, height);
+                furnish(parts, shares, NewMemory::zeroed); // No command list runs here that could clear the images.
                 return made;
             };
             const auto forget = [&] {
@@ -1205,15 +1340,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             const auto take = [&](ViewParts made) {
                 temporal = std::move(made.history);
                 windowReflection = std::move(made.reflection);
-                postViews(lazyRaster() ? *raster : primary, heap);
-                if (sets && sets->budget.active())
-                    postViews(lazyRaster() ? *raster : primary, sets->budget.active()->heap);
+                mirrorWait = {};
+                rebindView(0);
                 for (size_t i = 0; i < made.targets.size(); ++i) {
                     auto& target = views->targets[i];
                     target.temporal = std::move(made.targets[i].temporal);
                     target.reflection = std::move(made.targets[i].reflection);
                     target.imageBytes = made.targets[i].imageBytes;
-                    postViews(primary, target.heap, &target);
+                    target.historyWait = {};
+                    target.mirrorWait = {};
+                    rebindView(unsigned(i + 1));
                 }
             };
             passes::view::replace(make, [&] { context.drain(); }, forget, take);
@@ -1247,8 +1383,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         } else for (const auto& flight : slots) serial = std::max(serial, flight.serial);
         return serial;
     }
-    // The resolve holds the images that a view lent it, until others come or this lets go of them. Every frame in flight has
-    // tables of its own, so nothing waits.
+    // The resolve retains the images that a view binds until they are rebound or released here. Each frame in flight has
+    // its own tables, so no wait is needed.
     void unbindResolve(unsigned slot) {
         for (const auto* set : {&primary, alternate.get()})
             if (set && set->states.post)
@@ -1256,7 +1392,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (hosted)
             hosted->release(slot);
     }
-    // The resolved pictures of a view go away. A table of an effect that holds on to one would keep its memory.
+    // Releases every reference to the resolved pictures of a view. A bound descriptor table would otherwise keep their
+    // memory.
     void unbindPictures(unsigned slot) {
         reflectionView(slot).trace.unbind(), outlines.forget(slot), debugShapes.forget(slot), unbindResolve(slot);
         if (focus.ready())
@@ -1265,7 +1402,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             mapping.unbind(slot);
         falling.unbind(slot);
     }
-    // All images of the window go away, and no submitted work reads them.
+    // Releases every reference to the window images. No submitted work may still read them.
     void unbindWindow() {
         unbindPictures(0), occlusion.unbind(0);
         passes::released(0, lightPoints, contacts, farthest, volumes);
@@ -1276,7 +1413,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (colour)
             sceneCopy.release(0);
     }
-    // Asks for room for the depth pyramid of a view. What tests against it would hold on to a shorter one.
+    // Reserves the depth pyramid of a view. Passes that bind a replaced pyramid release it.
     template<class Ask>
     [[nodiscard]] rhi::Fit reservePyramid(unsigned slot, Ask&& ask) {
         const auto* const old = farthest.has(slot) ? farthest.texels(slot).resource.Get() : nullptr;
@@ -1329,12 +1466,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         D3D12_CLEAR_VALUE clear{}; clear.Format = HDR_FORMAT;
         if (colors) for (auto& image : next) {
             image = context.tryCreate(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Upscale fallback history", &clear);
-            // Both candidate images die; no size or descriptor was published.
-            if (!image) return refuse("The graphics card refused an Upscale fallback history image");
+            // Both candidate images are released; no size or descriptor was published.
+            if (!image) return refuse("The GPU has no memory left for an image of the upscale fallback");
         }
         if (fields) {
             pair = historyPair(wanted.field, true);
-            if (!pair.bytes) return refuse("The graphics card refused Temporal detail for the upscale fallback");
+            if (!pair.bytes) return refuse("The GPU has no memory left for the finer history of the upscale fallback");
         }
         const auto charge = 2 * one + pair.allocationBytes;
         if (colors) {
@@ -1377,13 +1514,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const Drawn how{.reverse = reverse, .readableDepth = readableDepth, .optional = optional, .holds = windowMemory()};
         next.depth = drawnImage(context, list[passes::view::Picture::depth], how);
         if (!next.depth) {
-            if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The graphics card refused Upscale raster depth; the previous picture is retained");
+            if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The GPU has no memory left for the depth image of another sample count. The previous one is kept");
             return false;
         }
         for (UINT i = HDR; i < COUNT; ++i) {
             next.color[i - HDR] = drawnImage(context, list[i - HDR], how);
             if (!next.color[i - HDR]) {
-                if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The graphics card refused Upscale raster lighting and history; the previous picture is retained");
+                if (optional) sampleSwitch.refuse(UpscaleReason::memoryRefused, "The GPU has no memory left for the colour images of another sample count. The previous one is kept");
                 return false;
             }
         }
@@ -1482,7 +1619,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             colorViews(set, i);
         postViews(set, heap);
     }
-    // Fills the new images of the window, unless they came zeroed. Call it after windowViews() and before the first view.
+    // Clears new window images that were not created zeroed. Call after windowViews() and before the first view.
     void clearWindow() {
         using namespace d3d12;
         if (windowMemory() == NewMemory::zeroed)
@@ -1502,7 +1639,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         // Profiles with the same number of samples share the images.
         if (alternate && alternate->window.depth != primary.window.depth)
             clearImages(*alternate);
-        // At once, because a scene edit that is refused drops the commands that wait.
+        // Submitted immediately, because a refused scene edit discards pending commands.
         context.wait(context.flush()); // A constructor that fails later can then free the images.
     }
     void resize(unsigned w, unsigned h) {
@@ -1516,7 +1653,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             ReflectionView reflection;
             SceneColour::Copy::Picture colour;
         };
-        const auto leaving = windowBytes(), planned = views ? views->pendingHistory() : 0;
         const auto make = [&] {
             Window next;
             const auto& shown = lazyRaster() ? *raster : primary;
@@ -1528,13 +1664,23 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 else
                     windowImages(next.second, w, h, alternate->profile.sceneSamples);
             }
-            // Here, and not at the first temporal draw as elsewhere: that frame then makes nothing.
-            if (primary.states.detailed)
-                next.history = prepareHistory(w, h, leaving, planned);
-            next.reflection = reflectWindow(w, h, leaving, planned);
+            next.reflection = reflections(w, h);
             if (sceneUsesColour() && !colour->fits(w, h))
                 next.colour = colour->prepare(shared(), w, h);
-            (void)context.ahead(); // clearWindow() then allocates nothing.
+            // All required images exist now, except for those of the blur, which its pass creates. The plan divides the rest.
+            auto room = viewRoom(card());
+            if (room.card) {
+                const auto blur = scatter.bytes(0);
+                room.card->promised += blur ? detail::scatterBytes(w, h, primary.profile.sceneSamples) : 0;
+                room.card->leaving += windowBytes() + blur + (next.colour ? colour->bytes(colour->picture.size) : 0);
+                room.card->drop(temporal.allocationBytes + windowReflection.mirrorBytes, temporal.allocationBytes);
+            }
+            const auto share = passes::view::windowShare({w, h}, room, cardSizes());
+            // Allocated here, so the first temporal frame allocates nothing.
+            next.history = windowHistory(share.history, w, h);
+            if (share.mirror)
+                (void)addMirror(next.reflection, w, h);
+            (void)context.ahead(); // Opens the list of clearWindow(), which then allocates nothing.
             return next;
         };
         // Only presentTargets clears the window. The hint matches its usual opaque black.
@@ -1542,11 +1688,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto settle = [&] { display.resize(context, rtvs, w, h, &hint); }; // The last part that can fail. It also drains the queue.
         const auto forget = [&] {
             unbindWindow();
-            passes::released(0, scatter, outlines, focus); // Their own have the old size.
+            passes::released(0, scatter, outlines, focus); // These passes hold images of the old size.
         };
         passes::view::replace(make, settle, forget, [&](Window next) {
             temporal = std::move(next.history);
             windowReflection = std::move(next.reflection);
+            mirrorWait = {};
             if (lazyRaster()) {
                 primary.window = {};
                 alternate->window = {};
@@ -1572,10 +1719,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         write = 0;
         context.diagnostics();
     }
-    // What the images of the window give back when others take their place.
+    // Bytes of the required window images.
     UINT64 windowBytes() const {
         const auto sizes = cardSizes();
-        auto bytes = temporal.allocationBytes + windowReflection.bytes(sizes);
+        auto bytes = windowReflection.bytes(sizes);
         for (const auto* set : std::array<const Raster*, 2>{&primary, alternate.get()})
             if (set && (set == &primary || set->window.depth != primary.window.depth)) {
                 bytes += sizes.of(set->window.depth);
@@ -1644,24 +1791,34 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (descriptors > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / list.size())
             throw std::length_error("Too many materials for this number of pipeline render targets");
         const auto samples = primary.profile.sceneSamples;
-        auto shares = passes::view::charge(list, viewRoom({}), cardSizes());
-        ensureHud(); // It shows them. A set that the checks refuse leaves nothing behind.
-        if (sceneUsesColour()) {
-            unsigned maxW = 0, maxH = 0;
-            for (const auto& shape : list) {
-                maxW = std::max(maxW, shape.width);
-                maxH = std::max(maxH, shape.height);
-            }
-            growColour(maxW, maxH);
+        // The scene copy behind glass covers the largest view.
+        unsigned maxW = 0, maxH = 0;
+        for (const auto& shape : list) {
+            maxW = std::max(maxW, shape.width);
+            maxH = std::max(maxH, shape.height);
         }
+        const bool grows = sceneUsesColour() && !colour->fits(maxW, maxH);
+        const auto sizes = cardSizes();
+        auto room = viewRoom(card());
+        dropTargets(room.card);
+        if (room.card) {
+            for (unsigned i = 1; i <= v.targets.size(); ++i)
+                room.card->drop(scatter.bytes(i) + upscaleBytes(i));
+            if (grows) {
+                room.card->leaving += colour->bytes(colour->picture.size);
+                room.card->promised += colour->bytes(colour->grown(maxW, maxH));
+            }
+        }
+        auto shares = passes::view::charge(list, room, sizes, temporal.allocationBytes + windowReflection.mirrorBytes);
+        passes::view::divide(list, shares, room, sizes);
+        ensureHud(); // Targets are presented as HUD quads. Created after the checks, so a refused set allocates nothing.
+        if (grows)
+            growColour(maxW, maxH);
 
         // The commands clear the new images.
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<List> commands;
         std::vector<uint8_t> drawn(list.size(), 0);
-        UINT64 leaving = 0;
-        for (const auto& target : v.targets)
-            leaving += target.residentBytes();
         const auto make = [&] {
             std::vector<TargetView> next;
             next.reserve(list.size());
@@ -1671,7 +1828,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 mx::checkAttachments({list[i].width, list[i].height}, samples, attachmentShape(images[TargetView::DEPTH]),
                                      attachmentShape(images[TargetView::HDR]), attachmentShape(images[TargetView::MOTION]));
             }
-            furnish(next, shares, leaving, NewMemory::unknown); // clearTarget() fills them.
+            furnish(next, shares, NewMemory::unknown); // clearTarget() clears the images.
             const auto albedo = feedView(true);
             for (auto& target : next) {
                 reservedViews(target.heap, &target);
@@ -1751,7 +1908,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
 #endif
         timed.close(list);
-        unsent.sent = submissionFailed = true; // As in a draw. Whether the card gets it is no longer sure.
+        unsent.sent = submissionFailed = true; // As in a draw: a failure from here on leaves the submission state unknown.
         slot.serial = context.submit(list);
         passes::submitted(slot.serial, effectContext, hudPass);
         timed.sent(slot.serial);
@@ -1769,7 +1926,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         rendered = true;
     }
 
-    // The views share one pair of outline images, which must not shrink and grow as they take turns.
+    // All views share one pair of outline images. The largest size avoids a reallocation when views alternate.
     glm::uvec2 largestView() const {
         glm::uvec2 out(width, height);
         if (views)
@@ -1797,16 +1954,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         return &target;
     }
 
-    // A frame until the graphics card has it. One that ends before, for example because there is no memory for something
-    // that it needs, is given up: the next one can begin, and nothing counts on commands that never ran.
+    // A frame that is not submitted yet. The destructor discards it unless `sent` is set, so that the next frame can
+    // begin and no pass relies on commands that were not executed.
     struct Unsent {
         Impl& my;
         UINT view;                          // The output slot.
-        UINT flight = 0;                    // Which of the frames of the view.
-        d3d12::List* list = nullptr;        // Once it is open.
+        UINT flight = 0;                    // Index of the view's frame in flight.
+        d3d12::List* list = nullptr;        // Set once the list is open.
         d3d12::UpscalePart* upscale = nullptr;
         d3d12::UpscalePart::Ticket upscaleTicket{};
-        bool scene = true;                  // It draws the scene, not the HUD alone.
+        bool scene = true;                  // Draws the scene, not only the HUD.
         bool sent = false;
         bool vendorSubmitted = false;
         ~Unsent() {
@@ -1814,9 +1971,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 my.giveUp(*this);
         }
     };
-    // What a pass notes while it records, and nobody else takes back. The states of images begin and end each list the
-    // same, and buffers fall back to COMMON. Painted pictures, skin, clusters, histories of the picture and the field
-    // wait for the submission. Gas and fog belong to the scene list, even if a separate display list fails.
+    // Reverts the state that passes change while they record. Images begin and end each list in the same state, and
+    // buffers decay to COMMON. Painted pictures, skinning, clusters, temporal histories and the field commit at
+    // submission. Gas and fog belong to the scene list, even if a separate display list fails.
     void giveUp(const Unsent& frame) noexcept {
         if (frame.vendorSubmitted && frame.upscale) {
             try { frame.upscale->reset(); } catch (...) {}
@@ -1827,17 +1984,17 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             try { frame.upscale->discarded(frame.upscaleTicket); } catch (...) {}
         }
         if (frame.list)
-            (void)frame.list->Close(); // An open list keeps its allocator, so no frame could begin again.
+            (void)frame.list->Close(); // An open list keeps its allocator in use, which would block the next frame.
         try {
-            context.drain(); // Frames on their way may read what this one replaced.
-        } catch (const std::exception&) { // The next call says that the device is lost. Any other mistake is in the log.
+            context.drain(); // Submitted frames can still read what this one replaced.
+        } catch (const std::exception&) { // The next call reports a lost device. Other errors are in the log.
         }
-        // Without that wait, as on a lost device, what they read stays until end() has let the queue go.
+        // After a failed drain, as on a lost device, resources stay alive until end() has released the queue.
         if (frame.scene && context.finished(context.latest()))
             passes::lost(rays, diffuse, rayShadows.scene, air, falling);
         openSky.lost();
         if (frame.view)
-            views->failed = false; // Nothing of it was sent.
+            views->failed = false; // No work of this view was submitted.
     }
 
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
@@ -1899,15 +2056,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         constexpr bool revisit = false;
 #endif
         const bool linear = finishing.linear(mapping.ready(), revisit);
-        // Thin draws come over the resolved picture. Without a resolve that enlarges they belong to the opaque pass.
+        // Thin draws go over the resolved picture. Without an upscaling resolve they belong to the opaque pass.
         const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
         late.begin();
         Lighting exposed = lights;
         Unsent unsent{*this, outputSlot};
         unsent.upscale = upPart;
         if (mapping.ready()) {
-            // Every frame of the view, so the history scale stays current across paths. The reading
-            // this frame stores must be here, so scripted runs repeat their pixels. The same frame in flight made it.
+            // Runs in every frame of the view, so that the history scale stays current across paths. The exposure reading
+            // comes from the previous use of this flight slot. Waiting for it keeps scripted runs deterministic.
             static_assert(detail::OutputTrack::latency == FRAME_COUNT);
             if (automatic)
                 context.wait(slot.serial);
@@ -1924,7 +2081,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (overlays.outline)
             outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
         const bool opened = openSky.ready() && effects.openSky.enabled();
-        const passes::view::History last{.drawn = !offscreen || views->drawn[packet.target]};
+        const bool readsDetail = packet.temporal.scale != TemporalScale::off;
+        const passes::view::History last{.drawn = !offscreen || views->drawn[packet.target], .picture = !readsDetail || detailPair.written};
         const detail::ViewState known{
             .shadowResolution = resolution, .firstDraw = skin.firstDraw(), .samples = raster->profile.sceneSamples,
             .output = {viewWidth, viewHeight}, .fsr = fsr, .defocused = defocused, .supersampled = finer,
@@ -1958,7 +2116,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         d3d12::RayScene::Look casting;
         std::optional<passes::rays::Shadows> rayBatch;
         detail::RayFrame rayPlan;
-        detail::ContactLights traced; // What rays shade, once the trees are there.
+        detail::ContactLights traced; // Lights traced with rays, once the acceleration structures are ready.
         using PreparedView = passes::view::Prepared<detail::Constants>;
         const auto prepared = passes::view::prepare(
             detail::viewConstants(packet, exposed, effects, known), packet, exposed, effects,
@@ -1994,7 +2152,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 const auto shade = view.lights.shade;
                 if (rayShadows.created() && shades)
                     traced = detail::raysShown(effects, frame, packet.shadowWords);
-                // The trees of a new scene come in over some frames. The shadow maps draw until they are there.
+                // The acceleration structures of a new scene are built over several frames. Shadow maps are used until
+                // they are complete.
                 if (traced.any())
                     casting = rayShadows.scene.look(context, scene, geometry, packet.instances, packet.casters, packet.rayLevels,
                                                     frame.temporal.z >= 0 ? unsigned(frame.temporal.z) : UINT32_MAX,
@@ -2006,7 +2165,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                                                                       states.has(rhi::Look::depth, {material.shader}),
                                                              .streamed = mesh != render::clusters::NONE && !scene.clusters.meshes[mesh]->away.empty()});
                                                     },
-                                                    [&] { return localHeadroom(); });
+                                                    [&] {
+                                                        const auto left = card();
+                                                        return left ? passes::rays::Card{.free = left->free(), .spare = left->spare()}
+                                                                    : passes::rays::Card{};
+                                                    });
                 if (traced.any() && casting.ready)
                     rayBatch = passes::rays::layout(pixels.x, pixels.y, samples, shade, UINT64_MAX);
                 if (rayBatch)
@@ -2015,7 +2178,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                         reserveLight(rayBatch->coverage.offset + rayBatch->coverage.size);
                     } catch (const DeviceLost&) {
                         throw;
-                    } catch (const std::runtime_error&) { // As without memory for the trees.
+                    } catch (const std::runtime_error&) { // Handled like a failed allocation of acceleration structures.
                         rayShadows.scene.pause();
                         casting.full = true;
                         rayBatch.reset();
@@ -2088,8 +2251,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         mx::Recording cameraWork(cameraOrder, mixed, contactBinding());
         if (blurs)
             scatter.reserve(*effectContext, outputSlot, {viewWidth, viewHeight});
-        // A follower or a resting view reads the field as submitted. Do not update the TLAS,
-        // consume an upload slot or report a new tracing preference for a skipped dispatch.
+        // A view that reuses the diffuse field reads it as submitted. Do not update the TLAS, consume an upload slot or
+        // report a new tracing preference for a skipped dispatch.
         const bool reuseField = packet.diffuseField && packet.diffuseReuse && diffuse.hasField();
         const auto technique = packet.diffuseOffset && !reuseField
                                    ? diffuse.prepare(context, shared(), airName, geometry, scene, skin.firstDraw(),
@@ -2104,11 +2267,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 occlusion.addQuery(shared());
             occlusionQueried = true;
         }
-        // What the frame can do without asks for its memory before the list opens. Later a refusal costs the frame.
+        // Optional resources are allocated before the list opens. A later failure would discard the frame.
         const UINT flightIndex = unsent.flight = UINT(offscreen ? offscreen->cursor : cursor);
         if (effectContext)
             effectContext->begin(flightIndex);
-        const bool breathing = airPlan.fogged || airPlan.clear; // Effects write into the air.
+        const bool breathing = airPlan.fogged || airPlan.clear; // Effects write into the air buffer.
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
         const bool picking = packet.store && packet.picked.active();
@@ -2119,9 +2282,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             context.wait(slot.serial);
         if (opened)
             openSky.prepare(*effectContext);
-        passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
+        passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The GPU has no memory left for more cells",
                             [&] { return volumes.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size(), pixels); });
-        if (states.fogVolume && air.begin(*effectContext, airs, airPlan.fogged)) // A table would hold on to the old volume.
+        if (states.fogVolume && air.begin(*effectContext, airs, airPlan.fogged)) // Descriptor tables of these passes reference the old volume.
             fog.unbind(), openSky.unbindAir(), falling.unbind(), volumes.unbind();
         if (overlays.hud)
             hudPass.prepare(shared(), 0, hud, {width, height}, finishing.hdr, hdrScale(), geometry.formats(), [&](auto key) { return hudSource(key); });
@@ -2153,7 +2316,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         unsent.list = &list;
         if (effectContext)
             effectContext->open();
-        PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
+        PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its timestamps are available.
         if (fsr) upPart->begin(list);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
@@ -2165,14 +2328,14 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         // prefix too. Only a submitted set can be hidden, so it has no transfer.
         const auto* current = sets && !sets->hidden ? sets->budget.active() : nullptr;
         const auto& active = offscreen ? offscreen->heap : current ? current->heap : heap;
-        const UINT around = opened ? openSky.srv : RESERVED; // Where surfaces find the light from around them.
+        const UINT around = opened ? openSky.srv : RESERVED; // First descriptor of the environment light for surfaces.
         auto* transfer = sets && sets->budget.pending() ? current->batch->list.Get() : nullptr;
 #ifdef ENGINE_STUDIO_BENCHMARK
         const auto& timer = offscreen ? targetTimer : timestamps[cursor];
         if (!transfer)
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
-        ID3D12Resource* shade = nullptr; // Of clouds on everything.
+        ID3D12Resource* shade = nullptr; // Cloud shadow.
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
@@ -2209,9 +2372,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(standing, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
-        bool reflectReady = false; // The reflections of this view are there to read.
-        bool measured = false;     // The surfaces that draw now find the distance of the solid scene in the second table.
-        bool mirrorMoves = packet.mirror.moving; // Otherwise they find what moved in the mirror there.
+        bool reflectReady = false; // The reflections of this view can be read.
+        bool measured = false;     // The second table holds the distance of the opaque scene.
+        bool mirrorMoves = packet.mirror.moving; // Otherwise it holds the motion in the mirror.
         const auto secondTable = [&] {
             return measured ? colour->srv + 1 : reflectReady && mirrorMoves ? reflectBase + 1 : RESERVED;
         };
@@ -2228,10 +2391,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (atmosphere)
             bindings.table(ATMOSPHERE, firstMaterial - 1);
-        if (rays || colour) // Lobes read the scene copy there.
+        if (rays || colour) // Lobes read the scene copy through MAPS.
             bindings.table(MAPS, rays ? firstMaterial : colour->srv);
         if (states.occlusionField) {
-            // Any buffer serves while the field is off: the shader reads it only with a strength.
+            // Any buffer is valid while the field is off: the shader reads it only with a nonzero strength.
             const auto* const shown = occlusion.current() ? nullptr : occlusion.field(outputSlot);
             bindings.view(states.occlusionField, (shown ? shown->resource : localData())->GetGPUVirtualAddress());
         }
@@ -2252,7 +2415,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const passes::GatheredDraws gathered{standing, unsigned(packet.picked.parts[clusters::PICTURE].bins.size()),
                                              picking ? picks.args.bytes() : 0, own, stand};
         const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
-        // What a material binds.
+        // Fills in the bindings of a material.
         const auto fill = [&](const TransportStates::Chosen& programs, unsigned material, bool collected, auto& bound, D3D12_GPU_DESCRIPTOR_HANDLE beside, bool plain) {
             const auto& [set, words] = programs;
             const size_t side = geometry.twoSided.at(material) ? 1 : 0;
@@ -2260,20 +2423,19 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             const auto& made = (collected ? set->clusters : set->list)[side];
             const auto& program = layer || !made ? states.layer(context, shaderDirectory, *set, side) : made;
             const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
-            // One by one, because a surface that is built first and then copied is read in larger pieces than it was written, and
-            // the processor waits for that at each of the thousands of changes of material in a frame.
+            // Assign the members in place. Copying a temporary causes a store-forwarding stall for every material change.
             bound.program.state = states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get();
             bound.program.words.cutDone = words.cutDone;
             bound.program.words.points = words.points | (layer ? 2u : 0u);
             bound.table.maps = bindings.at(geometry.materialOffset[material]);
             bound.table.beside = ground ? bindings.at(terrainLayers.first(material)) : beside;
         };
-        // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
+        // `plain`: shadow and outline passes read only the maps of a material.
         using rhi::Look;
         const bool custom = states.routes != 0;
-        // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
+        // Local lights, the built-in point light and body shade raise the register count of every pixel.
         const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
-        // The shortest programs of a look that this view can use. `shader` as detail::LobeRoute numbers them.
+        // The shortest programs of a look that this view can use. `shader` is numbered as in detail::LobeRoute.
         const auto programs = [&](Look look, int shader = -1) {
             return states.programs->pick(look, passes::programs::Surface::of({shader, route.host(shader), route.lobed(shader)}),
                                          {.bare = sunOnly, .plain = !reflecting});
@@ -2284,22 +2446,23 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const mr::Surfaces materialPass(cameraWork, meshBinding().mesh, scene, states.routes, route, seeing);
         const detail::Holes cutOut(packet.instances, frame);
         passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, states.has(Look::cutSamples)};
-        // Measured on an RTX 4090. See depthPays().
+        // Below this number of triangles per pixel all surfaces are drawn in the depth prepass. Measured on an RTX 4090.
+        // See depthPays().
         using passes::scene::Ahead;
         const passes::scene::Early early{!states.ahead ? Ahead::none : recovery.active() ? Ahead::all : Ahead::cuts, states.ahead ? .75f : 0};
-        bool pointsDrawn = false; // The probe light of this view is at its light points.
+        bool pointsDrawn = false; // The probe light of this view has been evaluated at its light points.
         const auto rtv = [&](UINT i) {
             return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
         };
-        // From the solid surfaces to the masks of an upscaler the colour and the motion rest as targets, because effects draw
-        // there in between.
+        // Colour and motion stay render targets from the opaque surfaces to the masks of an upscaler, because effects
+        // draw into them in between.
         bool drawing = false;
         const auto turnCamera = [&](bool draws) {
             if (std::exchange(drawing, draws) != draws)
                 for (UINT i = HDR; i <= MOTION; ++i)
                     transition(list, *surface(*raster, i, offscreen).Get(), draws ? READ : DRAWING, draws ? DRAWING : READ);
         };
-        // `constants`: those of the view that the targets belong to.
+        // `constants`: constant buffer of the view that owns the targets.
         const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
             if (opened) {
                 openSky.draw(list, constants, samples, reverse, mirrored);
@@ -2309,7 +2472,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             }
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-        // The triangles of the thin parts and their widths, or those of the scene again.
+        // Binds the indices and widths of the thin draws, or restores those of the scene.
         const auto strips = [&](bool on) {
             if (on)
                 list.IASetVertexBuffers(1, 1, &widthView);
@@ -2321,7 +2484,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             timer.mark(list, ends ? StudioTimestamps::SHADE_END : StudioTimestamps::SHADE_START);
 #endif
         };
-        constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
+        constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // Resting state of effect images.
         using Loan = passes::scene::Image;
         const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
             constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -2347,7 +2510,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case Loan::clearSky: return {{noClouds.resource}, compute, compute};
             case Loan::history: break;
             }
-            // FSR writes its picture only after the reflections have read the one before.
+            // FSR writes its picture only after the reflections have read the previous one.
             return fsr ? EffectContext::Lent{{upPart->result()}, READABLE, READABLE} : picture(HISTORY0 + 1 - historyWrite, READ);
         };
         // The steps of passes/*-steps.hpp record through this.
@@ -2373,7 +2536,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                         made.colours[i].image = surface(*raster, HDR + i, offscreen).Get(), made.colours[i].rests = READ;
                     if (opening.place == capture)
                         made.constants = at(surfaceCamera);
-                    else // In the size of the display.
+                    else // At display resolution.
                         made.constants = fsr ? base + sizeof(frame) : base, made.size = {viewWidth, viewHeight};
                     return made;
                 case skin:
@@ -2390,8 +2553,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 return made;
             },
             [&](Look look, const mr::Program& program, [[maybe_unused]] std::span<const unsigned> run) -> TransportStates::Chosen {
-                // Only the surfaces in front have points. All others look for probes themselves. A host shader hears that its
-                // holes are cut already.
+                // Only front surfaces have light points. All others look up the probes themselves. A host shader is told
+                // that its cutouts are already resolved.
                 const bool behind = look == Look::behind || look == Look::recordBehind, front = pointsDrawn && (behind || look == Look::skin);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
                 // Test the final instance values, including edits and emitter metadata.
@@ -2420,7 +2583,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 }
 #endif
                 const auto* set = programs(look, program.shader);
-                if (!set && (look == Look::record || look == Look::recordBehind)) // Both record the surface. This one lights it too.
+                if (!set && (look == Look::record || look == Look::recordBehind)) // Both write the surface record. The full program also lights it.
                     set = programs(behind ? Look::behind : Look::whole, program.shader);
                 return {set, {behind && program.shader >= 0, front}};
             },
@@ -2466,7 +2629,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 std::memcpy(data.data() + change * sizeof(constant), &constant, sizeof(constant));
             });
         }
-        // Glass traces the opaque copy. The resolve writes this image later, and reads only the opposite slot.
+        // Transmissive surfaces trace the opaque copy. The resolve writes this image later, and reads only the opposite
+        // slot.
         passes::scene::Travel<EffectContext> travel;
         if (reflecting && lobeProgram >= 0)
             travel = {EffectContext::Lent{{fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get()}, fsr ? READABLE : READ, DRAWING},
@@ -2516,13 +2680,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 shade = openSky.shadow();
                 return !fsr || upPart->steps().take(openSky.cloudInputs());
             case fo::air:
-            case fo::fog: // Between the two it rests as effects write it.
+            case fo::fog: // The air buffer stays in UNORDERED_ACCESS between the two steps.
                 if (breathing)
                     transition(list, *air.buffer().resource.Get(), step == fo::air ? EffectContext::RESTS : D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                step == fo::air ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS);
                 if (step == fo::air)
                     break;
-                // Only light reads these. The pages, the map of the sun and the air are written until here.
+                // Only lighting reads these. The shadow pages, the sun map and the air are written up to this step.
                 if (!rays)
                     bindings.table(SUN, raster->srv + NORMALS);
                 if (shadowDepth) {
@@ -2539,7 +2703,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 bindings.table(states.reflectTable, reflectBase);
                 bindings.table(states.reflectTable + 1, secondTable());
                 break;
-            case fo::rays: shared().taken().tables = true; // They have a heap of their own.
+            case fo::rays: shared().taken().tables = true; // The ray passes bind their own descriptor heap.
                 [[fallthrough]];
             case fo::contacts: shading(true); break;
             case fo::ambient: // Keep the new field out of earlier passes, including the depth prepass.
@@ -2561,7 +2725,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             }
             return true;
         };
-        // Experiments that hide a word in the constants of an effect.
+        // Experimental options that reuse a spare word in the constants of an effect.
         const auto adjust = [&]([[maybe_unused]] auto& numbers) {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_SKY_HISTORY
             // Point frames have no occlusion history. Reserve its unused valid bit for this view only.
@@ -2603,7 +2767,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 .before = before, .after = after,
                 .drawSky = [&](bool mirrored) {
                     drawSky(mirrored ? at(reflectedCamera) : base, mirrored);
-                    if (!mirrored) // An open sky has a root signature of its own, and fog comes next.
+                    if (!mirrored) // An open sky binds its own root signature, and fog follows.
                         bindings.bind(base, geometry);
                 },
                 .strips = strips,
@@ -2693,15 +2857,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             EffectContext::Recorder recorder(list, shared());
             field->record(shared(), recorder);
         }
-        // The graphics card reads what the draws ask of the occlusion test as soon as it has their list, so it comes before that. What
-        // draws afterwards has no test, and all of it draws.
+        // Write the inputs of the occlusion test before the list that reads them is submitted. Draws recorded later are
+        // not tested.
         const auto closeTest = [&] {
             if (std::exchange(culling, false))
                 hiding.close(shared(), packet.hidden);
             rounds.untested();
         };
         if (vendor) {
-            closeTest(); // The scene is sent ahead of the library's list. A thin foreground draws after both.
+            closeTest(); // The scene list is submitted before the vendor list. A thin foreground draws after both.
             d3d12::upscale::vendor::Frame input;
             input.presentedFrame = context.vendors()->presentedFrame();
             std::memcpy(input.viewProjection.data(), &frame.vp[0][0], sizeof(float) * 16);
@@ -2782,7 +2946,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const auto resolving = po::resolve(bool(field), effects.resolve.enabled);
         const auto picture = delivery.linear ? linearTarget : shown, past = rtv(HISTORY0 + historyWrite);
         const EffectContext::Lent result{{&feedback}, READ, READABLE};
-        // The buffer that is read promotes implicitly. The other one returns to common before it can become that of the next frame.
+        // The buffer that is read is promoted implicitly. The written one returns to COMMON before the next frame reads
+        // it.
         const auto detail = [&](UINT of) -> EffectContext::Source { return {states.detailed ? (detailPair.bytes ? detailPair : noDetail).data[of].Get() : nullptr}; };
         passes::temporal::Sample currentSample;
         po::picture(
@@ -2822,9 +2987,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     transition(list, feedback, READABLE, READ);
                 },
                 .thin = [&] {
-                    // The camera sources are dead. Reuse the full allocation for
-                    // the unjittered foreground and its independent depth/motion.
-                    bindings.lost(); // To the resolve of a vendor.
+                    // The camera sources are no longer read. Reuse the full allocation for the unjittered foreground and
+                    // its independent depth/motion.
+                    bindings.lost(); // The vendor resolve replaced them.
                     mirrorMoves = false;
                     if (states.reflectTable)
                         bindings.table(states.reflectTable + 1, secondTable());
@@ -2838,7 +3003,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 .shown = EffectContext::Target{.view = shown},
                 .overlays = overlays, .outline = packet.outline, .motion = {frame.temporal.z, frame.eyeTime.w}, .white = composition.target.scale,
                 .bind = [&](auto&, const EffectContext::Source& page) {
-                    bindings.lost(); // To the resolve.
+                    bindings.lost(); // The resolve replaced them.
                     bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
                 },
                 .emit = [&](auto&, auto shapes) {
@@ -2881,7 +3046,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         cameraWork.seal(true);
         try {
             closeTest();
-            unsent.sent = true; // Whether the card gets it is no longer sure, so a failure from here on ends the pipeline.
+            unsent.sent = true; // A failure from here on leaves the submission state unknown and ends the pipeline.
             if (transfer) {
                 slot.serial = context.submit(*transfer);
             }
@@ -2923,6 +3088,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (reflect.ready() && profile.screenReflections)
             reflect.submitted(reflectionView(outputSlot).trace, trace);
+        detailPair.written |= readsDetail;
         if (!delivery.presents()) {
 #ifdef ENGINE_STUDIO_BENCHMARK
             measureTarget(slot.serial, false);
@@ -2945,16 +3111,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         rendered = true;
         return true;
     }
-    // What pipeline-calls.hpp asks of every graphics API.
+    // Interface that pipeline-calls.hpp requires.
     static constexpr std::uint64_t MORE_COPIES = d3d12::FRAME_COUNT - 1;
-    decltype(auto) run(auto&& work) { return work(); } // The context itself notes a device that is lost.
+    decltype(auto) run(auto&& work) { return work(); } // The context records a lost device itself.
     const std::string& adapterName() const { return context.name; }
     std::optional<LostDevice> lostDevice() const { return context.lost(); }
     void lose() { context.gpu->RemoveDevice(); }
     render::MemoryReport memory() const { return context.memory(); }
     double allocated() const { return double(context.allocated()); }
     std::optional<std::uint64_t> headroom() const noexcept { return localHeadroom(); }
-    static DeviceLimits largest() noexcept { return {UINT32_MAX, UINT32_MAX, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION}; } // A vertex buffer view counts its bytes in 32 bits.
+    static DeviceLimits largest() noexcept { return {UINT32_MAX, UINT32_MAX, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION}; } // D3D12_VERTEX_BUFFER_VIEW::SizeInBytes has 32 bits.
     ProgramState programs() const {
         ProgramState result;
         const auto* first = primary.states.upscaleCameras.get();
@@ -2968,7 +3134,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         return result;
     }
     unsigned compiling() const { return programs().compiling; }
-    TextureStats textureStats() const { return geometry.textureStats(); }
+    TextureStats textureStats() const {
+        auto stats = geometry.textureStats();
+        stats.anisotropy = context.anisotropy;
+        return stats;
+    }
     auto formats() const { return geometry.formats(); }
     const OutputState& outputState() const { return state; }
     bool traces() const { return bool(rays); }
@@ -2992,7 +3162,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     auto& hostPictures() { return pictures; }
     auto& clusters() { return picks; }
     auto* fieldToRead() { return field.get(); }
-    // The fence of a device that is gone counts everything as finished.
+    // The fence of a removed device reports every value as complete.
     void openFieldRead() { d3d12::check(context.gpu->GetDeviceRemovedReason(), "Graphics device lost during field readback"); }
 };
 
@@ -3060,7 +3230,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         d3d12::TargetView* const offscreen;
         const d3d12::Resource &color, &motion, &depth, &reflection;
         Status status;
-        std::string waiting; // For the previous submission, before this view can go on.
+        std::string waiting; // Why this view waits for its previous submission.
 
         Host(Pipeline& owner, unsigned index, upscaling::Extent output)
             : pipeline(owner), p(*owner.impl_), view(p.upscales[index]), slot(index), size(output),
@@ -3101,7 +3271,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             Offer offer{.tier = UpscaleFormatTier::narrow, .linked = d3d12::makeUpscale != nullptr,
                         .temporal = pipeline.reconstruction ? UpscaleReason::none : UpscaleReason::notPrepared,
                         .history = p.profile.temporalHistory, .restores = p.profile.temporalScale != TemporalScale::off,
-                        .historyLimit = UINT64(1) << 27, .unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT};
+                        .historyLimit = p.historyLimit(), .unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT};
             offer.limits.textureDimension2D = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
             offer.limits.invocations = offer.limits.workgroupSizeX = D3D12_CS_THREAD_GROUP_MAX_THREADS_PER_GROUP;
             offer.limits.workgroupStorage = D3D12_CS_TGSM_REGISTER_COUNT * 4;
@@ -3163,7 +3333,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             }
             return replaced;
         }
-        // A view gives up all it has before its replacement is made. Its fence says when.
+        // A view releases all its memory before its replacement is allocated, once its fence has completed.
         Memory memory() override {
             std::uint64_t total = 0, cachedVendorBytes = 0;
             for (unsigned i = 0; i != 1 + (p.views ? p.views->targets.size() : 0); ++i) total += p.stockBytes(i);
@@ -3174,14 +3344,14 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             if (auto* vendors = p.context.vendors())
                 total = total - std::min(total, cachedVendorBytes) + vendors->bytes(true) + vendors->bytes(false);
             const auto own = p.stockBytes(slot) + status.bytes;
-            return {.live = total, .own = own, .released = own};
+            return {.live = total, .own = own, .released = own, .stock = p.stockColorBytes(slot)};
         }
-        std::optional<std::uint64_t> headroom() override { return p.localHeadroom(); }
+        std::optional<detail::GpuMemory> card() override { return p.card(); }
 
         // Once per attachment generation, after every reader of the old descriptors has finished.
         void prepareEffects() {
             if (p.profile.screenReflections && view.reflectionHistory != view.part->result()) {
-                // The trace holds the picture that it read. Retain it until every reader has finished.
+                // The trace references its input picture. Retain it until every reader has finished.
                 if (!p.context.finished(p.viewFence(slot))) {
                     status.state = Status::State::preparing;
                     waiting = "Waiting for the previous view before preparing reflection history";
@@ -3238,7 +3408,13 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             }
             constexpr const char* unfinished = "Waiting for the previous view before preparing its vendor feature";
             if (!p.releaseStock(slot) || !adapter) return {Answer::State::hold, UpscaleReason::none, unfinished};
-            // The library counts one sum for all views, so its limit is what the other allocations leave.
+            // The vendor library accounts for all views together. Its limit is what it holds and what is left for optional parts,
+            // or what the other allocations leave of the fixed budget.
+            const auto allowance = [&](std::uint64_t others) {
+                if (const auto known = p.card())
+                    return vendors.bytes(true) + vendors.bytes(false) + std::max(known->spare(), input.availableBytes);
+                return upscaling::combinedBudget - std::min(upscaling::combinedBudget, others);
+            };
             const auto nonVendor = [&] {
                 const auto all = memory().live, vendorBytes = vendors.bytes(true) + vendors.bytes(false);
                 return all - std::min(all, vendorBytes);
@@ -3247,14 +3423,14 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 return p.stockBytes(slot) + (status.bytes - std::min(status.bytes, view.part->vendorBytes()));
             };
             const auto before = nonVendor(), otherNonVendor = before - std::min(before, ownNonVendor());
-            vendors.memoryLimit(upscaling::combinedBudget - std::min(upscaling::combinedBudget, otherNonVendor));
+            vendors.memoryLimit(allowance(otherNonVendor));
             view.part->prepareVendor(*adapter, {{choice.output.width, choice.output.height}, input.request->mode,
                 p.reverse ? d3d12::upscale::vendor::Depth::reversed : d3d12::upscale::vendor::Depth::standard}, input.availableBytes, input.compositeSnapshot);
             status = view.part->status();
             // prepareVendor constrains admission to one view's allowance. Restore the aggregate
             // allowance so lazy DLSS allocations across views can use the combined budget.
             const auto nonVendorAfter = otherNonVendor + ownNonVendor();
-            vendors.memoryLimit(upscaling::combinedBudget - std::min(upscaling::combinedBudget, nonVendorAfter));
+            vendors.memoryLimit(allowance(nonVendorAfter));
             const auto* selected = view.part->vendorSelection();
             if (status.state == Status::State::ready && !selected) status.state = Status::State::preparing;
             auto answer = finish(unfinished);
@@ -3357,25 +3533,13 @@ bool Pipeline::resizePages(unsigned count, unsigned side, bool optional) {
     return impl_->resizePages(count, side, optional);
 }
 bool Pipeline::prepareDetail(unsigned target) {
-    if (target == UINT32_MAX)
-        return impl_->temporal.bytes != 0;
     const auto& configured = impl_->views;
-    if (!configured || target >= configured->targets.size())
-        return false;
-    auto& view = configured->targets[target];
-    if (!view.temporal.plan.perBuffer)
-        return view.temporal.bytes != 0;
-    // The card can have less room than at the edit. Divide it again among the pairs still to come.
-    const auto pending = configured->pendingHistory();
-    std::vector<RenderTarget> waiting(configured->targets.size());
-    for (std::size_t i = 0; i != waiting.size(); ++i)
-        if (configured->targets[i].temporal.plan.perBuffer) waiting[i] = configured->targets[i].shape;
-    const auto free = impl_->localHeadroom();
-    const auto room = impl_->viewRoom(free);
-    auto left = std::min(pending, free.value_or(pending));
-    const auto shares = passes::temporal::shareTargets(waiting, left, room.history, room.limit, room.unit);
-    return view.prepareDetail(passes::temporal::pairBytes(shares[target], D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT),
-                              [&](UINT64 bytes) { return impl_->historyPair(bytes, true); });
+    if (target == UINT32_MAX)
+        return impl_->prepareDetail(0);
+    return configured && target < configured->targets.size() && impl_->prepareDetail(target + 1);
+}
+void Pipeline::returnMirror(unsigned target) {
+    impl_->returnMirror(target == UINT32_MAX ? 0 : target + 1);
 }
 bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
     if (target == UINT32_MAX)

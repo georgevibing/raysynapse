@@ -6,18 +6,50 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <new>
 #include <random>
 #include <ranges>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
+
+namespace {
+std::atomic<std::size_t> largest{SIZE_MAX}; // A larger allocation fails, on every thread.
+}
+void* operator new(std::size_t size) {
+    if (size <= largest)
+        if (void* p = std::malloc(size ? size : 1))
+            return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) {
+    return operator new(size);
+}
+void operator delete(void* p) noexcept {
+    std::free(p);
+}
+void operator delete[](void* p) noexcept {
+    std::free(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    std::free(p);
+}
+void operator delete[](void* p, std::size_t) noexcept {
+    std::free(p);
+}
 
 namespace {
 using namespace engine::sound;
@@ -80,7 +112,7 @@ struct Stage { // A Mixer that plays into a buffer.
     Mixer sounds;
     std::vector<float> heard; // Interleaved.
     unsigned channels = 2;
-    explicit Stage(Config c = {}, unsigned speakers = 2) : out(offline({}, speakers)), sounds((c.output = out, c)), channels(speakers) {}
+    explicit Stage(Config c = {}, unsigned speakers = 2) : out(offline({.voices = c.voices, .streams = c.streams}, speakers)), sounds((c.output = out, c)), channels(speakers) {}
     explicit Stage(const std::filesystem::path& p, Config c = {}) : out(offline()), sounds(p, (c.output = out, c)) {}
     void run(double seconds, double fps = 60, const std::function<void(double)>& each = {}) { // each(time) before update().
         const auto total = std::uint64_t(std::llround(seconds * core::RATE));
@@ -442,7 +474,7 @@ void headphones() {
     for (const auto& middle : {front, back, up})
         near(middle[0], 0, .03, "the middle reaches both ears at once"), near(middle[1], 0, .7, "and is as loud in both");
     near(front[2], 0, 2.5, "headphones are as loud as speakers");
-    // What tells front from back is the colour.
+    // Front and back differ in their spectrum.
     const auto treble = [](glm::vec3 at, float hertz) {
         Stage s(ON);
         s.sounds.load("tone", wav(48000, sine(hertz)));
@@ -484,7 +516,7 @@ void headphones() {
     check(end.rms(2400, end.frames()) == 0, "and then there is silence");
 }
 void motion() {
-    // A tone that races around the head, and one that goes straight through it.
+    // A tone that circles the head at high speed, and one that passes through it.
     for (const bool on : {true, false})
         for (const bool through : {true, false}) {
             Stage s(on ? ON : OFF);
@@ -513,7 +545,7 @@ void motion() {
     s.run(.1, 10);
     check(s.rms(turn + 256, turn + 1216, 0) < .2, "without one the sound glides there");
 
-    // The body says how far, the camera says where.
+    // The distance is measured from the body, the direction from the camera.
     Stage t(OFF);
     t.sounds.load("tone", wav(48000, sine(400)));
     t.sounds.listen({.position = {0, 3, 8}, .forward = {0, 0, -1}, .body = glm::vec3(0)});
@@ -526,7 +558,7 @@ void motion() {
     t.run(.1);
 }
 void doppler() {
-    // 20 m/s past the listener. In nature the tone falls from 1062 to 945 Hz.
+    // 20 m/s past the listener. The physical shift is from 1062 to 945 Hz.
     const auto pitch = [](float amount, bool listenerMoves, double at) {
         Stage s(OFF);
         s.sounds.load("tone", wav(48000, sine(1000)));
@@ -548,6 +580,12 @@ void doppler() {
     near(pitch(1, false, 1), 1000. * 343 / 323, 1.5, "a siren that comes is higher"), near(pitch(1, false, 5), 1000. * 343 / 363, 1.5, "and lower when it goes");
     near(pitch(1, true, 1), 1000. * 363 / 343, 1.5, "a listener who comes hears it higher"), near(pitch(1, true, 5), 1000. * 323 / 343, 1.5, "and lower when leaving");
     near(pitch(0, false, 1), 1000, 1, "it is off unless the game asks for it");
+    Stage jet(OFF); // 300 m/s. The physical shift is almost three octaves.
+    jet.sounds.load("tone", wav(48000, sine(500))), jet.sounds.listen(Listener{});
+    const auto path = [](double t) { return glm::vec3(0, 0, float(-900 + 300 * t)); };
+    const auto voice = jet.sounds.play("tone", {.loop = true, .at = path(0), .space = {.reach = 5000, .curve = curves::flat, .doppler = 1, .air = 0}});
+    jet.run(2, 60, [&](double t) { jet.sounds.move(voice, path(t)); });
+    check(tone(jet, 500. * 343 / 43, 48000, 24000).first > .3, "a fast source has its physical shift too");
 }
 void cones() {
     const auto level = [](double degrees, float hertz) {
@@ -591,18 +629,18 @@ void placeMistakes() {
     Stage s;
     s.sounds.load("tone", wav(48000, sine(400)));
     const auto voice = s.sounds.play("tone", {.loop = true, .at = glm::vec3(3, 0, 0)});
-    check(!s.sounds.play("tone", {.at = glm::vec3(NAN, 0, 0)}) && complains(s, "not a number"), "a broken place is refused");
+    check(!s.sounds.play("tone", {.at = glm::vec3(NAN, 0, 0)}) && complains(s, "Play::at or Play::facing is not finite"), "a broken place is refused");
     check(!s.sounds.move(voice, glm::vec3(0, INFINITY, 0)) && s.sounds.playing(voice), "and so is a broken move");
     s.run(1.5);
     check(complains(s, "Call listen(camera)"), "a missing listener is named");
     s.sounds.listen({.position = {NAN, 0, 0}});
-    check(complains(s, "last good one stays"), "a broken listener is refused");
+    check(complains(s, "previous listener is kept"), "a broken listener is refused");
     s.sounds.listen({.position = {3, 0, 0}, .forward = {0, 1, 0}, .up = {0, 1, 0}}); // No side to turn to, and at the sound itself.
     s.run(.2);
     s.sounds.listen({.position = {3, 0, 0}, .forward = {0, 0, 0}, .up = {0, 0, 0}});
     s.run(.2);
     check(both(s, s.frames() - 4800, s.frames()) > .3, "a listener without a direction still hears");
-    // Every value of Space at its worst.
+    // Extreme and invalid values of Space.
     s.sounds.play("tone", {.at = glm::vec3(1), .facing = glm::vec3(0), .space = {.close = -1, .reach = NAN, .curve = nullptr, .size = -5, .doppler = INFINITY, .air = -1,
                                                                                .cone = {.inner = 9, .outer = -9, .volume = NAN, .treble = 0}}});
     s.run(.2);
@@ -623,13 +661,131 @@ void loudness() {
     for (int i = 0; i < 200; ++i)
         s.sounds.play("tone", {.pitch = 1 + float(i) * .01f, .loop = true});
     s.run(1);
-    check(s.peak() <= core::Limiter::CEILING + 1e-6f, "200 loud sounds stay below -1 dBFS: " + std::to_string(s.peak()));
+    check(s.peak() <= core::CEILING + 1e-6f, "200 loud sounds stay below -1 dBFS: " + std::to_string(s.peak()));
     check(s.peak() > .8f, "and use what there is");
     s.sounds.update(0);
     s.mix(28800);
     s.sounds.update(0);
     check(s.sounds.state().limited < -20, "the state says how much was taken off: " + std::to_string(s.sounds.state().limited));
     check(s.sounds.state().playing == 200 && s.sounds.state().heard == 64, "the state counts voices, and 64 of them are mixed");
+    for (const float ceiling : {.5f, 0.f}) {
+        Stage other(Config{.ceiling = ceiling});
+        other.sounds.load("tone", wav(48000, sine(220, .9)));
+        for (int i = 0; i < 20; ++i)
+            other.sounds.play("tone", {.loop = true});
+        other.run(.5);
+        if (ceiling > 0)
+            check(other.peak() <= ceiling + 1e-6f && other.peak() > ceiling * .9f, "Config::ceiling sets the peak level: " + std::to_string(other.peak()));
+        else
+            check(other.peak() > 10 && other.sounds.state().limited == 0, "0 turns the limiter off: " + std::to_string(other.peak()));
+    }
+}
+void settings() {
+    const auto refusal = [](Config c) -> std::string {
+        c.output = offline();
+        try {
+            const Mixer mixer(c);
+        } catch (const std::invalid_argument& e) {
+            return e.what();
+        }
+        return "accepted";
+    };
+    check(refusal({.voices = 0}).starts_with("Config::voices is 0. It must be from 1"), "no voices are refused: " + refusal({.voices = 0}));
+    check(refusal({.streams = 0}).starts_with("Config::streams is 0. It must be from 1"), "no streams are refused: " + refusal({.streams = 0}));
+    for (const float ceiling : {-1.f, 1.5f, NAN})
+        check(refusal({.ceiling = ceiling}).starts_with("Config::ceiling is"), "a ceiling outside of 0 to 1 is refused");
+    check(refusal({.voices = 1, .streams = 1, .ceiling = 1}) == "accepted" && refusal({}) == "accepted", "the smallest mixer works");
+
+#ifdef __EMSCRIPTEN__
+    // The speakers of a page need a sound module of their own, whose memory is fixed. It is checked before one starts.
+    for (const auto& [config, name] : {std::pair{Config{.streams = 9000}, "Config::streams is 9000. "}, std::pair{Config{.voices = 4'000'000}, "Config::voices is 4000000. "}})
+        try {
+            const Mixer page(config);
+            check(false, std::string("a page is refused: ") + name);
+        } catch (const std::invalid_argument& e) {
+            check(std::string_view(e.what()).starts_with(name) && std::string_view(e.what()).find(" 512 MB") != std::string_view::npos, std::string("the limit of a page is named: ") + e.what());
+        }
+#endif
+    Stage crowd(Config{.voices = 5000});
+    crowd.sounds.load("tone", wav(4800, sine(300)));
+    for (int i = 0; i < 5000; ++i)
+        crowd.sounds.play("tone", {.volume = .01f, .loop = true, .priority = i < 4999 ? Priority::normal : Priority::vital});
+    crowd.run(.1);
+    check(crowd.sounds.state().playing == 5000 && crowd.sounds.problems().empty(), "5000 voices play: " + std::to_string(crowd.sounds.state().playing));
+    check(std::ranges::any_of(crowd.sounds.voices(), [](const Heard& h) { return h.heard && h.voice.slot == 4999; }), "and the last one is heard");
+}
+// Groups, rules, mixes and held groups grow with the game, and what plays already does not change.
+void growing() {
+    const auto scene = [](bool more) {
+        auto stage = std::make_unique<Stage>();
+        auto& s = *stage;
+        s.sounds.load("tone", wav(48000, sine(300, .3))), s.sounds.load("words", wav(48000, sine(1000, .2)));
+        const auto held = s.sounds.group("held");
+        s.sounds.hold(held, .1f), s.sounds.duck(held, groups::speech, {.attack = 1, .from = 200}), s.sounds.save("far", {{groups::effects, .5f, 900}});
+        s.sounds.blend("far", .5f, .6f);
+        s.sounds.play("tone", {.loop = true, .group = held}), s.sounds.play("words", {.loop = true, .group = groups::speech});
+        s.run(.3);
+        for (int i = 0; more && i < 100; ++i) {
+            const auto group = s.sounds.group("more " + std::to_string(i));
+            check(s.sounds.hold(group, .9f) && s.sounds.duck(group, groups::menus, {.volume = .5f, .attack = .01f, .hold = .01f, .release = .01f, .from = i < 99 ? 2000.f : 0.f}) &&
+                      s.sounds.save("mix " + std::to_string(i), {{group, .5f}}), "each of them is accepted");
+        }
+        s.run(.5);
+        return stage;
+    };
+    const auto few = scene(false), many = scene(true);
+    check(few->heard == many->heard && many->sounds.problems().empty(), "100 more groups, rules and mixes change nothing that plays");
+    auto& s = *many;
+    s.sounds.blend("far", 0, 0), s.sounds.stop(groups::all, 0), s.run(1);
+    const auto last = s.sounds.group("more 99");
+    s.sounds.play("tone", {.loop = true, .group = last});
+    const auto level = [&] {
+        s.run(.5);
+        return tone(s, 300, s.frames() - 9600, 9600).first / (.3 / std::sqrt(2.));
+    };
+    near(level(), 1, .01, "the last of 100 groups is heard");
+    s.sounds.blend("mix 99", 1, 0), near(level(), .5, .01, "the last of 100 mixes changes it"), s.sounds.blend("mix 99", 0, 0);
+    s.sounds.hold(last, .05f), near(level(), .05 / (.3 / std::sqrt(2.)), .02, "it is held at a level of its own"), s.sounds.hold(last, 1), s.run(2);
+    s.sounds.play("words", {.loop = true, .group = groups::menus}), near(level(), .5, .01, "and the last of 100 rules lowers it");
+    s.sounds.stop(groups::menus, 0), s.out->restart(), near(level(), 1, .01, "a mixer that starts again has them all");
+}
+// Tables that another thread prepared. The mixer takes their memory and gives its own back.
+void handover() {
+    core::Core plain, grown;
+    const auto file = wav(4800, sine(300));
+    Pcm pcm;
+    check(decode(file, pcm).empty(), "a file is read");
+    core::Core::Tables tables({.groups = 64, .rules = 32, .mixes = 32, .lanes = 16});
+    const auto two = [](const void* p, std::uint32_t (&to)[2]) { const auto a = std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); to[0] = std::uint32_t(a), to[1] = std::uint32_t(a >> 32); };
+    for (auto* c : {&plain, &grown}) {
+        std::vector<std::uint32_t> words;
+        core::Attach a{.version = 1, .frames = pcm.frames, .channels = 1, .loudness = pcm.loudness, .peak = pcm.peak};
+        two(pcm.samples.data(), a.address);
+        core::put(words, core::Op::beat, core::Beat{1}), core::put(words, core::Op::attach, a), core::put(words, core::Op::cap, core::Cap{2, .2f});
+        core::put(words, core::Op::start, core::Start{.version = 1, .soundVersion = 1, .group = 2, .loop = 1});
+        c->take(words);
+    }
+    core::Grow size{.groups = 64, .rules = 32, .mixes = 32, .lanes = 16};
+    two(&tables, size.address);
+    bool same = true;
+    for (int block = 0; block < 200; ++block) {
+        if (block == 50) {
+            std::vector<std::uint32_t> words;
+            core::put(words, core::Op::grow, size);
+            (void)plain.mix();
+            const float* last = grown.mix();
+            const std::vector<float> kept(last, last + 2 * core::BLOCK);
+            grown.take(words);
+            check(std::ranges::any_of(kept, [](float x) { return x != 0; }), "the last block has a sound");
+            check(std::equal(kept.begin(), kept.end(), last), "the last block stays valid while the tables grow");
+        }
+        const float *one = plain.mix(), *other = grown.mix();
+        same &= std::equal(one, one + 2 * core::BLOCK, other);
+    }
+    check(same, "the mix goes on bit for bit in larger tables");
+    core::Event e;
+    check(grown.events({&e, 1}) == 1 && e.what == core::What::grown && e.voice == size.address[0] && e.version == size.address[1], "the old ones are given back");
+    check(tables.buses.size() == core::Grow{}.groups && tables.lanes.size() == core::Grow{}.lanes + 1, "with the memory that the mixer had");
 }
 void treble() { // 12 dB for each octave, on a voice or on its group.
     const auto level = [](double hertz, bool group) {
@@ -820,11 +976,6 @@ void holding() {
     Mixer m(Config{.output = offline()});
     check(!m.hold(groups::music, 0) && !m.hold(groups::music, 2) && !m.hold(groups::music, NAN) && !m.hold(Group{99}, .5f), "a level that is none is refused");
     check(m.problems().size() == 1 && m.problems()[0].sound == "hold(music)" && m.problems()[0].times == 3, "and named");
-    for (unsigned i = 0; i < core::LANES; ++i)
-        check(m.hold(m.group("g" + std::to_string(i)), .5f), "eight groups can be held");
-    check(!m.hold(m.group("more"), .5f) && !m.duck(m.group("more"), groups::speech, {.from = 2000}) && m.problems().size() == 3, "and a ninth is refused");
-    check(m.duck(m.group("more"), groups::speech) && m.duck(m.group("g1"), groups::speech, {.from = 2000}), "a common duck needs no place, and one group needs one");
-    check(m.hold(m.group("g3"), 1) && m.hold(m.group("more"), .5f), "one that ends makes room");
 }
 void highTones() { // A duck that leaves the low tones alone.
     const auto level = [](double hertz, const Duck& how, bool two = false) {
@@ -848,7 +999,7 @@ void highTones() { // A duck that leaves the low tones alone.
     check(level(10000, {.volume = 0, .attack = .02f, .from = 2500}) < -35, "none of it is left when the volume is 0");
     near(level(9000, {.volume = .4f, .attack = .02f}), decibel(.4), .05, "without `from` all tones go down");
 
-    // While nobody speaks the group passes bit for bit.
+    // Without input in `under` the group passes bit-exact.
     Stage with, without;
     for (auto* s : {&with, &without}) {
         s->sounds.load("noise", wav(24000, [random = std::minstd_rand(4)](auto, auto) mutable { return double(random() % 2001) / 5000 - .2; }));
@@ -939,7 +1090,7 @@ void levels() {
     check(s.sounds.json().find("\"loudness\":") != std::string::npos, "tools can read it");
 }
 void many() {
-    // What nobody hears goes on without a sound and comes back at the very sample where it would be.
+    // A voice that is not mixed advances silently and resumes at the exact sample.
     const auto noise = wav(30011, [r = std::minstd_rand(3)](auto, auto) mutable { return double(r() % 2001) / 4000 - .25; });
     for (const float pitch : {1.f, 1.37f}) {
         const auto play = [&](bool away) {
@@ -971,7 +1122,7 @@ void many() {
     end.run(.06);
     check(!end.sounds.playing(brief), "and ends when it is over");
 
-    // More than can be mixed: priority first, then loudness. Nobody takes turns.
+    // More than can be mixed: priority first, then loudness. The choice is stable.
     Stage s(Config{.heard = 8});
     s.sounds.load("low", wav(48000, sine(150, .5))), s.sounds.load("word", wav(48000, sine(1000, .5))), s.sounds.load("other", wav(48000, sine(2500, .5)));
     for (int i = 0; i < 40; ++i)
@@ -1117,7 +1268,7 @@ void variations(const std::filesystem::path& folder) {
     check(s.sounds.state().playing == 2, "a limit counts all files of the name");
     s.sounds.stop(groups::all);
     s.run(.1);
-    check(!s.sounds.vary("bell", {.files = {"bell2"}}) && complains(s, "a name of its own"), "a list cannot take the name of a file");
+    check(!s.sounds.vary("bell", {.files = {"bell2"}}) && complains(s, "Use another name for the list"), "a list cannot take the name of a file");
     check(!s.sounds.vary("nothing") && !s.sounds.vary("list", {.files = {"nowhere"}}) && complains(s, "There is no such file"), "files that are missing are named");
     // The same from memory, as a page loads them.
     Stage page;
@@ -1204,8 +1355,8 @@ void deviceReports() {
         void load(std::uint32_t slot, std::uint32_t version, Source file) override { buffer->load(slot, version, std::move(file)); }
         void send(std::vector<std::uint32_t>& words) override { buffer->send(words); }
         std::uint32_t live() const override { return buffer->live(); }
-        void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) override {
-            buffer->poll(loaded, events, snapshot);
+        void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Report& to) override {
+            buffer->poll(loaded, events, to);
         }
         OutputState state() const override { ++reads; return report; }
         void restart() override { buffer->restart(); }
@@ -1272,7 +1423,7 @@ void reasons(const std::filesystem::path& folder) {
     s.sounds.move(a, {0, 0, -90}), s.sounds.volume(a, 1), s.run(.2), why("a", "It is 90 m away and reaches 50 m");
     s.sounds.move(a, {0, 0, -4}), s.run(.2), why("a", "It is heard");
     const auto b1 = s.sounds.play("b", {.loop = true}), b2 = s.sounds.play("b", {.loop = true});
-    s.run(.2), why("a", "Louder or more important sounds use all 2 places");
+    s.run(.2), why("a", "Louder or more important sounds use all 2 voices that are mixed");
     const auto all = s.sounds.voices();
     check(all.size() == 3 && all[0].file == "b" && all[0].heard && all[2].file == "a" && !all[2].heard && all[2].voice == a && all[2].group == "effects", "voices() lists them, heard ones first");
     engine::render::DebugDraw shapes;
@@ -1281,10 +1432,10 @@ void reasons(const std::filesystem::path& folder) {
     if (all.size() == 3)
         near(all[2].distance, 4, .001, "with their distance"), check(all[2].level < all[0].level && all[0].level < 0, "and their level");
     s.sounds.stop(b1), s.sounds.stop(b2), s.run(.2), why("b", "It has ended, 0.2 s ago");
-    s.sounds.limit("c", {.copies = 0}), s.sounds.play("c"), s.run(.1), why("c", "As many copies as its limit allows play already, 0.1 s ago");
+    s.sounds.limit("c", {.copies = 0}), s.sounds.play("c"), s.run(.1), why("c", "Its limit of copies was reached, 0.1 s ago");
     s.sounds.play("a", {.volume = 0, .delay = 5}), why("a", "It is heard");
     const auto json = s.sounds.json();
-    check(json.find("\"voices\":[{\"sound\":\"a\",\"group\":\"effects\",\"db\":-") != std::string::npos && json.find("\"away\":[{\"sound\":\"c\",\"why\":\"As many copies") != std::string::npos, "tools read the same: " + json);
+    check(json.find("\"voices\":[{\"sound\":\"a\",\"group\":\"effects\",\"db\":-") != std::string::npos && json.find("\"away\":[{\"sound\":\"c\",\"why\":\"Its limit of copies") != std::string::npos, "tools read the same: " + json);
     // Saved while the game runs.
     s.sounds.stop(groups::all), s.run(.1);
     check(s.sounds.reload() == 0, "nothing was saved");
@@ -1298,7 +1449,7 @@ void reasons(const std::filesystem::path& folder) {
     check(tone(s, 1000, s.frames() - 4800, 4800).first > .35, "the next one is the new version");
     check(bool(s.sounds.play("bad")) && bool(s.sounds.play("new")) && s.sounds.problems().empty(), "a file that was repaired and a new one play: " + s.sounds.json());
     save("a.wav", std::vector<std::byte>(200));
-    check(s.sounds.reload() == 1 && bool(s.sounds.play("a")) && complains(s, "The version before it plays on"), "a broken save changes nothing");
+    check(s.sounds.reload() == 1 && bool(s.sounds.play("a")) && complains(s, "The previous version keeps playing"), "a broken save changes nothing");
     fs::remove_all(folder);
 }
 // Seconds until a sound that ended is 60 dB quieter, from how it falls between 5 and 35 dB.
@@ -1399,11 +1550,11 @@ void walls() {
     many.sounds.walls([&](const glm::vec3&, const glm::vec3&) { return ++now, Barrier{}; });
     many.run(1, 60, [&](double) { most = std::max(most, now), total += std::exchange(now, 0); });
     check(most == 8 && total > 280 && total < 480, "questions are spread over frames: " + std::to_string(most) + ", " + std::to_string(total));
-    // An answer that makes no sense breaks nothing.
+    // An invalid answer is ignored.
     many.sounds.walls([](const glm::vec3&, const glm::vec3&) { return Barrier{NAN, -4, glm::vec3(INFINITY)}; });
     many.sounds.rooms({{.at = glm::vec3(NAN)}, {.half = glm::vec3(-3), .blend = -1, .room = {-1, 99, NAN, 1e9f}}});
     many.run(.5);
-    check(std::ranges::all_of(many.heard, [](float x) { return std::isfinite(x); }) && complains(many, "not a number"), "bad numbers are left out");
+    check(std::ranges::all_of(many.heard, [](float x) { return std::isfinite(x); }) && complains(many, "The position or size of a zone is not finite"), "bad numbers are left out");
 }
 // A long file is read in pieces while it plays. What comes out is the same as from memory, to the last bit.
 void longFiles() {
@@ -1449,12 +1600,118 @@ void longFiles() {
     for (int i = 0; i < 20; ++i)
         many.sounds.play("long", {.volume = .02f + .01f * float(i), .loop = true});
     many.run(1);
-    check(many.sounds.state().heard == core::STREAMS && complains(many, "16 long files"), "too many of them are named");
+    check(many.sounds.state().heard == 16 && complains(many, "More than 16 streamed files"), "too many of them are named");
+    Stage more(Config{.stream = .5f, .streams = 20});
+    more.sounds.load("long", stereo);
+    for (int i = 0; i < 20; ++i)
+        more.sounds.play("long", {.volume = .02f + .01f * float(i), .loop = true});
+    more.run(1);
+    check(more.sounds.state().heard == 20 && more.sounds.problems().empty(), "Config::streams makes room for more: " + std::to_string(more.sounds.state().heard));
+    // Pitch and Doppler together ask for more than the mixer resamples.
+    const auto fast = [&](float stream) {
+        Stage s(Config{.stream = stream, .headphones = Headphones::off});
+        s.sounds.load("long", stereo), s.sounds.listen(Listener{});
+        const auto path = [](double t) { return glm::vec3(0, 0, float(-900 + 300 * t)); };
+        const auto voice = s.sounds.play("long", {.pitch = 8, .loop = true, .at = path(0), .space = {.reach = 5000, .curve = curves::flat, .doppler = 1}});
+        s.run(1, 60, [&](double t) { s.sounds.move(voice, path(t)); });
+        return s.heard;
+    };
+    check(fast(.5f) == fast(1e6f), "a file that is read while it plays keeps up with the highest speed");
+    // Ten minutes and more in memory, while Config::memory has room.
+    constexpr std::uint32_t frames = 601 * 48000;
+    auto silence = wav(1, [](auto, auto) { return 0.; }, {.bits = 8});
+    silence.resize(44 + frames, std::byte(128));
+    for (const auto& [at, value] : {std::pair{4u, 36 + frames}, std::pair{40u, frames}})
+        std::memcpy(silence.data() + at, &value, 4);
+    Stage whole(Config{.stream = 1e6f});
+    const auto kept = whole.sounds.info(whole.sounds.load("silence", silence));
+    check(kept.stage == Info::Stage::ready && !kept.streamed && kept.seconds == 601 && kept.bytes == frames * 2ull, "a long recording can stay in memory: " + std::string(kept.problem));
+    Track refused(silence, 1e6f, 50'000'000);
+    check(!refused.step() && refused.problem.starts_with("Its samples need 55 MB, which exceeds the 48 MB of Config::memory"), "one that is too large is refused before it is decoded: " + refused.problem);
+}
+// A streamed loop counts its frames in 32 bits. It moves back by whole repetitions while it plays, and nobody hears it.
+void longLoops() {
+    constexpr std::uint32_t LOOP = 30001, END = 150007, HEAD = 16384;
+    const auto sample = [](std::uint32_t f) { return std::int16_t(std::lround(9000 * std::sin(1e-6 * double(f) * f) + 3000 * std::sin(TAU * 331 * f / 48000))); };
+    const auto play = [&](float from, float pitch) {
+        core::Core core;
+        std::vector<std::int16_t> head(HEAD), pool(core::poolSize(core.limits().streams));
+        for (std::uint32_t f = 0; f < HEAD; ++f)
+            head[f] = sample(f);
+        const auto two = [](const std::int16_t* p, std::uint32_t (&to)[2]) { const auto a = std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); to[0] = std::uint32_t(a), to[1] = std::uint32_t(a >> 32); };
+        core::Pool p;
+        two(pool.data(), p.address);
+        // With so many frames the voice starts where `from` says. A shorter file would start inside its loop.
+        core::Attach a{.version = 1, .frames = UINT32_MAX, .channels = 1, .loopStart = LOOP, .loopEnd = END, .loudness = -20, .peak = .5f, .head = HEAD};
+        two(head.data(), a.address);
+        std::vector<std::uint32_t> words;
+        core::put(words, core::Op::beat, core::Beat{1}), core::put(words, core::Op::pool, p), core::put(words, core::Op::attach, a);
+        core::put(words, core::Op::start, core::Start{.version = 1, .soundVersion = 1, .loop = 1, .pitch = pitch, .from = from});
+        core.take(words);
+        std::vector<float> heard;
+        for (int block = 0; block < 300; ++block) {
+            const float* out = core.mix();
+            heard.insert(heard.end(), out, out + 2 * core::BLOCK);
+            for (core::Want w; core.wants({&w, 1}); core.have(w))
+                for (std::uint32_t i = 0; i < core::PIECE; ++i) {
+                    const auto f = w.frame + i;
+                    pool[w.place() + i] = sample(f < END ? f : LOOP + (f - LOOP) % (END - LOOP));
+                }
+        }
+        return heard;
+    };
+    // Shortly before 2^31 frames the voice moves back while it plays. Shortly before 2^32 it moves back in its first block.
+    // Each is compared with the same place of the loop in its second repetition.
+    for (const std::uint32_t seconds : {44739u, 89478u})
+        for (const float pitch : {1.f, 1.37f, 4.f, 16.f}) {
+            const auto early = LOOP + (seconds * 48000 - LOOP) % (END - LOOP) + (END - LOOP);
+            const auto late = play(float(seconds), pitch), same = play(float(early / 48000.), pitch);
+            const auto last = std::span(same).last(2 * core::BLOCK);
+            check(std::ranges::any_of(last, [](float x) { return std::abs(x) > .01f; }), "the loop is heard");
+            check(late == same, "a loop goes on after " + std::to_string(seconds) + " s at pitch " + std::to_string(pitch));
+        }
+}
+// A start two hours into a file.
+void farStart() {
+    struct Recorder final : Backend { // Keeps the commands of the Mixer.
+        std::shared_ptr<Offline> buffer = offline();
+        std::vector<std::uint32_t> sent;
+        void load(std::uint32_t slot, std::uint32_t version, Source file) override { buffer->load(slot, version, std::move(file)); }
+        void send(std::vector<std::uint32_t>& words) override { sent.insert(sent.end(), words.begin(), words.end()), buffer->send(words); }
+        std::uint32_t live() const override { return buffer->live(); }
+        void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Report& report) override { buffer->poll(loaded, events, report); }
+        OutputState state() const override { return buffer->state(); }
+    };
+    const auto recorder = std::make_shared<Recorder>();
+    Mixer sounds(Config{.output = recorder});
+    sounds.load("tone", wav(4800, sine(440))), recorder->sent.clear();
+    sounds.play("tone", {.loop = true, .from = 7200});
+    core::Start start;
+    const auto& sent = recorder->sent;
+    for (std::size_t at = 0; at < sent.size(); at += 1 + (sent[at] & 0xFFFF))
+        if (core::Op(sent[at] >> 16) == core::Op::start)
+            std::memcpy(&start, sent.data() + at + 1, sizeof start);
+    check(start.from == 7200, "the start is not cut: " + std::to_string(start.from));
+
+    core::Core core;
+    std::vector<std::int16_t> head(16384), pool(core::poolSize(core.limits().streams));
+    const auto two = [](const std::int16_t* p, std::uint32_t (&to)[2]) { const auto a = std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); to[0] = std::uint32_t(a), to[1] = std::uint32_t(a >> 32); };
+    core::Pool p;
+    two(pool.data(), p.address);
+    core::Attach a{.version = 1, .frames = 8000 * 48000, .channels = 1, .loudness = -20, .peak = .5f, .head = 16384};
+    two(head.data(), a.address);
+    std::vector<std::uint32_t> words;
+    core::put(words, core::Op::beat, core::Beat{1}), core::put(words, core::Op::pool, p), core::put(words, core::Op::attach, a);
+    core::put(words, core::Op::start, core::Start{.version = 1, .soundVersion = 1, .from = 7200});
+    core.take(words);
+    core.mix();
+    core::Want want;
+    check(core.wants({&want, 1}) == 1 && want.frame <= 7200u * 48000 && want.frame + core::PIECE > 7200u * 48000 - core::BLOCK, "and the mixer asks for that part of the file: " + std::to_string(want.frame));
 }
 // The audio thread alone, with a reader that is too slow.
 void mouths() { // An "ah" for 0.2 s, then as much silence, again and again.
     const auto talk = [](double seconds) {
-        // Pulses of a throat through the first three resonances of an open mouth.
+        // Glottal pulses through the first three formants of an open vowel.
         std::array<std::array<double, 2>, 3> memory{};
         double turn = 0, loud = 0;
         return wav(std::uint32_t(seconds * 48000), [=](std::uint32_t i, std::uint32_t) mutable {
@@ -1506,19 +1763,19 @@ void mouths() { // An "ah" for 0.2 s, then as much silence, again and again.
     check(!shut(t.sounds.mouth(second)) || !shut((t.run(.2), t.sounds.mouth(second))), "and so is its next copy");
     check(shut(t.sounds.mouth({})), "nobody has a shut mouth");
     std::vector<Voice> crowd;
-    for (int i = 0; i < 20; ++i)
+    for (int i = 0; i < 40; ++i)
         crowd.push_back(t.sounds.play("talk", {.volume = .02f, .group = groups::speech}));
     t.run(.1);
     int open = 0;
     for (const auto v : crowd)
         open += !shut(t.sounds.mouth(v));
-    check(open == int(core::WATCHED), "sixteen can speak at once: " + std::to_string(open));
+    check(open == int(crowd.size()), "every voice has a mouth: " + std::to_string(open));
     t.sounds.reload(), t.out->restart(), t.run(.05);
     check(!shut(t.sounds.mouth(crowd.back())) || !shut((t.run(.2), t.sounds.mouth(crowd.back()))), "a mixer that starts again reports them again");
 }
 void slowReader() {
     core::Core core;
-    std::vector<std::int16_t> file(48000 * 4), pool(core::POOL);
+    std::vector<std::int16_t> file(48000 * 4), pool(core::poolSize(core.limits().streams));
     for (std::size_t i = 0; i < file.size(); ++i)
         file[i] = std::int16_t(std::lround(9000 * std::sin(TAU * 220 * double(i) / 48000)));
     const auto two = [](const std::int16_t* p, std::uint32_t (&to)[2]) { const auto a = std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); to[0] = std::uint32_t(a), to[1] = std::uint32_t(a >> 32); };
@@ -1618,7 +1875,7 @@ void music() {
         s.sounds.music("b");
     s.run(.2);
     check(s.sounds.state().playing == 1 && s.sounds.state().musicNext.empty(), "asking for the same piece again changes nothing");
-    // The game changes its mind in every frame, then stays.
+    // A new change in every frame, then none.
     for (int i = 0; i < 30; ++i)
         s.sounds.music(i % 2 ? "a" : "b", {.fade = .1f}), s.run(1 / 60.);
     s.sounds.music("a", {.fade = .1f}), s.run(.6);
@@ -1693,7 +1950,7 @@ void mistakes(const std::filesystem::path& folder) {
         std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
     };
     const auto good = wav(4800, sine(500));
-    save("jump.wav", good), save("steps/Stone.WAV", good), save("empty.wav", {}), save("two.wav", good), save("two.ogg", good);
+    save("jump.wav", good), save("steps/Stone.WAV", good), save("empty.wav", {}), save("two.wav", good), save("two.ogg", good), save("gone.wav", good);
     save("text.wav", std::vector<std::byte>(500, std::byte('a')));
     save("short.wav", {good.begin(), good.begin() + 30});
     Stage s(folder);
@@ -1708,11 +1965,14 @@ void mistakes(const std::filesystem::path& folder) {
         const auto sound = s.sounds.load(name);
         check(s.sounds.info(sound).stage == Info::Stage::failed && !s.sounds.info(sound).problem.empty() && !s.sounds.play(sound), std::string("broken file ") + name);
     }
-    check(complains(s, "The file is empty") && complains(s, "not a sound file") && complains(s, "no sound in it"), "each says why");
+    check(complains(s, "The file is empty") && complains(s, "not a sound file") && complains(s, "contains no samples"), "each says why");
     s.run(.2);
     check(s.peak() > .3f, "the other sounds play on");
     const auto json = s.sounds.json();
     check(json.find("\"status\":\"offline\"") != std::string::npos && json.find("Did you mean \\\"jump\\\"") != std::string::npos && json.find("\"failed\":3") != std::string::npos, "json tells it all: " + json);
+    fs::remove(folder / "gone.wav"); // After the Mixer has listed it.
+    s.sounds.load("gone");
+    check(complains(s, "gone.wav: " + std::make_error_code(std::errc::no_such_file_or_directory).message()), "a file that cannot be opened is named with the cause from the system: " + s.sounds.json());
 
     Stage other;
     const auto sound = s.sounds.load("jump");
@@ -1720,7 +1980,7 @@ void mistakes(const std::filesystem::path& folder) {
     check(s.sounds.unload(sound) && !s.sounds.unload(sound) && !s.sounds.play(sound), "an unloaded sound does not play");
     check(bool(s.sounds.play("jump")), "but its name loads it again");
     Stage none(folder / "nothing");
-    check(complains(none, "no such folder"), "a missing folder is named");
+    check(complains(none, "folder of the sounds does not exist"), "a missing folder is named");
     fs::remove_all(folder);
 
     Stage full{Config{.voices = 4}};
@@ -1731,6 +1991,42 @@ void mistakes(const std::filesystem::path& folder) {
     full.sounds.stop(groups::all);
     full.run(.1);
     check(full.sounds.state().playing == 0 && bool(full.sounds.play("tone")), "and stopping them all makes room");
+}
+// A file that does not fit in memory fails alone, and the next one is read.
+void outOfMemory(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const auto save = [&](const char* name, const std::vector<std::byte>& bytes) {
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    };
+    save("long.wav", std::vector<std::byte>(4 << 20, std::byte('a'))), save("short.wav", wav(4800, sine(500)));
+    const auto load = [&](Mixer& sounds, const std::string& where) {
+        const auto wait = [&] {
+            for (int i = 0; i < 2000 && !sounds.ready(); ++i) {
+                sounds.update(.005f);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+        largest = 3 << 20;
+        const auto first = sounds.load("long");
+        wait();
+        largest = SIZE_MAX;
+        const auto failed = sounds.info(first);
+        check(failed.stage == Info::Stage::failed && failed.problem.starts_with("The file could not be read: "), "a file without memory for it is named " + where + ": " + std::string(failed.problem));
+        const auto second = sounds.load("short");
+        wait();
+        check(sounds.info(second).stage == Info::Stage::ready, "the next file is read " + where);
+    };
+    Stage buffer(folder);
+    load(buffer.sounds, "in a buffer");
+#ifndef __EMSCRIPTEN__
+    {
+        Mixer sounds(folder);
+        load(sounds, "on the reader thread");
+    }
+#endif
+    fs::remove_all(folder);
 }
 // A browser opens its sound late, or again. The mixer then gets all rules once more.
 void startingOver() {
@@ -1764,7 +2060,7 @@ void replacing() {
     s.run(.2);
     check(s.sounds.load("tone", std::vector<std::byte>(100)) == sound, "a sound keeps its handle when it is replaced");
     s.run(.1);
-    check(s.sounds.playing(old) && s.sounds.info(sound).stage == Info::Stage::ready && complains(s, "The version before it plays on"), "a broken new version changes nothing");
+    check(s.sounds.playing(old) && s.sounds.info(sound).stage == Info::Stage::ready && complains(s, "The previous version keeps playing"), "a broken new version changes nothing");
     s.sounds.load("tone", wav(48000, sine(900)));
     s.run(.2);
     check(tone(s, 300, s.frames() - 4800, 4800).first > .35, "a copy that plays goes on with the old samples");
@@ -1856,7 +2152,7 @@ void compressed() {
                 bad[random() % (i % 3 ? bad.size() : std::min<std::size_t>(bad.size(), 400))] = std::byte(random());
             bad.resize(bad.size() - (i % 4 ? 0 : random() % bad.size()));
             Pcm out;
-            const auto message = decode(bad, out, 60);
+            const auto message = decode(bad, out, 60 * 48000 * 4);
             check(!message.empty() || out.frames, "damaged " + std::string(name));
         }
     }
@@ -1870,12 +2166,12 @@ void damage() { // Any bytes give an answer.
             bad[random() % (i % 2 ? bad.size() : 112)] = std::byte(random());
         bad.resize(random() % (bad.size() + 1));
         Pcm pcm;
-        const auto why = decode(bad, pcm, 10);
+        const auto why = decode(bad, pcm, 10 * 48000 * 4);
         check(!why.empty() || (pcm.frames && pcm.samples.size() == std::size_t(pcm.frames) * pcm.channels && pcm.loopEnd <= pcm.frames), "damaged bytes");
     }
 }
-// One scene with a bit of everything, the same on every platform. Each number is a stretch of 20 ms multiplied
-// with a fixed row of plus and minus ones, so any sample that differs moves it.
+// One scene that covers every feature, the same on every platform. Each number is a stretch of 20 ms multiplied with a
+// fixed row of plus and minus ones, so any sample that differs changes it.
 std::vector<float> fingerprint(const std::vector<float>& heard) {
     std::vector<float> out;
     std::uint32_t bits = 0xACE1;
@@ -1984,6 +2280,14 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
     check(s.status != Status::silent || !s.reason.empty(), "a reason is given when nothing is heard");
     check(!sounds.playing(once) && sounds.playing(loop) && s.playing == 1, "sounds end and loops go on, with a sound card or without");
     check(s.time > .3 && s.time < 15, "the mix keeps pace with the clock: " + std::to_string(s.time));
+    for (int i = 0; i < 100; ++i) { // Larger tables go to the audio thread and back while it plays.
+        const auto name = std::to_string(i);
+        const auto group = sounds.group(name);
+        sounds.hold(group, .5f), sounds.duck(group, groups::speech, {.from = 2000}), sounds.save(name, {{group, .5f}});
+        run(.005);
+    }
+    run(.2);
+    check(sounds.playing(loop) && sounds.problems().empty(), "the mixer grows while it plays");
     sounds.restart();
     run(.2);
     check(sounds.playing(loop) && sounds.state().time > s.time, "opening the speakers again changes nothing");
@@ -1993,11 +2297,12 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
 } // namespace
 
 int main(int, char** argv) {
-    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), holding(), highTones(), mixes(), levels(), many(), limits(), driven(), rooms(), walls(), longFiles(), mouths(), slowReader(), music(), frames(), resting();
+    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), settings(), treble(), ducking(), holding(), growing(), handover(), highTones(), mixes(), levels(), many(), limits(), driven(), rooms(), walls(), longFiles(), longLoops(), farStart(), mouths(), slowReader(), music(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     variations(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-steps");
     deviceReports();
     reasons(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-reasons");
+    outOfMemory(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-memory");
     startingOver(), replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__
     speakersOfThisComputer();

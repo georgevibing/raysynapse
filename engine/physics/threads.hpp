@@ -1,10 +1,10 @@
 #pragma once
 
 namespace engine::physics::detail {
-bool goFirst(); // This thread runs before those of other programs from now on. False where the system does not let it.
+bool goFirst(); // Raises the priority of the calling thread. Returns false when the system refuses.
 
-// The same for the thread that asks for a step, and only until it is done. Raised threads alone are not enough: a step
-// waits for them several times, and each time its caller would queue behind whatever else runs.
+// Raises the priority of the calling thread for its lifetime. The caller waits for the workers several times per step,
+// so without this it would be scheduled behind other programs each time.
 class First {
   public:
     explicit First(bool wanted);
@@ -13,7 +13,7 @@ class First {
     First& operator=(const First&) = delete;
 
   private:
-    [[maybe_unused]] int was = 0; // Only Windows uses these.
+    [[maybe_unused]] int was = 0; // Used on Windows only.
     [[maybe_unused]] bool raised = false;
 };
 } // namespace engine::physics::detail

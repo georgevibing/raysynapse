@@ -9,14 +9,14 @@ using upscaling::Extent;
 using upscaling::PlanInput;
 using State = UpscaleHost::Answer::State;
 
-constexpr unsigned portable = 2; // Of PlanInput::refused.
+constexpr unsigned portable = 2; // Index in PlanInput::refused.
 
 constexpr std::uint64_t less(std::uint64_t from, std::uint64_t take) { return from - std::min(from, take); }
 
 UpscaleAvailability& entry(UpscaleSupport& support, unsigned technique) {
     return technique == 0 ? support.dlss : technique == 1 ? support.fsrRuntime : support.fsr;
 }
-// The technique that super resolution would draw with, or nothing for every other choice.
+// Index of the technique if the choice is super resolution.
 std::optional<unsigned> superResolution(const Choice& choice) {
     if (choice.providerPending)
         return 1u;
@@ -28,13 +28,14 @@ std::optional<unsigned> superResolution(const Choice& choice) {
     default: return std::nullopt;
     }
 }
-UpscaleSupport offered(const PlanInput& input, const UpscaleHost::Offer& offer) {
+// `budget`: a mode that needs more is not offered.
+UpscaleSupport offered(const PlanInput& input, const UpscaleHost::Offer& offer, std::uint64_t budget) {
     UpscaleSupport support;
     support.dlss.provider = UpscaleActive::dlss;
     support.fsrRuntime.provider = UpscaleActive::fsr31Runtime;
     upscaling::decline(support.dlss, UpscaleReason::backendUnavailable);
     upscaling::decline(support.fsrRuntime, UpscaleReason::backendUnavailable);
-    support.fsr = upscaling::portableSupport(input.output, input.tier, input.limits, offer.linked, input.compositeSnapshot);
+    support.fsr = upscaling::portableSupport(input.output, input.tier, input.limits, offer.linked, input.compositeSnapshot, budget);
     if (!offer.linked)
         support.fsr.reason = UpscaleReason::notBuilt;
     support.temporal = upscaling::temporalSupport(input.output, offer.temporal);
@@ -52,7 +53,7 @@ void UpscalePolicy::forget() noexcept {
     wait.retry();
 }
 void UpscalePolicy::refuse(unsigned technique, UpscaleReason reason, std::string detail) {
-    // What was never offered keeps the reason that the game already reads.
+    // A technique that was not offered keeps the reason that is already reported.
     if (entry(support, technique).available)
         refused.at(technique) = {reason == UpscaleReason::none ? UpscaleReason::evaluationFailed : reason, std::move(detail)};
 }
@@ -77,13 +78,15 @@ void UpscalePolicy::publish(UpscaleSupport& menu) const {
         }
 }
 
-std::uint64_t UpscalePolicy::replacementRoom(const UpscaleHost::Memory& memory, std::optional<std::uint64_t> headroom) {
-    const auto room = std::min(upscaling::viewBudget, less(upscaling::combinedBudget, less(memory.live, memory.released)));
-    return headroom ? std::min(room, *headroom + memory.released) : room;
+std::uint64_t UpscalePolicy::replacementRoom(const UpscaleHost::Memory& memory, std::optional<detail::GpuMemory> card) {
+    if (!card)
+        return std::min(upscaling::viewBudget, less(upscaling::combinedBudget, less(memory.live, memory.released)));
+    card->leaving += memory.stock;
+    card->drop(less(memory.released, memory.stock));
+    return std::max(card->spare(), memory.released);
 }
-std::uint64_t UpscalePolicy::historyRoom(const UpscaleHost::Memory& memory, std::optional<std::uint64_t> headroom) {
-    const auto room = std::min(less(upscaling::viewBudget, memory.own), less(upscaling::combinedBudget, memory.live));
-    return std::min(room, headroom.value_or(room));
+std::uint64_t UpscalePolicy::historyRoom(const UpscaleHost::Memory& memory, const std::optional<detail::GpuMemory>& card) {
+    return card ? card->free() : std::min(less(upscaling::viewBudget, memory.own), less(upscaling::combinedBudget, memory.live));
 }
 
 Choice UpscalePolicy::plain(PlanInput input, UpscaleState& state) {
@@ -95,14 +98,14 @@ Choice UpscalePolicy::plain(PlanInput input, UpscaleState& state) {
     return choice;
 }
 
-// The device said no. The next views rest, because another try costs a wait and a failed allocation.
+// The device refused. The next views wait, because another attempt costs a queue wait and a failed allocation.
 void UpscalePolicy::rest(Answer& answer) {
     history = {answer.reason, answer.detail};
     wait.refuse();
 }
 
 UpscaleHost::Answer UpscalePolicy::restore(UpscaleHost& host, const UpscaleHost::Offer& offer,
-                                           std::optional<std::uint64_t> headroom, bool fields, bool needed) {
+                                           std::optional<detail::GpuMemory> card, bool fields, bool needed) {
     auto live = host.live();
     if (live.restoring) {
         auto answer = host.accept();
@@ -121,24 +124,27 @@ UpscaleHost::Answer UpscalePolicy::restore(UpscaleHost& host, const UpscaleHost:
         history = {};
         return {};
     }
-    gone |= fields; // Until it is there. A view that asked here does not make it on its first draw.
+    gone |= fields; // Until it exists. A view that requested it here does not create it on its first draw.
     const Answer refusal{State::refused};
     const bool resting = wait.next() != nullptr;
     if (!resting)
         bare = false;
 
-    // A budget is arithmetic. Every view looks at it again and pays nothing for it.
-    const auto room = historyRoom(host.memory(), headroom ? headroom : host.headroom());
+    // The budget check is arithmetic only, so every view repeats it.
+    if (!card)
+        card = host.card();
+    const auto room = historyRoom(host.memory(), card);
     const auto pictures = live.pictures ? 0 : host.pictureBytes();
     asked = {.pictures = !live.pictures};
     bool fits = pictures <= room;
     if (fields && !resting) {
         const auto compact = std::uint64_t(size.width) * size.height * 8;
-        const auto unit = 2 * offer.unit;
-        const auto beside = std::min(windowBudget, less(room, pictures));
+        if (card)
+            card->promised += pictures;
+        const auto beside = card ? card->spare() : std::min(windowBudget, less(room, pictures));
         asked.field = live.share ? *live.share
-                                 : detail::temporalBytes(offer.history, size.width, size.height, offer.historyLimit,
-                                                         beside - beside % unit);
+                                 : historyBytes({size.width, size.height}, offer.history, offer.historyLimit, offer.unit, beside,
+                                                card ? card->finer() : UINT64_MAX);
         if (!asked.field || !fits) {
             const bool known = bool(history);
             fits = asked.field && fits;
@@ -146,8 +152,8 @@ UpscaleHost::Answer UpscalePolicy::restore(UpscaleHost& host, const UpscaleHost:
             history = limit.enabled < limit.required
                 ? Refusal{UpscaleReason::limits, "Upscaling fallback: " + upscaling::limitDetail(limit, size, size)}
                 : Refusal{UpscaleReason::memoryBudget, upscaling::budgetDetail("Upscaling fallback history",
-                      pictures + pairBytes(compact, offer.unit), std::min(room, pictures + windowBudget))};
-            // What this view gave up can still count until its last submission ends.
+                      pictures + pairBytes(compact, offer.unit), std::min(room, pictures + beside))};
+            // Resources that this view released can still count until its last submission completes.
             if (!known && live.busy) {
                 history = {};
                 return {State::hold};
@@ -156,7 +162,7 @@ UpscaleHost::Answer UpscalePolicy::restore(UpscaleHost& host, const UpscaleHost:
     } else if (!fields && !fits && !resting)
         history = {UpscaleReason::memoryBudget, upscaling::budgetDetail("Upscaling fallback history", pictures, room)};
     if (resting || !fits) {
-        // The stock pictures alone still draw at full size.
+        // The stock images alone are enough to draw at full size.
         asked.field = 0;
         if (!fields || live.pictures || !needed || bare || pictures > room)
             return refusal;
@@ -184,7 +190,7 @@ UpscaleHost::Answer UpscalePolicy::restore(UpscaleHost& host, const UpscaleHost:
 Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHost& host) {
     auto& state = owner.state;
     const bool fresh = size != input.output || snapshot != input.compositeSnapshot;
-    // Off and back again asks for a new attempt after a refusal, also when no picture was drawn with Off.
+    // Turning it off and on again after a refusal starts a new attempt, even if no image was drawn in between.
     const bool again = std::exchange(edits, owner.edits) != owner.edits && anyRefused();
     const bool edited = again || fresh || request != input.request;
     if (edited) {
@@ -203,11 +209,12 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
     if (fresh) {
         size = input.output;
         snapshot = input.compositeSnapshot;
-        support = offered(input, offer);
+        // Free memory changes, so it decides each attempt and not the list.
+        support = offered(input, offer, host.card() ? UINT64_MAX : upscaling::viewBudget);
     }
     host.vendors(support, edited, fresh);
     const bool off = !input.request || input.request->mode == UpscaleMode::off;
-    // Another view profile asks for another history.
+    // Another view profile needs another history.
     const bool profiled = std::exchange(tier, offer.history) != offer.history;
     if (host.refresh(off) || (std::exchange(restores, offer.restores) != offer.restores) || profiled) {
         history = enlarging = {};
@@ -220,9 +227,9 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
     };
     refusals();
     const auto before = host.memory();
-    const auto free = off ? std::nullopt : host.headroom();
-    auto headroom = free;
-    input.availableBytes = replacementRoom(before, headroom);
+    const auto initial = off ? std::nullopt : host.card();
+    auto card = initial;
+    input.availableBytes = replacementRoom(before, card);
 
     const auto report = [&](const Choice& choice, std::string detail = {}) {
         publish(state.support);
@@ -230,7 +237,7 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
         const auto technique = choice.draw ? superResolution(choice) : std::nullopt;
         if (choice.draw)
             state.providerVersion = technique ? entry(state.support, *technique).providerVersion : std::string{};
-        // Built only when it can differ, since a steady view asks on every frame.
+        // Built only when it can differ, because a steady view calls this in every frame.
         if (!detail.empty())
             state.detail = std::move(detail);
         else if (choice.reason == UpscaleReason::none)
@@ -248,7 +255,7 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
         return report(choice, std::move(detail));
     };
 
-    // Super resolution, in the order of the request. Every refusal removes one technique, so this ends.
+    // Super resolution, in the order of the request. Every refusal removes one technique, so the loop terminates.
     auto choice = upscaling::choose(input, support);
     bool pending = false, tried = false;
     for (auto technique = superResolution(choice); technique; technique = superResolution(choice)) {
@@ -273,7 +280,7 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
         host.background(off, input.availableBytes);
     refusals();
 
-    // Something else draws, or the last technique goes on until the wanted one is there.
+    // Another technique draws, or the current one continues until the requested one is ready.
     auto live = host.live();
     const bool shown = state.outputWidth > 0;
     const auto current = state.active;
@@ -281,18 +288,26 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
     const bool spatial = live.filter && !enlarging && !stock && !off;
     const bool upscaled = live.upscaled.width && standing && !stock && input.allowSuperResolution && input.jitterEnabled &&
                           input.temporalSampling;
-    // Off restores the finer history only after another technique took it. Until then the view makes its own, and a
-    // size whose history does not fit draws without one, as without upscaling.
+    // With `off` the finer history is restored only after another technique took it. Otherwise the view creates its own. A
+    // size whose history does not fit draws without one.
     const bool detail = off ? offer.restores && input.temporalSampling && (!live.pictures || gone || live.unmade) &&
                                   live.share.value_or(detail::temporalBytes(offer.history, size.width, size.height,
-                                                                            offer.historyLimit, windowBudget)) != 0
+                                                                            offer.historyLimit, 2 * offer.historyLimit)) != 0
                             : upscaling::canRestoreTemporal(input);
     const bool filter = !pending && spatial && !detail;
     bool keeps = !pending && shown && current == UpscaleActive::fsr31 && upscaled && !history;
     const auto release = [&] {
         host.release();
-        if (free)
-            headroom = *free + less(before.own, host.memory().own);
+        if (!initial)
+            return;
+        card = initial;
+        const auto held = host.memory();
+        if (const auto freed = less(before.own, held.own)) {
+            const auto now = host.card(); // An attempt can have released the temporal history too.
+            const auto stocked = std::min(freed, less(before.stock, held.stock)); // Required images, never optional ones.
+            card->leaving += stocked;
+            card->drop(freed - stocked, now ? less(card->histories, now->histories) : 0);
+        }
     };
     if (!pending && !keeps)
         release();
@@ -303,10 +318,10 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
     Answer answer;
     if (needed) {
         const auto ask = [&] {
-            return restore(host, offer, headroom, pending ? !shown : detail, !keeps && (off || !spatial));
+            return restore(host, offer, card, pending ? !shown : detail, !keeps && (off || !spatial));
         };
         answer = ask();
-        // The drawing technique goes first where both do not fit together.
+        // The current technique is released first if both do not fit together.
         if (keeps && answer.state == State::refused && history.reason == UpscaleReason::memoryBudget) {
             release();
             keeps = false;
@@ -375,8 +390,8 @@ Choice UpscalePolicy::prepare(PlanInput input, upscaling::View& owner, UpscaleHo
                 enlarge = false;
             }
         if (!enlarge) {
-            // Never the stock resolve on a smaller scene without its history. The stock pictures are complete at full
-            // size, and the first refusal still says why.
+            // Do not use the stock resolve on a smaller scene without its history. The stock images are complete at full
+            // size, and the first refusal stays as the reported reason.
             const auto reason = !stock && standing && live.filterPending ? UpscaleReason::notPrepared : choice.reason;
             input.requiresNativeSize = true;
             choice = upscaling::choose(input, support);

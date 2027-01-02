@@ -7,7 +7,7 @@
 
 namespace engine::gpu::vk {
 
-// An image that the scene draws into. The card decides which format a depth has.
+// An image that the scene draws into. The depth format depends on the device.
 [[nodiscard]] inline Image drawnImage(Context& context, const rhi::ImageDesc& wanted, VkFormat depthType = VK_FORMAT_UNDEFINED,
                                       VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                                       VkImageCreateFlags flags = 0) {
@@ -18,7 +18,7 @@ namespace engine::gpu::vk {
                  VkSampleCountFlagBits(wanted.samples), flags);
 }
 
-// What the scene draws together: light, motion and depth.
+// Attachments of a scene pass: light, motion and depth.
 struct LightSurfaces {
     Image a, b, depth;
     Framebuffer frame;

@@ -5,18 +5,18 @@
 #include "scene-pass.hpp"
 #include <optional>
 
-// What a browser makes of the list in passes/scene-programs.hpp.
+// WebGPU programs for the list in passes/scene-programs.hpp.
 namespace engine::webgpu {
 namespace programs = gpu::passes::programs;
 
-// The programs of one look of a surface.
+// The programs of one surface look.
 struct LookPrograms {
-    Sides whole;                   // Empty where only the short versions draw.
-    std::optional<Versions> brief; // Without what a frame does not use.
+    Sides whole;                   // Empty where only reduced versions draw.
+    std::optional<Versions> brief; // Versions without the parts a frame does not use.
 };
 using ScenePrograms = programs::Table<LookPrograms>;
 
-// The fixed state of an entry, and what its shader files call their functions.
+// Fixed-function state of an entry, and the entry points of its shader files.
 inline void describe(Program& program, const programs::Program& entry) {
     using enum gpu::rhi::Look;
     using programs::Blend;

@@ -17,18 +17,18 @@ class CullPass {
     [[nodiscard]] static bool supported(const wgpu::Device& device) {
         return device.HasFeature(wgpu::FeatureName::IndirectFirstInstance);
     }
-    // For gpu::cull::obstacle, which says why the host culls a scene of some size.
+    // For gpu::cull::obstacle, which reports why a scene is culled on the CPU.
     [[nodiscard]] static gpu::cull::Limits limits(const wgpu::Device& device);
 
-    // load is called only when the device can execute the GPU path. An empty scene and one that is too large for the device
-    // stay on the host.
+    // `load` is called only when the device can run the GPU path. An empty scene and one that
+    // exceeds the device limits are culled on the CPU.
     void enable(const Device& device, const render::Scene& scene, const wgpu::Buffer& instances,
                 const std::function<wgpu::ShaderModule()>& load);
 
     // True once Config::gpuCulling was requested, even on the host fallback.
     [[nodiscard]] bool enabled() const { return state != nullptr; }
     [[nodiscard]] bool onGpu() const;
-    [[nodiscard]] const char* reason() const; // Why it is the host's work. Empty on the GPU.
+    [[nodiscard]] const char* reason() const; // Why culling runs on the CPU. Empty on the GPU path.
     [[nodiscard]] const wgpu::Buffer& argumentBuffer() const;
 
     // Host only. Call before acquiring the canvas. Returns false when this frame

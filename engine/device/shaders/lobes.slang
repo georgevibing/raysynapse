@@ -10,10 +10,10 @@ struct Lobes {
     float sheenRough;
     float transmission, ior, thickness, specular;
     float3 sigma;      // Absorption per metre. The three scatter distances where scatter > 0.
-    float scatter;     // Share of the diffuse light that leaves beside where it came in.
-    float profile;     // Number of its three distances in the blur's table.
+    float scatter;     // Share of the diffuse light that scatters below the surface (subsurface scattering).
+    float profile;     // Index of its scatter distances in the table of the blur.
     float3 spread;     // Width of the soft shadow edge. Zero where the blur draws it. Set by lobeScatter.
-    float depth;       // Metres of the body that light from behind crosses. Set by lobeScatter.
+    float depth;       // Thickness that transmitted light crosses, metres. Set by lobeScatter.
     float reach;       // The same without the thickness map, for the shadow. Set by lobeScatter.
     float3 specColour; // Linear F0 tint.
     bool gltfBrush;    // Instance::detail.xy carries glTF anisotropy.
@@ -180,8 +180,8 @@ void lobeBrush(inout float rough,inout float4 brush,Lobes l,float4 detail) {
 float coatAlpha2(Lobes l,float alpha) {
     return l.coatRough>=0 ? square(square(max(.072,l.coatRough))) : max(.00042,.35*alpha*alpha);
 }
-// Share of the light that a rough mirror loses because one bounce of it hits the surface again. A
-// fit of the GGX albedo, at most 1.2% too bright and 6% too dark. The bounces that follow give the light back, tinted.
+// Energy that single-scattering GGX loses to further bounces. A fit of the GGX albedo, at most 1.2% too bright and 6%
+// too dark. The further bounces return the light, tinted.
 float mirrorLoss(float cosine,float alpha) {
     float t=alpha/(alpha+cosine);
     return clamp(alpha*(alpha*(1.917-.8962*alpha)-.1391*cosine)+t*(.1714-1.171*alpha*t),0.,.75);
@@ -189,7 +189,7 @@ float mirrorLoss(float cosine,float alpha) {
 // Share of light the coat passes. Its reflectance at normal incidence is 4%.
 float coatTransmission(float cosine,float filmA2) { return .96*(1-fresnelFit(cosine,sqrt(filmA2))); }
 
-// Light on hair, as render::lobes::hairLight in hair.hpp, which says where the numbers come from.
+// Scattering of hair, as render::lobes::hairLight in hair.hpp, which documents the constants.
 // exp(-a) I0(a).
 float hairBessel(float a) {
     return .5*(1+exp(-2*a))*rsqrt(sqrt(1+a*a*.25))*(1+.24273*a*a)/(1+.43023*a*a);
@@ -214,9 +214,9 @@ float hairVariance(float along) {
     float b=clamp(along,.072,1.);
     return square(.726*b+.812*b*b+3.7*pow(b,20.));
 }
-// How much hair lies behind the strands that show, up to a factor: little where a round head turns away.
+// Amount of hair behind the visible strands, up to a factor. Small near the outline of a curved surface.
 float hairWayOut(float xo,float co,float bend) { return pow(xo,.457)*pow(co,1.313)*pow(max(bend,1e-5),-.561); }
-// Light that meets one strand on its way: its reflection, what goes through it and what turns back inside.
+// Scattering of one strand: reflection, transmission and internal reflection (R, TT, TRT).
 float3 hairStrand(Lobes h,float3 colour,float4 angles,float variance,float cd,float cphi) {
     float b=clamp(h.across,.05,1.), b2=b*b;
     float s=.6266570687*(.265*b+1.194*b2+5.372*pow(b,22.));
@@ -242,10 +242,10 @@ float3 hairLight(Lobes h,float rough,float3 n,float3 v,float3 l,float depth) {
     a.yw=sqrt(1-a.xz*a.xz);
     float3 li=(l-h.strand*a.x)/a.y, vo=(v-h.strand*a.z)/a.w;
     float ci=a.y, viewed=a.w, xi=dot(n,li), xo=max(dot(n,vo),.02), cphi=dot(li,vo);
-    // At a flat angle every strand reflects well, so near an outline dark hair passes light on too.
+    // Reflectance is high at a flat angle, so dark hair also passes light on near an outline.
     float slant=1-sqrt(max(.5*(1+a.y*a.w+a.x*a.z),0.));
     float3 glance=min(2.48*pow(max(slant,1e-6),1.156)*exp(-.111*pow(-log(colour),1.577)*hairWayOut(xo,viewed,h.bend)),.95);
-    // The strands that show lie a little below the surface, where a round head has turned them.
+    // The visible strands lie slightly below the surface, where the curvature has rotated them.
     float ts,tc;
     sincos(clamp(h.turn*a.z/max(a.w,.25),-.3,.3),ts,tc);
     a.xz=clamp(a.xz*tc+a.yw*float2(xi,xo)*ts,-.999,.999);
@@ -265,7 +265,7 @@ float3 hairLight(Lobes h,float rough,float3 n,float3 v,float3 l,float depth) {
     float3 C=min(colour+(1-colour)*glance,.995), L=-log(C);
     float3 open=.914+.483*L;
     float3 many=saturate(.76-.36*C);
-    // The spread after a few bounces depends on the colour. Green stands for all three.
+    // The spread after a few bounces depends on the colour. The green channel is used for all three.
     float few=1.272+.775*C.y, most=few+1.612+4.407*C.y;
     float2 spread=float2(hairAlong(a,few*shift,variance*.4*few),hairAlong(a,most*shift,variance*1.215*most));
     float3 near=(ci*1.627*left*lit/(lit+xo))*C*exp(-1.498*C-(.293+.195*L)*cphi)*(open+lit)*(open+xo)/((open+1)*(open+1))
@@ -274,13 +274,13 @@ float3 hairLight(Lobes h,float rough,float3 n,float3 v,float3 l,float depth) {
     float3 even=.085*pow(C,1.303)*exp(-(1+L)*(ci*xi)-(.278+.102*L)*crossed)*((xo*viewed+.244)/1.244);
     return one+near+far+even;
 }
-// Share of even light from all sides that hair sends to the viewer.
+// Reflectance of hair under uniform light.
 float3 hairEven(Lobes h,float3 n,float3 v) {
     float so=clamp(dot(h.strand,v),-.999,.999), co=sqrt(1-so*so), xo=max(dot(n,v)/co,.02);
     float flat=1-xo*co;
     float3 colour=clamp(h.hairColour,.001,.84);
     float3 deep=saturate(colour+(1-colour)*(.015+.095*flat*flat+colour*(flat-.037)));
-    // Round an outline the way through the hair is short, and light from behind comes through.
+    // Near an outline the path through the hair is short, so light from behind is transmitted.
     return 1-(1-deep)*(1-exp(.406*log(colour)*hairWayOut(xo,co,h.bend)));
 }
 
@@ -306,17 +306,16 @@ float2 throughCornea(float4 cornea,float ior,float2 p,float3 from,out float3 way
     way=n*(eta*cosine-sqrt(max(1-eta*eta*(1-cosine*cosine),0.)))-from*eta;
     return p+way.xy*(max(corneaHeight(cornea,p),0.)/max(-way.z,.05));
 }
-// Where light from `from` comes in to reach the iris at irisAt: a first guess, for a flat cornea.
+// Estimate of where light from `from` enters to reach the iris at irisAt, for a flat cornea.
 float2 corneaEntry(Lobes l,float3 from) {
     float2 slant=from.xy/l.ior;
     float2 p=l.irisAt+slant*(max(corneaHeight(l.cornea,l.irisAt),.15)*rsqrt(max(1-dot(slant,slant),.01)));
     return p*min(1.,.97/max(length(p),1e-6));
 }
 float3 eyeAxes(Lobes l,float3 world) { return float3(dot(l.eyeX,world),dot(l.eyeY,world),dot(l.eyeZ,world)); }
-// Share of the light from one direction that reaches the iris. The cornea gathers it like a lens: a
-// lamp at the side leaves a bright crescent on the other side. Newton's method finds where the light
-// came in, and how much closer neighbouring rays have come says how bright it is. Leaves that place in
-// irisEntry for the shadow of this light.
+// Share of the light from one direction that reaches the iris. The cornea focuses it, so a lamp at the side gives a
+// bright crescent on the opposite side. Newton's method finds the entry point, and the convergence of neighbouring rays
+// gives the brightness. Stores the entry point in irisEntry for the shadow of this light.
 static float2 irisEntry;
 float irisLight(Lobes l,float3 light) {
     float3 from=eyeAxes(l,light);
@@ -344,8 +343,8 @@ float irisLight(Lobes l,float3 light) {
     }
     return share;
 }
-// The same for even light from all sides, or one for any other surface. A curved cornea gathers up to
-// ior^2 times as much as a flat window.
+// The same for uniform light, or one for any other surface. A curved cornea collects up to ior^2 times as much as a
+// flat window.
 float irisEven(Lobes l) {
     float bend=2*l.cornea.x*l.cornea.y;
     bend*=bend*bend;
@@ -379,18 +378,18 @@ void lobeScatter(inout Lobes l,Instance a,float bend) {
     [branch] if(l.scatter>0) {
         float size=pow(abs(determinant(float3x3(a.world.x.xyz,a.world.y.xyz,a.world.z.xyz))),1./3.);
         l.depth=l.thickness*size;
-        // Hardly any light crosses more, so what stands behind a thick part may shade it.
+        // Light beyond this depth is negligible, so geometry behind a thick part may shade it.
         l.reach=min(l.reach*size,10*max3(l.sigma));
 #ifndef SCATTER
         l.spread=l.sigma*min(2.5*bend,.5/max3(l.sigma));
 #endif
     }
 }
-// Where the light of a scattering surface came in past the edge of the shade: from as high above the
-// surface as a round one needs to see the lamp again. The shadow is looked up there.
+// Shadow receiver of a scattering surface past the edge of the shade: raised to the height from which a curved surface
+// sees the lamp again.
 void scatterReceiver(Lobes l,float3 light,inout float3 p,inout float3 n) {
-    // Without a soft edge the shade is dark, and there is nothing to look up. Nor is there past the edge,
-    // where only a normal map still faces the lamp.
+    // Without a soft edge the shade is dark and needs no lookup. Nor does a place past the edge, where only a normal
+    // map still faces the lamp.
     float wide=max3(l.spread);
     [branch] if(l.scatter>0 && wide>0) {
         float facing=dot(n,light);
@@ -401,9 +400,9 @@ void scatterReceiver(Lobes l,float3 light,inout float3 p,inout float3 n) {
         }
     }
 }
-// Where scatterBack came in: well towards the lamp, since an ear folds back on itself, always past the
-// far side, also at a slant, and a little aside, out of the rim of a sheet that points at the lamp. The
-// thickness map does not count, since one that is thinner than the mesh would leave the point inside.
+// Entry point of scatterBack: offset toward the lamp, because an ear folds back on itself, always past the far side,
+// also at a slant, and slightly aside, out of the rim of a sheet that points at the lamp. The thickness map is ignored,
+// because a value below the thickness of the mesh would leave the point inside.
 void scatterFar(Lobes l,float3 light,inout float3 p,inout float3 n) {
     // Light on the iris came in elsewhere on the cornea, on the side of the lamp.
     [branch] if(l.iris>0) {
@@ -415,8 +414,8 @@ void scatterFar(Lobes l,float3 light,inout float3 p,inout float3 n) {
     }
     float facing=dot(n,light);
     p+=l.reach*(3*light-n*max(1.1+3*facing,.5));
-    // The far side slopes about as this one does, so a texel wider than the body is thin does not hide
-    // the lamp.
+    // The far side is assumed to have the slope of this one, so a texel wider than the thickness of the body does not
+    // hide the lamp.
     n*=facing<0?-1.:1.;
 }
 
@@ -442,7 +441,7 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
     float cosine=min(nl,nv);
     float peak=max3(f0);
     float remainder=(1-peak)-(lobe.specular-peak)*fresnelFit(cosine,alpha);
-    // A thin body sends back less: part of the light leaves on the far side.
+    // A thin body reflects less: part of the light leaves on the far side.
     float3 kept=(1-metal)*(1-lobe.transmission)*remainder/PI;
     [branch] if(lobe.scatter>0 && lobe.depth>0) kept*=lerp(float3(1),scatterKept(lobe.sigma,lobe.depth,pigment),lobe.scatter);
     float3 base=pigment*kept+f*(masking*d);
@@ -458,12 +457,12 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
         soft=(scatterCosine(x,lobe.spread)-nl)*pigment
             *(share*((1-peak)-(lobe.specular-peak)*fresnelFit(min(max(nl,.25),nv),alpha)));
 #endif
-        // A thin body is round, so some of its far side is lit when this side stands edge on.
+        // A thin body is curved, so some of its far side is lit when this side is edge-on.
         if(x<.5 && lobe.depth>0) scatterBack=scatterThrough(lobe.sigma,lobe.depth)*scatterCosine(-x,float3(.5))*share;
     }
     [branch] if(lobe.iris>0) {
-        // Behind the cornea lies the iris, lit by what the cornea lets in, from any side of it. That light
-        // has a shadow of its own, so it goes with the light from behind.
+        // The iris lies behind the cornea and is lit through it, from any side. That light has a shadow of its own, so
+        // it is added to the light from behind.
         float3 matte=kept*(nl*lobe.iris);
         soft-=pigment*matte;
 #ifdef SCATTER
@@ -502,7 +501,7 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
 float lobeDiffuseWeight(Lobes l,float nv) {
     return (1-l.transmission)*max(0.,1-max3(l.sheen)*sheenAlbedoAt(nv,l.sheenRough))*irisEven(l);
 }
-// Sheen lit by an even ambient radiance.
+// Sheen under uniform ambient radiance.
 float3 lobeSheenAmbient(Lobes l,float nv) {
     return l.sheen*(sheenAlbedoAt(nv,l.sheenRough)/max(1.,sheenAlbedoAt(nv,l.sheenRough)));
 }

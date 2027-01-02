@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -149,6 +151,39 @@ void testCoatChunk(const std::vector<std::byte>& bytes) {
     refused(chunk(none), "invalid record count");
     refused(chunk(far), "past the material count");
     refused(both("COAT", coat, "COAT", coat), "repeated chunk");
+}
+
+// The WETS chunk (version 1) loads into Material::wetting. Without it every material is automatic.
+void testWettingChunk(const std::vector<std::byte>& bytes) {
+    const auto payload = [](uint32_t records, uint32_t material, uint32_t wetting) {
+        std::vector<std::byte> out;
+        for (const auto value : {records, material, wetting})
+            appendU32(out, value);
+        return out;
+    };
+    const auto chunk = [&](std::span<const std::byte> data, uint32_t version = 1) { return withExtension(bytes, "WETS", version, 0, data); };
+    check(loadScene(bytes).materials[0].wetting == engine::render::Wetting::automatic, "A pack that says nothing has an automatic material");
+    for (const auto wetting : {engine::render::Wetting::sealed, engine::render::Wetting::porous, engine::render::Wetting::foliage}) {
+        PackInfo info;
+        const auto stated = loadScene(chunk(payload(1, 0, uint32_t(wetting))), {.validateSurface = true, .info = &info});
+        check(info.skippedOptionalExtensions == 0 && stated.materials[0].wetting == wetting, "WETS v1 did not load");
+    }
+    PackInfo skipped;
+    const auto newer = loadScene(chunk(payload(1, 0, 3), 2), {.info = &skipped});
+    check(skipped.skippedOptionalExtensions == 1 && newer.materials[0].wetting == engine::render::Wetting::automatic,
+          "Another version of WETS is optional");
+    const auto refused = [&](std::span<const std::byte> damaged, std::string_view why) {
+        const auto err = expectFailure([&] { (void)loadScene(chunk(damaged), {.sourceName = "lawn.pack"}); }, "WETS");
+        for (const auto needle : {std::string_view("lawn.pack"), std::string_view("'WETS' v1"), std::string_view("compile.mjs"), why})
+            checkContains(err, needle, "WETS");
+    };
+    const auto lawn = payload(1, 0, 3);
+    refused(std::span(lawn).first(3), "shorter than its record count");
+    refused(std::span(lawn).first(8), "length does not match");
+    refused(payload(0, 0, 3), "invalid record count");
+    refused(payload(1, 4096, 3), "past the material count");
+    refused(payload(1, 0, 0), "Material::wetting");
+    refused(payload(1, 0, 4), "Material::wetting");
 }
 
 // The CLUS chunk (version 1): one cluster of one triangle for the first draw. Read, skipped as another
@@ -481,6 +516,97 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
     }
 }
 
+struct Counts {
+    uint32_t nodes = 1, draws = 1, materials = 1, textures = 0, indices = 3;
+};
+
+// A SCENE002 pack of one triangle with this many records of each kind. Every draw has all indices.
+std::vector<std::byte> packOf(const Counts& of) {
+    std::vector<std::byte> out;
+    const auto raw = [&](std::string_view s) {
+        for (char c : s)
+            out.push_back(static_cast<std::byte>(c));
+    };
+    const auto text = [&](std::string_view s) {
+        appendU32(out, static_cast<uint32_t>(s.size()));
+        raw(s);
+    };
+    const auto numbers = [&](std::initializer_list<float> values) {
+        for (float f : values)
+            appendU32(out, std::bit_cast<uint32_t>(f));
+    };
+    raw("SCENE002");
+    for (uint32_t word : {2u, 0u, 0u})
+        appendU32(out, word);
+    text("test");
+    for (uint32_t count : {of.nodes, of.draws, of.materials, of.textures, 3u, of.indices})
+        appendU32(out, count);
+    for (uint32_t i = 0; i < of.nodes; ++i) {
+        text("n");
+        appendU32(out, 0xffffffffu);
+        numbers({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+    }
+    for (uint32_t i = 0; i < of.draws; ++i) {
+        for (uint32_t word : {i % of.nodes, i % of.materials, 0u, of.indices})
+            appendU32(out, word);
+        numbers({0, 0, 0, 1, 1, 0});
+    }
+    for (uint32_t i = 0; i < of.materials; ++i) {
+        text("m");
+        numbers({1, 1, 1, 1, 0, 0, 0, .5f, 0, 1, 0});
+        for (uint32_t word : {0xffffffffu, 0xffffffffu, 0xffffffffu, 0u, 0u})
+            appendU32(out, word);
+    }
+    for (const auto& [x, y] : {std::pair{0.f, 0.f}, std::pair{1.f, 0.f}, std::pair{0.f, 1.f}})
+        numbers({x, y, 0, 0, 0, 1, x, y, 1, 0, 0, 1, 1, 1, 1, 1});
+    for (uint32_t i = 0; i < of.indices; ++i)
+        appendU32(out, i % 3);
+    for (uint32_t i = 0; i < of.textures; ++i) {
+        text("t");
+        for (uint32_t word : {1u, 1u, static_cast<uint32_t>(engine::render::Format::rgba8), 1u, 0xffffffffu})
+            appendU32(out, word);
+    }
+    appendU32(out, 0u);
+    return out;
+}
+
+// Only the length of the file and the width of the stored numbers limit the counts of a pack.
+void testCounts() {
+    const auto large = loadScene(packOf({.nodes = 65537, .draws = 65537, .materials = 16385, .textures = 4097}), {.validateSurface = true});
+    check(large.nodes.size() == 65537 && large.draws.size() == 65537 && large.materials.size() == 16385 && large.textures.size() == 4097,
+          "A large pack did not load");
+    const auto small = packOf({});
+    (void)loadScene(small);
+    // After the signature, three words and the tool revision. "Truncated" means that the check against the length of the
+    // file refused the count, which comes before any allocation.
+    constexpr size_t counts = 8 + 12 + 4 + 4;
+    constexpr std::array<uint32_t, 6> largest{0x7fffffffu, 0xffffffffu, 0xffffffffu, 0x7fffffffu, 0xffffffffu, 0xffffffffu};
+    for (size_t count = 0; count < largest.size(); ++count) {
+        auto damaged = small;
+        writeU32(damaged, counts + 4 * count, largest[count]);
+        checkContains(expectFailure([&] { (void)loadScene(damaged); }, "count near 2^32"), "Truncated asset pack", "count near 2^32");
+    }
+    for (const size_t count : {size_t{0}, size_t{3}}) { // Nodes and textures have signed references.
+        auto damaged = small;
+        writeU32(damaged, counts + 4 * count, 0xffffffffu);
+        checkContains(expectFailure([&] { (void)loadScene(damaged); }, "signed count"), "Invalid asset pack count", "signed count");
+    }
+    auto chunks = small;
+    writeU32(chunks, chunks.size() - 4, 0xffffffffu);
+    checkContains(expectFailure([&] { (void)loadScene(chunks); }, "extension count"), "Truncated asset pack", "extension count");
+    // The last words are the size, format and level count of an image, its only pixel and the number of extensions. The
+    // largest image needs 1 GiB, or 2 GiB with half floats. Only the length of the file refuses it.
+    for (const auto format : {engine::render::Format::rgba8, engine::render::Format::rgba16f}) {
+        auto image = packOf({.textures = 1});
+        const auto at = image.size() - 24;
+        writeU32(image, at, 16384), writeU32(image, at + 4, 16384), writeU32(image, at + 8, static_cast<uint32_t>(format));
+        checkContains(expectFailure([&] { (void)loadScene(image); }, "image larger than its file"), "Truncated asset pack", "image larger than its file");
+    }
+    // 65537 draws of the same 65538 indices.
+    checkContains(expectFailure([&] { (void)loadScene(packOf({.draws = 65537, .indices = 65538})); }, "index total"),
+                  "more than 4294967295 indices together", "index total");
+}
+
 void fuzzScenePack(const std::vector<std::byte>& valid) {
     auto tryLoad = [](std::span<const std::byte> data) {
         try {
@@ -562,11 +688,14 @@ int main(int argc, char** argv) try {
     const std::filesystem::path path(argv[1]);
     const auto bytes = readAll(path);
     testMetadataAndErrors(path, bytes);
+    testCounts();
     fuzzScenePack(bytes);
+    fuzzScenePack(packOf({.nodes = 2, .draws = 2, .materials = 2, .textures = 2}));
     const std::array<float, 4> lobes{0.5f, 0.2f, 0.3f, 0.1f};
     fuzzScenePack(withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, std::as_bytes(std::span(lobes))));
     testLobeChunk(bytes);
     testCoatChunk(bytes);
+    testWettingChunk(bytes);
     testLevelChunk(bytes);
     testClusterChunk(bytes);
     fuzzScenePack(withExtension(bytes, "LOBE", 1u, ExtensionFlag::none, lobePayload()));

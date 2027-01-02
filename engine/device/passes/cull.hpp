@@ -79,13 +79,13 @@ inline constexpr std::array cullSlots{rhi::Slot{0, rhi::BindingAccess::uniform, 
                                       rhi::Slot{2, rhi::BindingAccess::storageRead, 1}, rhi::Slot{3, rhi::BindingAccess::storageRead, 2},
                                       rhi::Slot{4, rhi::BindingAccess::storageWrite, 0}};
 
-// Leaves out what the window of a forward device does not show. One dispatch writes the counts for the draws of all opaque
-// surfaces, and the adapter then draws with `arguments`. See shaders/cull.slang and docs/culling.md.
+// GPU frustum culling for the window of a forward device. One dispatch writes the instance counts for the draws of all
+// opaque surfaces, and the backend then draws with `arguments`. See shaders/cull.slang and docs/culling.md.
 template<rhi::EffectDevice Gpu>
 class CullPass {
   public:
-    // `ids` says how a draw learns its number: cull::ROOT_ID or cull::FIRST_INSTANCE_ID. Where the graphics card cannot do
-    // this, or has nothing to do, the processor makes the same choice.
+    // `ids`: how a draw gets its object index, cull::ROOT_ID or cull::FIRST_INSTANCE_ID. If the GPU does not support this,
+    // or there is nothing to cull, the CPU makes the same selection.
     void create(Gpu& gpu, const render::Scene& from, std::uint32_t ids, const cull::Limits& limits) {
         const auto draws = from.draws.size();
         const char* const why = cull::obstacle(draws, limits);
@@ -98,22 +98,22 @@ class CullPass {
             tables.create(gpu, 1, 1, cullSlots, constantBytes);
         }
         if (why && draws)
-            render::writeLog(render::LogLevel::warning, "Culling", std::string("The processor culls. ") + why);
+            render::writeLog(render::LogLevel::warning, "Culling", std::string("Culling runs on the CPU. ") + why);
         layout = ids, scene = &from, obstacle = why ? why : "";
     }
     [[nodiscard]] static constexpr unsigned stride(std::uint32_t ids) {
         return ids == cull::ROOT_ID ? sizeof(cull::RootIndexed) : sizeof(cull::Indexed);
     }
     [[nodiscard]] bool enabled() const { return scene != nullptr; }
-    // Why the processor chooses. Empty where the graphics card does.
+    // Why the CPU selects the objects. Empty if the GPU does.
     [[nodiscard]] const char* reason() const { return obstacle; }
-    // What the draws take their counts from. Null where the processor chooses.
+    // Indirect arguments of the draws. Null if the CPU selects.
     [[nodiscard]] const typename Gpu::Buffer* arguments() const { return counts ? &*counts : nullptr; }
     [[nodiscard]] std::uint64_t argumentBytes() const { return room.arguments; }
     [[nodiscard]] const cull::Plan& selected() const { return selection.plan; }
 
-    // Before anything is recorded, so that a packet that is refused leaves the frame as it was. No means that this frame draws
-    // the survivors one by one instead.
+    // Call before recording, so that a rejected packet leaves the frame unchanged. Returns false if this frame draws the
+    // visible objects with direct draws instead.
     bool prepare(std::span<const render::Draw> uploaded, std::span<const unsigned> opaque, std::uint32_t firstSkinned, bool runs) {
         if (!enabled())
             throw std::logic_error("Enable Config::gpuCulling for gpuDriven frames");
@@ -126,7 +126,7 @@ class CullPass {
         return selection.survivors(viewProjection, instances, opaque);
     }
 
-    // Once the frame has its turn.
+    // Call once the frame has its slot.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const glm::mat4& viewProjection, const typename Gpu::Source& instances,
                 std::size_t count) {
         const auto work = selection.dispatch(viewProjection, layout, count, room);
@@ -146,7 +146,7 @@ class CullPass {
         recorder.order(std::array{rhi::Change<Gpu>{.buffer = &*counts, .from = rhi::State::write, .to = rhi::State::arguments}});
         recorder.end();
     }
-    // Of a frame that recorded it. Otherwise the bounds go there again.
+    // Call after a recorded frame was submitted. Otherwise the bounds are uploaded again.
     void submitted() { sent = next; }
 
   private:
@@ -156,7 +156,7 @@ class CullPass {
     std::optional<typename Gpu::Kernel> program;
     std::optional<typename Gpu::Buffer> bounds, commands, counts;
     rhi::LiveTables<Gpu> tables;
-    std::uint64_t sent = 0, next = 0; // Revisions of the bounds: in the last frame that was sent, and in this one.
+    std::uint64_t sent = 0, next = 0; // Revision of the bounds in the last submitted frame, and in this one.
     std::uint32_t layout = 0;
     const render::Scene* scene = nullptr;
     const char* obstacle = "";

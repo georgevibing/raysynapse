@@ -15,12 +15,12 @@
 
 namespace engine::gpu::passes::output {
 
-// What all quads with one source share. The layout is that of shaders/hud.slang.
+// Constants of all quads with one source. Same layout as in shaders/hud.slang.
 struct HudFrame {
     glm::vec2 inverseSize;
-    std::uint32_t first = 0; // The first quad of a draw. The interface sets it where the API does not count from there.
-    float white = 0;         // Of an scRGB window. It is zero where the quads keep their encoding.
-    std::uint32_t mode = 0;  // HudQuad::encoded for an sRGB texture, which reads as linear light.
+    std::uint32_t first = 0; // First quad of a draw. Set by the backend if the instance index starts at zero.
+    float white = 0;         // White level of an scRGB window. Zero if the quads keep their encoding.
+    std::uint32_t mode = 0;  // HudQuad::encoded for an sRGB texture, which is sampled as linear light.
     std::array<std::uint32_t, 3> spare{};
 };
 static_assert(sizeof(HudFrame) == 32);
@@ -31,12 +31,12 @@ inline constexpr std::array<rhi::Slot, 4> hudSlots{{
     {.number = 3, .access = rhi::BindingAccess::sample, .place = 1},
 }};
 
-// The quads of a gpu::Hud over a finished picture, for the pipeline and for the forward device. One draw takes all quads
-// that follow each other and read the same picture. See shaders/hud.slang and docs/display.md.
+// Draws the quads of a gpu::Hud over a finished image, for the pipeline and for the forward device. Consecutive quads with
+// the same source share one draw. See shaders/hud.slang and docs/display.md.
 template<rhi::EffectDevice Gpu>
 class HudPass {
   public:
-    // A view here is a place that shows a HUD with frames in flight of its own.
+    // A view here is a target with its own frames in flight.
     void create(Gpu& gpu, unsigned count) {
         normal = screen(gpu, rhi::Format::display);
         blank = gpu.image({.size = {1, 1}, .format = rhi::Format::r8, .label = "Empty image", .zeroed = true, .copied = true, .stored = false});
@@ -49,9 +49,9 @@ class HudPass {
             high = screen(gpu, rhi::Format::rgba16f);
     }
 
-    // After the frame has its turn and before it records anything. All that can fail happens here. `formats` are those of the
-    // scene's textures, as uploaded. `source` gives what a program reads for the source of a quad: a texture of the scene, or
-    // a render target with HudQuad::feed. `white` is that of a window with linear light.
+    // Call once the frame has its slot and before it records anything. Everything that can fail happens here. `formats`:
+    // uploaded formats of the scene textures. `source` returns the binding for the source of a quad: a scene texture, or a
+    // render target with HudQuad::feed. `white`: white level of a window with linear light.
     void prepare(Gpu& gpu, unsigned view, const Hud& hud, rhi::Extent size, bool hdr, float white, const auto& formats,
                  const auto& source) {
         steps.clear(), rows = {}, next.reset();
@@ -66,7 +66,7 @@ class HudPass {
             const auto bytes = std::bit_ceil(std::max<std::uint64_t>(quads.size(), 4096));
             auto larger = gpu.buffer({.bytes = bytes, .label = "HUD", .corners = true, .written = true});
             for (auto& part : tables)
-                part.release(view); // They hold the smaller one.
+                part.release(view); // They reference the smaller buffer.
             if (records)
                 gpu.retire(std::move(*records));
             records = std::move(larger), room = bytes;
@@ -79,7 +79,7 @@ class HudPass {
                 if (glyphs)
                     gpu.retire(std::move(*glyphs));
                 glyphs = std::move(other), side = sheet->size;
-                uploads = {}, fresh = true; // Nothing has arrived there.
+                uploads = {}, fresh = true; // The new atlas is empty.
             }
             next = uploads;
             rows = next->take(sheet);
@@ -88,7 +88,8 @@ class HudPass {
         HudFrame block{.inverseSize = {1.f / float(size.width), 1.f / float(size.height)}, .white = white};
         Hud::forEachBatch(hud.quads(), [&](std::size_t first, std::size_t count, std::uint32_t key) {
             const bool texture = key < HudQuad::glyphs;
-            // Pictures that every scene can have come first. A place stays with its source, so a steady HUD fills nothing.
+            // Sources that exist in every scene come first. Each source keeps its table, so a steady HUD writes no
+            // bindings.
             const std::size_t at = key == HudQuad::none ? 0 : key == HudQuad::glyphs ? 1 : texture ? 2 + maxTargets + key : 2 + (key & ~HudQuad::feed);
             if (at >= places.size())
                 places.resize(at + 1);
@@ -105,7 +106,7 @@ class HudPass {
             steps.push_back({place.table / perPart, place.index, {6, unsigned(count), unsigned(first)}});
         });
     }
-    // Into a target that keeps its picture, or that brings the colour of its background.
+    // Into a target that keeps its content, or that is cleared to its background colour.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const typename Gpu::Target& target) {
         if (ready() && !cleared)
             recorder.zero(blank);
@@ -123,15 +124,15 @@ class HudPass {
         recorder.close(target);
         recorder.end();
     }
-    // The rows of a frame that never got there come again.
+    // Call after submission. The uploads of an abandoned frame are repeated.
     void submitted() {
         cleared = ready();
         if (next)
             uploads = std::move(*next), fresh = false;
         next.reset();
     }
-    // Textures of the scene or render targets gave way to others. Submitted work can go on reading the old ones as long as
-    // their owner keeps them.
+    // Scene textures or render targets were replaced. Submitted work can still read the old ones while their owner keeps
+    // them alive.
     void forget() {
         for (auto& part : tables)
             part.unbind();
@@ -151,8 +152,8 @@ class HudPass {
         for (unsigned i = 0; i < perPart; ++i)
             spare.push_back(unsigned(tables.size()) * perPart - 1 - i);
     }
-    // For another source. Those that nobody has shown for a while give theirs back first, so the most that a HUD shows at
-    // once counts and not all that it ever showed.
+    // A table for another source. Reuses tables of sources that were not shown for 64 frames, so the count follows the
+    // number of sources in use.
     [[nodiscard]] unsigned table(Gpu& gpu) {
         if (spare.empty())
             for (auto& place : places)
@@ -165,12 +166,12 @@ class HudPass {
         return last;
     }
     struct View {
-        std::optional<typename Gpu::Buffer> records; // Its quads.
+        std::optional<typename Gpu::Buffer> records; // The quads.
         std::uint64_t room = 0;
     };
-    struct Place { // Of one source.
+    struct Place { // State of one source.
         unsigned table = none, index = 0;
-        std::uint64_t frame = 0; // That bound it last.
+        std::uint64_t frame = 0; // Last frame that used it.
     };
     struct Step {
         unsigned part, index;
@@ -178,19 +179,19 @@ class HudPass {
     };
     typename Gpu::Kernel normal;
     std::optional<typename Gpu::Kernel> high;
-    typename Gpu::Image blank; // Quads without a picture ignore it.
-    bool cleared = false;      // That one, in a frame that was submitted.
+    typename Gpu::Image blank; // Ignored by quads without an image.
+    bool cleared = false;      // `blank` was cleared in a submitted frame.
     std::optional<typename Gpu::Image> glyphs;
     unsigned side = 0;
-    bool fresh = false; // No submitted frame has written it.
+    bool fresh = false; // No submitted frame has written the atlas.
     detail::GlyphUploads uploads;
-    std::optional<detail::GlyphUploads> next; // With the rows of this frame.
+    std::optional<detail::GlyphUploads> next; // With the uploads of this frame.
     detail::GlyphUploads::Rows rows;
     std::vector<View> views;
     std::vector<rhi::LiveTables<Gpu>> tables;
     std::vector<Place> places;
     std::vector<Step> steps;
-    std::vector<unsigned> spare; // Tables without a source.
+    std::vector<unsigned> spare; // Unused tables.
     std::uint64_t frame = 0;
     rhi::Extent extent;
     bool linear = false;

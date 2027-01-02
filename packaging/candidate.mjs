@@ -38,7 +38,7 @@ execFileSync("tar", ["-xzf", join("downloads", sdk), "-C", "sdk", "--strip-compo
 cpSync(join(root, "ports"), at("ports"), {recursive: true});
 const sha = createHash("sha512").update(readFileSync(at("downloads", sdk))).digest("hex");
 const port = readFileSync(at("ports/raysynapse/portfile.cmake"), "utf8").replace(/(SHA512 )[a-f0-9]{128}/, "$1" + sha);
-if (!port.includes(sha)) throw new Error("The port has no SHA512 line.");
+if (!port.includes(sha)) throw new Error("ports/raysynapse/portfile.cmake has no SHA512 line to replace.");
 writeFileSync(at("ports/raysynapse/portfile.cmake"), port);
 console.log(`Candidate ${sdk} from ${execFileSync("git", ["rev-parse", "--short", "HEAD"], {cwd: root, encoding: "utf8"}).trim()}`);
 
@@ -60,13 +60,14 @@ if (windows) {
   run("vcpkg: build the first draw", "cmake", ["--build", at("vcpkg-device-build")], work);
   run("vcpkg: the first draw reaches the GPU", "ctest", ["--test-dir", at("vcpkg-device-build"), "-C", "Release", "-V", "--no-tests=error"], work);
 }
-// The game modules that need no graphics device, with the libraries that two of them compile in, and one program that uses them all.
+// The game modules that need no GPU, with the third-party sources of physics and shaping, and one program that uses
+// them all.
 const modules = ["sound", "input", "save", "navigation", "physics", "text", "shaping"];
 run("vcpkg installs the game modules", vcpkg, install(`raysynapse[${modules}]`, "vcpkg-modules"), at("run"), "Using cached " + sdk);
 run("vcpkg: configure a program with every module", "cmake", consume("vcpkg-modules", "../packaging/conan/test_package",
   "-DEXPECTED_VERSION=" + version, "-DEXPECTED_COMPONENTS=" + ["render", ...modules].join(";")), work);
-run("vcpkg: build it", "cmake", ["--build", at("vcpkg-modules-build")], work);
-run("vcpkg: every module answers", at("vcpkg-modules-build", windows ? "check-sdk.exe" : "check-sdk"), [], work, "RaySynapse SDK check passed");
+run("vcpkg: build the program with every module", "cmake", ["--build", at("vcpkg-modules-build")], work);
+run("vcpkg: run the program with every module", at("vcpkg-modules-build", windows ? "check-sdk.exe" : "check-sdk"), [], work, "RaySynapse SDK check passed");
 
 // Conan, with an empty cache, from the extracted archive. Then the project of the Conan guide, as written there.
 const conan = ["-s", "compiler.cppstd=23", "-c", "tools.cmake.cmaketoolchain:generator=Ninja", "--build=missing"];

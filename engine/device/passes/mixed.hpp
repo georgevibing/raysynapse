@@ -132,8 +132,8 @@ struct Contacts {
 };
 
 // Read the packet once before the adapter partitions the opaque list. The
-// second copy must include opaque readers of the first if glass or blended
-// draws will see them. Never merge across that intermediate color write.
+// second copy has to include opaque readers of the first if glass or blended
+// draws can see them. Never merge across that intermediate color write.
 struct Copies {
     bool first = false, distance = false, blendedDistance = false, blendedGlass = false;
 
@@ -145,7 +145,7 @@ struct Copies {
                                    std::span<const unsigned> blended, std::span<const std::uint8_t> seeing,
                                    const detail::LobeRoute& route, bool lobes, bool reserved, bool inspect = false) {
     Copies work;
-    if (inspect) // Finish::layers counts surfaces. Nothing in that view shows what lies behind.
+    if (inspect) // Finish::layers counts surfaces. Nothing in that view shows what is behind.
         return work;
     work.blendedDistance = detail::anySeeing(blended, scene, seeing);
     work.distance = work.blendedDistance || detail::anySeeing(opaque, scene, seeing);
@@ -240,7 +240,7 @@ class Camera {
 
     // An earlier visibility pass can already have supplied complete depth.
     [[nodiscard]] bool drawDepth(bool ready) const { return prepass && !ready; }
-    // Whether the depth outlives the pass of the opaque surfaces. `read`: a later step of this view needs it.
+    // Whether the depth is kept after the pass of the opaque surfaces. `read`: a later step of this view needs it.
     [[nodiscard]] bool keepsDepth(bool read) const { return read || view.occlusion || view.upscale; }
 
     // A snapshot samples this camera's attachments. It must not replace the

@@ -1,6 +1,6 @@
 #pragma once
-// What the light and the draw of lightning need from the CPU. No graphics types in here. See open-sky-flash.slang and
-// open-sky-bolts.slang.
+// CPU side of lightning: the constants for its light and the geometry of its channel. No graphics types. See
+// open-sky-flash.slang and open-sky-bolts.slang.
 #include "../render/lightning.hpp"
 #include "../render/weather-state.hpp"
 #include "open-sky.hpp"
@@ -8,14 +8,13 @@
 #include <vector>
 
 namespace engine::gpu::detail {
-// The stretches of channel that shine, for the passes that light clouds, rain and ground.
+// Luminous segments of a lightning channel, for the passes that light clouds, rain and ground.
 struct FlashPlaces { // Mirrors CloudLamp::flash in open-sky-cloud-light.slang.
-    // Kilometres of the scene, the height above the sea. The first four are the ends of three stretches in the cloud, the
-    // last two of the one below it. w: share of the light of each stretch in the cloud, LightningLook::rain, ground and
-    // clouds, share of the light of the stretch below, nothing.
+    // Kilometres in scene axes, with the height above the sea. The first four are the end points of three segments in
+    // the cloud, the last two those of the segment below it. w: light share of each segment in the cloud,
+    // LightningLook::rain, ground and clouds, light share of the segment below, unused.
     std::array<glm::vec4, 6> places{};
-    // Thousands of lux at one kilometre, at the three wavelengths of the sky. All that the shaders say about the light of
-    // a flash is multiplied by it.
+    // Thousands of lux at one kilometre, at the three wavelengths of the sky. Scales every flash term in the shaders.
     glm::vec4 color{0};
 };
 // A thousand lux in the unit of OpenSky::sunlight, as for the moon and the stars.
@@ -23,7 +22,7 @@ struct FlashPlaces { // Mirrors CloudLamp::flash in open-sky-cloud-light.slang.
 [[nodiscard]] inline glm::dvec3 flashWaves(const render::Storm& s) {
     return render::detail::skyWaves(glm::dvec3(render::flashColor) * glm::dvec3(s.look.color));
 }
-// `unit`: what a thousand lux are.
+// `unit`: a thousand lux in the unit of the result.
 [[nodiscard]] inline FlashPlaces flashPlaces(const render::Storm& s, double seconds, float seaLevel, double unit = 1) {
     FlashPlaces f;
     const auto l = render::flashLights(s, seconds);
@@ -37,9 +36,9 @@ struct FlashPlaces { // Mirrors CloudLamp::flash in open-sky-cloud-light.slang.
     f.color = glm::vec4(flashWaves(s) * (double(l.intensity) / 1e9 * unit), 0);
     return f;
 }
-// What the picture gets for one unit in the third number of the places of the clouds: the colours of the scene, with
-// exposure. That number has lost the green light that the air takes. Red comes further and blue less far. All of a flash
-// is about equally far away, so one look at the air will do.
+// Scene colour, with exposure, for one unit of the third channel of the cloud images. That channel is attenuated at the
+// green wavelength, so this applies the transmittance of red and blue relative to green. One transmittance serves all
+// segments, whose distances are nearly equal.
 [[nodiscard]] inline glm::vec3 flashSeen(const FlashPlaces& f, const SkyFrame& sky, const render::SkyAir& air) {
     if (!(f.color.y > 0 || f.color.x > 0 || f.color.z > 0))
         return {0, 0, 0};
@@ -56,19 +55,20 @@ struct FlashPlaces { // Mirrors CloudLamp::flash in open-sky-cloud-light.slang.
     return seen;
 }
 
-// The same light around the camera, in the scene. FlashSky and FlashHead below are what programs get of it.
+// Light of a flash near the camera, in scene space. FlashSky and FlashHead are its shader forms.
 struct FlashLight {
     glm::vec4 shares{0};               // Of the light below the cloud and in it, both 0 without a flash. Red and green at one metre.
-    glm::vec4 more{0};                 // Blue, how much the air takes in a metre, the share of the colour that drops and haze
-                                       // around the camera get, as light from everywhere, and what they send on to it.
-    std::array<glm::vec4, 5> places{}; // Metres: the ends of three stretches in the cloud, then where a bolt strikes.
+    glm::vec4 more{0};                 // Blue, air extinction per metre, the share of the colour that drops and haze
+                                       // around the camera receive as ambient light, and the share that they scatter
+                                       // to it.
+    std::array<glm::vec4, 5> places{}; // Metres: end points of three segments in the cloud, then the strike point.
 };
-// Of the light in a cloud, what comes out below it: 1 for as much as without the cloud.
+// Fraction of the light inside a cloud that leaves through its base.
 inline constexpr float flashOut = .7f;
 [[nodiscard]] inline float flashAround(const FlashLight& l, glm::vec3 p) {
     if (l.shares.x + l.shares.y <= 0)
         return 0;
-    const auto reach = [&](glm::vec3 a, glm::vec3 b, float wide) { // One over the square of the distance to the nearest place.
+    const auto reach = [&](glm::vec3 a, glm::vec3 b, float wide) { // Inverse squared distance to the nearest point.
         const glm::vec3 v = b - a, to = p - a;
         const glm::vec3 off = to - v * std::clamp(glm::dot(to, v) / std::max(1.f, glm::dot(v, v)), 0.f, 1.f);
         const float square = glm::dot(off, off);
@@ -77,9 +77,9 @@ inline constexpr float flashOut = .7f;
     return (l.shares.x * reach(glm::vec3(l.places[3]), glm::vec3(l.places[4]), 1e4f) +
             flashOut * l.shares.y * reach(glm::vec3(l.places[1]), glm::vec3(l.places[2]), 1e6f)) / 12.566371f;
 }
-// What the underside of a cloud sends back down of the light from the channel below it.
+// Fraction of the light of the channel below a cloud that the cloud base reflects.
 inline constexpr float flashBack = .5f;
-// Extinction per metre of what falls at a place in the scene, as cameras see it.
+// Extinction per metre of the precipitation at a position in the scene.
 [[nodiscard]] inline float fallsAround(const render::SkyClouds& c, const render::SkyAir& air, glm::dvec3 p) {
     if (p.y > air.seaLevel + c.height)
         return 0;
@@ -99,8 +99,8 @@ inline constexpr float flashBack = .5f;
     for (int i = 0; i < 3; ++i)
         color[i] = float(std::max(0., 1e6 * glm::dot(glm::dvec3(sky.own[std::size_t(i)]), glm::dvec3(f.color))));
     l.shares = {f.places[4].w * ground, (3 * f.places[0].w + flashBack * f.places[4].w) * ground, color.x, color.y};
-    // Drops swallow no light and turn most of it by little, so it gets far: a quarter is lost in a kilometre of heavy rain,
-    // as rainFlash in open-sky-cloud-rain.slang has it.
+    // Drops do not absorb and scatter mostly forward, so attenuation is low: a quarter in a kilometre of heavy rain, as
+    // in rainFlash of open-sky-cloud-rain.slang.
     const float haze = float(render::detail::airAt(render::detail::airNumbers(air), .3).loss.y / 1000);
     l.more = {color.z, haze + falls / 8, 0, 0};
     for (std::size_t i = 0; i < 5; ++i) {
@@ -109,18 +109,18 @@ inline constexpr float flashBack = .5f;
     }
     const glm::vec3 eye(sky.eye), foot(l.places[4]);
     l.more.z = flashAround(l, eye);
-    // Rain and haze between here and the strike shine as open-sky-cloud-rain.slang draws them, twice as bright as if they
-    // sent light to all sides alike.
+    // Rain and haze between the camera and the strike scatter as in open-sky-cloud-rain.slang, at twice the isotropic
+    // phase function.
     const float between = std::clamp(glm::length(glm::vec2(foot.x - eye.x, foot.z - eye.z)), 300.f, 3000.f);
     l.more.w = 2 * (1 - std::exp(-(haze + falls) * between)) / 12.566371f;
     return l;
 }
 
-// The head of the map of cloud shadow has the channel below the cloud, for the light on a surface. See
+// Header of the cloud shadow map: the segment below the cloud, for the light on surfaces. See
 // open-sky-flash-surface.slang.
 struct FlashHead {
-    glm::vec4 color{0}; // At one metre, times its share. w: how much the air takes in a metre.
-    glm::vec4 base{0};  // Metres of the scene. w: 1 while it shines.
+    glm::vec4 color{0}; // At one metre, times its share. w: air extinction per metre.
+    glm::vec4 base{0};  // Metres in the scene. w: 1 during a flash.
     glm::vec4 foot{0};
 };
 [[nodiscard]] inline FlashHead flashHead(const FlashLight& l) {
@@ -130,16 +130,18 @@ struct FlashHead {
     return h;
 }
 
-// Everything else that shines in a flash, as the light of the sky: rain and haze around the camera, the underside of the
-// cloud, and for mirrors the channel too. Mirrors FlashSky in open-sky-flash-light.slang.
+// Indirect light of a flash, as light from the sky: rain and haze around the camera, the cloud base, and for
+// reflections the channel as well. Mirrors FlashSky in open-sky-flash-light.slang.
 struct FlashSky {
-    glm::vec4 color{0};                // As the atlas has it. w: how much the air takes in a metre.
+    glm::vec4 color{0};                // In the units of the atlas. w: air extinction per metre.
     std::array<glm::vec4, 5> places{}; // Metres from the camera, as in FlashLight. w: shares of the channel, of the light in
-                                       // the cloud and of what rain and haze send on, then their reach in metres.
-    glm::vec4 matte{0};                // What matte surfaces get of it all, as a mean and one slope for each axis.
+                                       // the cloud and of the light scattered by rain and haze, then their range
+                                       // in metres.
+    glm::vec4 matte{0};                // Irradiance on diffuse surfaces over pi: the mean and a slope for each axis.
 };
 static_assert(sizeof(FlashSky) == 112);
-// Mean of 1/distance^2 along the way from the camera toward d and along a stretch from a to b. As in open-sky-flash.slang.
+// Mean of 1/distance^2 along the ray from the camera toward d and along a segment from a to b. An approximation: 0.6 to
+// 1.7 times the exact mean for the channel of a flash 900 m away. As in open-sky-flash.slang.
 [[nodiscard]] inline float flashAlong(glm::vec3 d, float until, glm::vec3 a, glm::vec3 b, float wide, float& away) {
     glm::vec3 v = b - a;
     const float size = std::max(1e-3f, glm::length(v));
@@ -150,18 +152,19 @@ static_assert(sizeof(FlashSky) == 112);
     away = std::sqrt(beside * beside + lean * (s - closest) * (s - closest));
     return (std::atan((size - along) / away) + std::atan(along / away)) / size * (std::asinh(r) - std::asinh(l)) / (slant * until);
 }
-// What the sky shows toward d without the channel itself, for a colour of 1.
+// Radiance of the sky toward d without the channel itself, for a colour of 1.
 [[nodiscard]] inline float flashDome(const FlashSky& f, glm::vec3 d) {
     const float up = std::clamp(4 * d.y + .5f, 0.f, 1.f), channel = f.places[3].w, cloud = f.places[0].w, low = f.places[3].y;
     if (up <= 0)
         return 0;
     const auto seen = [&](float share, glm::vec3 a, glm::vec3 b, float wide) {
         float away = 0;
-        const float lit = share * flashAlong(d, f.places[2].w, a, b, wide, away); // First, since it says how far away.
+        const float lit = share * flashAlong(d, f.places[2].w, a, b, wide, away); // First: it sets `away`.
         return lit * std::exp(-f.color.w * away);
     };
     float light = channel > 0 ? seen(channel, glm::vec3(f.places[3]), glm::vec3(f.places[4]), 1e4f) : 0;
-    // The mean over the underside 1.7 degrees above and below, and metres along the ground to both ends of that.
+    // Mean over the cloud base 1.7 degrees above and below, and the horizontal distances to both ends of that
+    // range in metres.
     constexpr float side = .03f;
     const float flat = glm::length(glm::vec2(d.x, d.z)), run = flat / std::max(.001f, d.y);
     const glm::vec2 way = flat > 1e-4f ? glm::vec2(d.x, d.z) / flat : glm::vec2(1, 0);
@@ -193,7 +196,7 @@ static_assert(sizeof(FlashSky) == 112);
     const float reach = std::clamp(glm::length(glm::vec2(f.places[4].x, f.places[4].z)), 300.f, 3000.f);
     f.places[0].w = flashOut * l.shares.y, f.places[1].w = l.more.w, f.places[2].w = reach, f.places[3].w = l.shares.x;
     constexpr int count = 192;
-    for (int i = 0; i < count; ++i) { // Even over the sphere.
+    for (int i = 0; i < count; ++i) { // Uniform over the sphere.
         const float y = 1 - (2 * float(i) + 1) / count, r = std::sqrt(1 - y * y), turn = 2.39996323f * float(i);
         const glm::vec3 d(r * std::cos(turn), y, r * std::sin(turn));
         f.matte += flashDome(f, d) / count * glm::vec4(1, 2.f * d);
@@ -201,19 +204,23 @@ static_assert(sizeof(FlashSky) == 112);
     return f;
 }
 struct BoltPiece {
-    glm::vec4 from{0}; // Metres from the camera. w: width in metres of a channel, or of the glow around it below zero.
+    glm::vec4 from{0}; // Metres from the camera. w: width in metres of the channel, or the negated width of the glow.
     glm::vec4 to{0};
-    glm::vec4 light{0}; // Thousands of candela of a metre of it, at the three wavelengths of the sky.
+    glm::vec4 light{0}; // Thousands of candela per metre, at the three wavelengths of the sky.
 };
 static_assert(sizeof(BoltPiece) == 48);
-inline constexpr std::size_t boltMost = 2560; // Pieces of the longest path and its glow.
-// Candela of a metre of the channel at its brightest: the light that flashLights gives to the clouds, from the 4 km or so
-// that shine, three times over. Real strokes are over in a few thousandths of a second, so the eye and a camera see the line
-// brighter than light that is spread over a quarter of a second would make it.
+// The narrow and the wide glow follow a channel in steps of this many segments.
+inline constexpr std::size_t boltGlowNarrow = 8, boltGlowWide = 32;
+// Most results of boltPieces: each segment of the longest path, and the steps of both glows with a shorter last one in each
+// channel. The size of the buffer on the GPU.
+inline constexpr std::size_t boltMost = render::boltSegments + render::boltSegments / boltGlowNarrow +
+                                        render::boltSegments / boltGlowWide + 2 * render::boltChannels;
+// Peak luminous intensity of the channel in candela per metre: the light that flashLights gives to the clouds, divided
+// by about 4 km of luminous channel, times 3. The factor accounts for the duration: a real stroke lasts milliseconds,
+// and this light is spread over about 250 ms.
 inline constexpr double boltCandela = 3 * render::flashCandela / 4000.;
 
-// The lines of a flash that shine at this moment, and the soft glow around them. Empty most of the time. Send them to the
-// graphics card each frame.
+// Channel segments of the active flash and the glow around them. Empty without a flash. Uploaded every frame.
 [[nodiscard]] inline std::vector<BoltPiece> boltPieces(const render::Storm& s, double seconds, glm::dvec3 eye, double unit = 1) {
     std::vector<BoltPiece> out;
     const glm::vec4 waves(flashWaves(s) * unit, 0);
@@ -221,29 +228,28 @@ inline constexpr double boltCandela = 3 * render::flashCandela / 4000.;
         const double since = seconds - f.start, most = boltCandela / 1000 * s.look.strength * s.look.line * f.strength;
         if (!(render::flashGlow(f, since, s.look) > 1e-4) || !(most > 0))
             continue;
-        out.clear(); // The later one, as flashLights.
+        out.clear(); // The last flash wins, as in flashLights.
         if (f.kind == render::FlashKind::inside)
-            continue; // The cloud shines, and that is all. Where it is thin, the line would look like a scratch on the picture.
-        // The line itself is gone sooner than its light in the clouds, and its faint branches first.
+            continue; // A flash inside the cloud draws its light alone, without a channel.
+        // The channel decays faster than its light in the clouds, faint branches first.
         auto quick = f;
         const auto shine = [&](double after) {
             if (f.kind == render::FlashKind::crawler)
-                quick.kind = render::FlashKind::bolt; // Each part of an arm lights up at once, but not all of them together.
+                quick.kind = render::FlashKind::bolt; // Each part of an arm lights up instantly, in sequence.
             const double glow = render::flashGlow(quick, since - after, s.look);
             return glow * glow;
         };
         const auto put = [&](glm::vec3 a, glm::vec3 b, double width, double light) {
-            if (light > 1e-6 * most && out.size() < boltMost)
+            if (light > 1e-6 * most)
                 out.push_back({glm::vec4(glm::vec3(glm::dvec3(a) - eye), width), glm::vec4(glm::vec3(glm::dvec3(b) - eye), 0), waves * float(light)});
         };
         const auto path = render::boltPath(s, f);
         for (const auto& p : path.pieces)
             put(p.from, p.to, s.look.width * (.2 + .8 * std::min(1.f, p.bright)), most * shine(p.after) * p.bright);
-        // The glow is narrow and wide. More light in the narrow part would make a tube of neon of it. It follows the
-        // channel in longer pieces, and the wide part, which covers many pixels, in few. In the cloud there is none: the
-        // light of the cloud is the glow.
+        // The glow has a narrow and a wide part. Both follow the channel in longer segments, the wide part in the
+        // fewest because it covers many pixels. None is drawn inside the cloud, where the lit cloud replaces it.
         const float highest = f.kind == render::FlashKind::crawler ? s.top : s.base;
-        for (const auto& [wide, step, share] : {std::tuple{120., 8uz, .3}, std::tuple{1400., 32uz, 1.}})
+        for (const auto& [wide, step, share] : {std::tuple{120., boltGlowNarrow, .3}, std::tuple{1400., boltGlowWide, 1.}})
             for (std::size_t i = 0; s.look.glow > 0 && i < path.pieces.size();) {
                 std::size_t last = i;
                 while (last + 1 < path.pieces.size() && last + 1 < i + step && path.pieces[last + 1].main && path.pieces[last + 1].from == path.pieces[last].to)

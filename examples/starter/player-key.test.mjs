@@ -345,7 +345,7 @@ process.exit(r.status ?? 1);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.deepEqual(readLog(), ['robot.glb']);
 
-  // 9. In-place tools downgrade in the SAME build dir triggers automatic CMake reconfigure via CMAKE_CONFIGURE_DEPENDS.
+  // 9. In-place tools downgrade in the same build dir triggers automatic CMake reconfigure via CMAKE_CONFIGURE_DEPENDS.
   const ninjaPath = join(buildDir, 'build.ninja');
   assert(readFileSync(ninjaPath, 'utf8').includes('--player-key'), 'active build.ninja must use --player-key before downgrade');
   const downgradedImporterSrc = `
@@ -377,7 +377,7 @@ appendFileSync(${JSON.stringify(importLog)}, 'old:' + basename(input) + '\\n');
 `;
   resetLog();
   await writeNewer(join(fakeEngine, 'examples/starter/import.mjs'), downgradedImporterSrc, [ninjaPath, stampPath, scenePath]);
-  // Do NOT run configure() manually; Ninja must auto-reconfigure and succeed with downgraded tools.
+  // Do not run configure() manually; Ninja must auto-reconfigure and succeed with downgraded tools.
   r = build();
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert(!readFileSync(ninjaPath, 'utf8').includes('--player-key'), 'same build dir must drop --player-key after in-place downgrade');
@@ -490,7 +490,7 @@ process.exit(r.status ?? 1);
   assert.equal(readFileSync(listPath, 'utf8'), 'robot.pack\tidle=0\twalk=1\n');
   assert.deepEqual(JSON.parse(readFileSync(sidecarPath, 'utf8')).actions, { idle: 0, walk: 1 });
 
-  // 2. Live editor refreshModels updates to H2 in the SAME stage -> mutates sidecar to H2 and invalidates stamp.
+  // 2. Live editor refreshModels updates to H2 in the same stage -> mutates sidecar to H2 and invalidates stamp.
   await writeNewer(gameFile, JSON.stringify(gameH2, null, 2), [stampPath, stagePackPath, scenePath]);
   const liveRes = await refreshModels(project, stageDir, outputDir, 'idle,walk', new Map(), () => {}, new Set(['game.json']));
   assert.equal(liveRes.ok, true, liveRes.output);

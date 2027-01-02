@@ -1,12 +1,12 @@
 #pragma once
-// Cars, trucks, motorcycles, tanks and trailers: a body that rolls on springs, with an engine, gears and brakes.
+// Wheeled and tracked vehicles: suspension, engine, gearbox and brakes on a dynamic body.
 //
 //     engine::physics::VehicleSettings s;
-//     s.axle({.at = {.8f, .35f, 1.4f}, .steer = .6f});  // The left front wheel. The right one mirrors it.
+//     s.axle({.at = {.8f, .35f, 1.4f}, .steer = .6f});  // Front left wheel, mirrored to the right.
 //     s.axle({.at = {.8f, .35f, -1.3f}, .drive = 1, .hold = 1});
 //     engine::physics::Vehicle car(world, body, s);     // `body` is any moving body: a hull of the model.
 //
-//     car.drive(throttle, steer);                       // -1 to 1. Back brakes first, and then reverses.
+//     car.drive(throttle, steer);                       // -1 to 1. Negative throttle brakes first, then reverses.
 //     for (int i = 0; i < 4; ++i)
 //         stage.move(wheels[i], car.wheel(i).pose.matrix());
 //
@@ -18,88 +18,88 @@
 
 namespace engine::physics {
 struct Wheel {
-    glm::vec3 at{0};      // The middle of the wheel when the vehicle stands, as the body sees it.
+    glm::vec3 at{0};      // Centre of the wheel at rest, in the space of the body.
     float radius = .35f, width = .22f;
-    float steer = 0;      // Radians it turns to each side. Below 0 it turns the other way, as rear wheels do.
-    float drive = 0;      // Its part of the engine. 1 and 1 share it evenly. 0 only rolls.
-    float brake = 1;      // Factor. 1 can just make it slide.
+    float steer = 0;      // Maximum steering angle, radians. Negative values steer in the opposite direction, for rear wheels.
+    float drive = 0;      // Share of the engine torque, relative to the other wheels. 0 is not driven.
+    float brake = 1;      // Factor on the brake torque. 1 is just enough to lock the wheel.
     float hold = 0;       // The same for the handbrake.
-    float grip = 1;       // Factor. 1 holds as much as the wheel carries, on a ground with the usual friction of .6.
-    float travel = .25f;  // Metres it moves up and down.
-    float spring = 1.7f;  // Bounces a second. Lower is softer.
-    float damping = .5f;  // 0 bounces on, 1 not at all.
-    float rake = 0;       // Radians that a fork leans back.
+    float grip = 1;       // Factor on the tyre friction. 1 is a friction coefficient of about 1 on ground with the default friction of 0.6.
+    float travel = .25f;  // Suspension travel, m.
+    float spring = 1.7f;  // Natural frequency of the suspension, Hz.
+    float damping = .5f;  // Damping ratio of the suspension. 1 is critically damped.
+    float rake = 0;       // Rake of a fork, radians. Positive values lean its top backwards.
 };
 struct VehicleSettings {
     enum class Type : std::uint8_t {
-        car,    // Two or more wheels side by side. Trucks, buggies and trailers too.
-        bike,   // One behind the other. It leans into curves and does not fall over.
-        tracks, // Wheels with an x above 0 are in the left track, the others in the right one. It turns on the spot.
+        car,    // Two or more wheels side by side. Also for trucks and trailers.
+        bike,   // Wheels in one line. A controller leans and balances it.
+        tracks, // Wheels with x above 0 belong to the left track, the others to the right one. Can turn in place.
     };
     Type type = Type::car;
     std::vector<Wheel> wheels{};
-    // Adds this wheel and its mirror image on the other side.
+    // Adds a wheel and its mirror image at -x.
     VehicleSettings& axle(const Wheel& left) {
         wheels.push_back(left);
         wheels.push_back(left);
         wheels.back().at.x = -left.at.x;
         return *this;
     }
-    float torque = 0;        // Newton metres at best. 0 fits the weight: 100 km/h in about eight seconds.
-    float idle = 1000, most = 6500; // Turns a minute.
+    float torque = 0;        // Maximum engine torque, N m. 0 derives it from the weight.
+    float idle = 1000, most = 6500; // Engine speeds, revolutions per minute.
     std::vector<float> gears{2.66f, 1.78f, 1.3f, 1, .74f};
     float reverse = 2.9f, axleRatio = 3.42f;
-    float shift = .3f;       // Seconds between two gears.
-    float drag = .4f;        // Of the air. Newtons at one metre a second, and with its square. It decides the top speed.
-    float down = 0;          // The same downwards. Wings press a race car onto the road.
-    float sway = 1;          // How much the wheels of an axle hold each other level. 0 leans more in curves.
-    float steering = 5;      // How fast the wheels turn: whole ways in a second.
-    bool help = true;        // Turns less at speed, and keeps wheels from spinning and locking.
-    float lean = .8f;        // Radians a bike leans at most.
-    float tilt = 3.15f;      // Radians it can tip over at most. Above half a turn it can lie on its roof.
-    Layers roads{};          // What the wheels stand on. They roll through the rest, as through people who lie there.
-    std::optional<glm::vec3> centre{}; // Of the weight, as the body sees it. Without it, low between the wheels.
+    float shift = .3f;       // Time to change gears, s.
+    float drag = .4f;        // Aerodynamic drag, N / (m/s)^2. Limits the top speed.
+    float down = 0;          // Downforce, N / (m/s)^2.
+    float sway = 1;          // Factor on the stiffness of the anti-roll bars. 0 disables them.
+    float steering = 5;      // Rate of the steering input, full deflections per second.
+    bool help = true;        // Driving aids: reduces the steering angle at speed and limits wheel spin and locking.
+    float lean = .8f;        // Maximum lean angle of a bike, radians.
+    float tilt = 3.15f;      // Maximum pitch and roll angle, radians. Values from pi do not limit it.
+    Layers roads{};          // Layers that support the wheels. Wheels pass through all others.
+    std::optional<glm::vec3> centre{}; // Centre of mass in the space of the body. The default is low between the wheels.
 };
 
 class Vehicle {
   public:
-    // The body must be a moving one, and goes on being yours. Weight, layer and contacts are its own. Throws
-    // std::invalid_argument for wheels that cannot be.
+    // The body must be Motion::moving and stays owned by the caller, with its own mass, layer and contacts. Throws
+    // std::invalid_argument for invalid wheels.
     Vehicle(World& world, Body body, const VehicleSettings& settings);
-    ~Vehicle(); // Before or after the world. The body stays.
+    ~Vehicle(); // May run before or after the destructor of the world. The body is not removed.
     Vehicle(Vehicle&&) noexcept;
     Vehicle& operator=(Vehicle&&) noexcept;
 
-    // What the driver does. It stays until you say something else.
-    // `throttle` and `steer` go from -1 to 1, and 1 steers to the right. The others from 0 to 1.
+    // Driver input. It stays until the next call.
+    // `throttle` and `steer` range from -1 to 1, with positive steering to the right. The others range from 0 to 1.
     void drive(float throttle, float steer, float brake = 0, float handbrake = 0);
-    // 1 is the first gear, 0 idles and -1 is reverse. From then on you shift. Nothing gives the gearbox back.
+    // Selects a gear: 1 is the first, 0 is neutral, -1 is reverse. An empty value returns to automatic shifting.
     void gear(std::optional<int> gear);
 
     struct WheelState {
-        Pose pose;            // To draw, in the world. The axis of the wheel is x. Glides between steps.
-        bool touches = false; // Something is below it.
-        glm::vec3 at{0}, normal{0, 1, 0}; // There.
+        Pose pose;            // Pose for drawing in world space, interpolated between steps. The axis of the wheel is x.
+        bool touches = false; // The wheel has ground contact.
+        glm::vec3 at{0}, normal{0, 1, 0}; // Contact point and normal.
         Body ground{};
-        Id material{};        // Of the ground, for sound and dust.
-        float slip = 0;       // How much it spins or locks: 0 rolls, 1 slides. Tracks have none.
-        float slide = 0;      // Radians between where it points and where it goes.
-        float load = 0;       // Newtons it carries.
-        float spin = 0;       // Radians a second.
+        Id material{};        // Material of the ground.
+        float slip = 0;       // Longitudinal slip: 0 rolls, 1 slides. Always 0 for tracks.
+        float slide = 0;      // Slip angle, radians. Always 0 for tracks.
+        float load = 0;       // Suspension force, N.
+        float spin = 0;       // Angular velocity, rad/s.
     };
     [[nodiscard]] unsigned wheels() const;
-    [[nodiscard]] WheelState wheel(unsigned index) const; // An empty one past the last.
-    [[nodiscard]] float speed() const;  // Metres a second, forwards.
-    [[nodiscard]] float turns() const;  // Of the engine in a minute, for its sound.
+    [[nodiscard]] WheelState wheel(unsigned index) const; // Default values for an index out of range.
+    [[nodiscard]] float speed() const;  // Forward speed, m/s.
+    [[nodiscard]] float turns() const;  // Engine speed, revolutions per minute.
     [[nodiscard]] int gear() const;
-    [[nodiscard]] float throttle() const; // What the engine gets, after help.
-    [[nodiscard]] bool grounded() const;  // At least one wheel touches.
-    [[nodiscard]] bool toppled() const;   // Lies on its side or roof and hardly moves.
-    void right();                         // Puts it on its wheels where it is.
+    [[nodiscard]] float throttle() const; // Engine input after the driving aids.
+    [[nodiscard]] bool grounded() const;  // At least one wheel has ground contact.
+    [[nodiscard]] bool toppled() const;   // Lies on its side or roof with little motion.
+    void right();                         // Turns the vehicle upright at its current position.
     [[nodiscard]] Body body() const;
     [[nodiscard]] const VehicleSettings& settings() const;
-    void settings(const VehicleSettings& settings); // At any time, with the same number of wheels.
-    // Its wheels, green while they roll and red while they slide, what each one carries, and speed, gear and engine in words.
+    void settings(const VehicleSettings& settings); // Can be called at any time. The number of wheels must not change.
+    // Draws the wheels (green rolling, red sliding), their loads, and speed, gear and engine speed as text.
     void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
 
   private:

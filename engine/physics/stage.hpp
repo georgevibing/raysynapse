@@ -1,11 +1,11 @@
 #pragma once
-// Physics for what a Stage shows: objects that follow their bodies, and levels that are solid.
+// Connects physics bodies to the objects of a Stage, and creates static bodies for levels.
 //
 //     engine::physics::Props props(world, stage);
 //     props.add(stage.spawn(crate, at), {.mass = 20});
 //
 //     world.update(seconds);
-//     props.show(); // Moves the objects whose bodies moved.
+//     props.show(); // Updates the objects whose bodies moved.
 //
 // CMake: engine::physics and engine::stage.
 
@@ -21,7 +21,7 @@
 #include <vector>
 
 namespace engine::physics {
-// A transform as a place, a rotation and a size along its own axes. Throws for one that slants.
+// Decomposes a transform into position, rotation and scale. Throws when it contains shear.
 struct Stand {
     Pose pose{};
     glm::vec3 scale{1};
@@ -38,18 +38,18 @@ struct Stand {
     }
     if (std::max({std::abs(glm::dot(axis[0], axis[1])), std::abs(glm::dot(axis[1], axis[2])), std::abs(glm::dot(axis[2], axis[0]))}) > 2e-3f)
         throw std::invalid_argument("Physics: An object that slants cannot have a body. It was turned below a parent with different scales. Apply the scale of the parent");
-    if (glm::dot(glm::cross(axis[0], axis[1]), axis[2]) < 0) // A mirror image.
+    if (glm::dot(glm::cross(axis[0], axis[1]), axis[2]) < 0) // Mirrored.
         out.scale.x = -out.scale.x, axis[0] = -axis[0];
     out.pose.turn = glm::quat_cast(glm::mat3(axis[0], axis[1], axis[2]));
     return out;
 }
 
-// The triangles of a model on a stage, for shapes: hull(trianglesOf(stage, model)).
+// Collects the triangles of a model of a stage for a shape, as in hull(trianglesOf(stage, model)).
 [[nodiscard]] inline Triangles trianglesOf(const stage::Stage& stage, stage::Model model) {
     Triangles out;
-    std::unordered_map<std::string, std::uint32_t> seen; // By the bytes of the place.
+    std::unordered_map<std::string, std::uint32_t> seen; // Keyed by the bytes of the position.
     const auto add = [&](glm::vec3 at) {
-        at += 0.f; // -0 and 0 are one place.
+        at += 0.f; // Turns -0 into 0, so that equal positions have equal bytes.
         const auto [found, fresh] = seen.try_emplace(std::string(reinterpret_cast<const char*>(&at), sizeof(at)), std::uint32_t(out.points.size()));
         if (fresh)
             out.points.push_back(at);
@@ -59,13 +59,13 @@ struct Stand {
             add(a), add(b), add(c);
             out.materials.push_back(material);
         }))
-        throw std::invalid_argument("Physics: The model is not on the stage, or it is animated. Give an animated one a capsule, or a Ragdoll");
+        throw std::invalid_argument("Physics: The model is not on the stage, or it is animated. Use a capsule or a Ragdoll for an animated model");
     if (out.indices.empty())
-        throw std::invalid_argument("Physics: The model " + std::string(stage.modelName(model)) + " has no triangles to make a shape of");
+        throw std::invalid_argument("Physics: The model " + std::string(stage.modelName(model)) + " has no triangles, so no shape can be made from it");
     return out;
 }
 
-// Objects of a stage that follow bodies. Both the world and the stage must outlive it.
+// Binds objects of a stage to bodies. The world and the stage must outlive it.
 class Props {
     World& world;
     stage::Stage& stage;
@@ -73,9 +73,9 @@ class Props {
         Body body;
         stage::Object object;
         glm::vec3 scale{1};
-        Pose offset{}; // Of the object in the body.
+        Pose offset{}; // Pose of the object relative to the body.
     };
-    std::unordered_map<std::uint32_t, std::vector<Follower>> all; // By the slot of the body.
+    std::unordered_map<std::uint32_t, std::vector<Follower>> all; // Keyed by the slot of the body.
     struct Known {
         stage::Model model;
         bool falls = false;
@@ -86,8 +86,8 @@ class Props {
   public:
     Props(World& world, stage::Stage& stage) : world(world), stage(stage) {}
 
-    // A body where the object is now, with the shape of its model: a hull for what moves and all triangles for what
-    // stands. The shape is made for the first copy of a model and used again for the next.
+    // Creates a body at the pose of the object with a shape from its model: a convex hull for moving and
+    // driven bodies, the triangle mesh for static ones. Shapes are cached per model.
     Body add(stage::Object object, const BodySettings& settings = {}) {
         const auto model = stage.modelOf(object);
         const bool falls = settings.motion != Motion::still;
@@ -99,7 +99,7 @@ class Props {
         }
         return add(object, known->shape, settings);
     }
-    // The same with a shape of yours, in the space of the model. It takes the scale of the object.
+    // The same with a given shape in model space. The scale of the object is applied to it.
     Body add(stage::Object object, const Shape& shape, BodySettings settings = {}) {
         const auto stand = standOf(stage.where(object));
         settings.at = stand.pose.at;
@@ -108,12 +108,12 @@ class Props {
         all[body.slot].push_back({body, object, stand.scale});
         return body;
     }
-    // Lets an object follow a body from where the two are now. A body can have several.
+    // Binds an object to a body and keeps their current relative pose. A body can have several objects.
     void follow(stage::Object object, Body body) {
         const auto stand = standOf(stage.where(object));
         all[body.slot].push_back({body, object, stand.scale, world.where(body).inverse() * stand.pose});
     }
-    // Takes away the body and the objects that follow it.
+    // Removes the body and the objects bound to it.
     bool remove(Body body) {
         if (const auto found = all.find(body.slot); found != all.end()) {
             std::erase_if(found->second, [&](const Follower& one) {
@@ -126,7 +126,7 @@ class Props {
         }
         return world.remove(body);
     }
-    // The objects of a body, to colour or hide them.
+    // The objects bound to a body.
     [[nodiscard]] std::vector<stage::Object> objects(Body body) const {
         std::vector<stage::Object> out;
         if (const auto found = all.find(body.slot); found != all.end())
@@ -135,7 +135,7 @@ class Props {
                     out.push_back(one.object);
         return out;
     }
-    // Once a frame, after World::update. It costs time only for bodies that moved.
+    // Call once per frame after World::update. The cost depends on the number of bodies that moved.
     void show() {
         for (const auto& moved : world.moved()) {
             const auto found = all.find(moved.body.slot);
@@ -152,7 +152,7 @@ class Props {
     }
 };
 
-// The pieces of a thing that breaks, from objects that stand where they belong. `origin` is where the thing is.
+// Creates pieces from objects that are in their assembled pose. `origin` is the pose of the thing.
 [[nodiscard]] inline std::vector<Piece> piecesOf(const stage::Stage& stage, std::span<const stage::Object> objects, const Pose& origin = {}) {
     std::vector<Piece> out;
     for (const auto object : objects) {
@@ -161,19 +161,19 @@ class Props {
     }
     return out;
 }
-// The pictures of what breaks. All three must outlive it.
+// Shows destructible things with objects of a stage. The stage, the world and the Breakables must outlive it.
 class Shards {
     struct Shown {
         Thing thing{};
         std::vector<stage::Object> pieces{};
-        std::vector<Stand> stands{}; // Of each object in its piece.
+        std::vector<Stand> stands{}; // Pose of each object relative to its piece.
         stage::Object whole{};
-        Stand stand{};               // Of that one in the first piece.
-        bool open = false;         // The pieces are shown.
+        Stand stand{};               // Pose of the whole object relative to the first piece.
+        bool open = false;         // The pieces are visible.
     };
     Breakables& things;
     stage::Stage& stage;
-    std::unordered_map<std::uint32_t, Shown> all; // By the slot of the thing.
+    std::unordered_map<std::uint32_t, Shown> all; // Keyed by the slot of the thing.
     std::uint32_t seen = 0;
 
     void put(const Shown& one, std::uint32_t piece, stage::Motion motion) {
@@ -203,8 +203,8 @@ class Shards {
   public:
     Shards(Breakables& things, stage::Stage& stage) : things(things), stage(stage), seen(things.changes()) {}
 
-    // One object for each piece, in the order of the Cracks, where they are now. With `whole`, that object is shown until
-    // the thing breaks and the pieces wait unseen.
+    // Binds one object to each piece, in the order of the Cracks, at their current relative poses. When `whole` is
+    // given, that object is shown until the thing breaks, and the pieces stay hidden until then.
     void add(Thing thing, std::span<const stage::Object> pieces, stage::Object whole = {}) {
         Shown one{.thing = thing, .pieces = {pieces.begin(), pieces.end()}, .whole = whole};
         if (!things.alive(thing) || pieces.empty() || (things.part(things.body(thing)).pieces.size() != pieces.size() && things.whole(thing)))
@@ -222,7 +222,7 @@ class Shards {
         open(one, !has || !things.whole(thing));
         all[thing.slot] = std::move(one);
     }
-    // Takes away the thing and its objects.
+    // Removes the thing and its objects.
     bool remove(Thing thing) {
         if (const auto found = all.find(thing.slot); found != all.end() && found->second.thing == thing) {
             for (const auto object : found->second.pieces)
@@ -232,7 +232,7 @@ class Shards {
         }
         return things.remove(thing);
     }
-    // Once a frame, after Breakables::update.
+    // Call once per frame after Breakables::update.
     void show() {
         const bool loaded = seen != things.changes();
         seen = things.changes();
@@ -242,7 +242,7 @@ class Shards {
                 open(one, one.whole.slot == UINT32_MAX || !whole);
                 put(one, loaded ? stage::Motion::teleport : stage::Motion::continuous);
             }
-            if (!whole) // Those that go.
+            if (!whole) // Pieces that are being removed.
                 for (std::uint32_t i = 0; i < one.pieces.size(); ++i)
                     if (things.size(one.thing, i) < 1 && stage.visible(one.pieces[i]))
                         put(one, i, stage::Motion::continuous);
@@ -262,33 +262,34 @@ class Shards {
     }
 };
 
-// What the custom properties of a level's nodes say. In Blender they are Object Properties > Custom Properties:
+// Custom properties of the nodes of a level. In Blender: Object Properties > Custom Properties.
 //
-//     collider   mesh, hull, box or none. Without it, what LevelRules::collider says.
-//     mass       Kilograms. Lets it fall, as a hull unless collider says box.
-//     driven     true for a door or a lift that the game moves.
-//     trigger    true, or a name of yours, to tell who is inside instead of stopping them.
-//     material   The name of a Material of the world.
-//     layer      The name of a Layer.
-//     breaks     Newton seconds. The nodes below it are its pieces, and its own model is shown until then. It falls when
-//                it has a mass. The others are BreakSettings: shatters, carries, life, and rubble with a name of a Layer.
-//                `held` on a piece fixes that one to the world.
+//     collider   mesh, hull, box, cylinder or none. The default is LevelRules::collider.
+//     mass       Mass in kg. Makes the body dynamic, with a hull unless `collider` is set.
+//     driven     true for a kinematic body, such as a door or a lift.
+//     trigger    true, or a name. The body reports overlaps and has no collision response.
+//     material   Name of a Material of the world.
+//     layer      Name of a Layer of the world.
+//     breaks     Strength in N s. The child nodes are the pieces. The model of the node itself is shown until it
+//                breaks. The thing is dynamic when it has a mass. Other members of BreakSettings are also properties:
+//                shatters, carries, life, tap, and rubble with the name of a Layer. `held` attaches a piece to the
+//                world.
 //
-// A node without a model gets a body only when it has a collider or a trigger: a box of twice its scale, which is what
-// a cube-shaped empty shows in Blender.
+// A node without a model gets a body only with a mass, a collider or a trigger: a box of twice its scale, which matches
+// the cube display of an empty in Blender.
 enum class Collider { none, mesh, hull, box, cylinder };
 struct LevelRules {
-    Collider collider = Collider::mesh; // For nodes with a model that say nothing.
+    Collider collider = Collider::mesh; // Default for nodes with a model.
     Id layer{};
     std::uint64_t firstTag = 0;         // The body of node n has the tag firstTag + n.
-    Breakables* things = nullptr;       // For the nodes that break. It has to outlive the bodies.
+    Breakables* things = nullptr;       // Required for nodes with `breaks`. It must outlive the bodies.
 };
-// The bodies of a level. Each shape is made once, whatever number of nodes use it. A large level can arrive over
-// several frames, and make() can run on another thread while the game plays:
+// Creates the bodies of a level. Shapes are shared between nodes with the same model and collider. The work can be
+// spread over several frames, and make() can run on another thread:
 //
 //     engine::physics::LevelBodies solid(level.file(), world);
-//     std::thread maker([&] { while (!solid.make()) {} });  // Or once a frame: solid.make(1);
-//     // Then, once a frame:
+//     std::thread maker([&] { while (!solid.make()) {} });  // Or once per frame: solid.make(1);
+//     // Afterwards, once per frame:
 //     solid.add(world, 200);
 class LevelBodies {
     struct Plan {
@@ -302,10 +303,10 @@ class LevelBodies {
         Collider collider = Collider::box;
         Shape shape{};
     };
-    struct Group { // A node that breaks.
+    struct Group { // A node with the property `breaks`.
         std::uint32_t node = 0;
-        std::vector<std::uint32_t> nodes{}, shapes{}; // Its pieces.
-        std::vector<Stand> stands{};                  // In the thing.
+        std::vector<std::uint32_t> nodes{}, shapes{}; // The pieces.
+        std::vector<Stand> stands{};                  // In the space of the thing.
         std::vector<char> held{};
         BodySettings body{};
         BreakSettings how{};
@@ -316,8 +317,8 @@ class LevelBodies {
     std::vector<Plan> plans;
     std::vector<Group> groups;
     Breakables* things = nullptr;
-    std::size_t cut = 0, built = 0; // Groups with cracks, and those in the world.
-    std::vector<Body> placed; // One for each node.
+    std::size_t cut = 0, built = 0; // Number of groups with cracks, and number of groups added to the world.
+    std::vector<Body> placed; // Indexed by node.
     const stage::LevelFile* file;
     std::size_t shaped = 0, scaled = 0, added = 0;
 
@@ -342,10 +343,10 @@ class LevelBodies {
     }
 
   public:
-    // Reads what the nodes say and throws with the name of the one that says something wrong. The file must outlive
-    // the calls of make().
+    // Reads the properties of the nodes. Throws with the name of the node for an invalid property. The file must
+    // outlive the calls of make().
     LevelBodies(const stage::LevelFile& level, const World& world, const LevelRules& rules = {}) : things(rules.things), placed(level.nodes.size()), file(&level) {
-        std::vector<std::int32_t> piece(level.nodes.size(), -1); // Which group a node is a piece of.
+        std::vector<std::int32_t> piece(level.nodes.size(), -1); // Group of which a node is a piece, or -1.
         const auto slants = [&](const stage::LevelNode& node) {
             return std::invalid_argument("Physics: The node " + node.name + " slants, because it was turned below a parent with different scales. Apply the scale of the parent");
         };
@@ -395,10 +396,14 @@ class LevelBodies {
                 group.body.motion = node.property("mass") ? Motion::moving : Motion::still;
                 group.body.mass = value(node, "mass");
                 group.how = {.strength = value(node, "breaks"), .shatters = on(node, "shatters"), .carries = value(node, "carries"), .life = value(node, "life")};
+                if (node.property("tap"))
+                    group.how.tap = value(node, "tap");
                 if (!(group.how.strength > 0))
                     throw wrong("has breaks without a number above 0. It is the blow in newton seconds that breaks a joint");
                 if (group.body.mass < 0 || (group.body.motion == Motion::moving && !(group.body.mass > 0)) || !(group.how.carries >= 0) || !(group.how.life >= 0))
                     throw wrong("has a mass, carries or life below 0");
+                if (!(group.how.tap >= 0 && group.how.tap <= 1))
+                    throw wrong("has a tap that is not from 0 to 1");
                 if (const auto name = text(node, "rubble"); !name.empty()) {
                     group.how.rubble = world.layer(name);
                     if (!group.how.rubble)
@@ -440,14 +445,14 @@ class LevelBodies {
             if (node.model < 0)
                 collider = Collider::box;
             if (collider == Collider::mesh && plan.body.motion == Motion::moving)
-                throw wrong("has a mass and the collider mesh. What falls needs hull or box");
+                throw wrong("has a mass and the collider mesh. A body that falls needs hull, box or cylinder");
             named(plan.body);
             const auto stand = standing(node);
             plan.body.at = stand.pose.at;
             plan.body.turn = stand.pose.turn;
             plan.scale = stand.scale;
             if (collider == Collider::cylinder && std::abs(std::abs(plan.scale.x) - std::abs(plan.scale.z)) > 1e-3f * std::abs(plan.scale.x))
-                collider = Collider::hull; // An oval is no cylinder.
+                collider = Collider::hull; // Jolt has no elliptic cylinders.
             plan.shape = kindOf(node.model, collider);
             plans.push_back(std::move(plan));
         }
@@ -463,7 +468,8 @@ class LevelBodies {
             }
         }
     }
-    // Makes the shapes of at most so many models. True when all are there. Any thread, one at a time.
+    // Creates the shapes of at most `models` models. Returns true when all are done. Callable from any thread, but not
+    // concurrently.
     bool make(std::size_t models = SIZE_MAX) {
         for (; shaped < shapes.size() && models; ++shaped, --models) {
             auto& kind = shapes[shaped];
@@ -494,7 +500,7 @@ class LevelBodies {
                 }
                 return true;
             });
-            if (same != groups.begin() + std::ptrdiff_t(cut)) { // Fifty windows of one kind.
+            if (same != groups.begin() + std::ptrdiff_t(cut)) { // An identical group shares its cracks.
                 group.cracks = same->cracks;
                 continue;
             }
@@ -505,7 +511,8 @@ class LevelBodies {
         }
         return cut == groups.size();
     }
-    // Puts at most so many bodies into the world. True when the whole level is there. Call it when make() returned true.
+    // Adds at most `bodies` bodies to the world. Returns true when the level is complete. Requires that make() returned
+    // true.
     bool add(World& world, std::size_t bodies = SIZE_MAX) {
         if (scaled < plans.size() || cut < groups.size())
             return false;
@@ -518,14 +525,14 @@ class LevelBodies {
         for (std::size_t i = 0; i < count; ++i)
             placed[plans[added + i].node] = made[i];
         added += count;
-        // Last, so that they find what they stand on.
+        // Destructible things come last because they attach to the static bodies they touch.
         for (auto left = bodies - count; added == plans.size() && built < groups.size() && left; ++built, --left) {
             auto& group = groups[built];
             group.thing = things->add(group.cracks, group.how, group.body);
         }
         return added == plans.size() && built == groups.size();
     }
-    // Takes at most so many away again. True when none is left.
+    // Removes at most `bodies` bodies. Returns true when none is left.
     bool remove(World& world, std::size_t bodies = SIZE_MAX) {
         for (; built && bodies; --bodies)
             things->remove(std::exchange(groups[--built].thing, Thing{}));
@@ -536,20 +543,20 @@ class LevelBodies {
         world.remove(gone);
         return !added && !built;
     }
-    // The thing of a node that breaks, or an empty one.
+    // The thing of a node with `breaks`, or an empty handle.
     [[nodiscard]] Thing thing(std::size_t node) const {
         const auto found = std::ranges::find(groups, std::uint32_t(node), &Group::node);
         return found == groups.end() ? Thing{} : found->thing;
     }
-    // The body of a node, or an empty one.
+    // The body of a node, or an empty handle.
     [[nodiscard]] Body body(std::size_t node) const { return placed.at(node); }
-    // Lets the objects of the level that move follow their bodies.
+    // Binds the movable objects of the level to their bodies.
     void follow(Props& props, const stage::Level& level, const World& world) const {
         for (std::size_t n = 0; n < placed.size(); ++n)
             if (placed[n] && world.motion(placed[n]) != Motion::still && level.object(n).slot != UINT32_MAX)
                 props.follow(level.object(n), placed[n]);
     }
-    // And lets the pictures of what breaks do the same.
+    // Binds the objects of destructible things too.
     void follow(Shards& shards, const stage::Level& level) const {
         for (const auto& group : groups) {
             if (!group.thing)

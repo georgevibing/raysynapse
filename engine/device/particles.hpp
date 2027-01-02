@@ -135,8 +135,8 @@ inline constexpr BatchUpdate batchUpdate(unsigned count, unsigned tick, unsigned
     return {count ? tick + steps : 0, count && steps};
 }
 
-// Air that moves the particles: a velocity of four floats in the middle of each cell, X varying fastest. The batch
-// holds the buffer until its submission is over. Keep its contents unchanged on that queue until then.
+// Velocity field that moves the particles: four floats at the centre of each cell, X varying fastest. The batch
+// holds the buffer until its submission is complete. Keep its contents unchanged on that queue until then.
 template<class Buffer>
 struct FlowField {
     Buffer buffer;
@@ -144,7 +144,7 @@ struct FlowField {
     std::array<float, 3> origin{};
     float spacing = 0;
 };
-// One run of a batch: fixed steps, and the camera that sorts and draws what is there after them.
+// One run of a batch: fixed steps, and the camera that sorts and draws the result.
 template<class Buffer>
 struct BatchInput {
     unsigned steps = 1;

@@ -1,9 +1,10 @@
 import {readdirSync, readFileSync} from "node:fs";
 
 const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
-// The map of the guides. AGENTS.md ("Guides have one shape") says when a row may be added.
+// The map of the guides, and the only navigation. docs/engineering/documentation.md says when a row may be added.
 // A row is: group, section, id, title, source file, one plain line for the map. The id is the page's
 // address under docs/ and never changes. Groups and sections appear in the order given here.
+// A new group or section is a decision of the maintainers. See docs/engineering/decisions.md.
 const groups = ["Start", "Features", "Reference", "Examples", "Project", "Engineering record"];
 // Not listed in the sidebar. Reached from the engineering record page, from links and from search.
 const hiddenGroups = new Set(["Engineering record"]);
@@ -202,6 +203,9 @@ const sources = [
   ["Engineering record", "", "measurements", "Feature measurements", "docs/engineering/measurements.md", ""],
   ["Engineering record", "", "how-it-works", "How the features work", "docs/engineering/how-it-works.md", "The technique behind each feature guide."],
   ["Engineering record", "", "architecture", "Renderer architecture", "ARCHITECTURE.md", ""],
+  ["Engineering record", "", "conventions", "Coding conventions", "docs/engineering/conventions.md", "How the source is written."],
+  ["Engineering record", "", "decisions", "Project decisions", "docs/engineering/decisions.md", "What the maintainers decided, and what follows from it."],
+  ["Engineering record", "", "documentation", "Documentation", "docs/engineering/documentation.md", "What goes into the README, a guide and the record."],
   ["Engineering record", "", "qualification-check", "Check qualification evidence", "docs/engineering/qualification-check.md", ""],
   ["Engineering record", "", "character-shading", "Character and car shading plan", "docs/engineering/character-shading.md", ""],
   ["Engineering record", "", "dense-scenes", "Dense scenes plan", "docs/engineering/dense-scenes.md", ""],
@@ -231,5 +235,5 @@ groups.push("Recipes");
 // The page list other tools read: group, id, title, source, section, summary. A source is a path from the root of this repository.
 export const pages = sources.map(([group, section, id, label, file, summary]) => [group, id, label, file, section, summary]);
 export {groups, hiddenGroups};
-// The way for a newcomer, marked on the overview.
+// The first pages for a newcomer, marked on the overview.
 export const beginning = ["start", "starter", "choose", "look"];

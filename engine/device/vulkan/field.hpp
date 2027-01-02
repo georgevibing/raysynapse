@@ -6,7 +6,7 @@
 #include "effects.hpp"
 
 namespace engine::gpu::vk {
-// What Vulkan can bind for the field and the resolve of a game. The steps of a field have up to three buffers and any number of records.
+// Checks the device limits for the field and the resolve of a host. Field steps read up to three storage buffers.
 [[nodiscard]] inline std::unique_ptr<passes::field::Simulation<EffectContext>> simulation(const VkPhysicalDeviceLimits& limits, EffectContext& effects,
                                                                                           const FieldProgram& program) {
     if (!program.enabled())

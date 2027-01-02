@@ -4,7 +4,7 @@
 #include "../passes/scene-table.hpp"
 #include "effects.hpp"
 
-// The first descriptor set of the programs that draw the scene, made from the list in passes/scene-table.hpp.
+// Descriptor set 0 of the scene programs, created from the table in passes/scene-table.hpp.
 namespace engine::gpu::vk {
 using passes::scene::Reads;
 using passes::scene::SceneTable;
@@ -17,7 +17,7 @@ inline SetLayout descriptorLayout(VkDevice d, const SceneTable& table, VkDescrip
     });
     return descriptorLayout(d, slots);
 }
-// For `each` sets of every one of these tables.
+// A pool for `each` sets of every table.
 inline Pool descriptorPool(VkDevice d, std::initializer_list<SceneTable> tables, unsigned each,
                            VkDescriptorType frame = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
     using enum rhi::BindingAccess;
@@ -32,7 +32,7 @@ inline Pool descriptorPool(VkDevice d, std::initializer_list<SceneTable> tables,
     return descriptorPool(d, unsigned(tables.size()) * each, sizes);
 }
 
-// Another kind of resource than the shaders read there does not compile.
+// A resource of another kind than the shader declares fails to compile.
 template<Reads what>
 void bindTo(VkDevice d, VkDescriptorSet set, const Buffer& buffer) {
     constexpr auto slot = passes::scene::row(what).slot;
@@ -56,7 +56,7 @@ void bindTo(VkDevice d, VkDescriptorSet set, VkSampler sampler) {
     bindSampler(d, set, passes::scene::row(what).slot.number, sampler);
 }
 
-// What `to` takes over from another set of this table. The rest is its own.
+// Appends copies of the entries in `table` from another set.
 inline void borrow(std::vector<VkCopyDescriptorSet>& copies, const SceneTable& table, VkDescriptorSet to, VkDescriptorSet from = {}) {
     table.each([&](const auto& row) {
         VkCopyDescriptorSet copy{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};

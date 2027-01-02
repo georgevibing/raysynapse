@@ -38,12 +38,12 @@ inline ScriptSchedule readScriptSchedule(const std::filesystem::path& file) {
     std::string header, tag;
     unsigned version = 0;
     if (!std::getline(in, header))
-        throw std::runtime_error("Input schedule is empty");
+        throw std::runtime_error("The input schedule " + file.string() + " is empty");
     std::istringstream hs(header);
     if (!(hs >> tag >> version >> out.fps >> out.width >> out.height) || tag != "script" || version < 1 || version > 2 ||
         !std::isfinite(out.fps) || out.fps <= 0.f || out.width < minimumSize || out.height < minimumSize ||
         out.width > maximumSize || out.height > maximumSize)
-        throw std::runtime_error("Invalid input schedule header");
+        throw std::runtime_error("The first line of " + file.string() + " has to be: script <1 or 2> <fps> <width> <height>. A side has 16 to 8192 pixels. Found: " + header);
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
@@ -63,7 +63,7 @@ inline ScriptSchedule readScriptSchedule(const std::filesystem::path& file) {
         out.frames.push_back(std::move(frame));
     }
     if (out.frames.empty())
-        throw std::runtime_error("Input schedule has no frames");
+        throw std::runtime_error("The input schedule " + file.string() + " has no frames");
     return out;
 }
 

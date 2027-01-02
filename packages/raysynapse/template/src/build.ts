@@ -2,14 +2,14 @@
 import type { Input, Material, Model, Renderer } from 'raysynapse';
 
 export type Three = readonly [number, number, number];
-/** One colour, or a function that gives the colour of a point, for moss on top or dirt at the bottom. */
+/** One colour, or a function that returns the colour of a point, for example for moss on top or dirt at the bottom. */
 export type Paint = Three | ((x: number, y: number, z: number) => Three);
 export interface Place { readonly at?: Three; readonly yaw?: number; readonly pitch?: number; readonly roll?: number; readonly scale?: number | Three }
 
-/** '#8a6b45' as linear light, which is what every colour of the renderer is. */
+/** Converts a colour such as '#8a6b45' from sRGB to linear, the colour space of the renderer. */
 export const hex = (text: string, times = 1): Three => [1, 3, 5].map((at) => (Number.parseInt(text.slice(at, at + 2), 16) / 255) ** 2.2 * times) as unknown as Three;
 export const mix = (a: Three, b: Three, share: number): Three => [0, 1, 2].map((i) => a[i]! + (b[i]! - a[i]!) * Math.min(1, Math.max(0, share))) as unknown as Three;
-/** Random numbers from 0 to 1, the same on every run. */
+/** Pseudo-random numbers from 0 to 1, the same on every run. */
 export const random = (seed: number) => (): number => {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -59,7 +59,7 @@ export class Build {
     return this;
   }
 
-  /** A box that stands on the ground at the place, with edges that catch the light. */
+  /** A box that stands on the ground at the place, with bevelled edges that catch highlights. */
   box(size: Three, paint: Paint, bevel = Math.min(0.03, Math.min(...size) * 0.2)): this {
     const half: Three = [size[0] / 2, size[1] / 2, size[2] / 2], corner = new Map<string, number>(), key = (face: number, sign: readonly number[]) => `${face}${sign}`;
     const signs = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => [x, y, z] as const)));
@@ -87,7 +87,8 @@ export class Build {
     const first = this.#positions.length / 3, e = 1e-3;
     for (let j = 0; j <= rows; ++j) for (let i = 0; i <= columns; ++i) {
       const u = i / columns, v = j / rows, at = point(u, v);
-      // Never asks for a u or v outside of 0 to 1. A tip has no direction of its own and takes one from beside it.
+      // Sample u and v only within 0 to 1. At a pole the derivative is zero, so the direction comes from a point beside
+      // it.
       const facing = (u: number, v: number) => cross(less(point(Math.min(1, u + e), v), point(Math.max(0, u - e), v)), less(point(u, Math.min(1, v + e)), point(u, Math.max(0, v - e))));
       let normal = facing(u, v);
       for (let k = 1; !(Math.hypot(...normal) > 1e-12) && k < 6; ++k) normal = facing(u + (0.5 - u) * 0.02 * (k - 1), v + (0.5 - v) * 0.02 * k);
@@ -102,7 +103,7 @@ export class Build {
     const slope = line.slice(1).map(([r, h], i) => { const [r0, h0] = line[i]!; return unit([h - h0, r0 - r, 0]); }), round = Math.max(0.01, ...line.map(([r]) => r)) * Math.PI * 2;
     let along = 0;
     slope.forEach((own, i) => {
-      // Smooth over gentle bends, and a hard edge at sharp ones.
+      // Smooth normals across small angles and a hard edge at large ones.
       const soft = (other: Three | undefined): Three => (other && own[0] * other[0] + own[1] * other[1] > 0.6 ? unit([own[0] + other[0], own[1] + other[1], 0]) : own);
       const ends = [soft(slope[i - 1]), soft(slope[i + 1])] as const, first = this.#positions.length / 3, [low, high] = [line[i]!, line[i + 1]!], length = Math.hypot(high[0] - low[0], high[1] - low[1]);
       for (const [end, [r, h]] of [low, high].entries()) for (let j = 0; j <= sides; ++j) {
@@ -152,7 +153,7 @@ export class Build {
     }, paint);
   }
 
-  /** Leaves on an uneven ball around the place, for bushes and crowns. They take the light of the ball, so the crown looks round. */
+  /** Leaves on an uneven ball around the place, for bushes and crowns. They use the normals of the ball, so that the crown is shaded as one volume. */
   leaves(radius: number | Three, count: number, size: number, paint: Paint, seed = 1): this {
     const next = random(seed), r = typeof radius === 'number' ? [radius, radius, radius] as const : radius;
     for (let i = 0; i < count; ++i) {
@@ -164,7 +165,7 @@ export class Build {
     return this;
   }
 
-  /** Four corners with a normal of your choice, for leaves and grass. Both sides are drawn and take the light of that normal. A `doubleSided` material would turn it around on the back, and half of the leaves would be black. */
+  /** Four corners with a custom normal, for leaves and grass. Both sides are drawn with that normal. A `doubleSided` material would flip it on the back, and half of the leaves would be black. */
   card(corners: readonly [Three, Three, Three, Three], normal: Three, paint: Paint | readonly [Three, Three, Three, Three]): this {
     const each = Array.isArray(paint) && Array.isArray(paint[0]) ? (paint as unknown as Three[]) : null;
     const [a, b, c, d] = corners.map((corner, i) => this.#vertex(corner, normal, i === 1 || i === 2 ? 1 : 0, i > 1 ? 1 : 0, each ? each[i]! : (paint as Paint)));
@@ -181,15 +182,15 @@ export class Build {
   #move(point: Three): Three { const [x, y, z] = this.#turn(point), o = this.#frame[3]; return [x + o[0], y + o[1], z + o[2]]; }
   #vertex(point: Three, normal: Three, u: number, v: number, paint: Paint, flat?: Three): number {
     const [a, b, c] = this.#frame, at = this.#move(point), long = (axis: Three) => axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2 || 1;
-    // A normal under a scale: divide by it instead.
+    // Normals transform with the inverse of the scale.
     const n = unit([0, 1, 2].map((i) => (a[i]! * normal[0]) / long(a) + (b[i]! * normal[1]) / long(b) + (c[i]! * normal[2]) / long(c)) as unknown as Three), colour = typeof paint === 'function' ? paint(...at) : paint;
     this.#positions.push(...at);
     this.#normals.push(...n);
-    // A sheet that lies flat takes its texture from above, so that neighbours fit together.
+    // A horizontal sheet maps its texture from above, so that neighbours continue without a seam.
     if (flat && Math.abs(n[1]) > 0.5) this.#uvs.push(at[0] / this.tile, at[2] / this.tile);
     else if (flat) this.#uvs.push((Math.abs(n[0]) > Math.abs(n[2]) ? at[2] : at[0]) / this.tile, -at[1] / this.tile);
     else this.#uvs.push(u, v);
-    this.#colours.push(...colour.map((value) => Math.min(1, Math.max(0, value))), 1); // The mesh takes 0 to 1. What shines has emissive in its material.
+    this.#colours.push(...colour.map((value) => Math.min(1, Math.max(0, value))), 1); // Vertex colours are limited to 0 to 1. Use emissive in the material for light sources.
     return this.#positions.length / 3 - 1;
   }
   #triangle(a: number, b: number, c: number, turn = false): void { this.#indices.push(a, turn ? c : b, turn ? b : c); }

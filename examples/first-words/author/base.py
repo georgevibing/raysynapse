@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-# The person in numbers: MakeHuman's CC0 mesh, moved by its shapes, with its joints, its weights and its units of
-# the face. The person is invented. Points are in decimetres, +Y up and +Z out of the face, as MakeHuman counts.
+# The body: MakeHuman's CC0 mesh, moved by its shapes, with its joints, weights and facial units. The person is
+# fictional. Points are in decimetres, +Y up and +Z out of the face, as in MakeHuman.
 import json
 import os
 

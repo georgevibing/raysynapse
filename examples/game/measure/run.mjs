@@ -103,7 +103,7 @@ export function parse(args = process.argv.slice(2)) {
     }
 }
 
-// Players built before December 2026 are called game.exe. They stay usable as a baseline.
+// Older builds name the player game.exe. They stay usable as a baseline.
 export function nativeProgram(root) {
     return existsSync(join(root, "night-shift.exe")) ? "night-shift.exe" : "game.exe"
 }

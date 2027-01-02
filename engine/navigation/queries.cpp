@@ -8,7 +8,7 @@
 namespace engine::navigation {
 namespace detail {
 namespace {
-// The place of a segment that is nearest to a point, from 0 to 1.
+// The point of a segment that is nearest to another point, from 0 to 1.
 float along(glm::vec2 a, glm::vec2 b, glm::vec2 p) {
     const auto d = b - a;
     const float size = dot(d, d);
@@ -65,7 +65,7 @@ glm::vec2 World::clamp(std::uint32_t polygon, glm::vec2 at) const {
 std::vector<std::uint32_t> World::slotsAround(glm::vec2 at, float side, std::uint32_t in, std::uint32_t body_) const {
     std::vector<std::uint32_t> out;
     const double size = 2 * double(side) / tileSize();
-    if (!(size * size < double(slots.size()) + 16)) { // Shorter the other way.
+    if (!(size * size < double(slots.size()) + 16)) { // Testing all slots is faster.
         for (std::uint32_t index = 0; index < slots.size(); ++index)
             if (slots[index].tile && slots[index].space == in && slots[index].body == body_)
                 out.push_back(index);
@@ -185,8 +185,8 @@ World::Way World::way(std::uint32_t from, std::uint32_t to, const Who& who, std:
     return found ? Way::yes : Way::no;
 }
 
-// A line that runs along a wall, or through a corner of the ground, seems to leave it by a rounding error. If the ground
-// goes on within a millimetre of `ahead`, then `polygon` is what is there, and `ahead` a place in it.
+// A line along a wall, or through a corner of the ground, can leave it by a rounding error. If the ground continues within a
+// millimetre of `ahead`, `polygon` is set to the polygon there, and `ahead` to a place in it.
 bool World::grazes(std::uint32_t& polygon, glm::vec2 at, glm::vec2& ahead, const Who& who) const {
     constexpr float same = 1e-3f;
     std::array<std::uint32_t, 16> open{polygon};
@@ -287,7 +287,7 @@ Hit World::walk(std::uint32_t& polygon, glm::vec2 from, glm::vec2 to, const Who&
 }
 
 namespace {
-// Leaves what is inside the circle, as a shape with 16 sides in it.
+// Clips to the circle, as an inscribed shape with 16 sides.
 void clip(std::vector<glm::vec2>& area, const Around& around) {
     constexpr float c = .92387953f, s = .38268343f, d = .70710678f, near = .98078528f; // Of 22.5, 45 and 11.25 degrees.
     constexpr std::array ways{glm::vec2(1, 0), glm::vec2(c, s), glm::vec2(d, d), glm::vec2(s, c), glm::vec2(0, 1), glm::vec2(-s, c), glm::vec2(-d, d), glm::vec2(-c, s)};
@@ -399,7 +399,7 @@ Found World::slide(std::uint32_t start_, glm::vec2 start, glm::vec2 end, const W
 using namespace detail;
 
 namespace {
-Spot spot(const World& w, const Found& found) { // For the game.
+Spot spot(const World& w, const Found& found) { // The public type.
     const auto space = w.space(found.polygon);
     const auto kind = w.poly(found.polygon).kind;
     return {w.seenFrom(0, {found.at, space}), found.polygon, std::uint8_t(kind % crouch), kind >= crouch, w.handle(space)};

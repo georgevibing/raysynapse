@@ -14,12 +14,12 @@
 #include <utility>
 
 namespace engine::stage {
-// What a ray has met, in a few lines for a person: the model, the part, its triangles, material and images.
+// Description of a ray hit as text: the model, the part, its triangles, material and images.
 [[nodiscard]] inline std::string describe(const Stage& stage, const Hit& hit) {
     const auto info = stage.info(hit.object);
     const auto part = stage.part(hit.object, hit.part);
     if (!info || !part)
-        return "It is gone";
+        return "The object was removed";
     char text[200];
     std::string out = info->modelName.empty() ? "A model without a name" : std::string(info->modelName);
     std::snprintf(text, sizeof(text), "\nPart %u of %u, %.2f m away\nAt %.2f %.2f %.2f", hit.part + 1, part->parts, double(hit.distance), double(hit.position.x), double(hit.position.y), double(hit.position.z));
@@ -48,7 +48,7 @@ namespace engine::stage {
     return out;
 }
 
-// Draws a box around the copy, an arrow where it was hit and the words in a corner of the picture, in pixels.
+// Draws a box around the copy, an arrow at the hit point and the description in a corner of the picture, in pixels.
 inline void draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, glm::vec2 corner = {16, 96}, const render::DebugStyle& style = {}) {
     const auto info = stage.info(hit.object);
     glm::vec3 low, high;
@@ -57,7 +57,7 @@ inline void draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, g
     draws.box(low, high, info->world, style);
     draws.arrow(hit.position, hit.position + hit.normal * .3f, style);
     const auto words = describe(stage, hit);
-    constexpr float size = 12, line = 18, edge = 8; // A letter is as wide as its size.
+    constexpr float size = 12, line = 18, edge = 8; // The advance of a letter equals its size.
     std::size_t longest = 0, lines = 0;
     for (std::size_t from = 0; from <= words.size(); ++lines) {
         const auto end = std::min(words.find('\n', from), words.size());
@@ -72,7 +72,7 @@ inline void draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, g
     }
 }
 
-// Lines from each joint of an animated copy to its parent, with the names if you want them. Call it after
+// Lines from each joint of an animated copy to its parent, with the joint names as an option. Call it after
 // Stage::update.
 inline void drawJoints(render::DebugDraw& draws, Stage& stage, Object object, bool names = false, const render::DebugStyle& style = {.depth = render::DebugDepth::always}) {
     const auto info = stage.info(object);
@@ -100,12 +100,12 @@ inline void drawBounds(render::DebugDraw& draws, const Stage& stage, const rende
             draws.box(low, high, each.world, style);
 }
 
-// Adds `what`, which describes the thing that the ray meets, such as the middle of the picture. The stage and
-// all that the ray needs must outlive the console.
+// Adds the command `what`, which describes the surface that the ray meets, for example at the centre of the picture.
+// The stage and everything that the ray needs must outlive the console.
 inline void addCommands(render::Console& console, Stage& stage, std::function<std::optional<render::Ray>()> ray) {
     if (!ray)
         throw std::invalid_argument("addCommands needs a ray");
-    console.command("what", "Says what is in the middle of the picture", [&stage, ray = std::move(ray)](render::Console::Words) {
+    console.command("what", "Describes the object at the centre of the image", [&stage, ray = std::move(ray)](render::Console::Words) {
         const auto way = ray();
         const auto hit = way ? stage.pick(*way) : std::nullopt;
         return hit ? describe(stage, *hit) : std::string("Nothing");

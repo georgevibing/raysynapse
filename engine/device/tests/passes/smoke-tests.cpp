@@ -385,7 +385,7 @@ void drawn(unsigned samples, unsigned scale) {
     require(fires.at("volume-scene" + four).reads[0] == -9 && fires.pass.bytes() == detail::volumeBytes(fires.frame.jobs[0].cells) + 1280 * 720 / scale / scale * 16 + 1280 * 720 * 8,
             "The images of a view");
 
-    // Without heat nobody needs the scene behind it, and the air can be missing.
+    // Without heat the scene behind the smoke is not needed, and the air can be missing.
     for (unsigned i = 0; i < 8; ++i)
         fires.pass_time(), fires.view();
     const auto steady = gpu.fills;
@@ -435,7 +435,7 @@ void behindGlass() {
     for (unsigned i = 0; i < 9; ++i) {
         fires.size = i % 3 ? glm::uvec2(400, 300) : glm::uvec2(1280, 720);
         fires.pass_time(i % 3 ? 0 : 1. / 60);
-        fires.view(i % 3, i != 4); // The graphics card never sees one of them.
+        fires.view(i % 3, i != 4); // One of them is never submitted.
         require(fires.count("sky-volume-march") == 3 && fires.gpu.alive() == alive && !fires.gpu.waits, "Views share the layer");
     }
 }

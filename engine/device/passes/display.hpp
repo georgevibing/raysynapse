@@ -15,7 +15,7 @@
 
 namespace engine::gpu::passes::output {
 
-// The picture belongs to a view and the glow to its bloom. All views share the other two.
+// The image belongs to a view and the glow to its bloom. All views share the other two.
 enum class Resource : unsigned { picture, histogram, states, glow, count };
 enum class Program : unsigned { meter, adapt, display };
 
@@ -30,13 +30,13 @@ inline constexpr std::array adapt{frame, rhi::Slot{.number = 2, .access = storag
 inline constexpr std::array display{frame, scene, rhi::Slot{.number = 4, .access = storageRead, .place = 1},
                                     rhi::Slot{.number = 5, .access = sample, .place = 2},
                                     rhi::Slot{.number = 6, .access = sampler}};
-// All that a table of one of them can have.
+// The largest table of these programs.
 inline constexpr std::array most{frame, scene, display[3], adapt[1], adapt[2], display[4]};
 template<Resource... resources>
 inline constexpr std::array<Resource, sizeof...(resources)> list{resources...};
 } // namespace bindings
 
-// What a program binds after its constants, in the order of its slots. The access of a slot says what happens to it.
+// What a program binds after its constants, in slot order. The access of a slot gives the state of the resource.
 struct Step {
     Program program;
     const char *file, *entry;
@@ -52,25 +52,25 @@ inline constexpr std::array displaySteps{
 };
 } // namespace bindings
 using bindings::displaySteps;
-// The bloom reads the picture and makes the glow between the last two steps. See Bloom.
+// Bloom reads the image and writes the glow between the last two steps. See Bloom.
 
-// What the pass takes from a frame. The resolve before it reads the state of an automatic view, which `open` prepares.
+// Inputs from the frame. The resolve before this pass reads the state of an automatic view, which `open` prepares.
 [[nodiscard]] constexpr std::array<Outside, 2> outside(bool automatic, bool pyramid) {
     const auto first = automatic || pyramid ? graph::Stage::compute : graph::Stage::fragment;
     return {Outside{"Linear picture", sampled(first), sampled(graph::Stage::fragment)},
             Outside{"Shown picture", colour, colour, true}};
 }
 
-// Quality::outputPass: meters the resolved picture of a view, adapts its exposure on the graphics card, lets the bloom
-// pyramid lie over it and maps it to a window or a render target. See docs/exposure.md and docs/hdr-display.md.
+// Quality::outputPass: meters the resolved image of a view, adapts its exposure on the GPU, adds the bloom pyramid and maps
+// the result to a window or a render target. See docs/exposure.md and docs/hdr-display.md.
 template<rhi::EffectDevice Gpu>
 class DisplayPass {
   public:
     using Source = typename Gpu::Source;
-    static constexpr unsigned stateBytes = 256, readingBytes = 32; // Of one view, and what of it the processor reads.
-    static constexpr unsigned readings = 8;                        // Of one view on their way at once.
+    static constexpr unsigned stateBytes = 256, readingBytes = 32; // State of one view, and the part that is read back.
+    static constexpr unsigned readings = 8;                        // Readbacks of one view in flight.
 
-    // `pixel` is the file of the display program. A device can be too small for the two others.
+    // `pixel` is the file of the display program. The other two can exceed the limits of a device.
     void create(Gpu& gpu, unsigned count, const char* pixel, bool pyramid, bool meters = true) {
         for (const auto& step : displaySteps)
             if (step.program == Program::display)
@@ -91,7 +91,7 @@ class DisplayPass {
     }
     [[nodiscard]] bool ready() const { return !views.empty(); }
     [[nodiscard]] bool canMeter() const { return measures; }
-    // Before an HDR window shows anything.
+    // Call before an HDR window shows anything.
     void enableHdr(Gpu& gpu) {
         if (extended)
             return;
@@ -100,15 +100,15 @@ class DisplayPass {
         extended = true;
     }
 
-    // For every frame of a view, before the scene: the gain that the scene stores its light at. An automatic view takes
-    // the reading of an earlier frame, so the adapter waits for that frame where it can. A frame that is not sent
+    // Call for every frame of a view, before the scene. Returns the gain that scene light is stored with. An automatic view
+    // uses the reading of an earlier frame, and the backend waits for that frame where the API allows. An abandoned frame
     // changes nothing.
     float begin(Gpu& gpu, unsigned slot, float host, bool cut, bool automatic) {
         collect(gpu, slot);
         restarts = cut, opened = false;
         return exposure.begin(track, slot, host, cut, automatic);
     }
-    // The newest reading that is there.
+    // The newest available reading.
     [[nodiscard]] std::optional<ExposureReading> latest(Gpu& gpu, unsigned slot) {
         if (!ready())
             return std::nullopt;
@@ -116,9 +116,9 @@ class DisplayPass {
         return track.latest(slot);
     }
 
-    // Before the frame records anything. A picture of another size waits for the graphics card where the API needs it.
-    // `history` is a resolved picture that needs no other one, with a depth in its alpha. One of two that take turns
-    // binds nothing again where two frames are in flight, as in a browser.
+    // Call before the frame records anything. An image of another size blocks until the GPU is idle where the API needs it.
+    // `history` is a complete resolved image with depth in alpha. With two alternating images and two frames in flight, as
+    // in WebGPU, no table has to be written again.
     void prepare(Gpu& gpu, unsigned slot, const Mapping& finish, detail::Constants& camera,
                  rhi::Extent size, float headroom, float white, const std::optional<Source>& history = {}) {
         if (finish.pyramid && !bloom.ready())
@@ -131,35 +131,35 @@ class DisplayPass {
             tables.release(slot);
             if (bloom.ready())
                 bloom.release(gpu, slot);
-            view.source = view.glow = {}, view.picture.reset(); // The old one gives way first. A failed allocation starts again.
+            view.source = view.glow = {}, view.picture.reset(); // The old image is released first. If the allocation fails, the next call starts again.
             view.picture = gpu.image({.size = size, .format = rhi::Format::rgba16f, .label = "Linear display", .drawn = true});
             view.size = size;
         }
-        if (!view.made) // Only then is it: one that was refused is asked for again.
+        if (!view.made) // Set after success only, so that a refused image is requested again.
             view.frame = gpu.block({.bytes = sizeof(detail::OutputFrame), .label = "Output and exposure"}), view.made = true;
         view.source = history ? *history : gpu.source(*view.picture);
         view.glow = finish.pyramid ? gpu.source(bloom.prepare(gpu, slot, size)) : view.source;
         shown = finish.frame(camera, exposure.pre, exposure.scale, restarts, slot, size, headroom, white, exposure.frames(),
                              history.has_value());
         if (finish.automatic) {
-            // One for each frame on its way, all at once. So a graphics card that falls behind for a moment makes none in a steady
-            // view. Only answers that take still longer need more.
+            // One for each frame in flight, all created at once, so that a short GPU delay does not allocate in a steady
+            // view. Only longer delays need more.
             const auto free = [&](const auto& reading) { return gpu.free(reading); };
             while (view.readings.size() < Gpu::flights || (std::ranges::none_of(view.readings, free) && view.readings.size() < readings))
                 view.readings.push_back(gpu.buffer({.bytes = readingBytes, .label = "Exposure reading", .returned = true}));
         } else
-            shown.frame.x = 0; // Only a meter needs the number. The constants of a steady view stay.
+            shown.frame.x = 0; // Only the meter needs the frame number. Otherwise the constants of a steady view stay unchanged.
     }
-    // What `record` sends to the programs.
+    // The constants that `record` uses.
     [[nodiscard]] const detail::OutputFrame& settings(unsigned slot) const { return frames.at(slot); }
-    // Where the resolve draws. It leaves the picture as every image of an effect rests.
+    // The target of the resolve, which has to leave the image in `read`.
     [[nodiscard]] const typename Gpu::Image& picture(unsigned slot) const { return *views.at(slot).picture; }
-    // What the resolve reads of its view, eight numbers in all.
+    // The view state that the resolve reads: eight floats.
     [[nodiscard]] Source state(const Gpu& gpu, unsigned slot) const {
         return gpu.part(gpu.source(states), std::uint64_t(slot) * stateBytes, readingBytes);
     }
 
-    // After `prepare` and before the resolve.
+    // Call after `prepare` and before the resolve.
     void open(typename Gpu::Recorder& recorder, unsigned slot) {
         opened = true;
         if (!cleared)
@@ -167,7 +167,7 @@ class DisplayPass {
         if (meters(slot))
             order(recorder, rhi::State::read, rhi::State::read);
     }
-    // After everything that belongs under the bloom. `target` draws into the window or a render target.
+    // Call after everything that is drawn below the bloom. `target` is the window or a render target.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned slot, const typename Gpu::Target& target) {
         auto& view = views.at(slot);
         const auto& shown = frames[slot];
@@ -182,7 +182,7 @@ class DisplayPass {
             std::ranges::transform(step.bound, sources.begin() + 1, [&](Resource one) { return all[unsigned(one)]; });
             return tables.bind(gpu, slot, unsigned(step.program), kernel, {}, std::span(sources).first(1 + step.bound.size()));
         };
-        const auto& size = shown.view; // From its second number on.
+        const auto& size = shown.view; // From its second value on.
         if (meters(slot)) {
             using enum rhi::State;
             const auto run = [&](Program program, rhi::Groups groups) {
@@ -196,7 +196,7 @@ class DisplayPass {
             recorder.order(std::array{rhi::Change<Gpu>{.buffer = &histogram, .from = write, .to = write}});
             run(Program::adapt, {1, 1, 1}); // Clears the histogram for the next view.
             order(recorder, write, read);
-            // Skip the reading while all are on their way.
+            // No reading while all buffers are in flight.
             const auto free = std::ranges::find_if(view.readings, [&](const auto& reading) { return gpu.free(reading); });
             if (free != view.readings.end())
                 recorder.copy(state(gpu, slot), *free, readingBytes);
@@ -210,21 +210,21 @@ class DisplayPass {
         recorder.draw(kernel, tables.tables, index, target, {0, 0, size.y, size.z});
         recorder.end();
     }
-    // After the frame was sent, also when the view needed no display effect.
+    // Call after the frame was submitted, also if the view needed no display effect.
     void submitted() {
         exposure.submitted(track);
         cleared |= std::exchange(opened, false);
     }
 
-    // Let go of the histories that a view showed, between two frames. Submitted work goes on with them as long as their owner
-    // keeps them.
+    // Forgets the histories that a view showed, between two frames. Submitted work can still read them while their owner
+    // keeps them alive.
     void unbind(unsigned slot) {
         views.at(slot).source = views[slot].glow = {};
         tables.release(slot);
         if (bloom.ready())
             bloom.unbind(slot);
     }
-    // The view goes away, and no submitted work reads its images.
+    // Removes a view. No submitted work may read its images.
     void forget(Gpu& gpu, unsigned slot) {
         views.at(slot) = {}, frames[slot] = {};
         tables.release(slot);
@@ -232,7 +232,7 @@ class DisplayPass {
             bloom.release(gpu, slot);
         track.forget(slot);
     }
-    // A window goes on in this pass. Its next frame is a cut, so only what the processor knows of it stays.
+    // Takes over the CPU state of a window from another pass. Its next frame is a cut.
     void follow(Gpu& gpu, DisplayPass& before) {
         before.collect(gpu, 0);
         track.views.front() = before.track.views.front();
@@ -241,10 +241,10 @@ class DisplayPass {
   private:
     struct View {
         std::optional<typename Gpu::Image> picture;
-        rhi::Extent size{}; // Of it.
+        rhi::Extent size{}; // Of `picture`.
         Source source{}, glow{};
         typename Gpu::Block frame;
-        bool made = false; // The block.
+        bool made = false; // The constant block exists.
         std::vector<typename Gpu::Buffer> readings;
     };
     [[nodiscard]] bool meters(unsigned slot) const { return frames.at(slot).exposure.y > 0; }
@@ -265,12 +265,12 @@ class DisplayPass {
     bool measures = false, extended = false;
     BloomPyramid<Gpu> bloom;
     typename Gpu::Buffer histogram, states;
-    bool cleared = false; // A list that did it was sent.
+    bool cleared = false; // A list with the initial clear was submitted.
     rhi::LiveTables<Gpu> tables;
     std::vector<View> views;
-    std::vector<detail::OutputFrame> frames; // Their constants.
+    std::vector<detail::OutputFrame> frames; // Constants of each view.
     detail::OutputTrack track{0};
-    // Of the frame that is recorded now.
+    // Of the frame that is being recorded.
     temporal::ExposureFrame exposure;
     bool restarts = false, opened = false;
 };

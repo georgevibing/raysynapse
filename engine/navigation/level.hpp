@@ -1,5 +1,5 @@
 #pragma once
-// A map from a level: its models are the ground, and the custom properties of its nodes say the rest.
+// Fills a map from a level file. Its models are the ground, and custom properties of its nodes define the rest.
 //
 //     engine::navigation::Map map;
 //     engine::navigation::LevelGround ground(level.file(), map, {.kinds = {"ground", "mud", "road"}});
@@ -8,14 +8,14 @@
 //
 // In Blender they are Object Properties > Custom Properties. On a node with a model:
 //
-//     ground     A name of LevelRules::kinds, or `wall` for what only stands in the way, or `none` to leave it out.
-//                Left out as well is what moves or stops nobody for engine::physics: a node with a mass, driven, breaks,
-//                a trigger, or the collider none.
+//     ground     A name of LevelRules::kinds, `wall` for geometry that only blocks, or `none` to leave it out.
+//                Nodes that move or do not collide in engine::physics are left out as well: those with a mass, driven,
+//                breaks, a trigger, or the collider none.
 //
 // On an empty, which takes a box of twice its scale, as a cube-shaped empty shows it:
 //
 //     ground     The kind of the ground in the box.
-//     door       true, or a number for Door keys: whoever has one of these bits in Who::keys goes through when it is shut.
+//     door       true, or a number with its keys: an agent with one of these bits in Who::keys can pass it when closed.
 //     open       true for a door that is open at first.
 //     link       The name of the node where a jump, a ladder or a lift goes to from here. With `seconds`, `wait`, `kind`,
 //                `room` and `oneway`, as in LinkSettings.
@@ -32,8 +32,8 @@
 namespace engine::navigation {
 struct LevelRules {
     std::vector<std::string> kinds;  // The names of the kinds of ground, from kind 0 on.
-    glm::mat4 at{1};                 // Where the level is. Without scale.
-    Platform on{};                   // All of it is on this one, such as a ship, and `at` is in its space.
+    glm::mat4 at{1};                 // Placement of the level, without scale.
+    Platform on{};                   // Platform that carries the whole level, such as a ship. `at` is then in its space.
     bool triangles = true;           // False when Map::load() has read them from a baked file.
 };
 class LevelGround {
@@ -41,6 +41,7 @@ class LevelGround {
     std::unordered_map<std::string, Link> links;
     std::unordered_map<std::string, Zone> zones;
     std::vector<Ground> grounds;
+    std::vector<Obstacle> walls;
 
     static bool on(const stage::LevelNode& node, std::string_view key) {
         const auto* p = node.property(key);
@@ -52,7 +53,7 @@ class LevelGround {
         if (!p)
             return otherwise;
         if (p->type != stage::LevelProperty::Type::number)
-            throw wrong(node, "has " + std::string(key) + ", which has to be a number");
+            throw wrong(node, "has the property " + std::string(key) + ", which has to be a number");
         return float(p->number);
     }
     template <class T> static T named(const std::unordered_map<std::string, T>& all, std::string_view name) {
@@ -61,11 +62,11 @@ class LevelGround {
     }
 
   public:
-    // Reads the level and puts it into the map, which builds it in update() or finish(). Throws std::invalid_argument
-    // with the name of the node that says something wrong.
+    // Adds the level to the map, which builds it in update() or finish(). Throws std::invalid_argument with the name of
+    // the node for an invalid property.
     LevelGround(const stage::LevelFile& level, Map& map, const LevelRules& rules = {}) {
         std::unordered_map<std::int32_t, render::Scene> models; // Each is read once.
-        std::vector<bool> loose(level.nodes.size());            // It moves, and so does everything below it.
+        std::vector<bool> loose(level.nodes.size());            // The node or one of its parents moves.
         for (std::size_t n = 0; n < level.nodes.size(); ++n) {
             const auto& node = level.nodes[n];
             const auto place = rules.at * node.world;
@@ -105,13 +106,13 @@ class LevelGround {
             pose.turn = glm::quat_cast(turn);
             const auto room = [&] {
                 if (!(std::min({size.x, size.y, size.z}) > 0))
-                    throw wrong(node, "has no size");
+                    throw wrong(node, "has zero scale on an axis, so its box is empty");
                 return box(size * 2.f);
             };
             if (says && !none && !wall && !node.property("door"))
                 zones[node.name] = map.mark(room(), pose, kind, rules.on);
             else if (wall)
-                map.block(room(), pose, true, rules.on);
+                walls.push_back(map.block(room(), pose, true, rules.on));
             if (const auto* door = node.property("door"); door && (on(node, "door") || door->type == stage::LevelProperty::Type::number)) {
                 const auto made = map.door(room(), pose, door->type == stage::LevelProperty::Type::number ? std::uint32_t(door->number) : 0, rules.on);
                 map.open(made, on(node, "open"));
@@ -125,19 +126,21 @@ class LevelGround {
                 set.seconds = number(node, "seconds", 1), set.wait = number(node, "wait", 0);
                 const float use = number(node, "kind", 0), most = number(node, "room", 1);
                 if (use < 0 || use > 31 || most < 1 || !(set.seconds >= 0) || !(set.wait >= 0))
-                    throw wrong(node, "has a link with a kind that is not 0 to 31, or with room, seconds or wait below 0");
+                    throw wrong(node, "has a link with a value out of range: kind is 0 to 31, room 1 or more, and seconds and wait 0 or more");
                 set.kind = std::uint8_t(use), set.room = unsigned(most), set.both = !on(node, "oneway");
                 links[node.name] = map.link(set);
             }
         }
     }
-    // What the map made of a node with this name. Without one the handle is empty.
+    // The object made from the node with this name. Empty if there is none.
     [[nodiscard]] Door door(std::string_view name) const { return named(doors, name); }
     [[nodiscard]] Link link(std::string_view name) const { return named(links, name); }
     [[nodiscard]] Zone zone(std::string_view name) const { return named(zones, name); }
-    // Takes the models of the level away again, for a level that is left behind.
+    // Removes everything of the level from the map: its ground, walls, doors, links and zones.
     void remove(Map& map) {
         for (const auto one : grounds)
+            map.remove(one);
+        for (const auto one : walls)
             map.remove(one);
         for (const auto& [name, one] : doors)
             map.remove(one);
@@ -145,7 +148,7 @@ class LevelGround {
             map.remove(one);
         for (const auto& [name, one] : zones)
             map.remove(one);
-        grounds.clear(), doors.clear(), links.clear(), zones.clear();
+        grounds.clear(), walls.clear(), doors.clear(), links.clear(), zones.clear();
     }
 };
 } // namespace engine::navigation

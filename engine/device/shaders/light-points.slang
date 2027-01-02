@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The passes that fill light points (points.slang), between the depth of a view and its colour.
-// PLACE picks the points. PROBES gives each the light of the probes around it. SHADE searches the
-// horizon around each and SMOOTH evens out the noise of that search. A frame runs those it needs.
+// PLACE picks the points. PROBES computes the light of the probes at each. SHADE searches the horizon around each and
+// SMOOTH filters the noise of that search. A frame runs only the passes it needs.
 #define LIGHT_POINTS 1
 #define POINT_PLACE 1
 #ifdef ENGINE_EXPERIMENTAL_VULKAN
@@ -56,10 +56,10 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
     int2 px=corner+int2(chosen&3,chosen>>2);
     float3 p=positionAt(float2(px)+.5,depths[chosen]),n=faceAt(px,p);
     place(id,chosen,depths[chosen],n);
-    // The first pixel off that plane stands for the other surface. Without one, a plane seen at a
-    // flat angle gets its second point where the block reaches farthest along it. Light of probes changes
-    // much from one end to the other, so there the first point moves to the near end. A search for shade
-    // alone keeps its middle place, which is calmer in motion.
+    // The first pixel off that plane represents the other surface. Without one, a plane at a grazing angle gets its
+    // second point where the block extends farthest along it. The light of the probes varies along that distance, so
+    // there the first point moves to the near end. A horizon search alone keeps the middle position, which is more
+    // stable in motion.
     int other=-1;
     bool apart=false;
     float reach=.0025*dot(p,p);
@@ -91,7 +91,7 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
         }
         px=corner+int2(first&3,first>>2);
         float3 start=faceAt(px,positionAt(float2(px)+.5,depths[first]));
-        // At the rim of a surface the depth around a pixel tells no normal. Then its plane does.
+        // At the edge of a surface the depth around a pixel gives no normal. Then the normal of the plane is used.
         place(id,first,depths[first],dot(start,n)<.9?n:start);
     }
     int2 to=corner+int2(other&3,other>>2);
@@ -291,7 +291,7 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
     float4 mask=float4(lerp(bounce,1.,smoothstep(0.,.0625,point.shape.z)).xxx,sky);
     float4 rows[4]={point.mean*mask,point.x*mask,point.y*mask,point.z*mask};
     [unroll] for(uint i=0u;i<4u;++i) {
-        // Half floats hold up to 65504. Brighter light than that would come back as infinity.
+        // Half floats hold up to 65504. Clamped below that, because a larger value would become infinity.
         uint4 h=f32tof16(clamp(rows[i],-65000.,65000.));
         pointData[at+2u+2u*i]=h.x|(h.y<<16u);
         pointData[at+3u+2u*i]=h.z|(h.w<<16u);

@@ -1,5 +1,5 @@
-// Sun and lamps at a point in the air, with the shadows that surfaces see. Volumetric fog and live smoke share it.
-// Needs types.slang, constants.slang and medium.slang first.
+// Sun and lamps at a point in the air, with the shadow maps of the surfaces. Shared by volumetric fog and smoke
+// volumes. Include types.slang, constants.slang and medium.slang first.
 float fogSquare(float x) { return x*x; }
 
 #include "bounce.slang"
@@ -34,7 +34,8 @@ float fogSun(float3 p) {
 #endif
     return fogSunMap(p);
 }
-// The sun in the air, before its shadow. The air is in the first light layer, which the word of the sun may leave out.
+// The sun in the air, before its shadow. The air is in the first light layer, which the layer mask of the sun can
+// exclude.
 float3 airSun() { return (uint(max(frame.radiance.w-1.,0.))&1u)!=0u ? float3(0) : frame.radiance.rgb; }
 
 // Local lights from the view's clustered list. Mirrors localContribution in lights.slang
@@ -43,7 +44,7 @@ float3 airSun() { return (uint(max(frame.radiance.w-1.,0.))&1u)!=0u ? float3(0) 
 float4 fogRecord(uint offset) {
     return asfloat(uint4(lightSet[offset],lightSet[offset+1],lightSet[offset+2],lightSet[offset+3]));
 }
-// Irradiance of one lamp on a point facing it, and where it comes from.
+// Irradiance of one lamp on a point facing it, and the direction to it.
 float3 airLamp(uint id,float3 p,out float3 direction) {
     direction=float3(0,1,0);
     uint offset=8u+16u*id;

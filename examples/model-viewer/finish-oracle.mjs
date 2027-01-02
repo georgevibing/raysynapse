@@ -25,7 +25,7 @@ export function normalizeFinish(finish = {}) {
   assertNum(saturation, 'saturation', 0, 2); assertNum(bloom, 'bloom', 0, 1);
   return { filmic, temperature, contrast, saturation, bloom };
 }
-// P1.1 double-precision formulas matching engine/device/shaders/display.slang
+// Double-precision formulas matching engine/device/shaders/display.slang
 export const shoulderGain = (p) => (p + 0.15) / (p * p + 0.7 * p + 0.25);
 export const highlightFade = (p) => { const x = Math.max(0, (p - 1) / (p + 5)); return 0.5 * x * x * (3 - 2 * x); };
 export const contrastLuma = (y, k) => (k === 1 || y <= 0 || y >= 1 ? y : y <= 0.18 ? 0.18 * (y / 0.18) ** k : 1 - 0.82 * ((1 - y) / 0.82) ** k);
@@ -52,7 +52,7 @@ export function toFinishedDisplay(linear, finish = {}) {
   }
   return linearToSrgb(mapped);
 }
-// P1.2 double-precision bloom matching display.slang + resolve.slang
+// Double-precision bloom matching display.slang + resolve.slang
 export const bloomGain = (p) => { const s = clamp(p - 0.5, 0, 1), e = Math.max(p - 1, 0.5 * s * s); return e / (1 + e * 0.125) / Math.max(p, 1e-6); };
 export const bloomWeight = (o) => ([6, 4, 1][Math.abs(o)] ?? 0) / 16;
 export const bloomIndex = (i, n) => { const r = Math.max(i, -1 - i); return Math.max(0, Math.min(r, 2 * n - 1 - r)); };

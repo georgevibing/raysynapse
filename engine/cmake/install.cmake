@@ -39,16 +39,16 @@ install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         REGEX "device/(d3d12|webgpu)/(open-sky|fog|contact-shadows|sky|reflections|targets|view-image|terrain-layers|next-window)[.]hpp$" EXCLUDE
         REGEX "device/vulkan/(test-scene|test-sky|hdr-tests|light-surfaces|reflection|depth-pass|page-marks|open-sky|terrain)[.]hpp$" EXCLUDE
         REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|navigation/(air|map|notes|overview|sort|test-scenes|tile|walkers).hpp$|text/test-font.hpp$" EXCLUDE)
-if(TARGET engine-sound) # The library contains two readers of sound files.
+if(TARGET engine-sound) # The library contains stb_vorbis and dr_mp3.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
 endif()
 if(TARGET engine-physics) # The library contains Jolt Physics.
     install(FILES "${jolt_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME physics.txt)
 endif()
-if(TARGET engine-navigation) # The library contains a changed copy of Recast.
+if(TARGET engine-navigation) # The library contains a modified copy of Recast.
     install(FILES navigation/recast/License.txt DESTINATION "${_rs_data}/licenses" RENAME navigation.txt)
 endif()
-if(TARGET engine-shaping) # The library contains these two.
+if(TARGET engine-shaping) # The library contains HarfBuzz and SheenBidi.
     install(FILES "${harfbuzz_SOURCE_DIR}/COPYING" DESTINATION "${_rs_data}/licenses" RENAME harfbuzz.txt)
     install(FILES "${sheenbidi_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME sheenbidi.txt)
 endif()
@@ -78,7 +78,7 @@ if((TARGET engine-physics OR TARGET engine-save OR TARGET engine-navigation) AND
     set(_rs_threads ON)
 endif()
 if(TARGET engine-assets-stream)
-    # The source tree normally builds this optional library only if a host links it.
+    # In the source tree this optional library is only built if a host links it.
     set_property(TARGET engine-assets-stream PROPERTY EXCLUDE_FROM_ALL OFF)
     get_target_property(_rs_stream_links engine-assets-stream INTERFACE_LINK_LIBRARIES)
     if("Threads::Threads" IN_LIST _rs_stream_links)

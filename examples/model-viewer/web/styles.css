@@ -139,7 +139,7 @@ kbd {
   outline-offset: -3px;
 }
 
-/* Optical instrument registration hairlines */
+/* Reticle */
 .reticle {
   position: absolute;
   inset: 0;
@@ -569,7 +569,7 @@ kbd {
   color: var(--ink);
 }
 
-/* Precision Controls Inspector */
+/* Inspector */
 
 .inspector {
   position: absolute;
@@ -744,7 +744,7 @@ kbd {
   color: var(--ink);
 }
 
-/* Precision Range Input */
+/* Range Input */
 
 input[type='range'] {
   -webkit-appearance: none;
@@ -937,7 +937,7 @@ input[type='range']::-moz-range-thumb {
   text-align: right;
 }
 
-/* Bottom Compact Dock */
+/* Bottom Dock */
 
 .dock {
   position: absolute;
@@ -1143,7 +1143,7 @@ input[type='range']::-moz-range-thumb {
   color: var(--ink-2);
 }
 
-/* Startup & Fatal Curtain */
+/* Loading & Error Screen */
 
 .curtain {
   position: absolute;

@@ -12,7 +12,7 @@ cd my-game
 npm install
 ```
 
-Open your agent in that folder and say what you want. The new game already has a sky, light, ground, trees, a hero, a camera and controls, so the agent changes something that works. It needs no compiler and no browser tools. Versions up to alpha 10 do not have these commands yet.
+Open your agent in that folder and say what you want. The new game already has a sky, light, ground, trees, a hero, a camera and controls, so the agent changes something that works. It needs no compiler and no browser tools.
 
 In a project that you have, `npx raysynapse init` adds a few lines to its `AGENTS.md` that lead agents to the guides.
 
@@ -52,7 +52,7 @@ Keep your own rules below the marked part of `AGENTS.md`. An update changes only
 
 ## Cost
 
-Nothing of this is in the game that you ship. The notes for agents are about 800 words and an answer of `docs` is at most a page, so little of the agent's memory goes to them. `shot` takes about five seconds on a laptop, plus the time to load your game.
+Nothing of this is in the game that you ship. The notes for agents are about 800 words in TypeScript and 1,100 in C++, and an answer of `docs` is at most a page, so little of the agent's memory goes to them. `shot` takes about five seconds on a laptop, plus the time to load your game.
 
 ## Limits
 

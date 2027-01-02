@@ -13,7 +13,7 @@ constexpr std::uint32_t RATE = 48000;
 template <class T>
 T little(const std::byte* at) {
     T value;
-    std::memcpy(&value, at, sizeof(T)); // Every platform here is little endian, as WAV is.
+    std::memcpy(&value, at, sizeof(T)); // WAV is little-endian, as are all supported platforms.
     return value;
 }
 
@@ -53,7 +53,7 @@ class Wav final : public Reader {
                 out->source = little<std::uint16_t>(body.data() + 2);
                 rate = little<std::uint32_t>(body.data() + 4);
                 out->width = std::uint32_t(little<std::uint16_t>(body.data() + 14) + 7u) / 8;
-                if (kind == 0xFFFE && body.size() >= 26) // The real kind follows in the extension.
+                if (kind == 0xFFFE && body.size() >= 26) // WAVE_FORMAT_EXTENSIBLE: the format follows in the extension.
                     kind = little<std::uint16_t>(body.data() + 24);
                 out->real = kind == 3;
                 if ((kind != 1 && kind != 3) || (out->real ? out->width != 4 && out->width != 8 : out->width < 1 || out->width > 4)) {
@@ -62,18 +62,19 @@ class Wav final : public Reader {
                 }
                 format = true;
             } else if (is("data")) {
-                out->data = body; // A recorder that was stopped hard writes a wrong size. Take what is there.
+                out->data = body; // An interrupted recording has a wrong size. Use the bytes that are present.
                 found = true;
             } else if (is("smpl") && body.size() >= 60 && little<std::uint32_t>(body.data() + 28)) {
                 out->info_.loopStart = little<std::uint32_t>(body.data() + 44);
-                out->info_.loopEnd = std::uint64_t(little<std::uint32_t>(body.data() + 48)) + 1; // The file names the last sample.
+                // The file stores the last sample of the loop, inclusive.
+                out->info_.loopEnd = std::uint64_t(little<std::uint32_t>(body.data() + 48)) + 1;
             }
             if (size >= left)
                 break;
             p += 8 + size + (size & 1);
         }
         if (!format || !found || !out->source || !rate) {
-            why = "The WAV file has no sound in it";
+            why = "The WAV file contains no samples";
             return nullptr;
         }
         out->info_.rate = rate;
@@ -91,7 +92,7 @@ class Wav final : public Reader {
                     *to++ = sample(first + c);
                 continue;
             }
-            // Left, right, centre, bass, then pairs behind and beside. The bass channel is left out.
+            // Left, right, centre, low effects, then pairs behind and beside. The low effects are left out.
             float left = sample(first), right = sample(first + 1);
             const float centre = sample(first + 2) * .7071f;
             left += centre, right += centre;
@@ -115,8 +116,8 @@ double bessel(double x) {
     return sum;
 }
 
-// How a file gets to 48 kHz. It is treated as a circle and its new length is a whole number of samples, so a
-// file that looped without a gap before still does. All copies that play share this.
+// Resampling to 48 kHz. The file is treated as periodic and its new length is a whole number of samples, so a seamless
+// loop stays seamless. All voices of the file share this.
 struct Shape {
     static constexpr int PHASES = 1024;
     std::uint32_t channels = 1, rate = RATE;
@@ -124,7 +125,7 @@ struct Shape {
     double step = 1;
     int half = 0, taps = 0;
     std::vector<float> kernel;
-    std::vector<float> front, back; // The first and the last samples of the file, for the seam.
+    std::vector<float> front, back; // The first and the last samples of the file, for the wrap-around.
 
     void fit(std::uint64_t count) {
         frames = count;
@@ -152,13 +153,13 @@ struct Shape {
     [[nodiscard]] std::size_t seam() const { return std::size_t(std::min<std::uint64_t>(frames, std::uint64_t(taps))); }
 };
 
-// One way through a file. Going on where it was costs nothing extra.
+// A sequential read of a file. Continuing at the last position needs no seek.
 class Tape {
     std::unique_ptr<Reader> reader;
     const Shape& shape;
     std::uint64_t next = 0;    // Frame of the file that the reader is at.
     std::vector<float> window; // Of the file, for the conversion.
-    std::int64_t first = 0;    // Frame of the file at its start. Less than zero is before the seam.
+    std::int64_t first = 0;    // Frame of the file at its start. Negative before the wrap-around.
 
     void fetch(std::uint64_t at, std::uint32_t count, float* out) {
         if (next != at)
@@ -173,7 +174,7 @@ class Tape {
     }
 
   public:
-    bool broken = false; // The file ended before it should.
+    bool broken = false; // The file ended early.
     std::uint64_t found = 0;
 
     Tape(std::unique_ptr<Reader> r, const Shape& s) : reader(std::move(r)), shape(s) {}
@@ -224,8 +225,8 @@ class Tape {
     }
 };
 
-// Integrated loudness by ITU-R BS.1770-5, at 48 kHz: a filter that hears as a head does, blocks of 0.4 s every
-// 0.1 s, then a gate at -70 LUFS and one 10 LU below the average.
+// Integrated loudness by ITU-R BS.1770-5 at 48 kHz: K-weighting, blocks of 0.4 s every 0.1 s, a gate at -70 LUFS and
+// one 10 LU below the average.
 class Scale {
     static constexpr std::uint64_t HOP = RATE / 10;
     std::array<std::array<double, 4>, 2> memory{};
@@ -251,7 +252,7 @@ class Scale {
         }
         frames += count;
     }
-    // A mono file plays from two speakers at 0.707 each, which is as loud as one channel at full level.
+    // A mono file is panned to two speakers at 0.707 each, which has the loudness of one channel at full level.
     [[nodiscard]] float loudness() const {
         std::vector<double> blocks;
         if (steps.size() < 4) {
@@ -281,8 +282,8 @@ class Scale {
 std::int16_t rounded(float x) {
     return std::int16_t(std::lrintf(std::clamp((std::isfinite(x) ? x : 0) * 32768.f, -32768.f, 32767.f)));
 }
-constexpr std::uint32_t HEAD = 16384;  // Frames of a long file that stay in memory, so that it starts at once.
-constexpr std::uint32_t SLICE = 16384; // Frames of one step.
+constexpr std::uint32_t HEAD = 16384;  // Frames of a streamed file that stay in memory, for an immediate start.
+constexpr std::uint32_t SLICE = 16384; // Frames decoded in one step.
 } // namespace
 
 std::unique_ptr<Reader> Reader::open(std::span<const std::byte> file, std::string& why) {
@@ -308,7 +309,7 @@ std::unique_ptr<Reader> Reader::open(std::span<const std::byte> file, std::strin
         return nullptr;
     auto& i = out->info_;
     if (!i.frames || i.rate < 2000 || i.rate > 384000) {
-        why = i.frames ? "The file has " + std::to_string(i.rate) + " samples a second. Use 44100 or 48000" : "The file holds no sound";
+        why = i.frames ? "The file has " + std::to_string(i.rate) + " samples a second. Use 44100 or 48000" : "The file contains no samples";
         return nullptr;
     }
     if (i.loopEnd > i.frames || i.loopStart >= i.loopEnd)
@@ -318,11 +319,12 @@ std::unique_ptr<Reader> Reader::open(std::span<const std::byte> file, std::strin
 
 struct Track::Impl {
     std::vector<std::byte> file;
-    std::string ignored; // Why a second way through the file does not open. The first one did.
-    float longest, limit;
+    std::string ignored; // Unused: the first pass opened the same bytes.
+    float longest;
+    std::uint64_t most;
     Reader::Info info;
     Shape shape;
-    std::unique_ptr<Tape> tape; // Of the first way through the file.
+    std::unique_ptr<Tape> tape; // Of the measuring pass.
     Scale scale;
     std::uint64_t at = 0;
     bool opened = false, done = false;
@@ -333,8 +335,8 @@ struct Track::Impl {
         auto reader = Reader::open(file, ignored);
         return reader ? std::make_unique<Tape>(std::move(reader), shape) : nullptr;
     }
-    // From the start, for a file that holds `frames` frames.
-    void begin(Pcm& to, std::uint64_t frames) {
+    // From the start, for a file that holds `frames` frames. Returns the error, or an empty string.
+    std::string begin(Pcm& to, std::uint64_t frames) {
         shape.fit(frames);
         tape = open(), scale = {}, at = 0;
         if (const auto seam = shape.seam()) {
@@ -350,11 +352,17 @@ struct Track::Impl {
         const auto turn = to.loopEnd ? to.loopEnd - to.loopStart : to.frames;
         if (double(shape.made) > double(longest) * RATE && turn > HEAD)
             to.head = HEAD;
-        to.samples.reserve(std::size_t(to.head ? to.head : to.frames) * to.channels);
+        const auto samples = std::uint64_t(to.head ? to.head : to.frames) * to.channels;
+        if (const auto bytes = samples * sizeof(std::int16_t); bytes > most) {
+            const auto megabytes = [](std::uint64_t n) { return std::to_string((n + 524288) >> 20) + " MB"; };
+            return "Its samples need " + megabytes(bytes) + ", which exceeds the " + megabytes(most) + " of Config::memory. Raise it, or lower Config::stream so that the file is read while it plays";
+        }
+        to.samples.reserve(std::size_t(samples));
+        return {};
     }
 };
-Track::Track(std::vector<std::byte> file, float whole, float limit) : impl(std::make_unique<Impl>()) {
-    impl->file = std::move(file), impl->longest = whole, impl->limit = limit;
+Track::Track(std::vector<std::byte> file, float whole, std::uint64_t most) : impl(std::make_unique<Impl>()) {
+    impl->file = std::move(file), impl->longest = whole, impl->most = most;
 }
 Track::~Track() = default;
 std::uint64_t Track::bytes() const {
@@ -378,24 +386,24 @@ bool Track::step() {
         else
             return end(problem);
         m.shape.channels = m.info.channels, m.shape.rate = m.info.rate;
-        if (m.info.frames > std::uint64_t(UINT32_MAX) * m.info.rate / RATE / 4)
-            return end("The file is too long");
-        m.begin(pcm, m.info.frames);
-        if (!pcm.head && double(m.info.frames) > double(m.limit) * m.info.rate)
-            return end("The file is " + std::to_string(m.info.frames / m.info.rate) + " seconds long, over the limit of " + std::to_string(int(m.limit)));
-        return true;
+        // Positions are 32-bit frames and count on across loops.
+        constexpr std::uint64_t LONGEST = UINT32_MAX / 4 / RATE;
+        if (m.info.frames > LONGEST * m.info.rate)
+            return end("The file is " + std::to_string(m.info.frames / m.info.rate) + " seconds long. The mixer plays files of up to " + std::to_string(LONGEST) + " seconds. Split it");
+        auto why = m.begin(pcm, m.info.frames);
+        return why.empty() || end(std::move(why));
     }
     const auto count = std::uint32_t(std::min<std::uint64_t>(SLICE, m.shape.made - m.at));
     const std::size_t channels = m.shape.channels;
     m.floats.resize(std::size_t(count) * channels);
-    if (!m.tape) // It opened a moment ago.
-        return end("The file is damaged, or there is no memory left to read it");
+    if (!m.tape) // Opened in the last step.
+        return end("The file is damaged, or there is not enough memory to read it");
     m.tape->read(m.at, count, m.floats.data());
-    if (m.tape->broken) { // It holds less than it says. Take what is there.
+    if (m.tape->broken) { // Shorter than its header states. Use the frames that are present.
         if (!m.tape->found)
-            return end("The file is damaged. Nothing in it can be read");
-        m.begin(pcm, m.tape->found);
-        return true;
+            return end("The file is damaged. No part of it can be read");
+        auto why = m.begin(pcm, m.tape->found);
+        return why.empty() || end(std::move(why));
     }
     for (auto& x : m.floats)
         x = std::isfinite(x) ? x : 0, pcm.peak = std::max(pcm.peak, std::abs(x));
@@ -407,7 +415,7 @@ bool Track::step() {
     if (m.at < m.shape.made)
         return true;
     pcm.loudness = m.scale.loudness();
-    if (const auto seam = m.shape.seam()) { // Now the end is known, so the first samples can be made from it.
+    if (const auto seam = m.shape.seam()) { // The end is known now, so the first samples can be filtered.
         m.shape.back.assign(seam * channels, 0);
         if (auto last = Reader::open(m.file, m.ignored); last && last->seek(m.shape.frames - seam))
             last->read(m.shape.back.data(), std::uint32_t(seam));
@@ -450,8 +458,8 @@ void Track::leave(unsigned copy) {
         impl->copies[copy] = nullptr;
 }
 
-std::string decode(std::span<const std::byte> file, Pcm& out, float limit) {
-    Track track({file.begin(), file.end()}, 1e9f, limit);
+std::string decode(std::span<const std::byte> file, Pcm& out, std::uint64_t most) {
+    Track track({file.begin(), file.end()}, 1e9f, most);
     while (track.step()) {
     }
     out = std::move(track.pcm);

@@ -17,7 +17,7 @@ struct Source {
     return effectCut || !live.valid || (fsr && (!live.previous || reset)) || live.wasEnlarged != live.enlarged;
 }
 
-// What a view shows of them. None where it shows light alone or a property of its surfaces.
+// What a view shows of reflections. None if it shows only light or a surface attribute.
 template<class Effects>
 [[nodiscard]] float strength(const Effects& effects) {
     using Measurement = decltype(effects.measurement);

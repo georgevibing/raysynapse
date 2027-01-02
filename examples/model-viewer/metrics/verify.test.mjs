@@ -149,7 +149,7 @@ test('Take follows a fixed 30 fps clock and resets history at authored cuts', ()
 
 test('Validate rig containment metadata when present without rejecting legacy reports or out-of-bounds controls', () => {
   const { row, request, look } = example();
-  // Legacy saved rig capture without P2.4 containment fields stays readable.
+  // A rig capture without containment fields stays readable.
   checkFrame({ ...row, view: { ...row.view, rigVertices: 256, rigTime: 0.25, firstPackedDraw: 2 } }, request, look, 1, true);
 
   // Fresh rig capture with containment fields, including a legitimate out-of-bounds pose at capture time.

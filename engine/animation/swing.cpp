@@ -2,19 +2,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 #include <stdexcept>
 
-// Each link is a stick with its weight at the end. The first one goes with the body. The ends keep their motion,
-// fall, are pulled toward the pose, held together by the sticks and pushed out of the capsules. Then each joint
-// turns so that its stick points at its end.
+// Each link is a rod with a point mass at its end. A step moves the masses by inertia, gravity and the pull toward the
+// pose, then satisfies the lengths of the rods and resolves contacts with the capsules. Afterwards each joint is turned so
+// that its rod points at the mass.
 namespace engine::animation {
 namespace {
 constexpr float EARTH = 9.81f;
-constexpr float AIR = 1.6f;     // Share of its speed in the air that hair loses in a second. It then falls at 6 m/s at most.
+// Multiple of EARTH, above every force that a step can take. Above it the stiffness and the gravity of a joint are reduced
+// by one factor, so that their sums stay in the range of 32-bit numbers.
+constexpr float STRONGEST = 1e5f;
 constexpr float STEP = 1.f / 120;
-constexpr int MOST_STEPS = 12;  // A tenth of a second. A longer frame moves the parts by that much only.
-constexpr float SETTLE = 1;     // Seconds that pass at once after a start or a jump.
-constexpr float LEAP = 60;      // Metres a second. Faster than that it was put somewhere else.
+constexpr int MOST_STEPS = 12;  // 0.1 s. Of a longer frame only that much is simulated.
+constexpr float SETTLE = 1;     // Seconds simulated at once after a start, rest() or Frame::jumped.
 
 bool finite(const glm::vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -23,7 +26,7 @@ glm::vec3 unitOr(const glm::vec3& v, const glm::vec3& otherwise) {
     const float length = glm::length(v);
     return length > 1e-8f && std::isfinite(length) ? v / length : otherwise;
 }
-// The turn of a matrix without its scale. Good enough for the joints of a body, which scale evenly.
+// The rotation of a matrix, for joints with a uniform scale.
 glm::quat turnOf(const glm::mat4& m) {
     const glm::vec3 x = unitOr(glm::vec3(m[0]), {1, 0, 0});
     const glm::vec3 y = unitOr(glm::vec3(m[1]) - x * glm::dot(x, glm::vec3(m[1])), {0, 1, 0});
@@ -63,6 +66,23 @@ std::vector<glm::mat4> restWorlds(const Rig& rig) {
 [[noreturn]] void refuse(const std::string& why) {
     throw std::invalid_argument("Swing: " + why);
 }
+// SwingPart and SwingJoint have the same ranges.
+void checkRanges(const auto& joint, const std::string& name) {
+    const auto within = [&](const char* what, float value, float most, const char* range) {
+        if (value >= 0 && value <= most)
+            return;
+        char given[32];
+        std::snprintf(given, sizeof given, "%.4g", double(value));
+        refuse("\"" + name + "\" has a " + what + " of " + given + ". It must be " + range);
+    };
+    constexpr float any = std::numeric_limits<float>::max();
+    within("stiffness", joint.stiffness, any, "0 or more and finite");
+    within("drag", joint.drag, 1, "from 0 to 1");
+    within("radius", joint.radius, any, "0 or more and finite");
+    within("limit", joint.limit, std::numeric_limits<float>::infinity(), "0 or more");
+    if (!std::isfinite(joint.gravity))
+        refuse("\"" + name + "\" has a gravity that is not finite");
+}
 std::string jointsOf(const Rig& rig) {
     std::string names;
     for (std::size_t i = 0; i < rig.bones.size() && i < 60; ++i)
@@ -85,7 +105,7 @@ std::vector<bool> loose(const Rig& rig, std::span<const SwingPart> parts) {
             out[i] = true;
     return out;
 }
-// Where the last joint of a part ends: through the middle of what it moves. Without a mesh it goes on as the one before.
+// The end of the last joint of a part: through the middle of what it moves. Without a mesh it continues the joint before.
 glm::vec3 tipOf(const Rig& rig, const std::vector<glm::mat4>& world, std::uint32_t bone) {
     glm::vec3 sum(0);
     float weight = 0;
@@ -139,9 +159,7 @@ SwingSetup makeSwing(const Rig& rig, std::span<const SwingPart> parts, std::span
     std::vector<bool> taken(rig.bones.size());
     const auto world = restWorlds(rig);
     for (const auto& part : parts) {
-        if (!(part.stiffness >= 0 && part.stiffness <= 1000) || !(part.drag >= 0 && part.drag <= 1) || !(std::abs(part.gravity) <= 100) ||
-            !(part.radius >= 0 && part.radius <= 100) || !(part.limit >= 0))
-            refuse("\"" + part.joint + "\" needs a stiffness, radius and limit from 0, a drag from 0 to 1 and finite numbers");
+        checkRanges(part, part.joint);
         std::vector<std::uint32_t> starts{std::uint32_t(jointOf(rig, part.joint))};
         while (!starts.empty()) {
             SwingChain chain;
@@ -181,7 +199,7 @@ Swing::Swing(const Rig& rig, const SwingSetup& setup) {
         parents_.push_back(bone.parent);
     for (const auto& body : setup.bodies) {
         if (body.bone >= rig.bones.size() || !finite(body.a) || !finite(body.b) || !(body.radius >= 0) || !std::isfinite(body.radius))
-            refuse("a body has no joint of the rig or is not finite");
+            refuse("a body needs a joint of the rig, finite ends and a radius that is 0 or more and finite");
         bodies_.push_back({.shape = body});
     }
     for (const auto& source : setup.chains) {
@@ -199,9 +217,9 @@ Swing::Swing(const Rig& rig, const SwingSetup& setup) {
             const auto& joint = source.joints[i];
             if (joint.bone >= rig.bones.size())
                 refuse("\"" + source.name + "\" names a joint that does not exist");
-            if (!(joint.stiffness >= 0) || !(joint.drag >= 0 && joint.drag <= 1) || !(joint.radius >= 0) || !(joint.limit >= 0) || !std::isfinite(joint.stiffness) ||
-                !std::isfinite(joint.gravity) || !std::isfinite(joint.radius) || !finite(joint.down))
-                refuse("\"" + rig.bones[joint.bone].name + "\" has a number out of range");
+            checkRanges(joint, rig.bones[joint.bone].name);
+            if (!finite(joint.down))
+                refuse("\"" + rig.bones[joint.bone].name + "\" has a direction of gravity that is not finite");
             if (!i)
                 continue;
             int above = int(joint.bone);
@@ -209,7 +227,7 @@ Swing::Swing(const Rig& rig, const SwingSetup& setup) {
             while (above > before)
                 above = parents_[std::size_t(above)];
             if (above != before || joint.bone == source.joints[i - 1].bone)
-                refuse("\"" + rig.bones[joint.bone].name + "\" does not stand below \"" + rig.bones[std::size_t(before)].name + "\"");
+                refuse("\"" + rig.bones[joint.bone].name + "\" is not a descendant of \"" + rig.bones[std::size_t(before)].name + "\". List the joints of a chain from its root to its tip");
         }
         chain.base = parents_[source.joints[0].bone];
         chain.tip = source.tip;
@@ -224,15 +242,16 @@ Swing::Swing(const Rig& rig, const SwingSetup& setup) {
             const auto& joint = source.joints[i];
             Link link;
             link.bone = joint.bone;
-            link.stiffness = joint.stiffness * EARTH;
-            // As a rate, so that it does not depend on how often a frame comes.
+            const double strength = std::max(double(joint.stiffness), std::abs(double(joint.gravity)) * glm::length(glm::dvec3(joint.down)));
+            const double reduced = strength > STRONGEST ? STRONGEST / strength : 1;
+            link.stiffness = float(joint.stiffness * reduced) * EARTH;
+            // As a rate in 1/s, so that it does not depend on the frame rate.
             link.drag = joint.drag < 1 ? -std::log(1 - std::min(joint.drag, .9999f)) * 60 : 1e4f;
             link.radius = joint.radius;
             link.limit = joint.limit;
-            link.pull = joint.gravity * EARTH * joint.down;
+            link.pull = float(joint.gravity * reduced) * EARTH * joint.down;
             link.firstReach = std::uint32_t(reach_.size());
-            // Hair starts inside the capsule of the head. What touches a body in the shape that was modelled may
-            // stay as deep as it is there.
+            // A part can start inside a capsule, as hair does in that of the head. The depth in the modelled shape is allowed.
             const auto& at = world[joint.bone];
             const glm::vec3 end = i + 1 < count ? glm::vec3(world[source.joints[i + 1].bone][3]) : glm::vec3(at * glm::vec4(source.tip, 1));
             ways.push_back(unitOr(end - glm::vec3(at[3]), {0, -1, 0}));
@@ -244,8 +263,8 @@ Swing::Swing(const Rig& rig, const SwingSetup& setup) {
             }
             chain.links.push_back(link);
         }
-        // What holds the modelled shape up against gravity. All that pulls at the ends from one link on has to point
-        // along that link, or it would turn. Hair that hangs needs nothing, an ear that stands up needs all of it.
+        // The support that keeps the modelled shape under gravity. The sum of all forces on the ends from one link on has to
+        // point along that link, or it would turn. Hanging hair needs none, an ear that stands up needs all of it.
         glm::vec3 load(0), held(0);
         for (std::size_t i = links; source.shaped && i-- > 0;) {
             auto& link = chain.links[i];
@@ -254,6 +273,11 @@ Swing::Swing(const Rig& rig, const SwingSetup& setup) {
             const glm::vec3 along = ways[i] * std::max(glm::dot(load, ways[i]), .25f * link.stiffness * float(links - i) + .01f);
             link.support = glm::conjugate(base) * (along - held - own);
             held = load = along;
+        }
+        float tension = 0;
+        for (std::size_t i = links; i-- > 0;) {
+            auto& link = chain.links[i];
+            link.load = tension += link.stiffness + glm::length(link.pull) + glm::length(link.support);
         }
         chains_.push_back(std::move(chain));
     }
@@ -270,6 +294,11 @@ void Swing::wind(const glm::vec3& metresPerSecond) {
         refuse("wind needs finite numbers");
     wind_ = metresPerSecond;
 }
+void Swing::air(float perSecond) {
+    if (!(perSecond >= 0) || !std::isfinite(perSecond))
+        refuse("air needs a drag that is 0 or more and finite");
+    air_ = perSecond;
+}
 
 void Swing::move(Chain& chain, const glm::mat4& base, float placed, float seconds, bool still) {
     const float scale = scaleOf(base);
@@ -281,17 +310,9 @@ void Swing::move(Chain& chain, const glm::mat4& base, float placed, float second
         return glm::mat4(glm::vec4(glm::vec3(m[0]) * inverse, 0), glm::vec4(glm::vec3(m[1]) * inverse, 0), glm::vec4(glm::vec3(m[2]) * inverse, 0), m[3]);
     };
     const glm::mat4 now = unscaled(base);
-    const bool leapt = glm::distance(glm::vec3(now[3]), glm::vec3(chain.before[3])) > LEAP * std::max(seconds, STEP);
-    if (still || leapt) {
-        // Take the parts along as they hang.
-        const glm::mat4 along = now * glm::inverse(chain.before);
-        for (auto& link : chain.links) {
-            link.end = glm::vec3(along * glm::vec4(link.end, 1));
-            link.speed = still ? glm::vec3(0) : glm::mat3(along) * link.speed;
-        }
+    if (still)
         chain.before = now;
-    }
-    // Parts that gravity bends come to rest before anyone sees them.
+    // After a reset the parts settle before they are shown.
     const float time = still ? SETTLE : std::min(seconds, STEP * MOST_STEPS);
     const int steps = still ? int(SETTLE / STEP) : std::clamp(int(std::ceil(time / STEP - .01f)), 1, MOST_STEPS);
     const float h = time / float(steps);
@@ -304,8 +325,39 @@ void Swing::move(Chain& chain, const glm::mat4& base, float placed, float second
         for (auto& link : chain.links) {
             turn = turn * link.turn;
             link.end = from += glm::mat3(now) * (turn * link.axis) * link.length * scale;
+            link.speed = glm::vec3(0);
         }
     }
+    const auto baseAt = [&](float f) {
+        glm::mat4 frame = now;
+        for (int c = 0; c < 3; ++c)
+            frame[c] = glm::vec4(unitOr(glm::mix(glm::vec3(before[c]), glm::vec3(now[c]), f), glm::vec3(now[c])), 0);
+        frame[3] = glm::mix(before[3], now[3], f);
+        return frame;
+    };
+    // Only the last part of a long frame is simulated, and nothing of a frame of 0 seconds. Before it the links move rigidly
+    // with the base, so that the simulated part has the speed of the whole frame.
+    const float begin = still ? 0 : seconds > 0 ? 1 - time / seconds : 1;
+    if (begin > 0 && now != before) {
+        last = begin < 1 ? baseAt(begin) : now;
+        const glm::mat3 turn = glm::mat3(last) * glm::transpose(glm::mat3(before));
+        for (auto& link : chain.links) {
+            link.end = glm::vec3(last[3]) + turn * (link.end - glm::vec3(before[3]));
+            link.speed = turn * link.speed;
+        }
+    }
+    // A step is stable while the tension of a link moves its end by no more than the length of the link. Stiffness, gravity
+    // and support are reduced together where they are stronger. Links far shorter than the others do not count, or one of
+    // them would weaken the whole strand. They keep the direction of their pose, because a step cannot hold them steady.
+    float whole = 0;
+    for (const auto& link : chain.links)
+        whole += link.length;
+    const auto rigid = [&](const Link& link) { return link.length <= .1f * whole / float(count); };
+    const auto wayOf = [&](const Link& link, const glm::vec3& along) { return rigid(link) ? link.way : unitOr(along, link.way); };
+    float share = 1;
+    for (const auto& link : chain.links)
+        if (!rigid(link))
+            share = std::min(share, link.length * scale / (link.load * h * h));
     // Turn each joint so that its link points at its end.
     const auto follow = [&](const glm::mat4& frame, auto&& each) {
         const glm::mat3 back = glm::transpose(glm::mat3(frame));
@@ -321,43 +373,38 @@ void Swing::move(Chain& chain, const glm::mat4& base, float placed, float second
         }
     };
     for (int step = 1; step <= steps && h > 0; ++step) {
-        const float f = float(step) / float(steps);
-        glm::mat4 frame = now;
-        if (step < steps) {
-            for (int c = 0; c < 3; ++c)
-                frame[c] = glm::vec4(unitOr(glm::mix(glm::vec3(before[c]), glm::vec3(now[c]), f), glm::vec3(now[c])), 0);
-            frame[3] = glm::mix(before[3], now[3], f);
-        }
+        const float f = step < steps ? begin + (1 - begin) * (float(step) / float(steps)) : 1;
+        const glm::mat4 frame = step < steps ? baseAt(f) : now;
         const glm::mat3 axes(frame);
         const glm::mat3 lastBack = glm::transpose(glm::mat3(last));
         const glm::vec3 root = glm::vec3(frame[3]) + axes * chain.links[0].offset * scale;
         follow(last, [&](Link& link, const glm::vec3& own) {
             link.way = axes * own;
-            // What the end does if it goes along with the body.
+            // Velocity of the end if it moved rigidly with the body.
             const glm::vec3 along = chain.anchored ? (axes * (lastBack * (link.end - glm::vec3(last[3]))) + glm::vec3(frame[3]) - link.end) / h : glm::vec3(0);
             glm::vec3 speed = along + (link.speed - along) * std::exp(-link.drag * h);
             if (chain.anchored)
-                speed += (wind_ - speed) * (1 - std::exp(-AIR * h));
+                speed += (wind_ - speed) * (1 - std::exp(-air_ * h));
             else
-                speed += wind_ * AIR * h;
-            speed += (link.stiffness * link.way + link.pull + axes * link.support) * h;
+                speed += wind_ * air_ * h;
+            speed += share * (link.stiffness * link.way + link.pull + axes * link.support) * h;
             link.next = link.end + speed * h;
         });
-        // The links pull on each other. All of those pulls at once: a chain gives three unknowns in each row, so one
-        // pass down and one up solve it. Moving one link after the other instead would add speed from nowhere.
+        // Solves the lengths of all links together. The system is tridiagonal, so one pass down and one up solve it. Moving
+        // one link after the other instead would add energy.
         for (int round = 0; round < 2; ++round) {
             float above = 0, pull = 0;
             glm::vec3 from = root, way(0);
             for (std::size_t i = 0; i < count; ++i) {
                 auto& link = chain.links[i];
-                const glm::vec3 stretched = link.next - from, along = unitOr(stretched, link.way);
+                const glm::vec3 stretched = link.next - from, along = wayOf(link, stretched);
                 const float side = i ? -glm::dot(way, along) : 0;
                 const float pivot = (i ? 2.f : 1.f) - side * above;
                 above = i + 1 < count ? -1 / pivot : 0; // Times the cosine to the next link, once it is known.
-                pull = (glm::length(stretched) - link.length * scale - side * pull) / pivot;
+                pull = ((rigid(link) ? glm::dot(stretched, along) : glm::length(stretched)) - link.length * scale - side * pull) / pivot;
                 link.along = along, link.above = above, link.tension = pull;
                 if (i + 1 < count)
-                    above *= glm::dot(along, unitOr(chain.links[i + 1].next - link.next, chain.links[i + 1].way)), link.above = above;
+                    above *= glm::dot(along, wayOf(chain.links[i + 1], chain.links[i + 1].next - link.next)), link.above = above;
                 from = link.next, way = along;
             }
             for (std::size_t i = count; i-- > 0;)
@@ -373,8 +420,8 @@ void Swing::move(Chain& chain, const glm::mat4& base, float placed, float second
         glm::vec3 from = root;
         for (auto& link : chain.links) {
             const float length = link.length * scale;
-            glm::vec3 end = from + unitOr(link.next - from, link.way) * length;
-            for (int round = 0; round < 3; ++round) {
+            glm::vec3 end = from + wayOf(link, link.next - from) * length;
+            for (int round = 0; round < 3 && !rigid(link); ++round) {
                 bool touched = false;
                 for (std::size_t k = 0; k < chain.bodies.size(); ++k) {
                     const auto& body = bodies_[chain.bodies[k]];
@@ -414,7 +461,7 @@ void Swing::apply(Player& player, const Frame& frame) {
         body.a[0] = body.a[1], body.b[0] = body.b[1];
         body.a[1] = glm::vec3(at * glm::vec4(body.shape.a, 1)), body.b[1] = glm::vec3(at * glm::vec4(body.shape.b, 1));
         body.radius = body.shape.radius * placed;
-        if (still || glm::distance(body.a[0], body.a[1]) > LEAP * std::max(frame.seconds, STEP))
+        if (still)
             body.a[0] = body.a[1], body.b[0] = body.b[1];
     }
     const auto write = [&](std::size_t first, std::size_t end) {

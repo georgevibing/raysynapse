@@ -1,5 +1,5 @@
-// The Ogg Vorbis and MP3 decoders, in a file of their own because of the short macros they define. Both are
-// kept in third-party/ as published, so that every build and package reads files the same way. See NOTICES.md.
+// The Ogg Vorbis and MP3 decoders. They have a source file of their own because of the short macros they define.
+// third-party/ holds them unmodified, so every build decodes files the same way. See NOTICES.md.
 #include "decode.hpp"
 
 #include <algorithm>
@@ -73,7 +73,7 @@ class Vorbis final : public Reader {
     ~Vorbis() override { stb_vorbis_close(file); }
     std::uint32_t read(float* out, std::uint32_t frames) override {
         std::uint32_t done = 0;
-        while (done < frames) { // One call gives what is left of a packet at most.
+        while (done < frames) { // Each call returns at most the rest of a packet.
             const int channels = int(info_.channels);
             const int got = stb_vorbis_get_samples_float_interleaved(file, channels, out + std::size_t(done) * info_.channels,
                                                                      int(std::min(frames - done, 65536u)) * channels);
@@ -96,7 +96,7 @@ class Mp3 final : public Reader {
             out->file = {};
             return nullptr;
         }
-        // The encoder's silence at both ends is left out where the file says how long it is.
+        // The encoder delay and padding are skipped where the file states them.
         out->info_ = {out->file.sampleRate, std::clamp(out->file.channels, 1u, 2u), drmp3_get_pcm_frame_count(&out->file), 0, 0, "MP3"};
         return out;
     }
@@ -116,7 +116,7 @@ std::unique_ptr<Reader> vorbis(std::span<const std::byte> file, std::string& why
     auto* open = file.size() > INT32_MAX ? nullptr
                  : stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(file.data()), int(file.size()), &error, nullptr);
     if (!open) {
-        why = "The Ogg file has no Vorbis sound that can be read. Opus files are not supported. Export it as Ogg Vorbis";
+        why = "The Ogg file contains no readable Vorbis audio. Opus is not supported. Export the sound as Ogg Vorbis";
         return nullptr;
     }
     return std::make_unique<Vorbis>(open);
@@ -124,7 +124,7 @@ std::unique_ptr<Reader> vorbis(std::span<const std::byte> file, std::string& why
 std::unique_ptr<Reader> mp3(std::span<const std::byte> file, std::string& why) {
     auto open = Mp3::open(file);
     if (!open)
-        why = "The MP3 file has no sound that can be read";
+        why = "The MP3 file contains no readable audio. Export it again";
     return open;
 }
 } // namespace engine::sound::codecs

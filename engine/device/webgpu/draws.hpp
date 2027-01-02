@@ -8,10 +8,10 @@
 
 namespace engine::webgpu {
 
-// The buffers that the draws of a view read. Only what a view uses has to be there.
+// Buffers read by the draws of a view. Only those the view uses must be set.
 struct DrawSources {
     const wgpu::Buffer *vertices, *triangles, *numbers;
-    const wgpu::Buffer* baked = nullptr; // Light of the vertices.
+    const wgpu::Buffer* baked = nullptr; // Baked vertex light.
     // passes::visibility::HiddenObjects.
     const wgpu::Buffer *expected = nullptr, *counted = nullptr, *tested = nullptr;
     // ClusterPass.
@@ -19,18 +19,18 @@ struct DrawSources {
     const wgpu::BindGroup* corners = nullptr;
 };
 
-// rhi::DrawRecorder. A pass starts with nothing bound, so the first draw of the scene binds its buffers.
+// rhi::DrawRecorder. A pass starts without bindings, so its first draw binds the scene buffers.
 class SceneRecorder {
   public:
     enum Stream : unsigned { VERTICES, NUMBERS, BAKED };
-    using Program = const wgpu::RenderPipeline*; // None while the browser compiles it, or after a refusal.
+    using Program = const wgpu::RenderPipeline*; // Null while the browser compiles it, or when it was rejected.
     struct Table {
-        // Groups 1 and 2. Beside the maps stand the lobes, the layers of terrain or the pictures of the game.
+        // Groups 1 and 2. Group 2 holds the material lobes, the terrain layers or the host pictures.
         const wgpu::BindGroup *maps = nullptr, *beside = nullptr;
     };
 
     SceneRecorder(const wgpu::RenderPassEncoder& encoder, const DrawSources& sources) : pass(encoder), from(sources) {}
-    // Both have to stay.
+    // Both are borrowed.
     SceneRecorder(const wgpu::RenderPassEncoder&&, const DrawSources&) = delete;
     SceneRecorder(const wgpu::RenderPassEncoder&, const DrawSources&&) = delete;
 
@@ -50,7 +50,8 @@ class SceneRecorder {
             pass.SetVertexBuffer(NUMBERS, *wanted);
         pass.DrawIndexed(draw.indexCount, draw.copies, draw.firstIndex, 0, draw.base);
     }
-    // Not every device lets an indirect draw name its first copy, so the numbers start at the bound byte. Without numbers it does.
+    // The firstInstance of an indirect draw is an optional feature, so the instance numbers are bound at an
+    // offset. Without numbers it is used.
     void counted(unsigned command, gpu::rhi::ByteRange places) {
         scene();
         if (places.size) {
@@ -66,10 +67,10 @@ class SceneRecorder {
         }
         pass.DrawIndexedIndirect(*from.gathered, at);
     }
-    void end() {} // The next pass binds its own.
+    void end() {} // Bindings do not persist across passes.
 
   private:
-    // Materials with the same maps share a group.
+    // Materials with the same maps share a bind group.
     void group(unsigned index, const wgpu::BindGroup*& now, const wgpu::BindGroup* next) {
         if (next && (!now || now->Get() != next->Get()))
             pass.SetBindGroup(index, *next);

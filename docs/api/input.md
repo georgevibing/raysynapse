@@ -7,16 +7,16 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 
 ## Free Functions, Enums and Constants
 - `enum class engine::input::DeviceKind : std::uint8_t { keyboard, mouse, touch, pad, joystick }`
-- `enum class engine::input::Family : std::uint8_t { generic, xbox, playstation, nintendo, steam }` — Whose letters are on the buttons.
+- `enum class engine::input::Family : std::uint8_t { generic, xbox, playstation, nintendo, steam }` — Labels printed on the buttons.
 - `enum class engine::input::Type : std::uint8_t { button, axis, stick, look }`
-- `enum class engine::input::Source : std::uint8_t { keyboard, pad, touch, joystick }` — What the player used last.
+- `enum class engine::input::Source : std::uint8_t { keyboard, pad, touch, joystick }` — The type of device used last.
 - `enum class engine::input::Mouse : std::uint8_t { none, left, right, middle, back, forward, button6, button7, button8, wheelUp, wheelDown, wheelLeft, wheelRight, move, drag, wheel }`
 - `enum class engine::input::Pad : std::uint8_t { none, south, east, west, north, up, down, left, right, leftBumper, rightBumper, leftTrigger, rightTrigger, leftStickPress, rightStickPress, start, select, guide, share, touchpad, paddle1, paddle2, paddle3, paddle4, leftStickUp, leftStickDown, leftStickLeft, leftStickRight, rightStickUp, rightStickDown, rightStickLeft, rightStickRight, leftStick, rightStick }`
 - `enum class engine::input::Touch : std::uint8_t { none, tap, button1, button2, button3, button4, button5, button6, button7, button8, stick, look }`
 - `enum class engine::input::Kind : std::uint8_t { none, key, mouse, pad, touch, joystick }`
-- `constexpr Control engine::input::joystickButton(unsigned number)` — Steering wheels, flight sticks, pedals and other devices that are no gamepad.
+- `constexpr Control engine::input::joystickButton(unsigned number)` — Steering wheels, flight sticks, pedals and other devices without a standard layout.
 - `constexpr Control engine::input::joystickAxis(unsigned number)`
-- `std::string engine::input::name(Control control)` — The name in saved controls, such as "KeyW", "Mouse.left", "Pad.south" or "Joystick.axis2".
+- `std::string engine::input::name(Control control)` — Identifier in saved controls, such as "KeyW", "Mouse.left", "Pad.south" or "Joystick.axis2".
 - `std::optional<Control> engine::input::controlFromName(std::string_view name)`
 - `constexpr Binding engine::input::chord(Control held, Control pressed)`
 - `constexpr Binding engine::input::chord(Control held, Control alsoHeld, Control pressed)`
@@ -25,13 +25,13 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `inline constexpr Binding wasd = cross(Key::w, Key::a, Key::s, Key::d)`
 - `inline constexpr Binding arrows = cross(Key::up, Key::left, Key::down, Key::right)`
 - `inline constexpr Binding dpad = cross(Pad::up, Pad::left, Pad::down, Pad::right)`
-- `std::string engine::input::name(const Binding& binding)` — As text: "Space", "ControlLeft+KeyS", "KeyQ/KeyE" or "KeyW/KeyA/KeyS/KeyD".
+- `std::string engine::input::name(const Binding& binding)` — Serialized form: "Space", "ControlLeft+KeyS", "KeyQ/KeyE" or "KeyW/KeyA/KeyS/KeyD".
 - `std::optional<Binding> engine::input::bindingFromName(std::string_view name)`
 - `enum class engine::input::Key : std::uint8_t { none = 0, a = 0x04, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, digit1 = 0x1E, digit2, digit3, digit4, digit5, digit6, digit7, digit8, digit9, digit0, enter = 0x28, escape, backspace, tab, space, minus, equal, leftBracket, rightBracket, backslash, semicolon = 0x33, quote, backtick, comma, period, slash, capsLock, f1 = 0x3A, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, printScreen = 0x46, scrollLock, pause, insert, home, pageUp, del, end, pageDown, right, left, down, up, numLock = 0x53, padDivide, padMultiply, padSubtract, padAdd, padEnter, pad1 = 0x59, pad2, pad3, pad4, pad5, pad6, pad7, pad8, pad9, pad0, padDecimal, intlBackslash = 0x64, menu = 0x65, padEqual = 0x67, f13 = 0x68, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, padComma = 0x85, intlRo = 0x87, kana, intlYen, convert, nonConvert, lang1 = 0x90, lang2, leftControl = 0xE0, leftShift, leftAlt, leftMeta, rightControl, rightShift, rightAlt, rightMeta }`
-- `inline glm::vec2 engine::input::shapeStick(glm::vec2 raw, const StickShape& shape = {})` — Round dead zones that keep the direction and grow from 0 without a jump.
-- `inline float engine::input::zoomScale(float now, float usual)` — Multiply a turn by this while the camera is zoomed in, and a thing on the screen passes at the same pace. Both angles are fields of view in radians, measured the same way.
+- `inline glm::vec2 engine::input::shapeStick(glm::vec2 raw, const StickShape& shape = {})` — Radial dead zone.
+- `inline float engine::input::zoomScale(float now, float usual)` — Factor on camera rotation while zoomed, which keeps the speed of objects on the screen constant. Both angles are fields of view in radians along the same axis.
 
-### `engine::input::Device` — Keep it to talk about one device.
+### `engine::input::Device` — Handle of a device.
 - `std::uint32_t slot = UINT32_MAX`; `std::uint32_t version = 0`
 - `explicit operator bool() const noexcept`
 
@@ -39,12 +39,12 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `DeviceKind kind = DeviceKind::pad`
 - `Family family = Family::generic`
 - `std::string name`
-- `std::uint16_t vendor = 0` — USB numbers, or 0 where they are not known.
+- `std::uint16_t vendor = 0` — USB IDs, or 0 when unknown.
 - `std::uint16_t product = 0`
-- `bool rumble = false` — What this one can do.
+- `bool rumble = false` — Capabilities.
 - `bool triggerRumble = false`; `bool motion = false`
 - `bool wireless = false`
-- `float battery = -1` — From 0 to 1, or -1 where it is not known.
+- `float battery = -1` — 0 to 1, or -1 when unknown.
 - `Device id{}` — Set by Devices.
 
 ### `engine::input::Event`
@@ -55,145 +55,148 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `Control control{}`
 - `glm::vec2 value{0}` — Buttons, triggers and axes use x. Up and right are positive.
 
-### `engine::input::Window` — The window of the game.
+### `engine::input::Window` — The window to read from.
 - `void* window = nullptr` — Windows: the HWND.
 - `std::string canvas = "#view"` — Browser: a CSS selector.
-- `bool directPads = true` — Windows: PlayStation and Switch gamepads that do not come through Steam.
+- `bool directPads = true` — Windows: reads PlayStation and Switch gamepads directly when Steam does not provide them.
 
-### `engine::input::Contact` — A finger or a pen on the picture.
+### `engine::input::Contact` — A finger or a pen in contact with the picture.
 - `std::uint32_t id = 0`
-- `glm::vec2 at{0}` — Pixels from the left and the top of the picture.
-- `float pressure = 0` — From 0 to 1, or 0 where the screen cannot tell.
+- `glm::vec2 at{0}` — Pixels from the top left corner of the picture.
+- `float pressure = 0` — 0 to 1, or 0 when the screen does not report it.
 - `bool pen = false`
 
 ### `engine::input::Rumble`
-- `float low = 0` — The heavy and the light motor, from 0 to 1.
-- `float high = 0`
-- `float leftTrigger = 0` — Where DeviceInfo::triggerRumble says that there are motors.
+- `float low = 0`
+- `float high = 0` — Low-frequency and high-frequency motor, 0 to 1.
+- `float leftTrigger = 0` — Used only with DeviceInfo::triggerRumble.
 - `float rightTrigger = 0`; `float seconds = .1f`
 
-### `engine::input::Devices` — What is plugged in, and what happened since the last frame.
-- `Devices()` — Without any. Add your own with connect and post.; `explicit Devices(const Window& window)`
-- `void poll()` — Once a frame, before Actions::update. Takes the time from the computer.
-- `void advance(double seconds)` — In place of poll, for tests and replays that bring their own time.
-- `double now() const` — Seconds, at the last poll or advance.
-- `std::span<const Event> events() const` — Since the one before.
-- `std::span<const DeviceInfo> list() const` — Connected now.
+### `engine::input::Devices` — The connected devices and the events since the last frame.
+- `Devices()` — No platform devices. Use connect() and post().; `explicit Devices(const Window& window)`
+- `void poll()` — Call once per frame before Actions::update. Uses the system clock.
+- `void advance(double seconds)` — Alternative to poll() with a given time step, for tests and replays.
+- `double now() const` — Time of the last poll() or advance(), s.
+- `std::span<const Event> events() const` — Events since the previous poll() or advance().
+- `std::span<const DeviceInfo> list() const` — Connected devices.
 - `const DeviceInfo* find(Device device) const`
-- `Device keyboard() const` — These three are always there.
+- `Device keyboard() const` — Keyboard, mouse and touch always exist.
 - `Device mouse() const`
 - `Device touch() const`
 - `Device connect(DeviceInfo info)`
 - `void disconnect(Device device)`
-- `void post(Device device, Control control, glm::vec2 value, std::optional<double> at = {})` — Without a time it happened now. Repeats of a held key are ignored.; `void post(Device device, Control control, float value, std::optional<double> at = {})`
+- `void post(Device device, Control control, glm::vec2 value, std::optional<double> at = {})` — Without `at` the event happens now. Repeated presses of a held key are ignored.; `void post(Device device, Control control, float value, std::optional<double> at = {})`
 - `void focusLost()`
-- `void capture(bool on)` — Hold the mouse for a camera that turns with it: the pointer hides and never reaches the edge of the screen.
+- `void capture(bool on)` — Captures the mouse for camera control: the pointer is hidden and its motion is unbounded. Escape or a loss of focus can end it at any time, in which case captured() returns false.
 - `bool captured() const`
-- `std::optional<glm::vec2> pointer() const` — Where the pointer is, in pixels from the left and the top.
+- `std::optional<glm::vec2> pointer() const` — Position of the pointer, pixels from the top left.
 - `std::span<const Contact> contacts() const`
-- `void rumble(Device device, Rumble effect)` — Effects add up to the strongest.
+- `void rumble(Device device, Rumble effect)` — Simultaneous effects combine by maximum.
 - `void stopRumble()`
-- `std::optional<Device> pressed() const` — The device whose button or key went down since the last frame.
-- `void record(bool on)` — Write down all that happens, as text, and play it back: for a test, a demo or a report of a mistake.
-- `std::string recording() const` — Since record(true), up to record(false) or now.
-- `bool play(std::string_view recording)` — False when this is none, and then nothing changes.
-- `void stop()` — Ends it. The player is heard again.
+- `std::optional<Device> pressed() const` — The device whose button or key was pressed since the last frame.
+- `void record(bool on, std::size_t limit = 256u << 20)` — Records all events as text and plays them back, for tests, demos and bug reports. During playback the events of real devices are ignored. The recording is kept in memory and ends by itself when it is longer than `limit` bytes.
+- `bool recordingFull() const` — The last recording ended at its limit. What was recorded can be played.
+- `std::string recording() const` — The recording since record(true), up to record(false) or now.
+- `bool play(std::string_view recording)` — Returns false, without any change, when the text is not a valid recording.
+- `void stop()` — Ends the playback.
 - `bool playing() const`
-- `std::optional<Device> interrupted() const` — The real device whose button went down since the last frame while a recording plays.
-- `void write(bool on)` — Listen to what the player writes, for a name or a console. typed() is what came since the last poll, in UTF-8 as their own keyboard makes it, with "\b" for backspace and "\n" for Enter.
+- `std::optional<Device> interrupted() const` — The real device whose button was pressed during playback since the last frame.
+- `void write(bool on)` — Text input, for names and consoles. typed() is the UTF-8 text since the last poll in the keyboard layout of the user, with "\b" for backspace and "\n" for Enter.
 - `bool writing() const`
 - `std::string_view typed() const`
-- `void use(Control control)` — Keeps the page from acting on a control, such as F1 for the help of the browser.
-- `std::string label(Key key) const` — What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
+- `void use(Control control)` — Prevents the default action of the browser for a control, such as F1.
+- `std::string label(Key key) const` — The label of a key in the keyboard layout of the user, when the system provides it.
 
-### `engine::input::Id` — The number of an action or of a set of actions.
+### `engine::input::Id` — Identifier of an action or a set.
 - `std::uint16_t value = 0`
 - `constexpr Id() = default`; `constexpr explicit Id(std::uint16_t value)`; `template <class T> requires std::is_enum_v<T> constexpr Id(T value)`
 
 ### `engine::input::Action`
 - `Id id`
-- `std::string name` — In saved controls. Letters, digits, spaces and - _ .
+- `std::string name` — Identifier in saved controls. Letters, digits, spaces and - _ .
 - `Type type = Type::button`
 - `std::vector<Binding> bindings`
-- `Id set{}` — Sets can be turned on and off together. Set 0 is on from the start.
-- `bool toggle = false` — One press starts it and the next one ends it. Offer this for everything that is held.
+- `Id set{}` — Actions of a set are enabled together. Set 0 is enabled initially.
+- `bool toggle = false` — A press turns the action on and the next press turns it off. Useful as an accessibility option for held actions.
 
-### `engine::input::Settings` — What a player can tune.
+### `engine::input::Settings` — User preferences.
 - `StickShape leftStick`; `StickShape rightStick`
 - `bool swapSticks = false`
-- `PressPoints triggers` — Triggers, and sticks used as buttons.
-- `float mouseTurn = .001f` — Radians for each count of the mouse. A full turn is 20 cm at 800 dpi.
-- `float touchTurn = .004f` — Radians for each pixel of a finger, or of a mouse that drags.
-- `glm::vec2 stickTurn{3, 2}` — Radians a second at the edge of the stick, sideways and up.
-- `float lookCurve = 1.5f` — For sticks that turn the camera. 1 is even.
+- `PressPoints triggers` — Press and release points of triggers, and of sticks used as buttons.
+- `float mouseTurn = .001f` — Radians per mouse count. A full turn is 20 cm at 800 dpi.
+- `float touchTurn = .004f` — Radians per pixel of a touch or of a mouse drag.
+- `glm::vec2 stickTurn{3, 2}` — Radians per second at full deflection, horizontal and vertical.
+- `float lookCurve = 1.5f` — Factor on StickShape::curve for sticks that turn the camera.
 - `bool invertLookX = false`; `bool invertLookY = false`
-- `float hold = .4f` — Seconds. A press is a tap up to `tap` and a long press from `hold`.
+- `float hold = .4f` — Seconds. A press up to `tap` is a tap, and from `hold` a long press.
 - `float tap = .2f`
-- `float doubleTap = .3f` — Longest pause between two taps.
-- `float repeatDelay = .5f` — For menus.
+- `float doubleTap = .3f` — Maximum time between two taps, s.
+- `float touchTap = .3f` — Maximum duration of a touch that counts as Touch::tap, s.
+- `float touchMove = 10` — Maximum movement of a finger during Touch::tap, in pixels at a display scale of 100 %.
+- `float repeatDelay = .5f` — Seconds, for repeated() and navigate().
 - `float repeatEvery = .1f`
-- `float rumble = 1` — 0 turns it off. Offer this.
+- `float rumble = 1` — Factor on the strength. 0 turns it off.
 
-### `engine::input::State` — The actions of one player at one moment.
+### `engine::input::State` — The state of the actions of one player at one moment.
 - `bool pressed(Id action) const` — Buttons.
-- `unsigned presses(Id action) const` — How often. A slow frame can hold two.
-- `bool down(Id action) const` — Is held, or was for a moment since the last update.
-- `bool released(Id action) const` — The player let go.
-- `bool cancelled(Id action) const` — It ended without the player: a menu opened or the pad is gone.
-- `float heldFor(Id action) const` — Seconds. 0 when it is up.
-- `bool longPressed(Id action) const` — True once, when it has been held for Settings::hold.
-- `float longPress(Id action) const` — From 0 to 1 on the way there, to draw a ring that fills.
-- `bool tapped(Id action) const` — Let go within Settings::tap.
-- `bool doubleTapped(Id action) const` — The second of two taps went down.
-- `bool repeated(Id action) const` — On the press and then again and again while it is held.
-- `bool take(Id action, float seconds = .1f)` — True once for a press up to `seconds` ago.
-- `float axis(Id action) const` — The other types.
-- `glm::vec2 stick(Id action) const` — Up to 1 long. Up and right are positive.
+- `unsigned presses(Id action) const` — Number of presses since the last update.
+- `bool down(Id action) const` — Held now, or at any time since the last update.
+- `bool released(Id action) const` — Released by the user.
+- `bool cancelled(Id action) const` — Ended for another reason, for example because its set was disabled or the device was disconnected.
+- `float heldFor(Id action) const` — Seconds, or 0 when released.
+- `bool longPressed(Id action) const` — True once, when it was held for Settings::hold.
+- `float longPress(Id action) const` — Progress towards a long press, 0 to 1.
+- `bool tapped(Id action) const` — Released within Settings::tap.
+- `bool doubleTapped(Id action) const` — Pressed for the second of two taps.
+- `bool repeated(Id action) const` — True on the press and then at the repeat rate while held.
+- `bool take(Id action, float seconds = .1f)` — Returns true once for a press within the last `seconds`.
+- `float axis(Id action) const` — -1 to 1.
+- `glm::vec2 stick(Id action) const` — Magnitude up to 1. Up and right are positive.
 - `glm::vec2 look(Id action) const` — Radians since the last update. Right and up are positive.
-- `float change(Id action, float perSecond = 5) const` — Of an axis since the last update: the notches of a wheel, and `perSecond` for each second at full strength.
-- `glm::ivec2 navigate(Id action) const` — Steps through a menu from a stick: -1, 0 or 1 to the right and up, repeated while it is held.
+- `float change(Id action, float perSecond = 5) const` — Amount since the last update: the notches of a wheel plus `perSecond` times the time for a held control.
+- `glm::ivec2 navigate(Id action) const` — Menu navigation with a stick: -1, 0 or 1 to the right and up, repeated while held.
 - `double now() const`
 
 ### `engine::input::Prompt`
-- `Binding binding` — Empty when the action has none for this source.
+- `Binding binding` — Empty when the action has no binding for this source.
 - `Source source = Source::keyboard`
 - `Family family = Family::generic`
-- `std::string text` — "Space", "A" or "Cross". Draw your own picture for it where you have one.
+- `std::string text` — "Space", "A" or "Cross". Applications can show an icon instead.
 
-### `engine::input::Change` — A new control that a player chose.
+### `engine::input::Change` — The result of rebinding.
 - `Id action`
-- `Control from` — Which button, key or stick gave way to which. `from` is empty when one is added.
+- `Control from` — The replaced and the new control. `from` is empty when a binding is added.
 - `Control to`
 - `Binding before`; `Binding after`
-- `std::vector<Id> others` — Actions of the same set that use the new one already.
+- `std::vector<Id> others` — Actions of the same set that already use the control.
 
 ### `engine::input::Actions` — The actions of one player.
 - `Actions(Devices& devices, std::vector<Action> actions, const Settings& settings = {})`
-- `void update()` — Once a frame, after Devices::poll.
-- `State& step(float seconds)` — For a game that moves in steps of the same length: call it for each step and ask what it returns.
-- `void enable(Id set, bool only = false)` — A set that is turned on later is asked first.
+- `void update()` — Once per frame, after Devices::poll.
+- `State& step(float seconds)` — For a fixed time step: call it for each step and query the returned state.
+- `void enable(Id set, bool only = false)` — The set enabled last has the highest priority. A button that is already held does not trigger actions of a newly enabled set.
 - `void disable(Id set)`
 - `bool enabled(Id set) const`
 - `std::span<const Action> list() const`
 - `const Settings& settings() const`
-- `std::optional<Id> action(std::string_view name) const` — From a file or a text.
+- `std::optional<Id> action(std::string_view name) const` — Finds an action by its name.
 - `void settings(const Settings& settings)`
-- `void toggle(Id action, bool on)` — See Action::toggle.
-- `std::vector<std::string> problems() const` — Questions about actions that are not there or of another type.
+- `void toggle(Id action, bool on)` — Changes Action::toggle of an action and releases it.
+- `std::vector<std::string> problems() const` — Queries for unknown actions or with the wrong type.
 - `Source source() const`
-- `Prompt prompt(Id action) const` — For the device in use, or for another one where this action has nothing on it.; `Prompt prompt(Id action, Source source) const`
-- `std::string text(const Binding& binding) const` — The words for a control, as in a prompt. "" for an empty one.
-- `void listen(Id action, Source source, unsigned slot = 0, unsigned part = 0, float seconds = 8)` — Let players choose their controls. Escape or the time ends the wait.
+- `Prompt prompt(Id action) const` — For the current source, or for another one when the action has no binding for it.; `Prompt prompt(Id action, Source source) const`
+- `std::string text(const Binding& binding) const` — Display name of a control, empty for an empty one.
+- `void listen(Id action, Source source, unsigned slot = 0, unsigned part = 0, float seconds = 8)` — Interactive rebinding.
 - `void stopListening()`
-- `float listening() const` — Seconds that are left. 0 when it is over.
-- `std::optional<Change> heard()` — Once. Look at `others`, ask the player and call bind.
-- `bool bind(const Change& change, bool share = false)` — The others get the control that became free, so nobody is left without one.; `void bind(Id action, std::vector<Binding> bindings)` — All of them. Throws like the constructor.
-- `void reset(Id action)` — To what the game made.; `void reset()` — All controls and toggles. The settings stay.
-- `std::vector<Id> without(Source source) const` — Actions that this source cannot reach.
-- `std::string save() const` — The player's changes and settings as text.
+- `float listening() const` — Seconds left, or 0 when it is not listening.
+- `std::optional<Change> heard()` — Returns the result once. Check `others`, then call bind().
+- `bool bind(const Change& change, bool share = false)` — Conflicting actions receive the replaced control, so that they keep a binding.; `void bind(Id action, std::vector<Binding> bindings)` — Replaces all bindings. Throws like the constructor.
+- `void reset(Id action)` — Restores the default bindings.; `void reset()` — Restores all bindings and toggles. The settings do not change.
+- `std::vector<Id> without(Source source) const` — Actions without a binding for this source.
+- `std::string save() const` — Serializes the changes of the user and the settings as text. load() applies them to the defaults and returns the entries that could not be used. Invalid text changes nothing.
 - `std::vector<std::string> load(std::string_view saved)`
-- `void rumble(Rumble effect)` — On the pad that the player uses, as strong as the settings allow.
-- `void own(Device device)` — For several players. The first call limits this one to the devices that it owns.
+- `void rumble(Rumble effect)` — On the current gamepad, scaled by Settings::rumble.
+- `void own(Device device)` — For local multiplayer.
 - `void disown(Device device)`
 
 ### `engine::input::Control`
@@ -202,7 +205,7 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `constexpr Control() = default`; `constexpr Control(Kind kind, std::uint8_t code)`; `constexpr Control(Key key)`; `constexpr Control(Mouse part)`; `constexpr Control(Pad part)`; `constexpr Control(Touch part)`
 - `constexpr explicit operator bool() const`
 
-### `engine::input::Binding` — One way to use an action.
+### `engine::input::Binding` — One binding of an action.
 - `enum class Form : std::uint8_t { single, pair, cross }`
 - `Form form = Form::single`
 - `std::array<Control, 4> parts{}`
@@ -211,11 +214,11 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `constexpr unsigned size() const`
 - `constexpr unsigned held() const`
 
-### `engine::input::StickShape` — How a stick answers. Sticks never rest exactly in the middle and rarely reach the full edge.
-- `float inner = .12f` — Share of the way that does nothing. New pads rest up to 5% off the middle, worn ones more.
-- `float outer = .08f` — Share at the edge that already counts as full.
-- `float curve = 1` — 1 is even. 2 is finer near the middle.
+### `engine::input::StickShape` — Response of a stick.
+- `float inner = .12f` — Dead zone at the centre, as a fraction of the range. Unworn sticks rest up to 5% off centre.
+- `float outer = .08f` — Dead zone at the edge, as a fraction of the range. Values beyond it count as 1.
+- `float curve = 1` — Exponent of the response. 1 is linear, 2 is finer near the centre.
 - `bool invertX = false`; `bool invertY = false`
 
-### `engine::input::PressPoints` — Where a trigger or a stick used as a button goes down and where it lets go.
+### `engine::input::PressPoints` — Thresholds with hysteresis for a trigger or a stick used as a button.
 - `float press = .5f`; `float release = .375f`

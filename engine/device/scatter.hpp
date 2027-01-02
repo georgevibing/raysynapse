@@ -10,16 +10,16 @@
 
 namespace engine::gpu::detail {
 inline constexpr unsigned scatterMaxLevels = 7;
-// The light and its copies, each at half the size of the one before. The widest tap that matters stands
-// for about 50 pixels with a face that fills a 1080p view.
+// The light and its copies, each at half the size of the one before. The widest significant tap spans
+// about 50 pixels for a face that fills a 1080p view.
 constexpr unsigned scatterLevels(glm::uvec2 view) {
     unsigned levels = 1;
     while (levels < scatterMaxLevels && std::min(view.x, view.y) >> levels)
         ++levels;
     return levels;
 }
-// One side of the images that have copies: a whole number of texels in the smallest. A side that does not
-// halve evenly would shift each copy against the one before.
+// Padded side of the images that have copies: a whole number of texels at the smallest level. Otherwise
+// uneven halving would shift each copy relative to the one before.
 constexpr unsigned scatterPadded(unsigned side, glm::uvec2 view) {
     const unsigned step = 1u << (scatterLevels(view) - 1);
     return (side + step - 1) / step * step;
@@ -32,9 +32,9 @@ struct ScatterFrame {
     std::array<glm::vec4, render::lobes::scatterProfiles> distance{};
     std::array<glm::vec4, render::lobes::scatterProfiles * TAPS> kernel{};
 
-    // The kernels of a frame's materials. Works out only those that changed.
+    // The kernels of a frame's materials. Recomputes only those that changed.
     void profiles(std::span<const glm::vec3> list) {
-        // Six times the widest distance: hardly any light gets that far.
+        // Six times the largest diffusion distance, beyond which the remaining light is negligible.
         lens.w = 0;
         for (const auto& metres : list)
             lens.w = std::max(lens.w, 6 * std::max({metres.r, metres.g, metres.b}));

@@ -16,7 +16,9 @@ const KEY_BITS = new Map(KEY_NAMES.map((name, index) => [name, 1 << index]));
 export const DEFAULT_FPS = 60;
 const QUALITIES = ['low', 'medium', 'high'];
 const SHOT_NAME = /^[A-Za-z0-9._-]{1,64}$/;
-const MAX_FRAMES = DEFAULT_FPS * 60 * 10; // 10 minutes at 60 fps cap against runaway scripts.
+// The schedule is held in memory, about 200 bytes a frame, so this many take 200 MB. They are 4.6 hours at 60 frames a
+// second. --timeout limits how long a run takes.
+export const MAX_FRAMES = 1_000_000;
 
 const invalid = (message, fix) => new ProblemError('RS-SHOT-SCRIPT-INVALID', message, { stage: 'shot', fix });
 
@@ -32,6 +34,14 @@ function keyMask(value, where) {
   return mask;
 }
 
+function framesIn(seconds, name, fps, where) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0)
+    throw invalid(`${where} "${name}" must be a finite number of seconds greater than 0.`);
+  const count = Math.max(1, Math.round(seconds * fps));
+  if (count > MAX_FRAMES) throw invalid(`${where} "${name}" takes ${count} frames. A script has at most ${MAX_FRAMES}.`);
+  return count;
+}
+
 function frameCount(step, fps, where, defaultFrames = null) {
   const hasSeconds = step.seconds !== undefined;
   const hasFrames = step.frames !== undefined;
@@ -41,11 +51,7 @@ function frameCount(step, fps, where, defaultFrames = null) {
       throw invalid(`${where} "frames" must be a whole number from 1 to ${MAX_FRAMES}.`);
     return step.frames;
   }
-  if (hasSeconds) {
-    if (typeof step.seconds !== 'number' || !Number.isFinite(step.seconds) || step.seconds <= 0 || step.seconds > 600)
-      throw invalid(`${where} "seconds" must be a finite number greater than 0 and at most 600.`);
-    return Math.max(1, Math.round(step.seconds * fps));
-  }
+  if (hasSeconds) return framesIn(step.seconds, 'seconds', fps, where);
   if (defaultFrames !== null) return defaultFrames;
   throw invalid(`${where} requires "seconds" or "frames".`);
 }
@@ -93,7 +99,7 @@ export function prepareFilms(films, outDir) {
   for (const { name } of films) {
     const folder = resolve(outDir, name);
     mkdirSync(folder, { recursive: true });
-    for (const file of readdirSync(folder)) if (/^\d{5}\.png$/.test(file)) rmSync(resolve(folder, file));
+    for (const file of readdirSync(folder)) if (/^\d{5,}\.png$/.test(file)) rmSync(resolve(folder, file));
   }
 }
 /** What a report says about each film. The command is for ffmpeg, which is not part of this project. */
@@ -147,7 +153,7 @@ export function compileScript(rawData, overrides = {}) {
   let film = null; // The one that takes a picture of every frame now.
   const usedShots = new Set();
   const pushFrame = (held, edges, lx = 0, ly = 0) => {
-    if (frames.length >= MAX_FRAMES) throw invalid(`Input script exceeds maximum of ${MAX_FRAMES} frames.`);
+    if (frames.length >= MAX_FRAMES) throw invalid(`Input script has more than ${MAX_FRAMES} frames.`, 'Split it into several scripts.');
     const picture = film ? `${film.name}/${String(++film.pictures).padStart(5, '0')}` : null;
     frames.push({ held, edges, look: [lx, ly], shots: [], picture });
   };
@@ -190,9 +196,7 @@ export function compileScript(rawData, overrides = {}) {
           throw invalid(`${where} cannot set nonzero "wait" together with "frames".`);
         count = frameCount({ frames: step.frames }, fps, where);
       } else {
-        if (typeof step.wait !== 'number' || !Number.isFinite(step.wait) || step.wait <= 0 || step.wait > 600)
-          throw invalid(`${where} "wait" must be a finite number of seconds > 0 and <= 600.`);
-        count = Math.max(1, Math.round(step.wait * fps));
+        count = framesIn(step.wait, 'wait', fps, where);
       }
       for (let f = 0; f < count; ++f) pushFrame(0, 0);
     } else if (action === 'stick') {

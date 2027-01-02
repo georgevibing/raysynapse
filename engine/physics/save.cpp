@@ -16,24 +16,24 @@
 
 namespace engine::physics {
 namespace detail {
-// What there is and what moves are apart, because most worlds change only the second from step to step. So saves of the
-// same bodies share the first.
+// The set of objects and their motion are stored separately, because most steps change only the motion. Saves of the
+// same objects share the first part.
 struct Roster {
     std::vector<std::byte> bytes;
-    std::vector<Shape> shapes; // Of the bodies in their order. A save from a file has none.
+    std::vector<Shape> shapes; // In the order of the bodies. Empty for a save from a file.
 };
 } // namespace detail
 using namespace detail;
 struct Save::Data {
     std::shared_ptr<const Roster> made;
     std::vector<std::byte> moves;
-    std::string wrong; // Why it is of no use.
+    std::string wrong; // Reason for a rejected save.
 };
 namespace detail {
 namespace {
 constexpr std::uint32_t mark = 0x59485052; // "RPHY"
 constexpr std::uint32_t format = 1 << 24 | JPH_VERSION_MAJOR << 16 | JPH_VERSION_MINOR << 8 | JPH_VERSION_PATCH;
-constexpr std::size_t head = 24; // The mark, the format, a sum of all that follows, and the length of the first part.
+constexpr std::size_t head = 24; // Magic number, format version, checksum of the rest, and length of the first part.
 
 class Bytes final : public JPH::StateRecorder {
   public:
@@ -60,7 +60,7 @@ class Bytes final : public JPH::StateRecorder {
         Read(value);
         return value;
     }
-    // A number of things of at least `size` bytes each.
+    // Reads the length of a list whose entries have at least `size` bytes.
     std::uint32_t count(std::size_t size) {
         const auto value = get<std::uint32_t>();
         if (value <= (in.size() - at) / size)
@@ -68,7 +68,7 @@ class Bytes final : public JPH::StateRecorder {
         failed = true;
         return 0;
     }
-    // A part that knows its length, so that it can be left out.
+    // A section with a length prefix, so that a reader can skip it.
     template <class Fill> void part(Fill&& fill) {
         const auto start = out.size();
         Write(std::uint32_t(0));
@@ -98,7 +98,7 @@ std::uint64_t sum(std::span<const std::byte> bytes, std::uint64_t hash = 1469598
     }
     return hash;
 }
-// Tells two shapes apart.
+// Identifies a shape.
 std::uint64_t print(const Shape& shape) {
     const auto& s = *ShapeAccess::get(shape);
     const auto box = s.GetLocalBounds();
@@ -108,7 +108,7 @@ std::uint64_t print(const Shape& shape) {
                             box.mMin.GetZ(), box.mMax.GetX(), box.mMax.GetY(), box.mMax.GetZ()};
     return sum(std::as_bytes(std::span(values)));
 }
-// A shape without the balanced() around it.
+// The shape without the wrapper added by balanced().
 struct Bare {
     Shape shape;
     glm::vec3 centre{0};
@@ -120,7 +120,7 @@ struct Bare {
         }
     }
 };
-// What a body is, apart from its shape and from how it moves.
+// The properties of a body, except for its shape and its motion state.
 struct Kept {
     std::uint32_t slot = 0, version = 0;
     std::uint64_t tag = 0, shape = 0;
@@ -129,12 +129,12 @@ struct Kept {
     std::uint16_t layer = 0, material = 0;
     std::uint32_t group = 0;
     float inertia = 1, gravity = 1, drag = 0, spinDrag = 0;
-    float light = 0; // 1 over the mass.
+    float light = 0; // Inverse mass.
     glm::vec3 nimble{0};
     glm::quat axes{1, 0, 0, 0};
     glm::vec3 belt{0};
-    glm::vec3 centre{0}; // How far balanced() moved the centre of the shape. A vehicle does this to its body.
-    Pose at{}; // Of one that stands. The others say where they are with how they move.
+    glm::vec3 centre{0}; // Offset of the centre of mass set by balanced(). Vehicles set it on their body.
+    Pose at{}; // Pose of a static body. Other bodies store theirs in the motion state.
     template <class Each> void each(Each&& f) {
         f(slot), f(version), f(tag), f(shape), f(motion), f(trigger), f(sweep), f(held), f(ways), f(layer), f(material), f(group);
         f(inertia), f(gravity), f(drag), f(spinDrag), f(light), f(nimble), f(axes), f(belt), f(centre), f(at.at), f(at.turn);
@@ -154,8 +154,8 @@ struct Knot { // A joint.
     }
     JPH::Ref<JPH::TwoBodyConstraintSettings> how;
 };
-// What a joint is made of, as its two bodies see it. Jolt could write this too, but reads it only through a list of all
-// its types, whose code would then be in every download.
+// The parameters of a joint relative to its two bodies. Jolt's own serialization needs a factory for all types, which
+// would add unused code to every build.
 JPH::Ref<JPH::TwoBodyConstraintSettings> settingsOf(Tie::Type type) {
     switch (type) {
     case Tie::Type::weld:
@@ -293,7 +293,7 @@ std::vector<std::byte> WorldData::moves() const {
                 system.SaveBodyState(*slot.body, to);
                 to.Write(slot.before), to.Write(slot.now), to.Write(slot.goal), to.Write(slot.driven);
             });
-    const auto constraints = system.GetConstraints(); // They work in this order.
+    const auto constraints = system.GetConstraints(); // In the order of the solver.
     std::unordered_map<const JPH::Constraint*, std::uint32_t> known;
     for (std::uint32_t i = 0; i < ties.size(); ++i)
         if (ties[i].version)
@@ -318,7 +318,7 @@ std::vector<std::byte> WorldData::moves() const {
     write(out, reshaped, reshaped.size());
     return std::move(out.out);
 }
-// Reads all of it and finds a shape for every body before it changes anything.
+// Reads everything and resolves the shape of every body before any change.
 bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint64_t, Body)>& give) {
     const auto no = [&](const std::string& why) {
         report("load() changed nothing. " + why);
@@ -353,13 +353,13 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
         return no("The save has more bodies than this world. Raise Settings::bodies to " + std::to_string(sequence.size()));
 
     std::vector<Shape> shapes(bodies.size());
-    std::vector<std::uint8_t> stays(slots.size()), misses(sequence.size()); // By slot.
+    std::vector<std::uint8_t> stays(slots.size()), misses(sequence.size()); // Indexed by slot.
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const auto& k = bodies[i];
         const auto& slot = slots[k.slot];
         const bool same = slot.version == k.version && slot.tag == k.tag && slot.held == bool(k.held);
         stays[k.slot] = same;
-        if (k.held) { // Its character has the shape. When that is gone, its body stays away.
+        if (k.held) { // The shape belongs to the character. Without the character its body is not restored.
             misses[k.slot] = !same;
             continue;
         }
@@ -373,7 +373,7 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
         if (!fits(shapes[i]))
             shapes[i] = give ? give(k.tag, {k.slot, k.version, owner}) : Shape{};
         if (!shapes[i])
-            return no("The save has a body with the tag " + std::to_string(k.tag) + ", which this world has not or in another shape. Make the same bodies in the same order as then, or give load() the shape for a tag");
+            return no("The save has a body with the tag " + std::to_string(k.tag) + ", which this world does not have or has with another shape. Create the same bodies in the same order, or give load() the shape for the tag");
         if (!fits(shapes[i]))
             return no("The shape for the tag " + std::to_string(k.tag) + " is not the one that the body had when it was saved");
         if (const Bare bare(shapes[i]); bare.centre != k.centre)
@@ -381,9 +381,9 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
     }
     for (std::uint32_t i = 0; i < used; ++i)
         if (slots[i].held && !stays[i])
-            return no("There is a character that was not there when the world was saved. Remove it before");
+            return no("The world has a character that is not in the save. Remove it first");
 
-    // From here on nothing can fail.
+    // No errors are possible below this point.
     std::vector<std::uint32_t> leaving;
     for (std::uint32_t i = 0; i < used; ++i)
         if (slots[i].version && !stays[i])
@@ -415,7 +415,7 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
         const auto id = slot.body->GetID();
         if (!k.held && ShapeAccess::get(slot.shape) != ShapeAccess::get(shapes[i])) {
             slot.shape = shapes[i];
-            slot.body->SetShapeInternal(ShapeAccess::get(slot.shape), false); // The contacts come with the save, so Jolt must not forget them.
+            slot.body->SetShapeInternal(ShapeAccess::get(slot.shape), false); // The contact cache is part of the save and must not be invalidated.
         }
         if (slot.motion != k.motion)
             interface.SetMotionType(id, type(k.motion), JPH::EActivation::DontActivate);
@@ -441,14 +441,14 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
     for (std::uint32_t i = 0; i < used; ++i)
         if (misses[i])
             freeSlots.push_back(i);
-    versions = std::max(versions, newest); // Never back, or an old handle could mean something new.
+    versions = std::max(versions, newest); // Never decreases, so handles from before the load cannot match new objects.
 
     ties.resize(knots.size() + freeKnots.size());
     freeTies = std::move(freeKnots);
     for (auto& k : knots) {
         auto* a = find(k.a);
         auto* b = find(k.b);
-        if (!a || (k.b && !b)) { // It held a character that is gone.
+        if (!a || (k.b && !b)) { // The joint was attached to a character that no longer exists.
             freeTies.push_back(k.slot);
             continue;
         }
@@ -471,7 +471,8 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
     from.Read(blend);
     from.Read(settings.gravity);
     from.Read(origin);
-    // Before the bodies: a character that crouches has another shape, and Jolt counts places from the centre of a shape.
+    // Before the bodies: a crouching character has a different shape, and Jolt positions are relative to the centre of
+    // mass of the shape.
     const auto people = from.count(8);
     for (std::uint32_t i = 0; i < people; ++i) {
         const auto order = from.get<std::uint32_t>();
@@ -486,7 +487,7 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
         bool ShouldRestoreContact(const JPH::BodyID& a, const JPH::BodyID& b) const override { return has(a) && has(b); }
     } const there(*this);
     if (!system.RestoreState(from, &there))
-        report("load() left out some contacts, because Settings::contacts is smaller than when it was saved. Bodies may jump a little");
+        report("load() dropped some contacts, because Settings::contacts is smaller than in the saved world. Stacked bodies can shift");
     for (const auto& k : bodies) {
         if (k.motion == Motion::still)
             continue;
@@ -517,11 +518,11 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
         if (!(name >> 31))
             motors(ties[name], [&](JPH::MotorSettings& motor) { motor.RestoreBinaryState(part); });
     }
-    for (auto* actor : actors) // Vehicles that were made since, on bodies that were there.
+    for (auto* actor : actors) // Actors created after the save on bodies that are part of it.
         if (auto* tie = actor->tie(); tie && !std::ranges::contains(back, tie))
             system.AddConstraint(tie);
     touches = listOf<Touch>(from);
-    resting = true; // The next step looks.
+    resting = true; // Checked again in the next step.
     put = listOf<std::uint32_t>(from);
     reshaped = listOf<std::uint32_t>(from);
     std::erase_if(touches, [&](const Touch& touch) { return !there.has(JPH::BodyID(touch.pair.a)) || !there.has(JPH::BodyID(touch.pair.b)); });
@@ -541,7 +542,7 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
         if (slot.driven || (slot.motion == Motion::driven && !slot.held))
             slot.listed = true, driven.push_back(i);
     }
-    list(); // For who draws now. The next update names them again, for who waits for that.
+    list(); // For a caller that draws before the next update. That update reports the bodies again.
     made = save.made->shapes.empty() ? nullptr : save.made;
     if (!freeSlots.empty() && std::ranges::contains(misses, std::uint8_t(1)))
         made = nullptr;
@@ -557,7 +558,7 @@ Save::Save(std::span<const std::byte> bytes) {
     if (bytes.size() >= head)
         std::memcpy(words, bytes.data(), 8), std::memcpy(&check, bytes.data() + 8, 8), std::memcpy(&first, bytes.data() + 16, 8);
     if (words[0] != mark)
-        out->wrong = "The bytes are no save of a world";
+        out->wrong = "The data is not a saved world";
     else if (words[1] != format)
         out->wrong = "The save is from another version of the engine";
     else if (first > bytes.size() - head || sum(bytes.subspan(16)) != check)
@@ -590,7 +591,7 @@ Save World::save() const {
     const std::unique_lock lock(data->guard);
     Save out;
     if (data->updating) {
-        data->report("save() needs the moment between two updates. This one is empty");
+        data->report("save() was called during an update, so the save is empty. Call it between two updates");
         return out;
     }
     auto all = std::make_shared<Save::Data>();

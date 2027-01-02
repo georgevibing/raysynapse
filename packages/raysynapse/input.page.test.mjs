@@ -153,7 +153,7 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
       devices.post(devices.keyboard, 'Space', 1), devices.advance(0.1), player.update();
       devices.post(devices.keyboard, 'Space', 0), devices.advance(0.1), player.update();
       devices.record(false);
-      const text = devices.recording, played = devices.play(text);
+      const text = devices.recording, complete = !devices.recordingFull, played = complete && devices.play(text);
       let presses = 0;
       for (let i = 0; i < 10 && devices.playing; ++i) devices.advance(0.1), player.update(), (presses += player.presses('jump'));
       const pad = devices.connect({ name: 'Drawn by the page', family: 'nintendo' }), second = devices.actions({ jump: { bindings: ['Pad.south'] } });
@@ -188,7 +188,7 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
     assert.deepEqual(got.errors.map((text) => text.split(':')[0]), [...Array(8).fill('option'), 'disposed', 'disposed'], got.errors.join('\n'));
     assert.match(got.errors.join('\n'), /createDevices takes \{ canvas \}[\s\S]*"jump" has "Spcae"[\s\S]*jump\.type takes 'button'[\s\S]*jump[\s\S]*"jump" needs bindings[\s\S]*mouseTrun\. Did you mean mouseTurn\?[\s\S]*no set "mnu"\. Did you mean menu\?[\s\S]*finite number/);
     assert.deepEqual([got.quiet, got.alive], [[false, false, [0, 0], ''], false]);
-    assert.match(got.problems.join('\n'), /no action "jmp"\. Did you mean jump\?\nstick\(\) was asked about "jump"/);
+    assert.match(got.problems.join('\n'), /no action "jmp"\. Did you mean jump\?\nstick\(\) cannot read "jump"/);
     assert.equal(logs.filter((line) => line.includes('jmp')).length, 1);
   });
 });

@@ -1,6 +1,6 @@
 #pragma once
 
-// The detail of a model that a game leaves on the disk and reads while it plays. Link engine::assets-stream.
+// Model detail that stays in a file and is read at run time. Link engine::assets-stream.
 //
 //   auto town = stage.load(bytesOfTownPack, "town", engine::assets::openPages("models/town.pages"));
 //
@@ -12,11 +12,11 @@
 #include <memory>
 
 namespace engine::assets {
-// Natively a file, read on a thread of its own where the build has threads. Throws std::runtime_error when there is
-// none or when it is something else. In a browser an address as fetch() takes it, relative to the page. It reads parts
-// of the file. From a server that only sends whole files it downloads the file once. What goes wrong there shows in
-// Pipeline::virtualGeometry().error, and the coarser version of the model stays. A browser may keep an old file for a
-// while, so give a new build a new address, for example "town.pages?2".
+// Native builds take a file and read it on a thread where the build has threads. Throws std::runtime_error when the
+// file is missing or is not a .pages file. Browser builds take an address as for fetch(), relative to the page, and
+// request ranges of the file. From a server without range requests the file is downloaded once as a whole. Later errors
+// appear in Pipeline::virtualGeometry().error, and the coarser version of the model stays. A browser may cache the
+// file, so give a new build a new address, for example "town.pages?2".
 [[nodiscard]] std::shared_ptr<render::clusters::Source> openPages(const std::filesystem::path& where);
 
 namespace detail {

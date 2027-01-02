@@ -374,11 +374,11 @@ test('textures that meshes share are stored once', async (t) => {
   outside[3].textures[0] = 9;
   assert.throws(() => writeLevel({ ...level, models: level.models.map((m, i) => ({ ...m, textures: outside[i].textures })) }), /uses a texture the level does not have/);
   const square = { ...level, textures: level.textures.map((x, i) => (i ? x : { ...x, width: 65 })) };
-  assert.throws(() => decodeLevel(writeLevel(square), 'x.level'), /StoneColour has a size, format or byte count/);
+  assert.throws(() => decodeLevel(writeLevel(square), 'x.level'), /StoneColour has an invalid size, format or byte count/);
   if (dumper) {
     writeFileSync(join(dir, 'bad.level'), writeLevel(square));
     const run = () => execFileSync(dumper, ['--dump', join(dir, 'bad.level')], { encoding: 'utf8', stdio: 'pipe' });
-    assert.throws(run, (e) => /StoneColour has a size, format or byte count/.test(e.stderr));
+    assert.throws(run, (e) => /StoneColour has an invalid size, format or byte count/.test(e.stderr));
   }
 });
 
@@ -453,6 +453,20 @@ test('the images of a level that streams leave their large levels in its file on
   }
 });
 
+test('only the length of a level file limits its records', () => {
+  const name = 'n'.repeat(300), still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const { kept, skipped } = readProperties({ [name]: 't'.repeat(5000), list: Array.from({ length: 20 }, (_, i) => i), ...Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`p${i}`, i])) });
+  assert.deepEqual([kept.length, skipped], [302, []]);
+  const level = {
+    name, models: [], lights: [],
+    cameras: Array.from({ length: 4097 }, () => ({ name, type: 'perspective', yfov: 1, znear: 0.5 })),
+    nodes: [{ name, parent: -1, local: still, world: still, model: -1, light: -1, camera: 4096, properties: kept }],
+  };
+  const back = decodeLevel(writeLevel(level), 'large.level');
+  assert.deepEqual([back.cameras.length, back.nodes[0].camera, back.nodes[0].name], [4097, 4096, name]);
+  assert.deepEqual(back.nodes[0].properties, kept);
+});
+
 test('the level file refuses newer versions, unknown features and damage by name, and round trips exactly', () => {
   const level = {
     name: 'Tiny', models: [{ name: 'M', pack: Buffer.from('SCENE002 not read here') }],
@@ -476,6 +490,10 @@ test('the level file refuses newer versions, unknown features and damage by name
   assert.throws(() => decodeLevel(change(12, 8), 'tiny.level'), /unsupported feature bits 0x00000008/);
   assert.throws(() => decodeLevel(change(16, 1), 'tiny.level'), /headerFlags 0x00000001/);
   for (let n = 0; n < bytes.length; ++n) assert.throws(() => decodeLevel(bytes.subarray(0, n), 'tiny.level'), LevelError, `truncated at ${n}`);
+  const models = 24 + bytes.readUInt32LE(20) + 4 + 4; // After the header, the tool revision and the name.
+  assert.equal(bytes.readUInt32LE(models), 1);
+  for (const place of [20, models - 8, models, models + 4, models + 9])
+    for (const value of [0xffffffff, 0x7fffffff]) assert.throws(() => decodeLevel(change(place, value), 'tiny.level'), /truncated/, `the count at ${place}`);
   assert.throws(() => decodeLevel(Buffer.concat([bytes, Buffer.alloc(1)]), 'tiny.level'), /bytes after its last section/);
 });
 

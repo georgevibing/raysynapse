@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The sky of Salt Flats at half its size, 5 MB in place of 19. Behind a person it is out of focus anyway.
+// The sky of Salt Flats at half the resolution, 5 MB instead of 19. Behind the character it is out of focus.
 //
 //   node examples/first-words/author/sky.mjs examples/worlds/flats/evening.hdr out/evening.hdr
 import { readFileSync, writeFileSync } from 'node:fs';

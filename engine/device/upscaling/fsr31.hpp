@@ -32,7 +32,7 @@
 
 namespace engine::gpu::upscaling::fsr31 {
 
-inline constexpr std::string_view version="3.1.6"; // Reported to the game.
+inline constexpr std::string_view version="3.1.6"; // Reported to the application.
 // AMD internal/ffx_fsr3upscaler.cpp:1059–1065, not a zero clear.
 inline constexpr std::array<float,4> resetFrameInfo{-1,1,0,0};
 
@@ -55,7 +55,7 @@ struct alignas(16) Constants {
     float minDisocclusionAccumulation{-1.0f/3};
     std::uint32_t invertedDepth{},reset{},padding0{};
     std::array<std::int32_t,2> sceneAttachmentSize{},padding1{};
-    std::array<float,4> startInfo{}; // padding2 in the shader. After a reset a copy takes the first frameInfo from here.
+    std::array<float,4> startInfo{}; // padding2 in the shader. After a reset a copy initializes frameInfo from here.
 };
 static_assert(sizeof(Constants)==192 && offsetof(Constants,sceneAttachmentSize)==160);
 
@@ -108,7 +108,7 @@ inline constexpr ResourceInfo resourceInfos[]{
 };
 
 enum class BindingKind : std::uint8_t {sampled,storageTexture,readBuffer,writeBuffer,atomicBuffer};
-// `number` is that of Vulkan and a browser, where all bindings are in one group. `place` and `space` are the register on Direct3D 12.
+// `number`: binding on Vulkan and WebGPU, where all bindings are in one group. `place`, `space`: register on Direct3D 12.
 struct Binding { Resource resource; unsigned number,place,space; BindingKind kind; bool filterable{}; };
 constexpr Binding t(Resource r,unsigned n,bool filtered=true){return {r,3+n,n,1,BindingKind::sampled,filtered};}
 constexpr Binding u(Resource r,unsigned n){return {r,12+n,n,2,BindingKind::storageTexture};}

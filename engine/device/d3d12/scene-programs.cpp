@@ -8,8 +8,8 @@ namespace engine::gpu::d3d12 {
 namespace pr = passes::programs;
 using pr::Look;
 namespace {
-// Vertex streams of a program: the scene, thin widths in slot 1, baked light in slot 2, the number of each object in
-// slot 3, because SV_InstanceID does not say which copy is the first. Sky and lamps use their own views in slots 4 and 5.
+// Vertex streams of a program: the scene, thin widths in slot 1, baked light in slot 2, the object index in slot 3,
+// because SV_InstanceID does not include the first instance of a draw. Sky and lamps use their own views in slots 4 and 5.
 std::vector<D3D12_INPUT_ELEMENT_DESC> streams(const D3D12_INPUT_LAYOUT_DESC& scene, bool widths, bool bakedLight) {
     std::vector<D3D12_INPUT_ELEMENT_DESC> out(scene.pInputElementDescs, scene.pInputElementDescs + scene.NumElements);
     const auto add = [&](UINT id, DXGI_FORMAT format, UINT slot, UINT offset) {
@@ -144,7 +144,7 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
         auto& set = table->at(program);
         ahead |= program.look == Look::depth;
         const bool scaled = program.version.scaled;
-        // Few games have a lamp of filterEmissiveSphere with a shader of their own.
+        // Emitters with a host shader are rare, so their pipeline is compiled at the first draw.
         const bool rare = program.look == Look::emitter && program.surface.shader >= 0;
         if (rare || program.version.corners == pr::Corners::clusterLayer) {
             if (scaled)
@@ -154,7 +154,7 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
             continue;
         }
         const auto vertex = load(program.vertex);
-        // The one for an upscaler stands for the entry before it. A worker reads its file when a view asks for it.
+        // The upscaler variant belongs to the preceding entry. A worker loads its shader when a view requests it.
         const auto pixel = scaled || program.pixel.empty() ? nullptr : load(program.pixel);
         auto& sides = program.version.corners == pr::Corners::list ? set.list : set.clusters;
         for (size_t side = 0; side < 2; ++side) {

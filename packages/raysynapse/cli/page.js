@@ -37,7 +37,7 @@
     return { low, high, size: high.map((value, axis) => value - low[axis]), middle: high.map((value, axis) => (value + low[axis]) / 2) };
   };
 
-  /** Everything in the scene with its size and place, and what looks wrong about it. */
+  /** Size, place and likely problems of every object in the scene. */
   const inspect = () => {
     const renderer = main(), { camera } = renderer, eye = camera.position.toArray(), notes = [];
     const things = renderer.objects.filter((object) => object.visible).map((object) => ({ object, name: object.model.name, box: boxOf(object) })).filter(({ box }) => box);
@@ -50,17 +50,22 @@
     const far = (box) => Math.hypot(...box.middle.map((value, axis) => value - eye[axis]));
     const near = things.map((thing) => ({ ...thing, metres: far(thing.box) })).sort((a, b) => a.metres - b.metres);
 
-    // How far each thing is from what lies under it. Only what the camera is near, and never the ground itself.
+    // Gap between each object and the surface below it. Only for objects near the camera, and never for the ground.
     const gaps = new Map(), sunk = new Map(), add = (map, name, entry) => { if (!map.has(name)) map.set(name, []); map.get(name).push(entry); };
     const wide = (box) => Math.max(box.size[0], box.size[2]);
-    // Two trees on the same ground with one crown in the other. Not a mistake, unless one stands in the middle of the other.
+    // Overlapping crowns of two trees on the same ground are intended, unless one trunk is inside the other tree.
     const beside = (a, b) => b && wide(b) < 25 && Math.abs(a.low[1] - b.low[1]) < 0.5 * a.size[1] && Math.hypot(a.middle[0] - b.middle[0], a.middle[2] - b.middle[2]) > 0.15 * wide(b);
-    for (const { object, name, box } of near.slice(0, 400)) {
-      if (wide(box) > 25 || !object.pickable || object.opacity < 1) continue;
+    // A ray tests every triangle of the copies that it crosses. The nearest objects come first, for two seconds of real time.
+    const loose = near.filter(({ object, box }) => wide(box) <= 25 && object.pickable && object.opacity >= 1), began = clock();
+    let checked = 0;
+    for (const { object, name, box } of loose) {
+      if (clock() - began > 2000) break;
+      ++checked;
       const [x, , z] = box.middle, start = box.low[1] + box.size[1] / 2;
       object.pickable = false;
       const down = (y) => renderer.raycast([x, y, z], [0, -1, 0], 500), top = down(box.high[1]);
-      // From the middle, so that what lies inside of a thing does not count. From the top to find what is nearly buried: stones may lie half in the ground.
+      // From the centre, to ignore inner surfaces. From the top, to find nearly buried objects: a stone can be half in
+      // the ground.
       const buried = top && top.position[1] > box.low[1] + box.size[1] * 0.75 && wide(boxOf(top.object) ?? box) >= 25, hit = buried ? top : down(start);
       object.pickable = true;
       if (!hit) continue;
@@ -72,15 +77,19 @@
     for (const { name } of things) total.set(name, (total.get(name) ?? 0) + 1);
     const share = (name, found) => (total.get(name) === 1 ? '' : found.length === total.get(name) ? `, all ${found.length}` : `, ${found.length} of ${total.get(name)}`);
     const worst = (map) => [...map].map(([name, found]) => [name, found.sort((a, b) => b.gap - a.gap)]).sort(([, a], [, b]) => b[0].gap - a[0].gap);
-    // A small gap is a mistake. A large one is a sign, a lamp, a bird, or a mistake: one line has room for all of them.
+    // A small gap is a mistake. A large one can be intended, as for a sign, a lamp or a bird, so those share one line.
     const [high, low] = [worst(gaps).filter(([, found]) => found[0].gap >= 1), worst(gaps).filter(([, found]) => found[0].gap < 1)];
     for (const [name, found] of low.slice(0, 5)) notes.push(`${name} floats ${found[0].gap} m above ${found[0].above} at [${found[0].at}]${share(name, found)}`);
+    if (low.length > 5) notes.push(`${low.length - 5} more models float less than 1 m above something`);
     if (high.length) notes.push(`High in the air, fine for what hangs or flies: ${high.slice(0, 6).map(([name, found]) => `${name} (${number(found[0].gap, 1)} m)`).join(', ')}${high.length > 6 ? ` and ${high.length - 6} more` : ''}`);
-    for (const [name, found] of worst(sunk).slice(0, 5)) notes.push(`${name} is ${found[0].gap} m deep in ${found[0].above} at [${found[0].at}]${share(name, found)}`);
+    const deep = worst(sunk);
+    for (const [name, found] of deep.slice(0, 5)) notes.push(`${name} is ${found[0].gap} m deep in ${found[0].above} at [${found[0].at}]${share(name, found)}`);
+    if (deep.length > 5) notes.push(`${deep.length - 5} more models are deep in something`);
+    if (checked < loose.length) notes.push(`Only the ${checked} nearest of ${loose.length} objects were checked for gaps, which took 2 s. Move the camera to check others`);
 
-    // Two flat tops at the same height flicker.
-    const flat = things.filter(({ box }) => box.size[1] < 0.5 && wide(box) > 1).slice(0, 300), fights = new Set();
-    for (let i = 0; i < flat.length && fights.size < 3; ++i) for (let j = i + 1; j < flat.length && fights.size < 3; ++j) {
+    // Coplanar top faces flicker. In the order of their low x, each surface meets only the next ones that begin before it ends.
+    const flat = things.filter(({ box }) => box.size[1] < 0.5 && wide(box) > 1).sort((a, b) => a.box.low[0] - b.box.low[0]), fights = new Set();
+    for (let i = 0; i < flat.length && fights.size < 3; ++i) for (let j = i + 1; j < flat.length && fights.size < 3 && flat[j].box.low[0] < flat[i].box.high[0]; ++j) {
       const [a, b] = [flat[i].box, flat[j].box], over = [0, 2].map((axis) => Math.min(a.high[axis], b.high[axis]) - Math.max(a.low[axis], b.low[axis]));
       if (Math.abs(a.high[1] - b.high[1]) < 0.0015 && over[0] > 0.2 && over[1] > 0.2) fights.add(`${flat[i].name} and ${flat[j].name} have their tops at the same height, ${number(a.high[1], 3)} m, and will flicker. Move one by 0.01 m`);
     }
@@ -93,7 +102,7 @@
       if (object.model.animated && (box.size[1] < 0.2 || box.size[1] > 12)) notes.push(`${name} is ${number(box.size[1], 3)} m tall. A person is about 1.75 m. Set its scale`);
       if (!box.middle.every(Number.isFinite)) notes.push(`${name} has a place that is not a number`);
     }
-    for (const [key, count] of places) if (count > 1) { notes.push(`${count} copies of ${key.split('@')[0]} are in the same place`); if (notes.length > 24) break; }
+    for (const [key, count] of places) if (count > 1) notes.push(`${count} copies of ${key.split('@')[0]} are in the same place`);
 
     const inView = near.filter(seen), inside = near.find(({ object, box }) => object.pickable && !object.model.animated && wide(box) < 25 && box.low.every((value, axis) => value < eye[axis] && eye[axis] < box.high[axis]));
     if (!things.length) notes.push('The scene is empty');
@@ -111,11 +120,11 @@
     return {
       quality, size: [width, height], camera: { position: list(eye), target: list(camera.target.toArray()), direction: list(camera.direction), fov: number(camera.fov, 3) },
       sun: { direction: list(lighting.direction), radiance: list(lighting.radiance) }, fog: number(effects.fog.extinction, 4), exposure: exposure ?? undefined,
-      copies: things.length, inView: inView.length, models: [...groups.values()], stats: scene, lights, temporal: temporal?.technique, notes: notes.slice(0, 25),
+      copies: things.length, inView: inView.length, models: [...groups.values()], stats: scene, lights, temporal: temporal?.technique, notes: notes.length > 25 ? [...notes.slice(0, 24), `${notes.length - 24} more notes were left out`] : notes,
     };
   };
 
-  /** Where to stand for a named view of what the camera looks at. */
+  /** Camera position for a named view of the current target. */
   const stand = (view) => {
     const renderer = main(), { camera } = renderer, eye = camera.position.toArray();
     if (typeof view === 'object') return { position: view.position, target: view.target ?? [0, 1, 0], fov: view.fov ?? camera.fov };
@@ -140,7 +149,7 @@
       if (renderer && !steady) steady = true, renderer._inside.steady(level);
       return { canvas: !!document.querySelector('canvas'), renderer: !!renderer, busy: renderer ? renderer._inside.busy() : true, begun: !!renderer?._inside.begun(), text: document.body?.innerText.trim().slice(0, 400) ?? '' };
     },
-    /** From now on time moves only with `step`. */
+    /** From here on time advances only with `step`. */
     hold() { if (!held) { at = now(); held = true; } },
     /**
      * Play this many frames, `seconds` apart, as fast as the graphics card can. The game runs in each one. Every sixth is drawn, and the
@@ -184,7 +193,7 @@
       return found;
     },
     async profile(milliseconds) {
-      // Real time again, because the page draws by itself here.
+      // Return to real time, because the page draws in its own loop here.
       const { profiler } = main();
       ahead = now() - clock();
       held = false;

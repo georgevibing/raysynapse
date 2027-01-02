@@ -1,4 +1,4 @@
-// The version of an animated mesh that shadow rays meet.
+// Selection of the mesh version for ray-traced shadows of animated meshes.
 #include "ray-versions.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -46,7 +46,7 @@ void reach() {
     forward.sun({0, .1f, 1});
     require(forward.pixels(behind) > 3 * METRE / 10, "The shadow of a body behind the camera counts where it comes into view");
 
-    // A lamp throws an error larger the further it falls.
+    // The projected error of a lamp shadow grows with the distance behind the caster.
     const auto beside = ball({0, 1.7f, -10});
     auto lamp = view();
     lamp.lamp({0, 1.7f, -11}, 5); // One metre behind the body, so the shadow comes four metres towards the camera.
@@ -69,7 +69,7 @@ void choice() {
         versions.choose(one, 0, cut);
         return versions.level(0);
     };
-    const auto rest = [&](double pixels) { // What the frames before needed fades.
+    const auto rest = [&](double pixels) { // Requirements of earlier frames decay.
         for (int i = 0; i < 99; ++i)
             (void)frame(pixels);
         return frame(pixels);
@@ -95,7 +95,7 @@ void choice() {
     require(alone({.id = 0, .triangles = 9, .pixels = 1}) == 0, "A mesh without versions keeps its triangles");
 }
 
-// A mesh that is large in the picture keeps every triangle, whatever its versions are off by.
+// A mesh that covers a large part of the view keeps full detail, independent of the error of its versions.
 void close() {
     RayVersions versions;
     const auto frame = [&](double metre) {
@@ -172,7 +172,7 @@ void budget() {
     while (frame(255, false))
         require(++frames < 8, "All of them change within eight frames");
     require(versions.level(0) == 2, "In the end all have changed");
-    // A camera that jumps without a cut needs finer versions of all. They come first, and simpler ones wait.
+    // A camera jump without a cut requires finer versions of all meshes. These take precedence over simpler ones.
     int late = 0;
     for (std::uint64_t built = 1; built; ++late) {
         built = frame(1100, false);
@@ -183,7 +183,7 @@ void budget() {
     for (int i = 0; i < 99; ++i)
         (void)frame(100, false);
     require(versions.level(0) == 3, "All are simple again");
-    // A cut has no time for that.
+    // A cut changes all versions in the same frame.
     (void)frame(1100, true);
     require(versions.level(0) == 0 && versions.level(MANY - 1) == 0, "After a cut each has its version at once");
     for (int i = 0; i < 60; ++i)

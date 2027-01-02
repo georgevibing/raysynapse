@@ -86,12 +86,12 @@ struct SkinRun {
     bool operator==(const SkinRun&) const = default;
 };
 
-// What a frame reads of the tail: everything, or these vertices. Sorted runs that do not touch.
+// Vertices of the tail that a frame reads: all, or sorted and disjoint runs.
 struct SkinNeed {
     bool all = true;
     std::vector<SkinRun> runs;
-    // Put the runs in order and join those with at most `gap` vertices between them. One run costs
-    // more than a few vertices that nobody reads.
+    // Sorts the runs and merges those with at most `gap` vertices between them, because a separate run costs
+    // more than a few unused vertices.
     static void join(std::vector<SkinRun>& runs, std::uint32_t gap = 0) {
         std::erase_if(runs, [](const SkinRun& run) { return !run.count; });
         std::ranges::sort(runs, {}, &SkinRun::first);
@@ -106,7 +106,8 @@ struct SkinNeed {
         if (!runs.empty())
             runs.resize(last + 1);
     }
-    // Add what `runs` has inside `other` to `in`, and the rest to `out`. Both lists are joined ones.
+    // Splits `runs` by `other`: appends the common part to `in` and the rest to `out`. Both inputs must be
+    // sorted and merged.
     static void split(std::span<const SkinRun> runs, std::span<const SkinRun> other, std::vector<SkinRun>* in,
                       std::vector<SkinRun>* out) {
         std::size_t k = 0;
@@ -291,9 +292,10 @@ class Skinning {
         const SkinRun all{0, static_cast<std::uint32_t>(rest.size())};
         return reshape(actor, rest, std::span(&all, rest.empty() ? 0 : 1));
     }
-    // The same where only these vertices differ from the last shape, for example those of a face. `runs` counts from
-    // the first vertex of the actor, in order and without overlap. Only they are read and sent to the device, and
-    // `rest` still has a place for every vertex. Keep to the same runs: the first call with others reads the actor whole.
+    // The same if only some vertices differ from the previous shape, for example those of a face. `runs` is
+    // relative to the first vertex of the actor, sorted and disjoint. Only these vertices are read and
+    // uploaded, but `rest` must have the full size. Repeated calls should use the same runs, because a change
+    // of the runs reads the whole actor.
     bool reshape(std::size_t actor, std::span<const Vertex> rest, std::span<const SkinRun> runs) {
         if (!alive(actor))
             return false;
@@ -328,7 +330,7 @@ class Skinning {
                     }
             }
         };
-        if (a.others.empty() || !std::ranges::equal(a.part, runs)) { // The bounds of what these runs leave alone.
+        if (a.others.empty() || !std::ranges::equal(a.part, runs)) { // Bounds of the vertices outside the runs.
             a.part.assign(runs.begin(), runs.end());
             a.others.assign(a.joints, {glm::vec3(std::numeric_limits<float>::max()), glm::vec3(-std::numeric_limits<float>::max())});
             std::uint32_t from = 0;
@@ -347,19 +349,18 @@ class Skinning {
         }
         return true;
     }
-    // Forget the actor's earlier pose, for example after it jumped to another place or was
-    // hidden for a while. Its next frame is drawn without motion. False for no actor.
+    // Discards the previous pose of an actor, for example after a teleport. Its next frame has no motion
+    // vectors. Returns false for an unknown actor.
     bool restart(std::size_t actor) {
         if (!alive(actor))
             return false;
         cast[actor].born = ++layout_;
         return true;
     }
-    // Stop or continue posing an actor. Pass false while no draw shows it, for example for a
-    // hidden copy or a level of detail that is not in use. The device then skips its vertices,
-    // which keep the last pose they had. Every actor starts shown. Pass true before its draws
-    // appear again: the next frame poses it without motion, as after restart(). False for no
-    // actor.
+    // Enables or disables the skinning of an actor. Disable it while no draw uses the actor, for example for
+    // a hidden copy or an unused level of detail. Its vertices then keep the last pose. Actors start enabled.
+    // Enable it before its draws are visible again: the next frame has no motion vectors, as after restart().
+    // Returns false for an unknown actor.
     bool show(std::size_t actor, bool shown = true) {
         if (!alive(actor))
             return false;
@@ -372,9 +373,9 @@ class Skinning {
             a.born = layout_;
         return true;
     }
-    // After the tail moved or grew in the scene. Actors keep their place relative to the
-    // start of the tail, so moving the whole tail up to make room for static meshes needs
-    // nothing else. add() calls it. Throws when live actors no longer fit.
+    // Call after the tail was moved or resized in the scene. Actors keep their offset within the tail, so
+    // moving the whole tail to make room for static meshes needs no other call. Called by add(). Throws if
+    // live actors no longer fit.
     void follow() {
         if (!editable_)
             throw std::logic_error("A fixed skinning setup cannot follow a changed tail");
@@ -502,8 +503,8 @@ class Skinning {
                 emit(change.first, change.count);
         return true;
     }
-    // The vertices to pose, in order: the whole tail, or what the shown actors own as soon as
-    // one is hidden. Neighbours are joined. Replaces the contents of `out`.
+    // The vertices to skin, in order: the whole tail, or those of the enabled actors if one is disabled.
+    // Adjacent ranges are merged. Replaces the contents of `out`.
     void runs(std::vector<SkinRun>& out) const {
         out.clear();
         if (std::ranges::none_of(cast, [](const Actor& a) { return a.alive && !a.shown; })) {
@@ -516,15 +517,15 @@ class Skinning {
                 out.push_back({a.first, a.count});
         SkinNeed::join(out);
     }
-    // Adds the shown actors that reshape() has changed. Their motion comes from their last positions, so
-    // they are posed whole.
+    // Adds the enabled actors that reshape() has changed. Their motion is based on the last output, so they
+    // are skinned completely.
     void reshaped(std::vector<SkinRun>& out) const {
         for (const auto& a : cast)
             if (a.alive && a.shown && a.reshaped)
                 out.push_back({a.first, a.count});
     }
-    // Adds the shown actors that took another shape after layout value `since` and were there
-    // before. The old joints cannot tell where their vertices were.
+    // Adds the enabled actors that were present before and changed their shape after layout value `since`.
+    // The previous palette alone does not give their previous positions.
     void reshaped(std::vector<SkinRun>& out, std::uint64_t since) const {
         for (const auto& a : cast)
             if (a.alive && a.shown && a.reshaped > since && a.born <= since)
@@ -720,9 +721,9 @@ class Skinning {
         const void* identity{};
         std::uint64_t born{};
         bool alive{}, shown{true};
-        std::uint64_t reshaped{}; // The layout() value of its last new shape. Zero for none.
-        std::vector<SkinRun> part{}; // What the last reshape() could change,
-        std::vector<Box> others{};   // and the bounds of its other vertices by joint.
+        std::uint64_t reshaped{}; // layout() value of the last reshape(). Zero for none.
+        std::vector<SkinRun> part{}; // Runs of the last reshape(),
+        std::vector<Box> others{};   // and the bounds of all other vertices by joint.
     };
     struct Rows {
         std::uint32_t base, count;
@@ -887,9 +888,8 @@ class Skinning {
 };
 
 namespace detail {
-// A fixed cast can change shape but cannot grow its vertex or joint tables.
-// Only an editable cast benefits from spare capacity. Keep the requested count
-// intact for the caller's device-limit check, even on an unsupported adapter.
+// A fixed setup can change shapes but not its vertex or joint counts, so only an editable one benefits from
+// spare capacity. The requested count is kept for the caller's device limit check.
 constexpr std::size_t skinCapacity(std::size_t count, std::size_t held, bool editable,
                                    std::size_t minimum, std::size_t limit) {
     if (count <= held)
@@ -999,15 +999,14 @@ class SkinHistory {
         std::span<const float> prior;   // same size for palette motion, else empty
         bool readPosed = false;         // every run uses its last submitted position in place of prior rows
         std::span<const SkinRun> runs;  // what to pose, never empty with dispatch
-        std::size_t kept = 0;           // so many runs at the front use their last submitted position
+        std::size_t kept = 0;           // number of leading runs that use their last submitted position
     };
 
     // Throws std::invalid_argument when `job` does not describe `setup`.
-    // Rows stay valid until the next plan(). With `need` only the vertices that it names are
-    // posed. The others keep an old pose, so nothing may read them. The last position of a
-    // vertex comes from the old rows, which know nothing of a new shape. With `shapes` it comes
-    // from the last output where an actor has changed its shape, and with `retained` everywhere.
-    // Both need an output that still holds the last posed frame.
+    // Rows stay valid until the next plan(). With `need` only the listed vertices are skinned, and the others
+    // must not be read. Previous positions are computed from the previous palette, which does not account for
+    // a new shape. `shapes` takes them from the last output for actors with a new shape, and `retained` for
+    // all. Both require an output that still holds the last frame.
     [[nodiscard]] Plan plan(const Skinning& setup, const SkinProfile& job, bool reset, bool retained = false,
                             const SkinNeed* need = nullptr, bool shapes = false) {
         if (job.count != setup.vertices() || job.joints != setup.joints() || job.motion > 1)
@@ -1030,7 +1029,7 @@ class SkinHistory {
         if (!job.count || !size)
             return {};
         setup.runs(runs);
-        if (runs.empty()) // Everybody is hidden. Whoever is shown again starts without motion.
+        if (runs.empty()) // All actors are disabled. An actor that is enabled again starts without motion.
             return {};
         if (need && !need->all) {
             wanted = need->runs;
@@ -1063,12 +1062,13 @@ class SkinHistory {
         pendingRevision = setup.revision();
         pendingLayout = setup.layout();
         wanted = runs;
-        if (runs.empty()) // Nobody looks. The pose still counts as the last one of the next frame.
+        if (runs.empty()) // No vertices are read. The pose still becomes the previous pose of the next frame.
             return {};
         if (!job.motion)
             return {true, next, {}, false, runs};
         const auto earlier = primed && !reset ? std::span<const float>(last) : std::span<const float>(next);
-        // What the last frame posed is still in the output. The rest takes its last place from the rows.
+        // Vertices of the last frame are still in the output. The others compute their previous position from
+        // the palette.
         posed.clear();
         if (readPosed) {
             posed = held;
@@ -1115,10 +1115,10 @@ class SkinHistory {
     const Skinning* owner{};
     std::vector<float> last, next; // committed pose, planned pose
     std::vector<SkinRun> runs, shown, wanted;
-    std::vector<SkinRun> held;  // What the output has of the last committed pose.
-    std::vector<SkinRun> posed; // The part of it that this frame reads.
+    std::vector<SkinRun> held;  // Vertices in the output with the last committed pose.
+    std::vector<SkinRun> posed; // The part of `held` that this frame reads.
     std::uint64_t revision{}, pendingRevision{}, layout{}, pendingLayout{};
     Pending pending = Pending::none;
-    bool primed{}, settled{}, more{}; // `more` adds vertices to a pose that stays.
+    bool primed{}, settled{}, more{}; // `more` adds vertices to an unchanged pose.
 };
 } // namespace engine::render

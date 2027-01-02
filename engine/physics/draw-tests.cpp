@@ -123,7 +123,7 @@ void joints() {
     check(lines(Slider{.lowest = -1, .highest = 1}).lines(limit) == 7, "A slider shows both ends");
     check(lines(Rope{.a = {0, 2.5f, 0}, .b = {0, 1.5f, 0}}).lines(tie) >= 6, "A rope");
     check(lines(Limb{.at = {0, 2, 0}}).lines(limit) == 24 + 4, "A limb shows its cone");
-    // One that carries a tonne and may carry just as much turns red.
+    // A joint loaded up to its limit is drawn red.
     World hung(rules());
     const auto heavy = hung.add(crate, {.at = {0, 2, 0}, .mass = 1000});
     hung.join(heavy, {}, Pin{{0, 2.5f, 0}}, {.force = 11000});

@@ -277,7 +277,7 @@ void follows() {
     view.frames(2);
 }
 
-// Nobody knows what a view needs before it has looked. A loading screen that waits for 0 must not open that early.
+// The needed levels are unknown until a view has visited every draw. `waiting` must not be 0 before that.
 void begins() {
     const auto file = std::make_shared<Memory>();
     stage::Stage stage;
@@ -292,7 +292,7 @@ void begins() {
         check(sharp(), "The state says that nothing waits, and the image is blurred");
     };
     const auto wall = stage.load(square(streamed(file, 1024, 3, render::Format::srgb8, 1), 1, 1), "wall");
-    // Seven more copies far away. All of them wear the image, and a view looks at one of eight draws in a frame.
+    // Seven more distant copies. All of them use the image, and a view visits one of eight draws in a frame.
     for (int i = 0; i < 7; ++i)
         (void)stage.spawn(wall, glm::translate(glm::mat4(1), {0, 0, -400}));
     (void)stage.spawn(wall);
@@ -303,7 +303,7 @@ void begins() {
     view.frames(1);
     check(stage.images().waiting == 1, "It counts from the first frame on");
     until([&] { return shown(stage, wall).width == 1024; });
-    // One that is on the stage later than in memory, and one that nobody ever sees.
+    // One is spawned later than it is loaded, and one is never visible.
     const auto door = stage.load(square(streamed(file, 1024, 3, render::Format::srgb8, 2), 1, 1), "door");
     const auto spare = stage.load(square(streamed(file, 1024, 3, render::Format::srgb8, 3), 1, 1), "spare");
     view.frames(1);
@@ -430,7 +430,7 @@ void limits() {
             check(shown(stage, model).width == 512, "Budget::editBytes chooses the finest level");
         check(view.device.mostBytes <= budget.editBytes && !stage.images().waiting, "No edit is larger than it");
     }
-    // Clothes change while the images that stream fill the budget.
+    // Materials change while the streamed images fill the budget.
     stage::Budget budget;
     budget.textureBytes = 6ull << 20;
     stage::Stage stage(budget);
@@ -476,7 +476,7 @@ void refusals() {
     check(threw, "An edit of the host still throws");
     view.frames(200);
     check(stage.loaded(plain) && shown(stage, model).width == 1024, "And arrives with the next one");
-    // One level that never comes holds nobody else up.
+    // A level that fails permanently does not block the others.
     stage::Budget budget;
     budget.textureBytes = 1ull << 30;
     stage::Stage crowd(budget);

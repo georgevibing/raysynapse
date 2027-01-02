@@ -5,7 +5,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync, rmSync } f
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-/** A problem that the person or agent at the keyboard can solve. `fix` says how. */
+/** An error that the caller can fix. `fix` says how. */
 export class Trouble extends Error {
   constructor(message, fix = '') {
     super(message);
@@ -19,7 +19,7 @@ const inFolders = (base, match, inside) => {
   return readdirSync(base).filter((name) => match.test(name)).sort((a, b) => number(b) - number(a)).flatMap((name) => inside.map((path) => join(base, name, path)));
 };
 
-/** Every place where a browser with WebGPU usually is, best first. */
+/** Usual install locations of browsers with WebGPU, best first. */
 export function browsers(env = process.env, platform = process.platform, home = homedir()) {
   const named = [env.RAYSYNAPSE_BROWSER, env.CHROME_PATH, env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, env.PUPPETEER_EXECUTABLE_PATH].filter(Boolean);
   if (platform === 'darwin') {
@@ -41,7 +41,7 @@ export function browsers(env = process.env, platform = process.platform, home = 
     ...inFolders(join(home, '.cache/puppeteer/chrome'), /^linux/, ['chrome-linux64/chrome'])];
 }
 
-/** Whether Linux gives this user a graphics card. Other systems always have one that a browser can use. */
+/** Whether this user can access the GPU on Linux. Other systems always allow it. */
 export function graphicsCard(platform = process.platform, folder = '/dev/dri') {
   if (platform !== 'linux') return true;
   try {
@@ -157,7 +157,7 @@ async function page({ send, listeners }, { width, height, script = '' }) {
   handlers.set('Network.responseReceived', ({ response }) => { if (response.status >= 400 && !/favicon\.ico/.test(response.url)) note(wrong, `${response.status} for ${response.url}`); });
   handlers.set('Network.loadingFailed', ({ requestId, errorText, canceled }) => { if (!canceled && errorText !== 'net::ERR_ABORTED') note(wrong, `${errorText} for ${addresses.get(requestId) ?? 'a file'}`); });
   handlers.set('Inspector.targetCrashed', () => note(wrong, 'The page crashed'));
-  // A dialog stops the page. Nobody is here to answer it.
+  // A dialog blocks the page, so accept it at once.
   handlers.set('Page.javascriptDialogOpening', ({ message }) => { note(said, `dialog: ${message}`); void call('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); });
   listeners.add((message) => { if (message.sessionId === sessionId) handlers.get(message.method)?.(message.params); });
   await Promise.all(['Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable'].map((method) => call(method)));

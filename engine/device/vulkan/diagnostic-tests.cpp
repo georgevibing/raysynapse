@@ -47,16 +47,16 @@ void missingPrograms() {
             (void)gpu::vk::shader(VK_NULL_HANDLE, file);
         } catch (const std::runtime_error& error) {
             const std::string_view text = error.what();
-            return text.starts_with(reason) && text.contains("engine-absent-ps.spv");
+            return text.starts_with("The shader file ") && text.contains("engine-absent-ps.spv" + std::string(reason));
         }
         return false;
     };
     std::filesystem::remove(file);
-    require(refused("Missing or invalid Vulkan shader"), "A program that was not staged was not refused by name");
+    require(refused(" is missing"), "A program that was not staged was not refused by name");
     std::ofstream(file, std::ios::binary) << "";
-    require(refused("Missing or invalid Vulkan shader"), "An empty program was not refused by name");
+    require(refused(" has 0 bytes"), "An empty program was not refused by name");
     std::ofstream(file, std::ios::binary) << "Not SPIR-V, 24 bytes ...";
-    require(refused("Could not read SPIR-V"), "A program of another format was not refused by name");
+    require(refused(" has 24 bytes"), "A program of another format was not refused by name");
     std::filesystem::remove(file);
 }
 

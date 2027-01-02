@@ -654,7 +654,7 @@ Still models had the same fault before this work, and more than first frames cha
 A build that refuses named buffers played the shots `near`, `stream` and one with 400 still models beside the body, with the debug layer. A buffer was refused from the start, for a while, or once the scene had grown.
 
 - **The picture is there in every case.** With a buffer refused for good it is the picture of the simpler versions, byte for byte. If the memory comes back, clusters draw again after the pause.
-- **The state says why.** `reason` is "The graphics card has too little free memory for clusters", and `occlusionCulling().reason` says the same for culling.
+- **The state says why.** `reason` is "The GPU has too little free memory for clusters", and `occlusionCulling().reason` says the same for culling.
 - **More objects than the first list takes**, without memory for a longer one, now draw from their simpler versions. The first version of this work threw there, as it did when only shadow pages drew clusters. No log of that throw was kept. What is shown is that this path is gone.
 - **Without upload memory a frame fails.** That is main memory and not the card's. `draw` throws before the frame opens its list, the last picture stays, and the next frame draws the simpler versions.
 - **Pieces that stream** stay coarse while the pool cannot grow.

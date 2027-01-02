@@ -1,7 +1,7 @@
 // Quality::sky: a panorama behind the scene. See docs/sky.md.
 // The triangle lies on the far plane and draws where no surface has written depth. It gives the
-// background a colour and a motion of its own, so edges, glass, bloom and history treat it as a
-// surface very far away. A reversed depth buffer has its far plane at 0.
+// background a colour and a motion of its own, so edges, glass, bloom and history treat it as a very distant surface. A
+// reversed depth buffer has its far plane at 0.
 #include "types.slang"
 #include "constants.slang"
 #ifdef UPSCALE_ATMOSPHERE
@@ -26,15 +26,15 @@ struct Sky { uint reversed; };
 ConstantBuffer<Sky> sky : register(b1);
 #endif
 static const float SKY_PI=3.14159265359;
-// Axial depth in metres for what compares surfaces. It fits the half-float motion target.
+// Axial depth in metres for depth comparisons. It fits the half-float motion target.
 static const float SKY_DEPTH=60000.;
 
 struct SkyVarying {
     float4 position:SV_Position;
     float3 direction:DIRECTION;
 };
-// A direction d lands at x=dot(row0,d)/dot(row3,d), and likewise y. Solve for d. The rows of the
-// projection leave the position of the camera out, so nothing is lost far from the origin.
+// A direction d is at x=dot(row0,d)/dot(row3,d), and likewise y. Solve for d. The rows of the projection do not contain
+// the position of the camera, so precision does not depend on the distance from the origin.
 SkyVarying vsSky(uint id:SV_VertexID) {
 #ifdef WEB
     bool reversed=id>=3u; // The draw starts at vertex 3.
@@ -66,7 +66,7 @@ SkyResult psSky(SkyVarying i) {
 #else
     float width,height,levels;
     skyPicture.GetDimensions(0,width,height,levels);
-    // One level for the angle a pixel covers. The step of longitude at the seam plays no part.
+    // The level for the angle of a pixel. The jump of longitude at the seam is excluded.
 #ifdef ENGINE_EXPERIMENTAL_VULKAN
     // Slang 2026.24 raises this entry point to SPIR-V 1.4 for ddx/ddy.
     // Emit the same fragment derivatives directly for Vulkan 1.1.

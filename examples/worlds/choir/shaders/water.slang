@@ -50,7 +50,7 @@ void waterSurface(MaterialInput i, float2 slope, inout MaterialSurface s) {
     float curtain = smoothstep(.55, .05, abs(r - 4.4));
     foam += curtain * shed * smoothstep(.52, .8, noise(float3(p * 7, t * 3)) * .6 + noise(float3(p * 17, t * 5)) * .5) * .5;
     float3 view = normalize(i.parameters.xyz - i.position);
-    // Far away the steepest waves hide behind others.
+    // In the distance the steepest waves are hidden behind others.
     float far = length(i.parameters.xyz - i.position);
     slope *= lerp(1, .55, saturate(far / 40));
     float3 n = normalize(float3(-slope.x, 1, -slope.y));

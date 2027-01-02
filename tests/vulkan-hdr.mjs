@@ -36,7 +36,7 @@ function linear(image, scale) {
 
 // A native HDR window blends in linear light. The canvas of a browser holds sRGB codes and blends those, as in SDR, so a
 // half transparent colour looks darker there. See the HUD in docs/hdr-display.md. `image.blends(x, y)` names the codes
-// from 0 to 1 below and above such a colour as [under, over]. This turns the native picture into the one of a browser.
+// from 0 to 1 below and above such a colour as [under, over]. Converts a native image to the blending of a browser.
 export function blendInCodes(image) {
   const data = Uint8Array.from(image.data);
   for (let i = 0; i < data.length; i += 4) {
@@ -49,7 +49,7 @@ export function blendInCodes(image) {
   }
   return {...image, data};
 }
-// What half of `over` leaves on `under`, in codes from 0 to 255.
+// `over` blended onto `under` with an alpha of 0.5, in codes from 0 to 255.
 export const half = (under, over, browser) => under.map((code, i) => browser
   ? Math.round(255 * (code + over[i]) / 2) : encode((decode(code) + decode(over[i])) / 2));
 
@@ -99,12 +99,10 @@ export function checkHdr(load, compare, checkPixel, edge, layers, toggled, brows
   console.log('Checked five raw scRGB maps, paper white, HDR clipping and the SDR feed');
 }
 
-// The display stores binary16, so two APIs may part by one step at this magnitude. After the focus blur a few values part
-// by more. Measured on 31 December 2026 on an RTX 4090, Vulkan against Direct3D 12: 7 of 165,888 values differ, 6 by one
-// step and 1 by two. The scene without the blur, its resized copy and both pictures with an interface are equal in every
-// value, so the difference comes from the programs of the blur. Which of their operations rounds it is not known.
-// These limits are for native APIs. The canvas of a browser holds sRGB codes as half floats, so its values are compared
-// as such codes, and each may part by one step. Colours that were blended there are compared in the PNG alone.
+// Captures are binary16, so values of two native APIs may differ by one step. The focus blur rounds differently in the
+// DXIL and SPIR-V programs, so a few of its values may differ by two steps. Vulkan and Direct3D 12 differ in 7 of
+// 165,888 values on an RTX 4090. The canvas of a browser holds sRGB codes as half floats, so its values are compared as
+// codes, with a tolerance of one step. Blended colours are compared in the PNG only.
 const focused = {steps: 2, most: 16};
 
 const step = value => 2 ** Math.max(-24, Math.floor(Math.log2(value)) - 10);

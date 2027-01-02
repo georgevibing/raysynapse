@@ -132,9 +132,11 @@ class Game {
     void draw(Display& device, unsigned width, unsigned height, float renderScale = 1);
     // The Pipeline draws the scene at two thirds of an image and rebuilds the rest from earlier
     // frames. An image of 1.5 times the window gives the scene the window's own size. All views
-    // together stay below imagePixels, where the floor's mirror fits its 128 MiB. A larger
-    // window or scale therefore costs no more, and the image is stretched to it.
+    // together stay below imagePixels, where the floor's mirror fits the 128 MiB that a browser
+    // gives it. A larger window or scale therefore costs no more, and the image is stretched to it.
     static constexpr std::uint64_t imagePixels = 5'600'000;
+    // The same bound for the forward renderer, which has no history and no mirror.
+    static constexpr std::uint64_t forwardPixels = std::uint64_t(1) << 25;
     static constexpr unsigned feedWidth = 320, feedHeight = 240;
     static constexpr std::uint64_t feedPixels = std::uint64_t(feedWidth) * feedHeight;
     // The lighter look stops at an image of 1920 x 1080, with a scene of 1280 x 720 behind it.
@@ -149,9 +151,10 @@ class Game {
         return window ? float(std::min(1.5, std::sqrt(double(imageBudget(simple)) / window))) : 1.f;
     }
     // HDR, motion, depth, colour history and display take 40 bytes per pixel, screen reflections
-    // 14 and the mirrored floor 24. Keep both camera layouts only if that fits the 768 MiB target
-    // limit. The renderer adds the finer smoothing history, or draws the split view's floor from
-    // the screen instead of the mirror, as far as memory allows. The adapter decides the last MiB.
+    // 14 and the mirrored floor 24. Keep both camera layouts only if that fits the 768 MiB that every
+    // device allows for render targets. The renderer adds the finer smoothing history, or draws the
+    // split view's floor from the screen instead of the mirror, as far as memory allows. The adapter
+    // decides the last MiB.
     static constexpr std::uint64_t bytesPerPixel = 78, targetLimit = std::uint64_t(768) << 20;
     // Size one nonempty viewport. Reserve the monitor before dividing the rest
     // between the two cameras. The HUD and camera lens use the original extent.
@@ -159,12 +162,10 @@ class Game {
     [[nodiscard]] static engine::gpu::RenderTarget viewImage(unsigned width, unsigned height, float scale,
                                                              bool split, bool simple = false) {
         constexpr bool rebuilt = std::is_same_v<Display, engine::gpu::Pipeline>;
-        const auto budget = rebuilt ? imageBudget(simple) : engine::gpu::maxTargetPixels - feedPixels;
+        const auto budget = rebuilt ? imageBudget(simple) : forwardPixels - feedPixels;
         const auto share = split ? budget / 2 : budget;
-        if (rebuilt) // Up to 3 times the window. scaledTarget takes up to 2, so start from twice the size.
-            return engine::gpu::scaledTarget(2 * width, 2 * height,
-                                             .5f * scale * detail(split ? 2 * width : width, height, simple),
-                                             8192, share).value();
+        if (rebuilt)
+            scale *= detail(split ? 2 * width : width, height, simple);
         return engine::gpu::scaledTarget(width, height, scale, 8192, share).value();
     }
     // Reserve the monitor and both layouts only if they fit at full requested quality.
@@ -186,7 +187,7 @@ class Game {
         std::uint64_t total = 0;
         for (const auto& view : views)
             total += std::uint64_t(view.width) * view.height;
-        if (total * bytesPerPixel > targetLimit || total > engine::gpu::maxTargetPixels)
+        if (total * bytesPerPixel > targetLimit)
             return {};
         return views;
     }
@@ -218,7 +219,7 @@ class Game {
         hasMirror = mirror;
         effects.reflections = mirror ? 1.f : 0.f;
         if (mirror) // Reserved by Quality::screenReflections. Without it these stay at their defaults.
-            effects.screenReflections = {.maxRoughness = .34f, .maxDistance = 14, .thickness = .25f,
+            effects.screenReflections = {.maxRoughness = .34f, .maxDistance = 14, .maxThickness = .25f,
                                          .quality = engine::gpu::ReflectionQuality::high};
         hasShade = occlusion;
         effects.ambientOcclusion = {.enabled = occlusion, .radius = .45f, .quality = engine::gpu::OcclusionQuality::high};
@@ -352,7 +353,7 @@ class Game {
     [[nodiscard]] Input steer(glm::vec2 feet, glm::vec3 look) const;
     // T switches the built-in evening dust. A hook replaces it and draws its own
     // effect. Return false to refuse a switch. An empty hook restores the dust.
-    // Either change leaves weather off, so switch your own effect off first.
+    // Either change leaves weather off, so switch a custom effect off first.
     void onWeather(std::function<bool(bool)> hook) {
         weatherHook = std::move(hook);
         status_.weather = false;
@@ -885,7 +886,7 @@ inline void Game::frameClerk() {
         pose.yaw = std::atan2(-delta.x, delta.y);
         pose.pitch = .035f;
         clerkMotion.facing = angle - std::clamp(arc, -.4f, .4f);
-        // Keep this heading until we return to the walking camera.
+        // Keep this heading until the walking camera is active again.
         toastLeft = 0;
         status_.message = {};
         return;
@@ -1769,7 +1770,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         shownSplit = split;
         shownScale = renderScale;
         shownSimple = simpler;
-        // As the player asked for it. smoothing() has the size of the scene behind it.
+        // The size of the scene as requested. smoothing() has the size that was drawn.
         const float larger = physical ? detail(width, height, simpler) : 1.f;
         renderedWidth = unsigned(std::lround(mainImage.width / larger));
         renderedHeight = unsigned(std::lround(mainImage.height / larger));

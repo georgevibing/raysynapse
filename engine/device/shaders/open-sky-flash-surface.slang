@@ -4,7 +4,8 @@
 // What rain, haze and the cloud send on comes with the light of the sky, see open-sky-flash-light.slang. In a browser this is
 // PART_FLASH, so only the frames of a bolt have it in their programs. Include it after weather-surface.slang.
 
-// Whether a bolt shines. A browser asks for this part in such frames alone. Elsewhere nothing more is read without one.
+// Whether a bolt is active. A browser compiles this part only for such frames. Elsewhere nothing more is read without
+// one.
 bool airFlashes() {
 // The native Vulkan pipeline is shared between storm and clear frames.
 #if defined(WEB) && !defined(ENGINE_EXPERIMENTAL_VULKAN)
@@ -15,12 +16,12 @@ bool airFlashes() {
 #endif
 }
 float3 flashPlace(uint at) { return float3(asfloat(fogVolume[at]),asfloat(fogVolume[at+1u].x)); }
-// What a matte white surface sends on. n: normal. face: that without bumps.
+// Radiance of a matte white surface. n: normal. face: the normal without bumps.
 float3 airFlash(float3 p,float3 n,float3 face) {
     uint at=airPart(AIR_CLOUDS)+FLASH_AT;
     float2 more=asfloat(fogVolume[at+1u]);
     float3 base=flashPlace(at+2u), foot=flashPlace(at+4u);
-    // What stands in front hides the lower part of the channel. The rest shines as a straight line.
+    // Terrain or an object in front hides the lower part of the channel. The rest is treated as a straight line.
     float open=1.;
     [branch] if(holds(PART_WEATHER) && airHas(AIR_SHELTER)) open=flashOpen(airPart(AIR_SHELTER)+FLASH_SHADE,p+face*.6);
     float3 a=lerp(base,foot,open)-p, v=base-p-a; float size=max(1.,length(v)); v/=size;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The shape of a feature guide. AGENTS.md, "Guides have one shape": what you get, how to turn it
+// The shape of a feature guide. docs/engineering/documentation.md has the rule: what you get, how to turn it
 // on, what it costs, where it stops and what to do when it fails.
 //   node tools/guides.mjs sun-shadows meshes     check guides by their id in docs/map.mjs
 import { execFileSync } from 'node:child_process';

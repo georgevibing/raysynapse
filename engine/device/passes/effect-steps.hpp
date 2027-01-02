@@ -6,12 +6,12 @@
 #include "sky.hpp"
 #include <span>
 
-// The steps of frame-order.hpp that light the air and the surfaces before the scene draws. Each of them is an effect and what
-// it reads of the view.
+// The steps of frame-order.hpp that light the air and the surfaces before the scene draws. Each one connects an effect to
+// the inputs that it reads from the view.
 namespace engine::gpu::passes::scene {
 
-// The lights of this view, before anything reads them. `room` is where the space of a view begins in the light buffer. `pages`
-// is the table of the shadow pages, on an API that keeps it there.
+// Uploads the lights of this view. Call before anything reads them. `room`: offset of the view's section in the light
+// buffer. `pages`: the table of the shadow pages, on an API that stores it there.
 template<RunsEffects View, class Buffer, class Packet>
 void lights(View& view, Buffer& buffer, const Packet& packet, std::uint64_t room, float skyScale, const rhi::Piece<typename View::Gpu>& pages = {}) {
     const auto sky = view.lent(Image::sky);
@@ -20,7 +20,7 @@ void lights(View& view, Buffer& buffer, const Packet& packet, std::uint64_t room
     buffer.record(view.gpu(), recorder, packet, room, {.sky = given(sky) ? &sky.source : nullptr, .skyScale = skyScale, .clouds = clouds, .pages = pages});
 }
 
-// Fire and smoke move on, and lamps follow their flames. After the lights are there and before anything reads them.
+// Advances fire and smoke, and the lamps that follow a flame. Call after the lights are uploaded and before they are read.
 template<RunsEffects View, class Smoke, class Frame, class Plan, class Pending>
 void smoke(View& view, Smoke& volumes, const Frame& frame, Plan* plan, Pending& pending) {
     if (frame.jobs.empty())
@@ -31,7 +31,7 @@ void smoke(View& view, Smoke& volumes, const Frame& frame, Plan* plan, Pending& 
     auto recorder = view.recorder();
     volumes.step(view.gpu(), recorder, view.slot(), frame, *plan, loans, pending);
 }
-// The light of this view on them, after its shadows.
+// Lights the smoke for this view. Call after its shadows.
 template<RunsEffects View, class Smoke, class Frame>
 void smokeLight(View& view, Smoke& volumes, const Frame& frame) {
     if (!frame.any())
@@ -44,8 +44,8 @@ void smokeLight(View& view, Smoke& volumes, const Frame& frame) {
     volumes.shine(view.gpu(), recorder, view.slot(), frame, loans);
 }
 
-// The light that surfaces pass on to each other. `rays` are the three buffers of hardware rays, or nothing. Returns the bytes
-// behind the grid that this solve used for a while.
+// Indirect light between surfaces. `rays`: the three buffers for hardware rays, or empty. Returns the number of scratch
+// bytes used after the grid.
 template<RunsEffects View, class Light, class Work>
 std::uint64_t bounce(View& view, Light& light, const Work& work, std::span<const typename View::Gpu::Source> rays = {}) {
     const typename Light::Loans loans{.frame = view.frame(), .light = view.lent(Image::light, true), .clouds = cloudMap(view).source, .scene = rays};
@@ -53,8 +53,8 @@ std::uint64_t bounce(View& view, Light& light, const Work& work, std::span<const
     return light.record(view.gpu(), recorder, loans, work);
 }
 
-// The fog of this view and the light in it. After the sun map, which it samples, and before the scene that reads its volume.
-// `sky`: an open sky lights it, which only the graphics card knows.
+// The fog of this view and its lighting. Call after the sun map, which it samples, and before the scene, which reads its
+// volume. `sky`: lit by an open sky, whose light only the GPU knows.
 template<RunsEffects View, class Fog, class Wanted, class Pending>
 void fog(View& view, Fog& volume, const Wanted& wanted, bool sky, Pending& pending) {
     typename Fog::Loans loans{.frame = view.frame(), .lights = view.lent(Image::light), .normals = view.lent(Image::sunNormals),
@@ -68,7 +68,7 @@ void fog(View& view, Fog& volume, const Wanted& wanted, bool sky, Pending& pendi
     volume.record(recorder, work, loans);
 }
 
-// Which clusters this view draws.
+// Selects the clusters that this view draws.
 template<RunsEffects View, class Picks>
 void clusters(View& view, Picks& picks) {
     auto recorder = view.recorder();

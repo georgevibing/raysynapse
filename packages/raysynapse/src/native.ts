@@ -105,6 +105,8 @@ export interface NativeRenderer {
   swing(object: number, parts: boolean): number;
   swingWind(object: number): number;
   setSwingWind(object: number, x: number, y: number, z: number): void;
+  swingAir(object: number): number;
+  setSwingAir(object: number, perSecond: number): void;
   swingRest(object: number): void;
   debugAt(count: number): number;
   debugShape(kind: number, count: number, channel: number): void;
@@ -165,7 +167,7 @@ export interface NativeRenderer {
   makeOrbit(): number;
   orbitAt(orbit: number): number;
   bodiesAt(count: number): number;
-  updateOrbit(orbit: number, teleports: number, others: number, x: number, y: number, z: number, right: number, up: number, seconds: number): number;
+  updateOrbit(orbit: number, teleports: number, others: number, x: number, y: number, z: number, radius: number, right: number, up: number, seconds: number): number;
   makeFilm(shots: number): number;
   filmShot(film: number, shot: number, keys: number): number;
   filmKeys(film: number, shot: number): number;
@@ -260,7 +262,7 @@ export class Native implements Source {
   readonly #module: Module;
   readonly #base: string | URL | undefined;
   readonly #written = new Set<Group>();
-  readonly #air = new Set<string>(); // Programs that an air group gave. No other text takes their place.
+  readonly #air = new Set<string>(); // Programs from an air group. Another source must not replace them.
   #renderer: (NativeRenderer & { delete(): void }) | null = null;
 
   private constructor(module: Module, base: string | URL | undefined) {
@@ -271,7 +273,7 @@ export class Native implements Source {
   }
 
   static async create(device: GPUDevice, canvas: HTMLCanvasElement, gpuAnimation: boolean, base?: string | URL): Promise<Native> {
-    // The script of the module loads with the first renderer, so importing the package costs little.
+    // The script of the module loads with the first renderer, so that the import of the package stays small.
     const [{ default: create }, code] = await Promise.all([import('./raysynapse.js'), module(base)]);
     const made = await start<Module>(create, code, { preinitializedWebGPUDevice: device });
     const native = new Native(made, base);
@@ -333,7 +335,7 @@ export class Native implements Source {
     }
   }
 
-  /** Make a pipeline, with the programs of these groups at hand. The engine names one that it misses, and then the spare groups load too. */
+  /** Create a pipeline with the programs of these groups loaded. When the engine reports a missing one, the spare groups are loaded too. */
   async withShaders(groups: readonly Group[], make: () => void | Promise<void>): Promise<void> {
     await this.shaders(groups);
     try {

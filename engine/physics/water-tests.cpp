@@ -96,6 +96,172 @@ void rivers() {
     play(world, 30);
     near(world.velocity(log).x, 0, .1, "It stops with the river");
 }
+// Depth at which a ball with this fraction of the density of water floats.
+double draught(double radius, double part) {
+    double low = 0, high = 2 * radius;
+    for (int i = 0; i < 60; ++i) {
+        const double middle = (low + high) / 2;
+        (middle * middle * (3 * radius - middle) < 4 * radius * radius * radius * part ? low : high) = middle;
+    }
+    return low;
+}
+// Light bodies settle at the draught of Archimedes' principle at every length of a step.
+void lights() {
+    struct Light {
+        std::string name;
+        Shape shape;
+        double high, volume, ratio, under; // `ratio` is the density of water divided by that of the body.
+    };
+    const auto round = [](float radius, double ratio) {
+        return Light{"A ball of " + std::to_string(radius) + " m", ball(radius), 2 * double(radius), 4.18879 * std::pow(double(radius), 3), ratio, draught(double(radius), 1 / ratio)};
+    };
+    for (const auto& one : {round(.4f, 335), round(.05f, 50), round(.01f, 50), round(.05f, 5000), Light{"A raft", box({4, .5f, 4}), .5, 8, 335, .5 / 335},
+                            Light{"A thin plate", box({1, .02f, 1}), .02, .02, 5000, .02 / 5000}})
+        for (const float tick : {1.f / 20, sixtieth, 1.f / 120}) {
+            World world({.tick = tick});
+            const Water lake(world);
+            const float start = .3f + float(one.high / 2);
+            const auto body = world.add(one.shape, {.at = {0, start, 0}, .mass = float(1000 * one.volume / one.ratio), .canSleep = false});
+            float highest = -1, late = 0;
+            const int steps = int(5 / tick + .5f);
+            for (int i = 0; i < steps; ++i) {
+                world.update(tick);
+                highest = std::max(highest, world.exact(body).at.y);
+                if (i > steps * 4 / 5)
+                    late = std::max(late, glm::length(world.velocity(body)));
+            }
+            const auto how = one.name + " at " + std::to_string(int(1 / tick + .5f)) + " steps a second";
+            near(one.high / 2 - world.exact(body).at.y, one.under, std::max(.05 * one.under, 1e-5), how + " floats at its draught");
+            check(highest <= start, how + " does not gain height: " + std::to_string(highest));
+            check(late < .01f, how + " is calm after four seconds: " + std::to_string(late));
+        }
+}
+void loads() {
+    // A light raft with a heavy box on it.
+    for (const float tick : {1.f / 20, sixtieth, 1.f / 120}) {
+        World world({.tick = tick});
+        const Water lake(world);
+        const auto raft = world.add(box({4, .5f, 4}), {.at = {0, .3f, 0}, .mass = 24, .canSleep = false});
+        world.add(box({1, .5f, 1}), {.at = {0, .8f, 0}, .mass = 1000, .canSleep = false});
+        for (int i = 0; i < int(8 / tick); ++i)
+            world.update(tick);
+        near(.25 - world.exact(raft).at.y, 1.024 / 16, .004, "A raft carries a ton at the draught of both");
+    }
+    // The whole volume of a round shape counts, and no more.
+    World world({.materials = {{.id = Of::stone, .density = 1200}}});
+    const Water lake(world);
+    const auto drum = world.add(cylinder(1, .5f), {.at = {0, -1, 0}, .material = Of::stone}), pill = world.add(capsule(2, .5f), {.at = {5, -1, 0}, .material = Of::stone});
+    play(world, 5);
+    check(world.exact(drum).at.y < -3 && world.exact(pill).at.y < -3, "Round bodies that are heavier than water sink: " + std::to_string(world.exact(drum).at.y) + " " + std::to_string(world.exact(pill).at.y));
+    // Drag slows a light body down and never turns it around.
+    const auto thrown = world.add(ball(.4f), {.at = {10, -5, 0}, .mass = .8f, .velocity = {200, 0, 0}});
+    float before = 200, least = 200;
+    bool slower = true;
+    for (int i = 0; i < 30; ++i) {
+        world.update(sixtieth);
+        const float now = world.velocity(thrown).x;
+        slower &= now <= before, least = std::min(least, now), before = now;
+    }
+    check(slower && least >= 0 && before < 5, "Drag stops a light ball without an overshoot: " + std::to_string(least));
+    // A wheel on an axle.
+    World mill({.materials = {{.id = Of::wood, .density = 600}}});
+    const Water river(mill, {.flow = {2, 0, 0}});
+    const auto wheel = mill.add(cylinder(.5f, 1), {.turn = glm::angleAxis(1.570796f, glm::vec3(1, 0, 0)), .material = Of::wood, .moves = glm::bvec3(false), .turns = glm::bvec3(false, false, true)});
+    play(mill, 10);
+    const auto spin = mill.spin(wheel).z;
+    play(mill, 2);
+    near(mill.spin(wheel).z, double(spin), .01, "It turns evenly");
+    check(std::isfinite(spin) && spin > .2f && glm::length(mill.exact(wheel).at) < 1e-4f, "A river turns a mill wheel: " + std::to_string(spin));
+}
+// A steady force drives a light raft at the speed where the quadratic drag equals it, at every length of a step.
+void rows() {
+    for (const float tick : {1.f / 20, sixtieth, 1.f / 120}) {
+        World world({.tick = tick});
+        const Water lake(world);
+        const auto raft = world.add(box({4, .5f, 4}), {.at = {0, .2485f, 0}, .mass = 24, .drag = 0, .canSleep = false});
+        for (int i = 0; i < int(30 / tick); ++i)
+            world.update(tick, [&](float) { world.force(raft, {12, 0, 0}); });
+        const double area = 4 * 24 / 16000.; // Of the submerged front, m^2.
+        near(world.velocity(raft).x, std::sqrt(2 * 12 / (1000 * .5 * area)), .05, "A force of 12 N moves a raft at " + std::to_string(int(1 / tick + .5f)) + " steps a second");
+
+        // The same under water, where the drag of a step is much larger than the mass.
+        World deep({.gravity = {0, 0, 0}, .tick = tick});
+        const Water sea(deep);
+        const auto balloon = deep.add(ball(.4f), {.at = {0, -5, 0}, .mass = .8f, .drag = 0, .canSleep = false});
+        for (int i = 0; i < int(5 / tick); ++i)
+            deep.update(tick, [&](float) { deep.force(balloon, {100, 0, 0}); });
+        near(deep.velocity(balloon).x, std::sqrt(2 * 100 / (1000 * .5 * .64)), .01, "A force of 100 N moves a balloon at " + std::to_string(int(1 / tick + .5f)) + " steps a second");
+    }
+}
+void oddities() {
+    for (const float tick : {1.f / 20, sixtieth}) {
+        World world({.tick = tick});
+        const Water lake(world);
+        // Only the vertical axis is free, and it is none of the principal axes of the rod.
+        const auto rod = world.add(box({5, .1f, .1f}), {.turn = glm::angleAxis(.785398f, glm::vec3(0, 0, 1)), .mass = 1, .spin = {0, .01f, 0}, .canSleep = false, .turns = glm::bvec3(false, true, false)});
+        // The waterline of a plate with a keel is much larger than its submerged volume over its depth.
+        const auto plate = world.add(compound({{box({4, .1f, 4}), {}}, {box({.1f, 2, .1f}), {{0, -1.05f, 0}}}}), {.at = {10, .113f, 0}, .turn = glm::angleAxis(.02f, glm::normalize(glm::vec3(1, 0, .2f))), .mass = 32.4f, .canSleep = false});
+        float fastest = 0, late = 0;
+        const int steps = int(10 / tick);
+        for (int i = 0; i < steps; ++i) {
+            world.update(tick);
+            fastest = std::max(fastest, glm::length(world.spin(rod)));
+            if (i > steps * 4 / 5)
+                late = std::max(late, glm::length(world.velocity(plate)));
+        }
+        const auto how = " at " + std::to_string(int(1 / tick + .5f)) + " steps a second: ";
+        check(fastest < .02f, "A rod with locked axes does not gain spin" + how + std::to_string(fastest));
+        check(late < .05f, "A plate with a keel comes to rest" + how + std::to_string(late));
+        near(world.exact(plate).at.y, .05 - (.0324 - .02) / 16, .005, "And floats at its draught" + how);
+    }
+}
+// The water does not hold a round shape at any angle around its axis.
+void rolls() {
+    World world(settings());
+    const Water lake(world);
+    const auto lying = [](float angle, float tilt) { // The axis of the shape is along x, and one end is higher by the tilt.
+        return glm::angleAxis(tilt, glm::vec3(0, 0, 1)) * glm::angleAxis(angle, glm::vec3(1, 0, 0)) * glm::angleAxis(1.570796f, glm::vec3(0, 0, 1));
+    };
+    std::vector<Body> logs;
+    const auto lay = [&](const Shape& shape, float angle, float tilt) {
+        logs.push_back(world.add(shape, {.at = {0, 0, 2 * float(logs.size())}, .turn = lying(angle, tilt), .material = Of::wood, .canSleep = false}));
+    };
+    for (const float angle : {0.f, .5f, .785398f})
+        for (const float tilt : {0.f, .3f})
+            lay(capsule(3, .3f), angle, tilt);
+    const glm::vec3 heavy(-.05f, 0, 0); // Below the axis at an angle of 0.
+    lay(capsule(3, .3f).balanced(heavy), .5f, 0);
+    play(world, 10);
+    for (const auto log : logs) {
+        near(world.exact(log).at.y, .3 - .6 * .6, 1e-3, "A log floats at its draught at every angle");
+        check(std::abs(world.spin(log).x) < 1e-3f, "And does not roll on: " + std::to_string(world.spin(log).x));
+    }
+    near((world.exact(logs.back()).turn * heavy).y, -.05, 1e-3, "The heavy side of a log turns down");
+
+    // At 45 degrees the world bounds of this cylinder reach 2 cm below it. The body is turned, or the shape inside it.
+    for (const bool inside : {false, true}) {
+        World pond({.tick = 1.f / 20});
+        const Water calm(pond);
+        const auto reed = pond.add(inside ? cylinder(1, .05f).moved({.turn = lying(.785398f, 0)}) : cylinder(1, .05f),
+                                   {.at = {0, .3f, 0}, .turn = inside ? glm::quat(1, 0, 0, 0) : lying(.785398f, 0), .mass = 20 * 3.14159f * .05f * .05f, .canSleep = false});
+        float late = 0;
+        for (int i = 0; i < 100; ++i) {
+            pond.update(1.f / 20);
+            if (i >= 80)
+                late = std::max(late, glm::length(pond.velocity(reed)));
+        }
+        const std::string what = inside ? "A thin light cylinder with a turned shape" : "A thin light cylinder";
+        check(late < .01f, what + " is calm after four seconds: " + std::to_string(late));
+        near(pond.exact(reed).at.y, .05 - .02 * .1, 1e-4, what + " floats at its draught");
+    }
+}
+void tides() {
+    World world(settings());
+    const Water sea(world, {.waves = [](glm::vec2, double) { return 80.f; }});
+    const auto raft = world.add(box({2, .5f, 2}), {.at = {0, 76, 0}, .material = Of::wood});
+    play(world, 10);
+    near(world.exact(raft).at.y, 80 + .25 - .3, .02, "Waves of any height carry what floats");
+}
 // A wave without a sine, so that all platforms draw the same one.
 float swell(glm::vec2 at, double seconds) {
     double phase = double(at.x) * .05 + seconds * .2;
@@ -226,7 +392,7 @@ std::uint64_t scene(bool back) {
 void sameness() {
     const auto sum = scene(false);
     check(scene(true) == sum, "After a load it goes on the same");
-    constexpr std::uint64_t everywhere = 8782515948166892839u;
+    constexpr std::uint64_t everywhere = 6914814087428354080u;
     check(sum == everywhere, "The result is " + std::to_string(sum) + ". Every platform has " + std::to_string(everywhere));
 }
 void times() {
@@ -257,7 +423,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {floats, rivers, waves, boats, shifts, swims, refuses, sameness})
+    for (const auto test : {floats, lights, loads, rows, oddities, rolls, rivers, waves, tides, boats, shifts, swims, refuses, sameness})
         try {
             test();
         } catch (const std::exception& error) {

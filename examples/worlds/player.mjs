@@ -13,15 +13,16 @@ import { unpack } from './unpack.mjs';
 
 export const worlds = ['choir', 'heliopause', 'meridian', 'flats'];
 const TIERS = ['low', 'medium', 'high'];
-const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
+const COST = [.3, .55, 1]; // Approximate relative cost of a pixel in each tier.
 const SMALLEST = 640 * 360;
-const OFTEN = .04; // The share of late frames that a film may have for a few seconds.
-const KEEPS = 15, FITS = 12; // Milliseconds of the graphics card that keep a step, and that allow another one.
-// The second of each film that costs the most. The first seconds of 'flats film' cost more, but at the size that suits its lamps they hold too.
+const OFTEN = .04; // The share of late frames that is accepted for a few seconds of a film.
+const KEEPS = 15, FITS = 12; // GPU milliseconds up to which a step is kept, and up to which a higher one is allowed.
+// The most expensive second of each film. The first seconds of 'flats film' cost more, but run at the size that its
+// lamps need.
 const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8, flats: 6, 'flats film': 11 };
-const settled = new Map(); // The step at which each world and variant ran last. Gone when the page is closed.
+const settled = new Map(); // The last step of each world and variant. Lost when the page closes.
 
-// Every step the automatic quality may take from this tier down. Fewer pixels first, then a simpler picture.
+// Steps of the automatic quality from this tier down: lower resolution first, then a simpler tier.
 export function stepsFrom(tier, full) {
   const steps = [];
   for (let level = tier; level >= 0; --level)
@@ -120,7 +121,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       fetch(new URL('world.data', folder), { signal }).then(response => receive(response, options.progress)).then(unpack),
     ]);
     signal?.throwIfAborted();
-    // The program finds its canvas by id. Leave the id that the page gave it.
+    // The program finds its canvas by id. Keep an id that the page has set.
     if (!canvas.id) canvas.id = 'world-canvas';
     runtime = await start({
       canvas, preinitializedWebGPUDevice: device, printErr: line => line && console.error(line),
@@ -128,17 +129,17 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     });
     signal?.throwIfAborted();
 
-    // The first guess for this device. Measured frames then move it.
+    // Initial estimate for this device. Measured frames adjust it.
     const { vendor = '', isFallbackAdapter = false } = adapter.info ?? {};
     const guess = TIERS.indexOf(startTier({ fallback: isFallbackAdapter, limits: adapter.limits, ...computer(navigator),
       touch: matchMedia('(pointer:coarse)').matches }).tier);
-    const shared = /^(apple|intel|qualcomm|arm|img)/i.test(vendor); // These share memory with the processor.
+    const shared = /^(apple|intel|qualcomm|arm|img)/i.test(vendor); // Integrated GPUs, which share memory with the processor.
     const fixed = options.quality !== undefined || options.scale !== undefined;
     let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;
     let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'first guess for this device';
     const measure = () => page.width * page.height;
     const played = options.variant ? `${id} ${options.variant}` : id, known = settled.get(played);
-    // A film has cheap moments right after dear ones. The measurement knows the dearest, so nothing goes above it.
+    // The cost of a film varies. The measurement covers its most expensive second, so no step above it is allowed.
     let limit = known?.limit ?? Infinity, needed = known?.needed ?? 0;
     const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step, often: OFTEN, top: at => highestStep(steps, at, limit) }); };
     if (!fixed) {
@@ -147,7 +148,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       begin(known ? sameStep(steps, known) : shared ? steps.findIndex(step => !step.tier) : 0);
       if (known) reason = 'the last visit ran at this level';
     }
-    // The page sets the size it wants. A slower device draws fewer pixels over the same place.
+    // The page sets the size of the canvas. A slower device draws fewer pixels for the same area.
     function fit() {
       if (!own || canvas.width !== own.width || canvas.height !== own.height) {
         const before = measure();
@@ -168,8 +169,8 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     const variant = options.variant ? runtime.stringToNewUTF8(options.variant) : 0;
     const numbers = runtime._numbersWorld();
     check(runtime._startWorld(name, place, canvas.width, canvas.height, tier));
-    // The browser compiles the programs side by side while the page keeps running. A frame that is drawn
-    // earlier compiles what it needs again, one after another, and the whole page stands still.
+    // The browser compiles the programs in parallel while the page keeps running. A frame drawn before they are ready
+    // compiles them again one by one and blocks the page.
     const alive = () => {
       signal?.throwIfAborted();
       if (closed) throw new Error('The graphics device was lost');
@@ -189,7 +190,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     function change() {
       if (tier === drawnTier) return;
       check(runtime._selectWorld(drawnTier = tier));
-      // The program has set the canvas to its size at the start. Undo that, or it reads as a new window.
+      // The program sets the canvas size at the start. Undo that, or it counts as a resize of the window.
       if (canvas.width !== own.width || canvas.height !== own.height) Object.assign(canvas, own);
     }
     function render(t, seconds, pose) {
@@ -203,8 +204,8 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       const sent = performance.now();
       device.queue.onSubmittedWorkDone().then(() => { wait = performance.now() - sent; waiting = false; }, () => {});
     }
-    // How long the graphics card needs for the dearest moment. The first frames still fill its memory, and
-    // another program can hold up some of the others, so the faster ones count.
+    // GPU time of the most expensive second. The first frames still fill memory, and other programs can delay some of
+    // them, so the faster ones count.
     async function measured() {
       const times = [], begun = performance.now();
       for (let i = 0; i < 28 && (times.length < 4 || performance.now() - begun < 400); ++i) {
@@ -218,10 +219,10 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     }
     if (guessed) {
       const shown = canvas.style.visibility;
-      canvas.style.visibility = 'hidden'; // Nobody should see that moment yet.
+      canvas.style.visibility = 'hidden'; // Hide the canvas during the measurement.
       try {
         let ms = await measured();
-        // Look twice before giving up quality.
+        // Measure a second time before the quality is lowered.
         if (fittingStep(steps, pace.step, ms) > pace.step) ms = Math.min(ms, await measured());
         const step = fittingStep(steps, pace.step, ms);
         if (ms > 0) limit = Math.max(steps[step].cost, steps[pace.step].cost * FITS / ms);
@@ -239,7 +240,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
         canvas.style.visibility = shown;
       }
     }
-    // After the page stops drawing, a few more frames of the same moment gather the fine detail.
+    // After the page stops drawing, a few more frames of the same time accumulate fine detail.
     function settle() {
       looping = 0;
       if (closed || !again) return;

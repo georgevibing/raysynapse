@@ -9,6 +9,7 @@
 #include <limits>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace engine::gpu::detail {
@@ -20,13 +21,14 @@ struct DiffuseReservation {
     static constexpr unsigned treeLimit(unsigned draws) { return (12u << 20) * ((std::max(draws, 1u) + 511) / 512); }
     unsigned trees = 256u << 10, grid = 64u << 10;
 
-    static unsigned grow(unsigned kept, std::size_t words, unsigned limit) {
+    static unsigned grow(unsigned kept, std::size_t words, unsigned limit, const char* what) {
         if (words > limit / 4)
-            throw std::length_error("Diffuse grid or mesh trees exceed their reserved limit");
+            throw std::length_error("Effects::diffuseLight needs " + std::to_string(words * 4) + " bytes for its " + what + ", at most " +
+                                    std::to_string(limit) + ". Simplify the meshes that reflect light, or turn diffuseLight off");
         return std::max(kept, std::min(limit, std::bit_ceil(unsigned(words) * 4)));
     }
-    void fitTrees(std::size_t words, unsigned draws) { trees = grow(trees, words, treeLimit(draws)); }
-    void fitGrid(std::size_t words) { grid = grow(grid, words, gridLimit); }
+    void fitTrees(std::size_t words, unsigned draws) { trees = grow(trees, words, treeLimit(draws), "mesh trees"); }
+    void fitGrid(std::size_t words) { grid = grow(grid, words, gridLimit, "grid"); }
     [[nodiscard]] unsigned bytes() const { return trees + grid; }
 };
 

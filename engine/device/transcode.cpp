@@ -163,17 +163,7 @@ std::uint64_t measureResolvedMapSet(const MapSet& plan, CompressionSupport suppo
     for (const auto* image : plan.images) {
         const auto [resolvedFormat, resolvedLogical] = plannedTextureFormat(*image, support, path);
         (void)resolvedLogical;
-        const std::uint64_t padded =
-            render::map_detail::chargeForFormat(image->width, image->height, image->levels, resolvedFormat);
-        if (padded > MapSet::limit - total) {
-            const auto over = (total <= std::numeric_limits<std::uint64_t>::max() - padded)
-                                  ? std::to_string(total + padded)
-                                  : std::string("overflow");
-            throw std::invalid_argument(std::string(path) + ": resolved map set (" +
-                                        std::to_string(plan.images.size()) + " image(s), at least " + over +
-                                        " bytes) exceeds upload budget of " + std::to_string(MapSet::limit) + " bytes");
-        }
-        total += padded;
+        total += render::map_detail::chargeForFormat(image->width, image->height, image->levels, resolvedFormat);
     }
     return total;
 }
@@ -213,13 +203,14 @@ struct TexturesAhead::State {
     std::size_t limit = 0;
 
     std::mutex mutex;
-    std::condition_variable room, done; // For the threads and for take().
-    std::vector<Slot> slots;            // Only of what the threads may take is one open.
-    std::size_t next = 0, held = 0;     // held: bytes of what they claimed and nobody took yet.
+    std::condition_variable room, done; // For the worker threads and for take().
+    std::vector<Slot> slots;            // Open slots are those that a worker may claim.
+    std::size_t next = 0, held = 0;     // held: bytes of claimed textures that take() has not returned yet.
     bool stop = false;
     std::vector<std::thread> threads;
 
-    // No format it turns into is larger than four times its blocks. Close enough for a limit.
+    // Upper bound for the limit: every target format is at most four times the size of the source
+    // blocks.
     [[nodiscard]] std::size_t size(std::size_t i) const {
         const auto& t = textures[i];
         const std::size_t scale = (support.bc || support.astc) && !support.forceUncompressed ? 1 : 4;
@@ -267,12 +258,13 @@ TexturesAhead::TexturesAhead(std::span<const Texture> textures, CompressionSuppo
     for (std::size_t i = 0; i < textures.size(); ++i)
         if (render::isUniversalFormat(textures[i].format))
             s.slots[i].step = State::Step::open;
-    s.threads.reserve(count); // So that only the system can refuse one.
+    s.threads.reserve(count); // Afterwards only the thread creation itself can fail.
     try {
         for (std::size_t i = 0; i < count; ++i)
             s.threads.emplace_back([&s] { s.work(); });
     } catch (const std::system_error&) {
-        // The system gives no more. Those that run are enough, and take() does what none of them began.
+        // No more threads are available. The running ones are sufficient, and take() transcodes what
+        // they have not claimed.
     }
 #endif
 }
@@ -295,7 +287,7 @@ ResolvedTexture TexturesAhead::take(std::size_t index) {
     if (index < s.slots.size()) {
         std::unique_lock lock(s.mutex);
         auto& slot = s.slots[index];
-        if (slot.step == Step::open) // Nobody has begun. The caller does it, and need not wait for room.
+        if (slot.step == Step::open) // Unclaimed. The caller transcodes it, regardless of the byte limit.
             slot.step = Step::taken;
         else if (slot.step != Step::taken) {
             s.done.wait(lock, [&] { return slot.step == Step::ready; });

@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: MIT
-// The calls of Pipeline that every graphics API answers in the same way. The transport.cpp of each API includes this file
-// once, after its Pipeline::Impl. No other file may, because these are definitions. An Impl offers what they ask for:
-//   run(work)           does the work, and notes a device that is lost on the way where nothing else would.
+// The calls of Pipeline that are identical for every graphics API. The transport.cpp of each API includes this file
+// once, after its Pipeline::Impl. No other file may, because these are definitions. An Impl provides:
+//   run(work)           executes the work, and records a device loss that is not reported otherwise.
 //   requireUsable()     throws once this pipeline can no longer draw or change.
-//   stopped()           says whether this pipeline has heard that its device is lost. It does not ask the device.
+//   stopped()           whether this pipeline has recorded a device loss. Does not query the device.
 //   adapterName(), lostDevice(), lose(), memory(), allocated(), headroom(), largest(), programs(), compiling(), textureStats(),
 //   formats(), outputState(), traces(), raysReady(), coatMapsLimited(), clouds(), thinDraws(), shownHistory(), reading()
-//                       answer for the graphics card, its driver and the last picture.
+//                       queries of the adapter, its driver and the last view.
 //   edit(), replaceMaps(), configureViews(), presentTargets(), evaluate(output)
-//                       change what the pipeline holds, and check first what they were given.
+//                       change the resources of the pipeline, after validating their arguments.
 //   terrain(), hostPictures(), clusters(), fieldToRead(), openFieldRead(), ensureHud(), hud, skins, hiding, farthest
-//                       lead to the shared effects, and shared() to what they run on. MORE_COPIES is what a frame writes, times the frames that wait beside it.
+//                       access the shared effects, and shared() their context. MORE_COPIES is the number of
+//                       further copies of the data that a frame writes, one for each other frame in flight.
 #pragma once
 
 namespace engine::gpu {
 Pipeline::~Pipeline() = default;
 
-// The graphics card and its driver.
+// Adapter and driver.
 std::string Pipeline::adapter() const { return impl_->adapterName(); }
 std::optional<LostDevice> Pipeline::lost() const { return impl_->lostDevice(); }
 void Pipeline::loseDevice() { impl_->lose(); }
@@ -72,7 +73,7 @@ bool Pipeline::pollField(std::uint64_t tag, std::span<glm::vec4> destination) {
     });
 }
 
-// Clusters and hidden objects.
+// Virtual geometry and occlusion culling.
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->clusters().last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return impl_->clusters().finished(slot); }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->clusters().room(); }
@@ -83,7 +84,7 @@ std::uint64_t Pipeline::cullingBytes() const {
     return impl_->hiding.bytes() + Impl::MORE_COPIES * impl_->hiding.written() + impl_->farthest.bytes();
 }
 
-// The picture.
+// Output.
 bool Pipeline::configureViews(const ViewProfile& profile) {
     return impl_->run([&] { return impl_->configureViews(profile); });
 }

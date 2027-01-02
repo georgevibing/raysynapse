@@ -1,19 +1,18 @@
-// Clusters and simpler versions for the parts of a model that follow joints. The rig importer calls it for every model.
-// See docs/engineering/virtual-characters.md.
+// Clusters and simpler versions for the skinned parts of a model. The rig importer calls it for every model. See
+// docs/engineering/virtual-characters.md.
 import assert from 'node:assert/strict';
 import { clusterMesh, clustersReady, dense } from './clusters.mjs';
 import { packClusters } from './cluster-pack.mjs';
 import { Skin, WHOLE, nearest } from './cluster-skin.mjs';
 import { simplerLevels, simplifierReady } from './simpler.mjs';
 
-const POSES = 7; // Three numbers each, beside the nine of simpler.mjs. The simplifier takes 32 a vertex.
-const POINTS = 2000; // Of a part, to measure its versions at.
-const BENT = 8; // Straying in those poses counts so many times as much as at rest. Chosen on two real models.
+const POSES = 7; // Three values each, beside the nine attributes of simpler.mjs. The simplifier takes 32 per vertex.
+const POINTS = 2000; // Sample points for the error of a part.
+const BENT = 8; // Weight of the error in those poses, relative to the rest pose. Chosen on two models.
 const TILT = .4; // The tangent of half the largest turn about one axis, about 45 degrees.
 
-// A skeleton in a few poses. Every joint turns at random about its own place and takes along what hangs on it. The
-// poses are the same in every run and on every machine. Returns a matrix of three rows of four numbers for each joint
-// of `skin` and pose, from the mesh as it was made to where the joint takes it.
+// Sampled poses of a skeleton. Every joint turns about its own position and carries its children. The poses are
+// pseudo-random and identical in every run. Returns a 3x4 matrix for each joint of `skin` and pose, from the rest pose.
 export function sway(bones, bindings, skin) {
   const at = new Map(), made = new Map();
   for (let j = skin.first; j < skin.first + (skin.count ?? 1); ++j) if (!at.has(bindings[j].bone)) at.set(bindings[j].bone, j);
@@ -21,7 +20,7 @@ export function sway(bones, bindings, skin) {
   const pose = (joint) => {
     if (made.has(joint)) return made.get(joint);
     const { bone, matrix: m } = bindings[joint], parent = above(bone), from = at.get(bone) !== joint ? pose(at.get(bone)) : parent >= 0 ? pose(parent) : null;
-    // The place that the inverse bind matrix takes to zero.
+    // Joint position: the point that the inverse bind matrix maps to zero.
     const [a, b, c] = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]], t = [-m[12], -m[13], -m[14]];
     const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     const [p, q, r] = [cross(b, c), cross(c, a), cross(a, b)], size = a[0] * p[0] + a[1] * p[1] + a[2] * p[2];
@@ -43,8 +42,8 @@ export function sway(bones, bindings, skin) {
   return made;
 }
 
-// How far each vertex goes in those poses, for the simplifier. In one pose alone a long edge across a joint costs
-// nothing, and it cuts the corner once the joint bends.
+// Displacement of each vertex in those poses, for the simplifier. In the rest pose alone an edge across a joint has no
+// error, although it cuts the corner of the bent joint.
 function moves(vertex, list, poses) {
   const wide = 3 * POSES, out = new Float32Array(list.length * wide);
   list.forEach((entries, v) => {
@@ -59,8 +58,8 @@ function moves(vertex, list, poses) {
   return { wide, values: out, weight: BENT / Math.sqrt(POSES) };
 }
 
-// How far a version strays from the mesh in those poses: 99 of 100 points stay closer in each of them. A point is held
-// against the one that was nearest before the joints moved. `values` are those of moves().
+// Error of a version in those poses: the 99th percentile of the sampled distances, each to the point that was nearest
+// in the rest pose. `values` are those of moves().
 function strays(vertex, index, { wide, values }) {
   const count = vertex.length / 16, positions = new Float32Array(3 * count), step = Math.max(1, Math.floor(count / POINTS)), all = Array.from({ length: POSES + 1 }, () => []);
   for (let v = 0; v < count; ++v) positions.set(vertex.subarray(16 * v, 16 * v + 3), 3 * v);
@@ -73,9 +72,9 @@ function strays(vertex, index, { wide, values }) {
   return Math.max(...all.map((list) => list.sort((a, b) => a - b)[Math.floor(.99 * (list.length - 1))]));
 }
 
-// Which vertices of each part share their place with another part.
+// Marks vertices of each part that share their position with another part.
 function meets(parts) {
-  const places = new Map(), find = (vertex, i) => { // Text of three numbers as a key would take longer than the rest.
+  const places = new Map(), find = (vertex, i) => { // A numeric key is faster than text here.
     const [x, y, z] = [vertex[16 * i], vertex[16 * i + 1], vertex[16 * i + 2]], key = x + y * 1013.7 + z * 1000003.3;
     if (!places.has(key)) places.set(key, []);
     const near = places.get(key);
@@ -92,9 +91,9 @@ function meets(parts) {
   return found.map((list) => Uint8Array.from(list, (place) => place.shared));
 }
 
-// Puts the vertices of the simplest version first, then those that the next one adds, and those of the mesh alone last.
-// A device then poses the start of a part for a version of it. The triangles keep their order, so nothing looks
-// different, and each part of the list keeps the order that it had. `weights` has sixteen words a vertex.
+// Orders vertices by the version that first uses them, from the simplest to the full mesh, so that a device can pose a
+// prefix of a part for a version. The order of the triangles does not change, and each group keeps its internal order.
+// `weights` has sixteen words per vertex.
 export function simplestFirst({ vertex, index, start, weights, levels }) {
   const count = vertex.length / 16, rank = new Uint8Array(count);
   levels.forEach(({ index: list }, k) => { for (const i of list) rank[i - start] = k + 1; });
@@ -107,13 +106,12 @@ export function simplestFirst({ vertex, index, start, weights, levels }) {
   for (const list of [index, ...levels.map((level) => level.index)]) for (let i = 0; i < list.length; ++i) list[i] = start + place[list[i] - start];
 }
 
-// Adds `clusters` and `levels` to every part, as writePack takes them, and rounds its `weights` to those that the
-// clusters store, so that all versions of a part follow its joints alike. A model without any keeps its exact weights.
-// A part has `vertex` and `index` as interleave() makes them, with indices from `start`, sixteen words of `weights` a
-// vertex and its `skin`, the first of its bindings and how many. `blends` marks a surface that is seen through, which
-// keeps its order and its triangles. `shaped` lists the vertices that a blend shape moves. They stay as they are, and
-// such a part gets no clusters.
-// `virtualGeometry` makes clusters for all other parts, for none, or for detailed ones.
+// Adds `clusters` and `levels` to every part, as writePack takes them, and rounds its `weights` to those stored in the
+// clusters, so that all versions of a part deform alike. A model without any keeps its exact weights. A part has
+// `vertex` and `index` as interleave() makes them, with indices from `start`, sixteen words of `weights` per vertex and
+// its `skin`, the first of its bindings and their count. `blends` marks a transparent surface, which keeps its order
+// and its triangles. `shaped` lists the vertices that a blend shape moves. They stay fixed, and such a part gets no
+// clusters. `virtualGeometry` makes clusters for all other parts, for none, or for detailed ones.
 export async function skinnedDetail(parts, bones, bindings, virtualGeometry = 'auto') {
   assert(['auto', true, false].includes(virtualGeometry), "Expected virtualGeometry to be 'auto', true or false");
   await Promise.all([clustersReady, simplifierReady]);
@@ -131,7 +129,7 @@ export async function skinnedDetail(parts, bones, bindings, virtualGeometry = 'a
     for (const v of shaped) still[v - start] = 1;
     const bent = moves(vertex, list, skeletons.get(skin.first));
     part.levels = simplerLevels(vertex, index, start, { moves: bent, held: still, judge: (simpler) => strays(vertex, simpler, bent) });
-    // The entries of a blend shape name their vertices, and a body with shapes is posed whole.
+    // Blend shapes index their vertices, and a body with shapes is posed whole.
     if (part.levels.length && !shaped.length) simplestFirst(part);
   }
   if (!parts.some((part) => part.clusters || part.levels?.length)) parts.forEach((part, p) => { part.weights = exact[p]; });

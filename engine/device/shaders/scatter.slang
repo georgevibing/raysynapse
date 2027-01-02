@@ -4,17 +4,17 @@
 //   psAcross  that light blurred along x
 //   psHalve   a copy of either at half the size, again and again, for the taps that lie far apart
 //   psAlong   blurred along y, minus what the camera program already drew, tinted. Added to the picture
-// So a pixel without scattering keeps its value, and the picture is whole without these steps.
+// So a pixel without scattering keeps its value, and a picture without these steps is complete.
 // Compile with FOUR_SAMPLES for a camera with four samples. See render::lobes::scatterKernel.
 static const int TAPS=6;      // On each side of the centre.
 static const int PROFILES=16; // render::lobes::scatterProfiles.
-// How wide the light is that a tap stands for, over its offset. The centre's is over the first offset.
+// Width of the light that a tap represents, over its offset. That of the centre is over the first offset.
 static const float SPAN[TAPS+1]={.8512,1.3025,.7435,.5787,.53,.5818,.5606};
 
 // Mirrored by detail::ScatterFrame.
 struct ScatterFrame {
     float4 lens;                        // xy: pixels a metre covers one metre away. z: 1 for a parallel camera.
-                                        // w: metres between surfaces that share no light.
+                                        // w: metres between surfaces that exchange no light.
     float4 area;                        // xy: the view in pixels. zw: one over the size of `light` and `blurred`,
                                         // which halve evenly.
     float4 distance[PROFILES];          // rgb: metres.
@@ -56,7 +56,7 @@ float4 psGather(float4 position : SV_Position) : SV_Target0 {
             count+=1;
         }
     }
-    if(count==0) discard; // The image starts at zero, which no light crosses.
+    if(count==0) discard; // The image is cleared to zero, which marks no scattering.
     return float4(sum,depth)/count;
 }
 
@@ -73,19 +73,18 @@ float4 atLevel(Texture2D<float4> image,float2 uv,float level) {
 }
 #endif
 
-// One axis of the diffusion. Light that comes from another depth travelled further, and light from
-// another object is as far away as that object. What is left out goes to the other taps, so a flat
-// wall of light stays as it is.
+// One axis of the diffusion. A difference in depth adds to the distance that the light travels. The weight that is lost
+// goes to the other taps, so evenly lit surfaces keep their value.
 float3 spread(Texture2D<float4> image,float2 position,float4 centre,uint profile,float2 axis) {
     float scale=dot(frame.lens.xy,axis)/(frame.lens.z>0 ? 1. : centre.a);
     float3 fade=1/max(2*frame.distance[profile].rgb,1e-7);
     uint first=profile*uint(TAPS+1);
-    // Half floats hold a depth to about a thousandth.
+    // Tolerance for the relative precision of half floats, about 1/1000.
     float slack=centre.a*(1./512);
     float2 texel=frame.area.zw;
     float level=log2(SPAN[0]*frame.kernel[first+1].a*scale)-.5; // Below zero reads the light itself.
-    float most=.5*min(frame.area.x,frame.area.y);               // A small view has fewer copies.
-    float rim=min(.5*exp2(ceil(max(level,0.))),most);           // No blend reaches past the view.
+    float most=.5*min(frame.area.x,frame.area.y);               // A small view has fewer levels.
+    float rim=min(.5*exp2(ceil(max(level,0.))),most);           // The filter footprint stays inside the view.
     float4 near=atLevel(image,clamp(position,rim,frame.area.xy-rim)*texel,level);
     float3 weight=frame.kernel[first].rgb, whole=weight;
     float3 sum=weight*lerp(centre.rgb,near.rgb,exp(-max(abs(near.a-centre.a)-slack,0.)*fade));
@@ -107,9 +106,9 @@ float3 spread(Texture2D<float4> image,float2 position,float4 centre,uint profile
 #ifdef WEB
 #undef atLevel
 #endif
-// The mean of the scattering texels among four. Where none scatters the copy stays at zero too. So it
-// does where a surface ends in front of another one: a mean of the two would carry light across. The
-// next texel to the right and below counts, so that the sampler does not blend two copies of either.
+// The mean of the scattering texels among four. Zero where none scatters, and where a surface ends in front of another
+// one, because a mean of the two would carry light across. The next texels to the right and below are tested too, so
+// that the sampler does not blend two such copies.
 float4 psHalve(float4 position : SV_Position) : SV_Target0 {
     int2 p=2*int2(position.xy);
 #ifdef ENGINE_EXPERIMENTAL_VULKAN

@@ -7,24 +7,24 @@
 #include <optional>
 #include <utility>
 
-// Memory that a picture can do without. A graphics card may have none left, and a browser says so only some frames later.
-// Until it says yes, and after a no, an effect goes on with what it has.
+// Optional GPU memory. An allocation can fail, and WebGPU reports that only some frames later. Until it succeeds, and after
+// a refusal, an effect keeps using the memory it has.
 namespace engine::gpu::rhi {
 
-// Whether there is memory for something. The largest of several answers is that of all of them.
+// Result of a memory request. The result of several requests is the largest of theirs.
 enum class Fit : std::uint8_t { yes, later, no };
 
 struct BufferDesc {
     std::uint64_t bytes;
     const char* label;
-    bool zeroed = false;   // As an image.
-    bool indirect = false; // A program writes counts there that a dispatch or a draw then takes.
-    bool numbers = false;  // Draws take the numbers of their copies from it.
-    bool indices = false;  // A program writes the triangles there that a draw then takes.
-    bool corners = false;  // Draws find their corners with it, by a program with `corners`. Or a block that is patched for one.
-    bool constants = false; // Tables bind parts of it where a program takes a block. The views of a frame can share them.
-    bool written = false;  // The processor writes it, and nothing else. Each frame in flight of one view has its own bytes.
-    bool returned = false; // The processor reads what a copy left there. Nothing else uses it.
+    bool zeroed = false;   // As in ImageDesc.
+    bool indirect = false; // Programs write indirect arguments into it.
+    bool numbers = false;  // Draws read per-instance object indices from it.
+    bool indices = false;  // Programs write indices into it, and draws read them.
+    bool corners = false;  // The vertex stage of a program with `corners` reads it. Also for a block that is patched for one.
+    bool constants = false; // Tables bind ranges of it as uniform blocks. The views of a frame can share it.
+    bool written = false;  // Only the CPU writes it. Each frame in flight of a view has its own copy.
+    bool returned = false; // Readback: the CPU reads what a copy wrote. No other use.
 };
 
 template<class Gpu>
@@ -34,37 +34,38 @@ template<class Gpu>
 struct Wish {
     Asked<Gpu>& at;
     std::uint64_t bytes;
-    std::uint64_t more = 0; // To ask for instead, so that it lasts.
-    const char* label = nullptr; // Instead of the one that all of them share.
+    std::uint64_t more = 0; // Larger size to ask for first, so that it lasts longer.
+    const char* label = nullptr; // Replaces the label of the whole request.
 };
 
-// A buffer that starts empty and gets longer when `fits` says yes. What it is for comes from `like`, with neither a size nor a
-// label. Its content stays behind, unless it `keeps` that: see before().
+// A buffer that starts empty and grows when `fits` succeeds. `like` gives its usage, without size and label. Growing loses
+// the content unless `keeps` is set: see before().
 template<class Gpu>
 class Asked {
   public:
     Asked() = default;
     explicit Asked(const BufferDesc& like, bool keeps = false) : desc(like), moves(keeps) {}
-    // The one in use, as long as there are bytes().
+    // The current buffer. Valid while bytes() is not zero.
     [[nodiscard]] typename Gpu::Buffer& buffer() { return held; }
     [[nodiscard]] const typename Gpu::Buffer& buffer() const { return held; }
     [[nodiscard]] std::uint64_t bytes() const { return size; }
     explicit operator bool() const { return size; }
-    // After a no, only a much smaller buffer is worth another question. Call this when something changed that may help.
+    // After a refusal, only sizes up to 3/4 of the refused one are requested. Call this when more memory may be free.
     void retry() { refused = 0; }
 
-    // The shorter buffer that this one replaced and its bytes, for the first piece of a `load`. It stays until settled().
+    // The smaller buffer that this one replaced and its size, as a source for the first piece of a `load`. Kept until
+    // settled().
     struct Before {
         typename Gpu::Buffer buffer;
         std::uint64_t bytes;
     };
     [[nodiscard]] const std::optional<Before>& before() const { return old; }
-    // Once a frame that wrote all of the content was sent. Only then has a longer buffer something to take over from this one.
+    // Call after submitting a frame that wrote all of the content. Only then does growing preserve it.
     void settled(Gpu& gpu) {
         full = moves && size;
         leave(gpu);
     }
-    // Gives its memory back, and any question. Nothing uses it from now on.
+    // Releases the memory and any pending request.
     void release(Gpu& gpu) {
         next.reset();
         leave(gpu);
@@ -92,7 +93,7 @@ class Asked {
                 refused = asked;
             else if (answer == Fit::later || asked >= bytes)
                 return answer;
-            next.reset(); // Refused, or too short by now.
+            next.reset(); // Refused, or too small by now.
         }
         return Fit::yes;
     }
@@ -116,12 +117,12 @@ class Asked {
     std::optional<typename Gpu::Request> next;
     std::optional<Before> old;
     std::uint64_t size = 0, asked = 0, refused = 0;
-    bool moves = false, full = false; // The second one: it holds all of its content.
+    bool moves = false, full = false; // `full`: all of the content was written.
 };
 
-// Buffers that are of use only together: whether each of them has its bytes now. If not, this asks for them, one question at
-// a time for a buffer. Call it before the frame records anything that uses them. What a longer buffer replaces stays until
-// submitted work is over.
+// Whether all of these buffers have the size they need, for buffers that are only useful together. Otherwise requests
+// memory, with one pending request per buffer. Call it before the frame records anything that uses them. A replaced buffer
+// stays alive until submitted work is done.
 template<class Gpu>
 [[nodiscard]] Fit fits(Gpu& gpu, const char* label, std::initializer_list<Wish<Gpu>> wishes) {
     auto all = Fit::yes;

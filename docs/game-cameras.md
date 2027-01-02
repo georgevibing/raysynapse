@@ -76,6 +76,8 @@ std::vector<cam::Body> company; // Fill it each frame: {.position = enemy, .radi
 cameras.offer(View::play, follow.update(hero, look, seconds, company), {.name = "fight"});
 ```
 
+`hero.radius` is the room that the subject itself needs, 1 metre by default. For a vehicle or a giant take it from `stage.bounds`.
+
 | Field of `Orbit` | Default | Effect |
 |---|---|---|
 | `farthest` | 20 | It never stands further back than this. Then the others drop out, never the subject |
@@ -124,8 +126,8 @@ The cameras run on the CPU, without a buffer or a shader, in under a microsecond
 ## When it fails
 
 - **The wrong camera has the picture.** Print `cameras.why()`. It names the camera, its priority and the last cut or blend. `./dev shot --json` reports the same line as `camera.why`.
-- **`Cut on a guess`.** A camera leapt without saying so. Call `teleport` on its subject, or raise `State::jumps` on your own camera.
-- **`Nothing was offered, so the last view stays`.** Offer at least one camera in every frame.
+- **`Cut because of a sudden move`.** A camera moved too far for one frame. Call `teleport` on its subject, or raise `State::jumps` on your own camera.
+- **`No camera was offered. The last view is kept`.** Offer at least one camera in every frame.
 - **`Camera follow was offered twice in one frame`.** Each name takes one camera a frame. Use another value of your enum.
 - **The camera stands far back all the time.** The list of others holds somebody far away. Pass only who counts now.
 - **The camera sits inside the player.** The `walls` function reports the player. Leave it out, with everything it carries.

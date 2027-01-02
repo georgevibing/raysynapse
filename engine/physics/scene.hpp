@@ -1,8 +1,8 @@
 #pragma once
-// Shapes from a model that the game draws anyway. The origin and the axes are those of the model.
+// Shapes from the models of an asset::Scene, in model space.
 //
-//     const auto crate = engine::physics::hull(model);           // For what falls.
-//     const auto house = engine::physics::mesh(model);           // For what stands.
+//     const auto crate = engine::physics::hull(model);           // For dynamic bodies.
+//     const auto house = engine::physics::mesh(model);           // For static bodies.
 
 #include "../render/scene.hpp"
 #include "../render/terrain.hpp"
@@ -14,11 +14,11 @@
 #include <vector>
 
 namespace engine::physics {
-// The corners and triangles of a model, with every part at its place.
+// Vertices and triangles of a model, with the transforms of its parts applied.
 struct Triangles {
     std::vector<glm::vec3> points;
     std::vector<std::uint32_t> indices;
-    std::vector<std::uint32_t> materials; // Scene::materials of each triangle.
+    std::vector<std::uint32_t> materials; // Index into Scene::materials of each triangle.
 };
 [[nodiscard]] inline Triangles trianglesOf(const render::Scene& model) {
     Triangles out;
@@ -44,34 +44,34 @@ struct Triangles {
         }
     }
     if (out.indices.empty())
-        throw std::invalid_argument("Physics: The model has no triangles to make a shape of");
+        throw std::invalid_argument("Physics: The model has no triangles, so no shape can be made from it");
     return out;
 }
-// Its triangles, for levels. `materials` can have the material of each of Scene::materials.
+// Triangle mesh for static geometry. `materials` is empty or has one entry for each of Scene::materials.
 [[nodiscard]] inline Shape mesh(const Triangles& made, std::span<const Id> materials = {}) {
     std::vector<Id> each;
     if (!materials.empty())
         for (const auto of : made.materials) {
             if (of >= materials.size())
-                throw std::invalid_argument("Physics: The model uses its material " + std::to_string(of) + " and " + std::to_string(materials.size()) + " were given");
+                throw std::invalid_argument("Physics: The model uses material " + std::to_string(of) + ", but the list has only " + std::to_string(materials.size()) + " entries. Give one for each of Scene::materials");
             each.push_back(materials[of]);
         }
     return mesh(made.points, made.indices, each);
 }
-// The box around it. The cheapest of them.
+// Bounding box.
 [[nodiscard]] inline Shape box(const Triangles& made, Made material = {}) {
     if (made.points.empty())
-        throw std::invalid_argument("Physics: The model has no triangles to make a shape of");
+        throw std::invalid_argument("Physics: The model has no triangles, so no shape can be made from it");
     glm::vec3 low(made.points[0]), high(low);
     for (const auto& point : made.points)
         low = glm::min(low, point), high = glm::max(high, point);
     const auto middle = .5f * (low + high);
     return box(glm::max(high - low, glm::vec3(.01f)), material).moved({.at = middle});
 }
-// Upright, around all of it. For a post, a barrel or a tree.
+// Upright cylinder around the bounds.
 [[nodiscard]] inline Shape cylinder(const Triangles& made, Made material = {}) {
     if (made.points.empty())
-        throw std::invalid_argument("Physics: The model has no triangles to make a shape of");
+        throw std::invalid_argument("Physics: The model has no triangles, so no shape can be made from it");
     auto low = made.points.front(), high = low;
     for (const auto point : made.points)
         low = glm::min(low, point), high = glm::max(high, point);
@@ -81,7 +81,7 @@ struct Triangles {
         radius = std::max(radius, glm::length(glm::vec2(point.x - middle.x, point.z - middle.z)));
     return cylinder(std::max(high.y - low.y, .01f), std::max(radius, .005f), material).moved({.at = middle});
 }
-// The tightest wrapping without dents. Something as flat as a sheet of paper gets a thin box.
+// Convex hull. A flat model gets a thin box.
 [[nodiscard]] inline Shape hull(const Triangles& made, Made material = {}) {
     const auto around = box(made, material);
     const auto size = around.maximum() - around.minimum();
@@ -91,7 +91,7 @@ struct Triangles {
 [[nodiscard]] inline Shape hull(const render::Scene& model, Made material = {}) { return hull(trianglesOf(model), material); }
 [[nodiscard]] inline Shape box(const render::Scene& model, Made material = {}) { return box(trianglesOf(model), material); }
 [[nodiscard]] inline Shape cylinder(const render::Scene& model, Made material = {}) { return cylinder(trianglesOf(model), material); }
-// The ground that engine/stage/terrain.hpp draws, split along the same lines. Heights::origin is its place, so add it to
+// Height field with the samples and the triangulation that engine/stage/terrain.hpp draws. Add Heights::origin to
 // BodySettings::at.
 [[nodiscard]] inline Shape heights(const render::Heights& ground, std::span<const Id> materials = {}) {
     if (ground.codes.empty())

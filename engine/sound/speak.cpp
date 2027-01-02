@@ -1,5 +1,5 @@
-// Only a program that calls Mixer::mouth needs this file, so only such a program gets it from the library. Before
-// main() it says that speech is worth listening to. In a browser it also brings the module that reads mouths.
+// Linked only into programs that call Mixer::mouth. Before main() it registers the speech model. In a browser it also
+// embeds the module that runs it.
 #include "hear.hpp"
 #include "sound.hpp"
 

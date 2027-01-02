@@ -52,7 +52,7 @@ void profiles() {
     require(pipeline.scene.hiding.ready() && !pipeline.view->hudPass.ready(), "Another profile lost an effect of the scene or kept one of a view");
 }
 
-// The images of one view go, and those of another stay. An effect that nobody asked for has none.
+// Releasing the images of one view keeps those of another. An effect that was not requested has none.
 void views() {
     Recorded gpu;
     Effects set;

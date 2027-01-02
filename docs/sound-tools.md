@@ -42,7 +42,7 @@ Without files, `sounds.load("jump", bytes)` replaces a sound from memory.
 {"status": "playing", "playing": 2, "heard": 1, "loudness": -22.4,
  "voices": [{"sound": "motor", "group": "effects", "db": -21.3, "metres": 4.1, "heard": true},
             {"sound": "alarm", "group": "effects", "db": -61, "metres": 90, "heard": false, "why": "It is 90 m away and reaches 50 m"}],
- "away": [{"sound": "step", "why": "As many copies as its limit allows play already", "ago": 0.4}],
+ "away": [{"sound": "step", "why": "Its limit of copies was reached", "ago": 0.4}],
  "problems": []}
 ```
 
@@ -64,7 +64,7 @@ The starter puts it into its state as `game.sound`, so `./dev check` shows it wi
 
 - **`It was never played or loaded`.** Your code did not get to `play`, or it used another name.
 - **`It is heard`, and you hear nothing.** Check the output of the computer. `state().device` names the speakers, and the browser may have muted the tab.
-- **`The version before it plays on`.** The saved file could not be read. Export it again.
+- **`The previous version keeps playing`.** The saved file could not be read. Export it again.
 - **A saved file does not change.** The sound is a loop that still plays. Stop it and start it.
 
 [Compiled example](recipes/show-the-sounds.md) · [How this was measured](progress.md#see-and-fix-sounds) · [How it works](engineering/how-it-works.md#see-and-fix-sounds)

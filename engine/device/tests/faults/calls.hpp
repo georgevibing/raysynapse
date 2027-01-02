@@ -28,7 +28,7 @@ void refuse(Call call, unsigned skip = 0, long code = 0, unsigned times = 1);
 [[nodiscard]] bool refused();              // Whether that happened. Also takes back a refusal that nothing met.
 [[nodiscard]] unsigned fallible();         // Calls of Call::any since the last question.
 
-// The queue of the latest submission stops before what comes next, as if the graphics card were slow.
+// Blocks the queue after the latest submission, to simulate a slow GPU.
 void hold();
 void release();
 void forget(); // Opens the queue and holds none from here on.

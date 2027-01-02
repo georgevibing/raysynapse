@@ -1,6 +1,6 @@
 #pragma once
-// Inside the module: a sort that keeps the order of equals, so that every standard library gives the same ground and the
-// same steps. It is also a tenth of the code of std::sort, which counts in a browser.
+// Internal: stable sort, so that the ground and the steps are the same with every standard library. Its code is also about a
+// tenth of that of std::sort, which reduces the download in a browser.
 #include <algorithm>
 #include <cstddef>
 #include <functional>

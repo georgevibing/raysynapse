@@ -6,7 +6,7 @@ namespace engine::gpu::upscaling {
 // backend resources stay with that view's device/target generation.
 struct View {
     Upscale requested{};
-    unsigned edits = 0; // Of the request. Off and back again counts, even when no picture was drawn with Off.
+    unsigned edits = 0; // Changes of the request. Off and on again counts, even if no image was drawn in between.
     UpscaleState state{};
     HistoryStamp previous{};
     unsigned phaseCount = 0;
@@ -33,9 +33,9 @@ inline void completed(View& view, const Choice& choice, HistoryStamp next, bool 
     view.previous = next; view.phaseCount = phaseCount; ++view.submitted;
     view.reset = view.skipped = false;
 }
-// A frame that nobody began. What the view shows stays, and its history with it.
+// A frame that was not started. The displayed image and its history stay.
 inline void held(View& view) noexcept { view.state.heldLastPicture = view.submitted != 0; }
-// A frame that a replacement or a failure took away. The next one starts its history again.
+// A frame that was lost to a replacement or a failure. The next one starts without a history.
 inline void abandoned(View& view) noexcept {
     view.reset = true;
     held(view);

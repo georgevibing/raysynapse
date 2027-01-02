@@ -120,18 +120,30 @@ test('ordinary targets defer their budgeted pair until a temporal view while pro
   const pipeline = read('../view.cpp');
   assert.match(pipeline, /const bool temporal = input\.sampling == render::Sampling::temporal;/);
   assert.match(pipeline, /temporal && prepareDetail\(target\) \? activeViews\.temporalScale : TemporalScale::off/);
+  // The shared plan divides the memory. The transport creates what the plan grants.
+  const configure = body(transport, 'void configureTargets('), views = body(transport, 'bool configureViews(');
+  for (const text of [configure, views])
+    assert.match(text, /auto room = viewRoom\(card\(\)\);\s*dropTargets\(room\.card\);/);
+  assert.match(configure, /passes::view::divide\(list, shares, room, sizes\);[\s\S]*furnish\(next, shares, NewMemory::unknown\);/);
+  assert.match(views, /passes::view::divide\(\{width, height\}, \{\.bare = owned\}, shapes, shares, room, sizes\);[\s\S]*furnish\(parts, shares, NewMemory::zeroed\);/);
   const furnish = body(transport, 'void furnish(');
-  assert.match(furnish, /passes::view::divide\(shapes, shares, viewRoom\(localHeadroom\(leaving\)\), cardSizes\(\)\);/);
+  assert.doesNotMatch(furnish, /\bcard\(\)|localHeadroom/);
   assert.match(furnish, /if \(share\.history && upscalePrepared\) \{\s*pair = historyPair\(share\.history, true\);[^}]*\} else if \(share\.history\) \{\s*pair\.plan = \{share\.history, [^}]*\};\s*\}/);
-  assert.match(furnish, /imageBytes = share\.pictures \+ pair\.plan\.charge \+ pair\.allocationBytes \+ share\.mirror;/);
+  assert.match(furnish, /imageBytes = share\.pictures \+ pair\.plan\.charge \+ pair\.allocationBytes \+ view\.reflection\.mirrorBytes;/);
   const room = body(transport, 'passes::view::Room viewRoom(');
-  assert.match(room, /\.history = free \? profile\.temporalHistory : TemporalHistory::output,/);
-  assert.match(room, /\.unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,/);
-  const prepare = body(transport, 'bool Pipeline::prepareDetail(');
-  assert.match(prepare, /auto left = std::min\(pending, free\.value_or\(pending\)\);\s*const auto shares = passes::temporal::shareTargets\(waiting, left, [^;]*room\.limit, room\.unit\);/);
-  assert.match(prepare, /view\.prepareDetail\(passes::temporal::pairBytes\(shares\[target\],[^;]+historyPair\(bytes, true\)/);
+  assert.match(room, /\.history = known \? profile\.temporalHistory : TemporalHistory::output,/);
+  assert.match(room, /\.unit = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,\s*\.card = known\}/);
+  const prepare = body(transport, 'bool prepareDetail(');
+  assert.match(prepare, /if \(pair\.bytes\)\s*return true;/);
+  assert.match(prepare, /historyPair\(bytes, true\)/);
+  assert.match(prepare, /if \(target\)\s*target->setHistory\(std::move\(next\)\);\s*else\s*pair = std::move\(next\);/);
+  assert.match(body(read('targets.hpp'), 'void setHistory('), /imageBytes = residentBytes\(\) \+ next\.allocationBytes;\s*temporal = std::move\(next\);/);
+  assert.match(prepare, /wait\.reserve\(shareAgain\(slot, false, wait\.refused\(\)\)\.history, size, make\) \|\| make\(0\);/);
+  // A refused mirror leaves the view as it is: no allocation stands outside of the handler.
+  assert.match(body(transport, 'void returnMirror('), /try \{\s*next = reflections\(w, h\);\s*next\.addMirror\([^;]+;\s*\} catch \(const NoMemory&\) \{\s*return false;/);
+  assert.match(body(transport, 'bool addMirror('), /catch \(const NoMemory&\) \{\s*view = \{\};[^\n]*\s*view = reflections\(w, h\);/);
   assert.match(body(transport, 'std::uint64_t Pipeline::targetStorage('), /targets\[index\]\.residentBytes\(\)/);
-  assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(made\.targets\[i\]\.temporal\)/);
+  assert.match(views, /target\.temporal = std::move\(made\.targets\[i\]\.temporal\)/);
   assert.match(transport, /const auto detail = [^;]*\(detailPair\.bytes \? detailPair : noDetail\)\.data\[of\]\.Get\(\)/);
   assert.match(transport, /\.prior = detail\(1 - historyWrite\),\s*\.next = EffectContext::Lent\{detail\(historyWrite\), /);
 });
@@ -161,13 +173,15 @@ test('restoring temporal fallback waits for the view fence instead of drawing sp
   const restore = body(policy, 'UpscaleHost::Answer UpscalePolicy::restore(');
   const held = restore.indexOf('if (live.busy)\n        return {State::hold};'), made = restore.indexOf('host.restore(asked)');
   assert.ok(held > 0 && held < made, 'nothing is allocated while a submission reads the old images');
-  assert.match(restore, /beside - beside % unit/, 'the room counts whole allocations');
+  assert.match(restore, /historyBytes\(\{size\.width, size\.height\}, offer\.history, offer\.historyLimit, offer\.unit, beside,/);
+  assert.match(body(read('../temporal.cpp'), 'void enlarge('), /most - most % \(2 \* unit\)/, 'the room counts whole allocations');
   const wait = body(policy, 'const auto hold = [&](Choice choice, std::string detail)');
   assert.match(wait, /choice\.draw = false;/);
   assert.match(wait, /state\.preparing = true;/);
   assert.match(wait, /return report\(choice, /);
   assert.match(body(policy, 'Choice UpscalePolicy::prepare('), /if \(answer\.state == State::hold\)\s*return hold\(choice, answer\.detail\.empty\(\)/);
-  assert.match(body(transport, 'std::optional<UINT64> localHeadroom('), /\|\|\s*!info\.Budget/);
+  assert.match(body(transport, 'std::optional<UINT64> localHeadroom('), /context\.localMemory\(\)/);
+  assert.match(body(read('context.cpp'), 'Context::LocalMemory> Context::localMemory('), /\|\|\s*!usage\.Budget/);
   const refusals = read('../../../examples/kit-check/refusals.cpp');
   assert.match(refusals, /use\.name=="Upscale fallback history" \|\| use\.name=="Picture history"/);
   assert.ok(refusals.indexOf('without a refusal:') < refusals.indexOf('no upscaling allocation was observed'),

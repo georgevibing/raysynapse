@@ -219,7 +219,7 @@ void bounceEffect() {
     (void)draw({65, 1, false}, true);
     require(gpu.fills == hardware + 1, "A scene that went away is still bound, or took the other tables with it");
 
-    // Programs that know no clouds have no place for them.
+    // Programs without clouds have no slot for them.
     passes::lighting::BouncePass<Recorded> plain;
     plain.create(gpu, "", false);
     plain.add(gpu, true);
@@ -364,7 +364,7 @@ void lightBuffer() {
         (void)draw(gpu, lights), lights.submitted(gpu), gpu.next();
         require(!gpu.waits && gpu.alive() <= long(Recorded::flights) + 1, "Growth waits, or keeps more than the frames in flight need");
     }
-    // A full card has room for the old one and the new one alone. What earlier frames read has to go first.
+    // Memory suffices only for the old and the new buffer. Buffers of earlier frames have to be released first.
     const auto last = lights.bytes();
     gpu.world->memory = 2 * last + room;
     require(lights.reserve(gpu, last + room) && gpu.waits == 1 && gpu.alive() == 2, "A buffer that an earlier frame gave up stayed in the way");

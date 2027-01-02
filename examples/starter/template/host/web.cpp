@@ -1,4 +1,4 @@
-// Entry points for the browser. web/host.mjs calls them. Your game is in main.cpp.
+// Entry points for the browser, called by web/host.js. The game is in main.cpp.
 #include "game.hpp"
 #include "input.hpp"
 #include "keep.hpp"
@@ -22,13 +22,13 @@
 
 namespace {
 std::optional<host::Listener> listener;
-std::unique_ptr<host::Game> game; // Goes before the listener.
-std::optional<host::Recording> recording; // Of ./dev measure.
+std::unique_ptr<host::Game> game; // Declared after the listener, so it is destroyed first.
+std::optional<host::Recording> recording; // For ./dev measure.
 std::string message, failurePhase;
 std::string stateJson, textureJson, inputJson;
 unsigned taps = 0, frameCount = 0, lastWidth = 0, lastHeight = 0;
 double elapsedSeconds = 0;
-host::Live live; // Off until ./dev's page script calls liveGame.
+host::Live live; // Inactive until ./dev's page script calls liveGame.
 
 template <class Body> int guarded(const char* phase, Body&& body) {
     try {
@@ -68,7 +68,7 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned pre
         host::detail::running = nullptr;
         game.reset();
         listener.reset();
-        // An automated run plays its own script in place of the player.
+        // An automated run replays its script instead of reading devices.
         listener.emplace(host::quiet ? std::nullopt : std::optional(engine::input::Window{.canvas = "#view"}));
         game = host::createGame(config, "/content");
         host::detail::running = game.get();
@@ -94,22 +94,22 @@ EMSCRIPTEN_KEEPALIVE const char* gameTextureStats() {
                   ",\"transcodedCount\":" + std::to_string(stats.transcodedCount) + "}";
     return textureJson.c_str();
 }
-// Programs the browser is still compiling for the renderer. The page draws when this is zero.
+// Number of programs that the browser is still compiling. The page starts to draw at zero.
 EMSCRIPTEN_KEEPALIVE unsigned preparingGame() {
     return game ? game->renderer().compiling() : 0;
 }
-// Clouds of an open sky are still being made. The page keeps its cover for them.
+// True while the clouds of an open sky are still being generated. The page keeps its cover until then.
 EMSCRIPTEN_KEEPALIVE int cloudsComing() {
     return game && game->renderer().openSkyState().cloudsComing;
 }
-// The player picked another quality. The starter keeps the previous profile if selection fails.
+// Applies a quality preset chosen by the player. The previous profile stays active if the selection fails.
 EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
     return guarded("Game::choose", [&] {
         host::preset = host::Preset(std::min(preset, 2u));
         game->choose();
     });
 }
-// A rejected edit leaves the game and its last valid request alive.
+// A rejected request leaves the game and the last valid request unchanged.
 EMSCRIPTEN_KEEPALIVE int chooseUpscale(unsigned mode, unsigned technique) {
     if (!game) return 0;
     try {
@@ -204,7 +204,7 @@ EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned 
         lastHeight = height;
     });
 }
-// What the game heard in its last frame. held has a bit for each host::Key. For window.game.input.
+// Input of the last frame, for window.game.input. held has one bit for each host::Key.
 EMSCRIPTEN_KEEPALIVE const char* inputGame() {
     if (!listener)
         return "{}";
@@ -230,7 +230,7 @@ EMSCRIPTEN_KEEPALIVE const char* stateGame() {
     stateJson = host::serializeStateJson(*game, frameCount, elapsedSeconds, lastWidth, lastHeight);
     return stateJson.c_str();
 }
-// Runs the line in /console.txt in the console that the game has started. The answer is JSON.
+// Runs the line in /console.txt in the console that the game started. Returns JSON.
 EMSCRIPTEN_KEEPALIVE const char* consoleGame() {
     static std::string answer;
     auto* const console = engine::render::Console::active();
@@ -242,15 +242,15 @@ EMSCRIPTEN_KEEPALIVE const char* consoleGame() {
     host::appendJsonString(answer, console->run(line));
     return answer.c_str();
 }
-// The lines of the game's log as JSON.
+// Returns the lines of the game log as JSON.
 EMSCRIPTEN_KEEPALIVE const char* logGame() {
     static std::string lines;
     const auto* const log = engine::render::Log::active();
     lines = log ? log->json() : "null";
     return lines.c_str();
 }
-// All that the game's profiler knows. kind is 0 for JSON, 1 for a table with a row for each frame and 2 for a
-// trace that opens in Perfetto. Empty when none runs.
+// Returns the data of the active profiler. kind is 0 for JSON, 1 for CSV with one row per frame and 2 for a Perfetto
+// trace. Empty when no profiler runs.
 EMSCRIPTEN_KEEPALIVE const char* profileGame(int kind) {
     static std::string text;
     const auto write = [&](const auto& from) { text = kind == 0 ? from.json() : kind == 1 ? from.csv() : from.trace(); };
@@ -261,14 +261,14 @@ EMSCRIPTEN_KEEPALIVE const char* profileGame(int kind) {
         write(*profiler);
     return text.c_str();
 }
-// Records from the next scripted frame on. After the last one, recordGame(0, 0) ends that frame.
+// Starts recording with the next scripted frame. After the last one, recordGame(0, 0) ends that frame.
 EMSCRIPTEN_KEEPALIVE void recordGame(unsigned frames, unsigned warm) {
     if (frames)
         recording.emplace(frames, warm);
     else if (recording)
         recording->frame();
 }
-// What is known about the graphics card if it has stopped.
+// Diagnostic information after a lost graphics device.
 EMSCRIPTEN_KEEPALIVE const char* lostGame() {
     static std::string text;
     const auto lost = game ? game->renderer().lost() : std::nullopt;

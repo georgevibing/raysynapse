@@ -5,7 +5,7 @@
 // layers: three texture arrays of four layers, the weight map and the layer factors, in
 // group 2 on WebGPU and through the MAPS table (t10 to t14) on D3D12. See docs/terrain.md.
 struct TerrainLayer {
-    float4 base;    // Linear base colour factor.
+    float4 base;    // Linear base colour factor. Alpha: Material::wetting.
     float4 factors; // Roughness, metallic, normal scale, repeats a metre (1 / tiling).
 };
 struct TerrainPlacement {
@@ -37,6 +37,7 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
     float3 bitangent = -cross(n, tangent);
     float3 color = 0, m = 0;
     float rough = 0, metal = 0, ao = 0;
+    float4 wetting = 0;
     [unroll] for (uint k = 0; k < 4; ++k) {
         if (w[k] <= 0)
             continue;
@@ -75,6 +76,7 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
         rough += w[k] * r;
         metal += w[k] * saturate(l.factors.y * maps.b);
         ao += w[k] * maps.r;
+        wetting += w[k] * wettingShares(uint(l.base.a));
     }
     s.color = color;
     s.alpha = 1;
@@ -83,6 +85,7 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
     s.metallic = metal;
     s.occlusion = ao;
     s.emissive = 0;
+    s.wetting = wetting;
 #endif
 }
 float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) {

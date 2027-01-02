@@ -1,4 +1,4 @@
-// What players do, as text, and back.
+// Recording and playback of events as text.
 #include "backend.hpp"
 #include "table.hpp"
 
@@ -11,8 +11,8 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_js.h>
-// std::to_chars brings 100 kB of tables for this, and the browser knows how. A float has fewer digits than the
-// double that a script makes of it.
+// std::to_chars would add 100 kB of tables, so the browser does the conversion. The shortest text of a float has fewer
+// digits than that of the double in JavaScript.
 EM_JS_DEPS(engine_input_number, "$stringToUTF8");
 EM_JS(void, engine_input_number, (double value, int single, char* out), {
   let text = String(value);
@@ -49,22 +49,22 @@ std::string shortest(float value) { return write(value); }
 
 struct Devices::Tape {
     struct Entry {
-        Event event;     // With the time since the start, and the number that the device had.
-        DeviceInfo info; // Of one that was connected.
-        double due = 0;  // The frame that heard of it.
+        Event event;     // The time is relative to the start, and the device has its number in the recording.
+        DeviceInfo info; // Set for a connected device.
+        double due = 0;  // Time of the frame that received the event.
     };
     double start = 0;
-    std::string text;           // The one that is written.
-    std::vector<Entry> entries; // The one that plays.
+    std::string text;           // The text of a recording in progress.
+    std::size_t limit = 0;      // Its maximum size in bytes.
+    std::vector<Entry> entries; // The events of a recording that is playing.
     std::size_t next = 0;
     double end = 0;
-    std::vector<std::pair<std::uint32_t, Device>> devices; // The number it had and the one it has.
+    std::vector<std::pair<std::uint32_t, Device>> devices; // Maps the device numbers of the recording to current devices.
 };
 
 namespace {
 constexpr std::string_view header = "input 1\n";
-constexpr double same = 1e-9; // Two sums of the same steps differ a little.
-constexpr std::size_t longest = 256u << 20; // Hours. A test that forgot to stop must not fill the memory.
+constexpr double same = 1e-9; // Tolerance for sums of time steps, s.
 
 void add(std::string& out, double value, char after) { (out += detail::shortest(value)) += after; }
 void add(std::string& out, float value, char after) { (out += detail::shortest(value)) += after; }
@@ -103,14 +103,16 @@ std::optional<Device> whoPressed(std::span<const Event> events) {
 } // namespace
 
 std::optional<Device> Devices::pressed() const { return whoPressed(current); }
-void Devices::record(bool on) {
+void Devices::record(bool on, std::size_t limit) {
     if (!on) {
         recorded = recording();
         tape = nullptr;
         return;
     }
     recorded.clear();
+    full = false;
     tape = std::make_shared<Tape>();
+    tape->limit = limit;
     tape->start = time;
     tape->text = header;
     for (const auto& info : infos)
@@ -177,7 +179,7 @@ bool Devices::play(std::string_view recording) {
     for (const auto& info : std::span(infos).first(3))
         next->devices.emplace_back(info.id.slot, info.id);
     played = std::move(next);
-    incoming.push_back({.type = Event::Type::focusLost, .time = time}); // What is held now is no part of it.
+    incoming.push_back({.type = Event::Type::focusLost, .time = time}); // Releases the controls that are held now.
     return true;
 }
 
@@ -194,11 +196,12 @@ void Devices::stop() {
     interrupting.reset();
 }
 
-// Once a frame. What plays takes the place of what the real devices said, and what happened is written down.
+// Called once per frame. During playback it replaces the events of the real devices. During a recording it appends the
+// events.
 void Devices::exchangeTape() {
     if (played) {
         interrupting = whoPressed(current);
-        // Only the loss of focus that play() asked for is older than the first entry.
+        // Only the focusLost event of play() is older than the first entry.
         std::erase_if(current, [&](const Event& event) {
             return event.type == Event::Type::control || (event.type == Event::Type::focusLost && event.time > played->start);
         });
@@ -235,7 +238,7 @@ void Devices::exchangeTape() {
             interrupting.reset();
         }
     }
-    if (!tape || tape->text.size() > longest)
+    if (!tape)
         return;
     auto& out = tape->text;
     const auto before = out.size();
@@ -261,5 +264,7 @@ void Devices::exchangeTape() {
     }
     if (out.size() != before)
         add(out, time - tape->start, ' '), out += "frame\n";
+    if (out.size() > tape->limit)
+        record(false), full = true;
 }
 } // namespace engine::input

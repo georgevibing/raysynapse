@@ -135,7 +135,7 @@ struct Scene {
             const vec3 eye(0, 18, 0);
             dark = lit = look(eye, eye + vec3(0, -std::sin(glm::radians(42.f)), -std::cos(glm::radians(42.f))), .9f);
         } else {
-            // Things in the dark room first, as they come first in a place that somebody filled by hand.
+            // The objects of the dark room come first, as in a scene that was filled by hand.
             for (int i = 0; i < 6; ++i)
                 (void)add(models.knob, white, at({-3.2f + .62f * float(i % 3), .3f, -1.4f + 1.1f * float(i / 3)}, float(i), {0, 1, 0}, vec3(.28f)), keep);
             lamp = add(models.knob, glow, at({1.3f, 1.5f, 0}, 0, {0, 1, 0}, vec3(.35f)), keep);

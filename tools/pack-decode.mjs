@@ -3,7 +3,7 @@
 // assertions in tests. Node built-ins only: the portable golden test imports this without
 // installed packages, and the import matrix reuses it.
 import assert from 'node:assert/strict';
-import { COAT_TAG, COAT_VERSION, LOBE_TAG, LOBE_VERSION, neutralLobes, readCoatChunk, readLobeChunk } from '../engine/assets/lobes.mjs';
+import { COAT_TAG, COAT_VERSION, LOBE_TAG, LOBE_VERSION, neutralLobes, readCoatChunk, readLobeChunk, readWettingChunk, WETTING_TAG, WETTING_VERSION } from '../engine/assets/lobes.mjs';
 
 // Decode a SCENE002 (or SCENE001) binary pack into plain JS objects for exact value assertions.
 export function decodeScenePack(buf, startOffset = 0) {
@@ -129,8 +129,8 @@ export function decodeScenePack(buf, startOffset = 0) {
     }
     textures.push({ name, width, height, format, levels, mips });
   }
-  // The extension table: the LOBE and COAT chunks (version 1) set the material lobes, as the C++ reader
-  // does. Other optional chunks are skipped and counted.
+  // The extension table: the LOBE and COAT chunks (version 1) set the material lobes and WETS the wetting, as the C++
+  // reader does. Other optional chunks are skipped and counted.
   const extensions = [];
   const coats = [];
   let skippedOptionalExtensions = 0;
@@ -158,6 +158,9 @@ export function decodeScenePack(buf, startOffset = 0) {
         assert(!extensions.slice(0, -1).some((e) => e.tag === COAT_TAG && e.version === COAT_VERSION), 'Repeated COAT chunk');
         for (const { material, coat } of readCoatChunk(payload, materials.length, textures.length))
           coats.push([material, coat]);
+      } else if (tag === WETTING_TAG && chunkVersion === WETTING_VERSION) {
+        assert(!extensions.slice(0, -1).some((e) => e.tag === WETTING_TAG && e.version === WETTING_VERSION), 'Repeated WETS chunk');
+        for (const { material, wetting } of readWettingChunk(payload, materials.length)) materials[material].wetting = wetting;
       } else {
         assert.equal(flags & 1, 0, `Required extension '${tag}' v${chunkVersion} is not supported`);
         ++skippedOptionalExtensions;
@@ -309,7 +312,7 @@ export function decodeRigPack(buf) {
       pos += 4;
       assert(u32() >= 1, 'Invalid extension chunk version');
       assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
-      // Read the length first: `pos += u32()` would add it to the offset before the read.
+      // Read the length first: `pos += u32()` would use the offset from before the read.
       const length = u32();
       if (tags.at(-1) === 'LIFE') living = readLiving(length);
       else pos += length;

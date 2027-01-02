@@ -11,7 +11,7 @@
 
 namespace engine::gpu::passes::maps {
 
-// None for one that has to be transcoded first, or that is not for a map.
+// `none` if the format has to be transcoded first or is not a texture format.
 [[nodiscard]] constexpr rhi::Format native(render::Format format) {
     switch (format) {
     case render::Format::rgba8: return rhi::Format::rgba8;
@@ -26,8 +26,8 @@ namespace engine::gpu::passes::maps {
     }
 }
 
-// Maps of one size, one after the other in one picture. It has `layers` of them, and the last map counts for those that have
-// none. The maps have to stay until the picture is made.
+// Maps of one size as the layers of one image. `layers`: layer count. Missing maps are replaced by the last one. The maps
+// must stay valid until the image is created.
 struct Layered {
     rhi::ImageDesc desc{};
     std::vector<std::span<const std::byte>> texels;

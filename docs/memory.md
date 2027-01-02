@@ -67,6 +67,40 @@ if (memory.used && memory.budget && *memory.used > *memory.budget)
     lowerTheQuality();
 ```
 
+### Keep memory for your own work
+
+The renderer plans with the memory that the driver reports as free. Images that every view needs come first. The optional parts of all views together take at most three quarters of the rest, so a quarter stays free. They get their memory in this order, the window before the render targets:
+
+1. A small temporal history, 8 bytes per pixel in each of its two buffers.
+2. [Mirrors](reflections.md).
+3. Finer histories, 40 bytes per pixel. All histories together take at most a sixteenth of the GPU memory budget. Only small ones may exceed it.
+
+Upscaling, the blur of skin in render targets, fire and smoke, and ray-traced shadows take from the same three quarters when they start. Where a part does not fit, its fallback draws. A history or a mirror returns after its memory has been free for 300 views, with a quarter of its size to spare.
+
+| Window of 3840 x 2160, one sample per pixel | GPU with 8 GB | GPU with 24 GB |
+|---|---|---|
+| Used by the game | 4 GB | 12 GB |
+| Temporal history | Small, 127 MiB | Finer, 633 MiB |
+| Mirror | 184 MiB | 184 MiB |
+
+If your game creates large GPU resources of its own later, hold memory back for them:
+
+```cpp
+config.reservedMiB = 512; // 0 by default.
+```
+
+A new set of material maps may take three quarters of what is free when it is made.
+
+A browser reports no free memory, and neither does a Vulkan driver without `VK_EXT_memory_budget`. Fixed budgets apply there, and `reservedMiB` changes nothing.
+
+| Part | Budget where the driver reports nothing |
+|---|---|
+| All render targets of a set, with their histories and mirrors | 768 MiB |
+| Temporal history of the window | 256 MiB |
+| One mirrored view | 128 MiB |
+| Upscaling | 768 MiB for a view, 1,024 MiB for all |
+| Replaced material maps, with the sets still in use | 512 MiB |
+
 ### Find a leak
 
 Note `bytes` when a level has started, leave it, start it again and compare. A name that grows each time is the one.
@@ -95,5 +129,6 @@ Direct3D 12 uploads large scene buffers in pieces of at most 96 MiB. Each extra 
 
 - **`Graphics memory is not tracked`.** `trackMemory` was off when the pipeline was made.
 - **`used` and `budget` are empty.** You are in a browser, or the driver does not tell. `json()` says `null`.
+- **`The render targets need … MiB of GPU memory`.** `setTargets` throws and the earlier targets stay. Ask for fewer, smaller or single-sample targets. If the message names the history and the mirror of the window, turn them off in the `ViewProfile` or lower `reservedMiB`.
 - **`Without a name`.** Something made on the same device by your page. Give it a `label`.
 - **A name is far too large.** Look for its option in the guide of the feature. Shadows, the history of the picture and the size of the window take most.

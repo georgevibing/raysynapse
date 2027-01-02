@@ -57,7 +57,7 @@
 
 namespace engine::gpu {
 void passes::warn(const char* message) {
-    // Browser players treat stderr as a failed frame.
+    // Browser players treat stderr output as a failed frame.
     emscripten_log(EM_LOG_CONSOLE | EM_LOG_WARN, "%s", message);
 }
 
@@ -71,7 +71,7 @@ namespace mr = passes::material;
 namespace pr = passes::programs;
 namespace po = passes::output;
 
-// The scene owns the device, so it comes before the effects and goes after them.
+// The scene owns the device, so it is constructed before the effects and destroyed after them.
 struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext, webgpu::ClusterPass> {
     using MapScene::cameraPending;
     using MapScene::replace;
@@ -80,14 +80,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     webgpu::SubmissionCheck skinMemory;
     Image environment, atmosphere;
     wgpu::Buffer pageTable, pageMatrices;
-    // What clouds leave of the sun, for the hits of rays. Null where the staged programs do not know clouds.
+    // Cloud shadow map for ray hits without clouds. Null when the staged shaders do not declare one.
     wgpu::Buffer noClouds;
-    // Quality::virtualGeometry: the meshes and the passes that pick from them.
+    // Quality::virtualGeometry: the meshes and the passes that select their clusters.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
-    unsigned clusterChanges = 0; // Of the store, when the browser was asked last.
+    unsigned clusterChanges = 0; // Store version at the last memory request.
     std::string cullingReason;
-    std::array<bool, 2> depthSamples{}; // One sample and four.
+    std::array<bool, 2> depthSamples{}; // For one and four samples.
     bool auxiliaryProbes = false, auxiliaryOcclusion = false, auxiliaryContacts = false;
     bool clustersAwake = false, clustersReady = false;
     void createFarthest(bool later) {
@@ -95,9 +95,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (depthSamples[samples == 4])
                 farthest.add(shared(), po::viewSlots, samples, later);
     }
-    // Called before activating another prepared raster profile. The optional
-    // path starts with programs for the active sample count alone; an off edit
-    // asks for the other kernels here, while its last picture remains visible.
+    // Called before another prepared raster profile is activated. The optional path starts with kernels for the active
+    // sample count only. Turning it off creates the others here, while the last image stays visible.
     bool prepareRasterAuxiliary(unsigned samples) {
         depthSamples[samples == 4] = true;
         if (farthest.ready())
@@ -108,16 +107,16 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             contacts.add(shared(), po::viewSlots, samples);
         return !farthest.ready() || farthest.state(shared(), samples) == rhi::Compiled::ready;
     }
-    // Whether the pyramid has its programs for the samples of the camera.
+    // Whether the pyramid kernels for the camera's sample count are ready.
     bool pyramidReady() { return farthest.state(shared(), camera.samples) == rhi::Compiled::ready; }
-    // Enough to ask for memory. While the browser compiles the programs it answers nothing.
+    // Sufficient for reserving memory. Allocation results are delayed while the browser compiles programs.
     void openPicks() { picks.open({.bytes = picks.most(limits), .answers = false}, po::viewSlots); }
     void createPicks(bool later) {
         createFarthest(later);
         openPicks();
         picks.add(shared(), later);
     }
-    // What a view tested when culling had no memory for it, why, and whether the browser said no.
+    // The last request of a view that culling has no memory for, the reason, and whether the allocation failed.
     struct Uncovered {
         const char* why = nullptr;
         glm::uvec2 pixels{0};
@@ -131,7 +130,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         for (auto& view : uncovered)
             view.refused = false;
     }
-    // Why Quality::occlusionCulling cannot draw a view yet, or null.
+    // Returns why occlusion culling cannot draw a view yet, or null.
     const char* cullingWaits(unsigned slot) {
         if (!pyramidReady() || hiding.state(shared()) != rhi::Compiled::ready)
             return "The browser is still compiling its shaders";
@@ -139,33 +138,34 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const bool again = hideWaits.of(slot).again(view.refused);
         if (again)
             farthest.retry(), hiding.retry();
-        if (view.why && (again || !view.refused)) // Another view may have asked again meanwhile. This one rests.
+        if (view.why && (again || !view.refused)) // Another view may have retried in the meantime.
             (void)covers(slot, view.pixels, view.tested, view.words);
         return view.why;
     }
-    // Whether culling has the memory for a view that tests so many objects. Until then every object draws.
+    // Reserves culling memory for a view with this many tested objects. Until it is available, every object is drawn.
     bool covers(unsigned slot, glm::uvec2 pixels, std::size_t tested, unsigned words) {
         const auto depth = farthest.reserve(shared(), slot, pixels), lists = hiding.reserve(shared(), slot, tested, words), fit = std::max(depth, lists);
         uncovered[slot] = {fit == rhi::Fit::yes ? nullptr
-                : fit == rhi::Fit::later ? "The memory for occlusion culling is on its way"
+                : fit == rhi::Fit::later ? "The browser has not allocated the memory for occlusion culling yet"
                                          : webgpu::shortOfCulling(depth == rhi::Fit::no       ? passes::visibility::Short::depth
                                                                   : hiding.withoutResults() ? passes::visibility::Short::readback
                                                                                             : passes::visibility::Short::lists),
                 pixels, tested, words, fit == rhi::Fit::no};
-        if (lists == rhi::Fit::yes) // In time, so that a view that finds a few more never waits for it.
+        if (lists == rhi::Fit::yes) // Reserves a third more in advance, so that small growth does not wait for an allocation.
             (void)hiding.reserve(shared(), slot, tested + tested / 3, words + words / 3);
         return fit == rhi::Fit::yes;
     }
-    // Models came or went. Clear a refusal before the store tries to grow, or before the lists if it does not.
+    // Called after models were added or removed. Clears an allocation failure before the store grows, or before the
+    // lists are reserved.
     void retryClusters() {
         if (std::exchange(clusterChanges, clusterStore->changes()) != clusterStore->changes())
             picks.retry(farthest);
     }
-    // The first requests for clusters, as large as a view of the whole scene needs them. The first frame would ask for the same,
-    // but behind the programs, and no answer comes while the browser compiles those.
+    // Requests cluster memory for a view of the whole scene before any program is created. Allocation results are not
+    // delivered while the browser compiles programs, so a request from the first frame would complete later.
     void askEarly(glm::uvec2 window, TemporalScale scale) {
         clusterStore->follow(scene.clusters);
-        if (clusterStore->bodiesAlone()) // These wait for a view that gains from clusters.
+        if (clusterStore->bodiesAlone()) // These wait for a view that benefits from clusters.
             return;
         const auto all = clusters::crowd(scene, *clusterStore);
         const auto view = detail::temporalViewport(scale, window.x, window.y);
@@ -173,8 +173,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         retryClusters();
         (void)picks.reserve(shared(), farthest, 0, *clusterStore, {view.width, view.height}, all.detail, all.objects);
     }
-    // Start the programs when a view first draws from clusters. The browser compiles them in the
-    // background, and detail levels draw until it is done. Returns why they cannot draw yet, or null.
+    // Starts compiling the programs when a view first draws from clusters. Detail levels are drawn until they are
+    // ready. Returns why they are not ready, or null.
     const char* wakeClusters() {
         if (clustersReady)
             return nullptr;
@@ -188,16 +188,16 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     }
     mx::Sequence cameraOrder;
     passes::DrawOrder drawOrder;
-    unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
+    unsigned diffuseDraws = 0; // Quality::diffuseDraws, or less when limited by the buffer size.
     const wgpu::Buffer& localData() const { return lightBuffer.buffer().buffer; }
-    // Room for what the largest view so far keeps there.
+    // Grows the light buffer to the largest view so far.
     void reserveLight(uint64_t bytes) {
         if (bytes > std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
             throw std::length_error("Diffuse grid exceeds this device's storage buffer limit");
         if (lightBuffer.reserve(shared(), bytes))
             bindScene();
     }
-    // Whether these programs can draw such surfaces now. Starts the compiler for one that was not asked for.
+    // Whether these programs can draw these surfaces now. Starts a compilation that was not requested yet.
     bool available(const Sides& programs, Versions::Drawn drawn) const {
         bool ready = true;
         for (unsigned side = 0; side < 2; ++side)
@@ -228,16 +228,16 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     std::vector<wgpu::BindGroup> pageGroups;
     std::vector<detail::PageFrame> transforms;
     bool tiled = false;    // A tile-based GPU.
-    bool measured = false; // A GPU on which drawing the depth first was measured.
+    bool measured = false; // A GPU where a depth prepass was measured to be faster.
     bool hasEnvironment = false, reverse = false;
     wgpu::BindGroup light;
-    SceneTable lightTable, sceneTable; // What their first group holds.
+    SceneTable lightTable, sceneTable; // Contents of bind group 0.
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
-    // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
-    // binds an empty buffer. Each group that the camera keeps beside those in Sun holds the sceneGeneration it was made with.
-    // It counts on with other scene buffers and with another sun map.
+    // Quality::ambientOcclusion. Photometric scene groups bind the field at 13, the stock group an empty buffer. Cached
+    // camera groups store the sceneGeneration they were created with. It changes with the scene buffers and the sun
+    // map.
     webgpu::SubmissionCheck occlusionMemory;
-    std::array<std::array<ReflectionImages::Binding, 2>, po::viewSlots> fieldGroups; // For both fields of each view.
+    std::array<std::array<ReflectionImages::Binding, 2>, po::viewSlots> fieldGroups; // Both fields of each view.
     wgpu::Buffer noOcclusion;
     unsigned sceneGeneration = 0;
     wgpu::Sampler clamp, pageCompare, pageNearest;
@@ -251,10 +251,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     };
     Sun sun;
     std::optional<Sun> spareSun;
-    // The programs that draw the scene and its shadows: those of a sample count are in its Camera, the others here.
+    // Programs of the scene and its shadows that do not depend on the sample count. The others are in Camera.
     webgpu::ScenePrograms common;
-    // A run of draws has the number of its host shader. With Quality::lobes the lobed stock materials come next, and
-    // then those of each host shader. See detail::LobeRoute.
+    // Draw runs are identified by host shader index. With Quality::lobes the lobed stock materials follow, then those
+    // of each host shader. See detail::LobeRoute.
     std::size_t routes = 0;
     int lobeProgram = -1;
     wgpu::BindGroupLayout lobeLayout, independentLayout;
@@ -273,9 +273,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     tx::Lists late;
     detail::ReceiverDraws receivers; // Of the reflection pass.
     PictureSet pictures;           // Quality::hostPictures, group 2 of every other host shader.
-    TerrainLayerSet terrainLayers; // The same of the terrain_layers host shader, by material.
+    TerrainLayerSet terrainLayers; // Group 2 of the terrain_layers host shader, by material.
     int terrainHost = -1;
-    // What the program of a shader reads beside the maps. Shadows and outlines need no layers of terrain.
+    // Bindings of a shader in addition to the material maps. Shadows and outlines do not read terrain layers.
     [[nodiscard]] Beside painted(int shader) const {
         const bool reads = pictures && shader >= 0 && shader != terrainHost && (lobeProgram < 0 || shader < lobeProgram);
         return {.pictures = reads ? &pictures.group : nullptr};
@@ -292,7 +292,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     };
     Camera camera;
     using Look = rhi::Look;
-    // The programs for a look of the surface that a run has by its number, or null where there are none.
+    // Programs for a surface look, by the shader index of a run. Null when there are none.
     [[nodiscard]] webgpu::LookPrograms* look(Look wanted, int shader = -1) {
         const detail::LobeRoute route{lobeProgram, lobedHosts};
         const bool cast = wanted == Look::sun || wanted == Look::page; // One program for both ways to bind the maps.
@@ -315,12 +315,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         UpscaleReason failure = UpscaleReason::memoryRefused;
         std::string fault;
     } rasterCandidate;
-    // The list of setTargets while the images of an earlier one draw. With `lazyRaster` rasterCandidate brings its own,
-    // together with those of the camera, and otherwise nextTargets.
+    // Pending list of setTargets, while the images of the previous list are still drawn. With `lazyRaster` the images
+    // are created in rasterCandidate together with the camera's, otherwise in nextTargets.
     std::optional<std::vector<RenderTarget>> targetRequest;
     webgpu::NextTargets nextTargets;
     passes::visibility::MemoryWait targetWait;
-    std::string targetReason; // Of the last refusal of this list.
+    std::string targetReason; // Last allocation failure of this list.
     unsigned targetGeneration = 0; // Accepted scene-image generation, including profile changes.
     passes::temporal::SampleSwitch sampleSwitch;
     bool reconstruction = false; // Quality::temporalScale prepared the programs.
@@ -340,7 +340,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             UpscaleMode mode{};
             bool snapshot = false;
             std::uint64_t room = 0;
-        } asked; // Of the part, by the last picture.
+        } asked; // Requested by the last frame.
         wgpu::Texture inputColor, inputReflection;
         std::array<std::array<SceneColour::Binding, 3>, 2> foregroundShading;
     };
@@ -348,8 +348,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     webgpu::UpscalePart::SharedPrograms upscalePrograms;
     UpscaleFormatTier upscaleTier = UpscaleFormatTier::none;
     std::shared_ptr<std::atomic<std::uint64_t>> upscaleRetiring;
-    bool drawn = false; // A picture has been sent. Until then the browser works on nothing that Off can do without.
-    bool repeatable = false;     // Config::repeatable. Compile on the spot where a frame would otherwise draw another way.
+    bool drawn = false; // A frame was submitted. Until then only programs needed without upscaling are compiled.
+    bool repeatable = false;     // Config::repeatable. Compiles synchronously where a frame would otherwise draw a fallback.
     ViewProfile profile;
     // A view without a history binds these to the reconstruction layout. The stock path reads neither.
     std::array<wgpu::Buffer, 2> noDetail;
@@ -364,15 +364,15 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     std::optional<Camera> spareCamera;
     const render::Scene& scene;
 
-    // Optional, created by the first nonempty setHud, render target set or present. A window frame and a present take turns
-    // of their own.
-    Hud hud; // Of the window's draw. A present brings its own.
+    // Optional, created by the first nonempty setHud, render target set or present. Window frames and presents
+    // alternate their buffers independently.
+    Hud hud; // HUD of the window. A present supplies its own.
     unsigned hudTurn = 0; // Of a present.
     void ensureHud() {
         if (!hudPass.ready())
             hudPass.create(shared(), 2);
     }
-    // Black for a target without images. See targetRequest.
+    // Black image for a target without images. See targetRequest.
     Image noFeed;
     const wgpu::TextureView& feedView(std::size_t index) {
         if (index < display.items.size())
@@ -399,13 +399,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     passes::deform::Frame posing;
     bool mapsEnabled = false, bent = false;
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
-    std::optional<webgpu::EffectContext> effectContext; // For what is written once for every graphics API.
-    // The set of constants that each view writes next. The last submission may still read the other.
+    std::optional<webgpu::EffectContext> effectContext; // Context of the effects shared by all graphics APIs.
+    // Constant set that each view writes next. The last submission may still read the other.
     std::array<unsigned, po::viewSlots> effectTurns{};
     webgpu::EffectContext& shared() {
         return effectContext ? *effectContext
                              : effectContext.emplace(gpu, [this](const char* file) {
-                                   // The programs for an upscaled camera load as a group of their own.
+                                   // The upscaling shaders are staged as a separate group.
                                    const std::string_view name = file;
                                    return shader(name.starts_with("upscale-") || name.starts_with("fsr31-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
                                }, [this](const Program& program, bool later) {
@@ -414,13 +414,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     }
     webgpu::PassTimer timing{gpu};
     webgpu::Watch watch;
-    // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
-    // binding 12: what the fog and the open sky put there, or a header that says off.
-    std::uint64_t storageLimit = 0; // Of one binding.
-    detail::VolumeFrame smoke;  // What it does for the view being recorded.
+    // Quality::fogTile: volumetric fog. Photometric scene programs without atmosphere read binding 12: data of the fog
+    // and the open sky, or a header that disables both.
+    std::uint64_t storageLimit = 0; // Largest storage buffer binding.
+    detail::VolumeFrame smoke;  // State for the view being recorded.
     std::unique_ptr<webgpu::OpenSkyPart> openSky; // Quality::openSky.
     std::unique_ptr<webgpu::WeatherPart> falling; // Quality::weather.
-    bool skyLit = false;         // The scene groups read its atlas and not that of Quality::environment.
+    bool skyLit = false;         // The scene groups bind the sky's atlas instead of Quality::environment.
     // Surface pass and scene draw share instances but use different frame constants.
     webgpu::ReflectionPass reflect;
     Image noReflection;
@@ -464,7 +464,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     }
 
     Impl(render::Scene& scene, const Config& cfg, Quality& quality)
-        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
+        : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures, quality.anisotropy),
           skin(scene), scene(scene) {
         detail::checkSkinSource(scene, quality.skinning, quality.computeBend);
         lazyRaster = quality.photometric && quality.upscale.has_value();
@@ -501,13 +501,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         for (const unsigned samples : {1u, 4u})
             depthSamples[samples == 4] = plan.draws(samples);
         clusterReason = plan.noClusters ? plan.noClusters : "", cullingReason = plan.noHiding ? plan.noHiding : "";
-        if (plan.picks) { // Before the first program.
+        if (plan.picks) { // Before the first program is created.
             clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most(limits)), clusters::ENTRIES);
             clusterStore->fits = [this](std::uint64_t treeBytes, std::uint64_t poolBytes) {
                 retryClusters();
                 return clusters::Fit(picks.stock(shared(), treeBytes, poolBytes));
             };
-            // A scene that draws none yet does not wait for the programs. See wakeClusters.
+            // A scene that draws no clusters yet does not wait for the programs. See wakeClusters.
             clustersAwake = clusters::stands(scene.clusters);
             if (clustersAwake) {
                 askEarly({cfg.width, cfg.height}, quality.temporalScale);
@@ -515,7 +515,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             enableCollected(clustersAwake);
         }
-        // Every object in view draws until the browser has compiled these.
+        // Until these programs are compiled, every object in view is drawn.
         if (plan.hiding) {
             createFarthest(!cfg.repeatable);
             hiding.add(shared(), po::viewSlots, !cfg.repeatable);
@@ -541,7 +541,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             bends.create(shared(), pose, pose.size(), {.slots = po::viewSlots, .binding = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension});
         }
         if (quality.skinning) {
-            if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
+            if (quality.skinning->vertices()) // A setup for actors added later may start empty.
                 (void)skin.bindPose();
             skinMemory.observe(gpu, [&] {
                 skins.create(shared(), *quality.skinning, scene, po::viewSlots,
@@ -576,7 +576,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         reverse = quality.reversedDepth;
         if (quality.photometric) {
-            // The light points of a view follow the probes in this buffer.
+            // The light points of a view are stored behind the probes in this buffer.
             diffuseDraws = quality.diffuseDraws;
             const auto viewBytes = detail::pointLayout(cfg.width, cfg.height).bytes();
             const auto scratch = quality.diffuseGrid ? detail::probeSnapshotBytes(fieldCount * fieldLevels) : 0;
@@ -585,7 +585,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 diffuseDraws = std::min(diffuseDraws, Quality{}.diffuseDraws);
             lightBuffer.reserve(shared(), quality.diffuseGrid ? triangleBegin + detail::DiffuseReservation{}.bytes() : render::lights::MAX_BYTES);
             if (quality.diffuseGrid) {
-                if (names(shaderDirectory, "diffuse-field", "@binding(2)")) // The map of cloud shadow. The npm package shortens its name.
+                if (names(shaderDirectory, "diffuse-field", "@binding(2)")) // The cloud shadow map, found by binding because the npm package shortens names.
                     noClouds = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No clouds");
                 bounce.create(shared(), "", bool(noClouds));
                 bounce.add(shared(), false), bounce.add(shared(), true);
@@ -714,7 +714,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         resize(cfg.width, cfg.height);
     }
 
-    // Decide SDR or HDR for the canvas. The browser's dynamic-range query guards it.
+    // Selects SDR or HDR canvas output from the browser's dynamic-range query.
     void evaluate() {
         const bool high = request.hdr != Hdr::off && EM_ASM_INT({
             return typeof matchMedia == 'function' && matchMedia('(dynamic-range: high)').matches ? 1 : 0;
@@ -731,8 +731,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         state = std::move(next);
     }
 
-    // The groups that read the frame and instance buffers. An edit that replaces the instance buffer makes them again.
-    // One for lit surfaces, with a field where the table has one.
+    // Groups that read the frame and instance buffers. They are recreated when an edit replaces the instance buffer.
+    // This one is for lit surfaces, with an occlusion field where the table has one.
     wgpu::BindGroup shadingGroup(const Sun& map, const wgpu::Buffer& field,
                                   const wgpu::TextureView& copy = {}, const wgpu::TextureView& reflected = {},
                                   const wgpu::Buffer& constants = {}, const wgpu::TextureView& velocity = {}) const {
@@ -746,7 +746,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
              bindTo<Reads::reflectionImage>(reflected ? reflected : noReflection.view), bindTo<Reads::sceneColour>(copy ? copy : noColourImage.view),
              bindTo<Reads::reflectedMotion>(velocity ? velocity : noReflection.view)});
     }
-    // For the programs that write depth alone, with the matrix of one page.
+    // For depth-only programs, with the matrix of one page.
     wgpu::BindGroup depthGroup(const wgpu::Buffer& matrices, std::uint64_t offset = 0, std::uint64_t size = wgpu::kWholeSize) const {
         auto page = bindTo<Reads::frame>(matrices);
         page.offset = offset, page.size = size;
@@ -772,7 +772,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             pageGroups.push_back(depthGroup(pageMatrices, sizeof(detail::PageFrame) * i, sizeof(detail::PageFrame)));
     }
 
-    // Scene materials with the feeds of `items` shown on theirs. Empty without feeds.
+    // Scene materials with the feeds of `items` bound to their target materials. Empty without feeds.
     std::vector<SurfaceMaterial> monitorMaterials(std::span<const DisplayTarget> items) const {
         std::vector<SurfaceMaterial> monitor;
         if (std::ranges::none_of(items, [](const auto& t) { return t.shape.material != UINT32_MAX; }))
@@ -791,7 +791,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool incompleteEdit = false;
 
     void checkEdits() const {
-        // First what was refused, then the views that could not draw with it.
+        // Failed allocations first, because rejected views can follow from them.
         windowImages.check("WebGPU refused the images of the window. Recreate the pipeline with a smaller size or a lower quality");
         pageCheck.check("WebGPU refused the shadow pages. Recreate the pipeline with fewer or smaller ones");
         historySubmission.check("WebGPU rejected a view update. Recreate the pipeline and restore the scene");
@@ -808,7 +808,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         skins.follows(scene);
         const auto maps = render::boundMaterials(scene);
         if (lobeLayout)
-            (void)render::boundLobeMaps(scene); // Refuse a wrong map before anything changes.
+            (void)render::boundLobeMaps(scene); // Rejects an invalid map before anything changes.
         if (lazyRaster && rasterCandidate.checked) retryRaster();
         lateImages.retry();
         latePages.retry();
@@ -844,11 +844,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return {result.uploaded, reserved(), result.retiring, skins.reserved(), result.grew};
     }
 
-    // Those of another size come beside the ones in use, as the next images of the window. See settlePages.
+    // Pages of another size are allocated while the current ones stay in use, like the images of the window. See
+    // settlePages.
     webgpu::PageImages pageImages;
     webgpu::NextPages nextPages;
     passes::visibility::LateImages<unsigned> latePages;
-    webgpu::SubmissionCheck pageCheck; // For those that are used at once: the first ones, and with Config::repeatable.
+    webgpu::SubmissionCheck pageCheck; // For pages used immediately: the first ones, and those with Config::repeatable.
     std::string pagesReason;
 
     void fillPages(webgpu::PageImages& to, unsigned count, unsigned side, bool keepStill) const {
@@ -869,7 +870,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     void takePages() {
         std::swap(pageImages, nextPages.images);
         bindScene();
-        dropPages(); // After every frame already submitted.
+        dropPages(); // Frames already submitted can still read them.
     }
     void dropPages() {
         for (const auto* old : {&nextPages.images.depth, &nextPages.images.still})
@@ -877,8 +878,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 old->texture.Destroy();
         nextPages = {};
     }
-    // The browser still compiles what an outline needs, so a frame shows without outlines and the page goes on. A refused
-    // program is not on its way. It reports itself when it draws.
+    // Outline programs are still compiling, so the frame is drawn without outlines. A rejected program is not pending
+    // and reports its error when it draws.
     [[nodiscard]] bool outlinesComing() {
         if (repeatable || !outlines.ready())
             return false;
@@ -915,10 +916,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return {limits.maxBufferSize, std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize), limits.maxTextureDimension2D};
     }
 
-    // 128 MiB, as on Direct3D 12, also where the page asked for larger buffers.
-    std::uint64_t historyLimit() const {
-        return std::min({limits.maxStorageBufferBindingSize, limits.maxBufferSize, std::uint64_t(1) << 27});
-    }
+    // Largest buffer of a finer history. The window is also bounded by windowBudget.
+    std::uint64_t historyLimit() const { return std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize); }
 
     TemporalBuffers makeHistory(wgpu::Extent3D extent, std::uint64_t bytesPerBuffer) const {
         TemporalBuffers result;
@@ -931,7 +930,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return result;
     }
 
-    // What the views ask for. A browser tells neither the size of an image nor what the card has left.
+    // Memory requirements of the views. WebGPU reports neither image sizes nor free memory.
     passes::view::Room viewRoom(unsigned samples) const {
         return {.samples = samples,
                 .reflections = reflect.ready() && profile.screenReflections,
@@ -942,7 +941,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 .limit = historyLimit(),
                 .joined = limits.maxTextureDimension2D};
     }
-    // Each of these throws or gives an answer before anything is made.
+    // Each of these throws or returns before anything is allocated.
     std::vector<passes::view::Share> shareViews(std::span<const RenderTarget> list, unsigned samples) const {
         const auto room = viewRoom(samples);
         auto shares = passes::view::charge(list, room);
@@ -950,32 +949,33 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return shares;
     }
     passes::view::Share windowShare(wgpu::Extent3D extent, unsigned samples) const {
-        return passes::view::windowMirror({extent.width, extent.height}, viewRoom(samples));
+        return passes::view::windowShare({extent.width, extent.height}, viewRoom(samples));
     }
 
-    // The window asks for its history with its first temporal draw. A game that shows only render targets has none. The
-    // stock resolve draws until the browser has granted it, and after a refusal.
+    // The window history is allocated with the first temporal draw of the window, so a game that shows only render
+    // targets has none. The stock resolve draws until the allocation succeeds, and after a failure.
     webgpu::NextHistory nextHistory;
     passes::view::HistoryWait historyWait;
     std::string historyReason;
-    bool historyStarts = false; // No submitted view has filled the one in use.
+    bool historyStarts = false; // No submitted view has written the current history yet.
 
     bool windowDetail() {
         auto& window = camera.window;
         if (!reconstruction || field || window.temporal.bytes)
             return window.temporal.bytes != 0;
         if (!upscales.empty() && upscales[0].policy.missesHistory())
-            return false; // The policy of this view asks for it, within the budgets of upscaling.
+            return false; // The policy of this view allocates it, within the upscaling budgets.
         auto& next = nextHistory;
-        // Images of another size come first, and so does the memory of those that leave.
+        // Window images of another size and the release of old ones take precedence.
         if (next.grant.pending() || (!next.grant.asked() && (nextWindow.grant.asked() || leaving)))
             return false;
         const gpu::rhi::Extent extent{size.width, size.height};
-        const auto planned = passes::view::windowHistory(extent, viewRoom(camera.samples));
+        const auto planned = windowShare(size, camera.samples).history;
+        // The profile has no finer history. The plan changes only with the size and the profile, so nothing waits.
+        if (!planned && !next.grant.asked())
+            return false;
         std::uint64_t each = 0;
         if (repeatable) {
-            if (!planned)
-                return false;
             windowImages.observe(gpu, [&] { next.buffers = makeHistory(size, planned); });
         } else if (!next.grant.asked()) {
             each = historyWait.next(planned, extent);
@@ -1003,10 +1003,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         try {
             nextHistory.grant.ask(gpu, [&] { nextHistory.buffers = makeHistory(size, each); });
         } catch (const std::exception& error) {
-            nextHistory.fault = error.what(); // The answer counts as a refusal.
+            nextHistory.fault = error.what(); // Treated as a failed allocation.
         }
     }
-    // No frame has used it, so its memory is free at once.
+    // Not used by any frame, so its memory is released immediately.
     void dropHistory() {
         if (!nextHistory.grant.asked())
             return;
@@ -1024,8 +1024,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         pending = {};
     }
 
-    // A new history is not accepted just because Create returned handles. The old picture stays usable until the
-    // answer to the scope of restoreStock arrives.
+    // Handles returned by Create do not prove that the allocation succeeded. The current images stay in use until the
+    // error scope of restoreStock reports its result.
     passes::temporal::UpscaleHost::Answer acceptStock(UpscaleView& view, ViewImages& images) {
         using Answer = passes::temporal::UpscaleHost::Answer;
         auto& pending = view.stock;
@@ -1159,20 +1159,20 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     }
     void retryUpscaleCamera() { retryUpscaleCameras(); }
 
-    // Images of another window size or view profile. Here the browser answers about memory after the frame that asks. So
-    // the ones in use stay until it has granted the others, and the game only says what it wants.
+    // Images for another window size or view profile. WebGPU reports allocation failures after the requesting frame, so
+    // the current images stay in use until the new ones are confirmed.
     webgpu::NextWindow nextWindow;
     webgpu::LeavingImages leaving;
     webgpu::WindowShape wanted;
     passes::visibility::LateImages<webgpu::WindowShape> lateImages;
-    webgpu::ScaledPicture earlier; // The scene of the earlier size, for a canvas that has the new one.
-    webgpu::SubmissionCheck windowImages; // Those that are used at once: the first ones, and with Config::repeatable.
+    webgpu::ScaledPicture earlier; // The scene at its previous size, for a canvas with a new size.
+    webgpu::SubmissionCheck windowImages; // For images used immediately: the first ones, and those with Config::repeatable.
     std::string imagesReason, pictureReason;
     bool windowDrew = false;
 
     [[nodiscard]] webgpu::WindowShape shape() const { return {size.width, size.height, profile}; }
 
-    // Returns whether other images draw from now on.
+    // Returns whether the images changed.
     bool configureViews(const ViewProfile& views) {
         checkEdits();
         checkMaps();
@@ -1211,7 +1211,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return true;
     }
 
-    // Returns whether other images draw from now on. Only a `view` asks for them, once before it draws.
+    // Returns whether the images changed. Only a `view` requests new ones, once before it draws.
     bool settle(bool view) {
         using Late = decltype(lateImages);
         for (bool taken = false;;) {
@@ -1226,9 +1226,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Late::Step::stay:
                 return taken;
             case Late::Step::ask:
-                // It is for the images in use, and would need room beside these.
+                // It belongs to the current images and would need memory in addition to the new ones.
                 dropHistory();
-                // The small picture needs room first, or the window is empty until the others are there.
+                // Allocate the small image first. Without it the window stays empty until the large ones are ready.
                 if (canvas.width != size.width || canvas.height != size.height) {
                     earlier.retry(gpu);
                     (void)earlierPicture(hdrActive);
@@ -1236,7 +1236,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 try {
                     nextWindow.grant.ask(gpu, [&] { makeNext(true); });
                 } catch (const std::exception& error) {
-                    nextWindow.fault = error.what(); // The answer counts as a refusal.
+                    nextWindow.fault = error.what(); // Treated as a failed allocation.
                 }
                 return taken;
             case Late::Step::take:
@@ -1246,7 +1246,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     lateImages.done();
                     taken = true;
                 } else {
-                    discardNext(); // Other render targets or samples came first.
+                    discardNext(); // The render targets or the sample count changed in the meantime.
                 }
                 break;
             case Late::Step::drop:
@@ -1259,7 +1259,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
         }
     }
-    // Whether the upscaler can draw the next images in the frame that takes them. Until then the one in use goes on.
+    // Whether the upscaler is ready for the next images. Until then the current one stays in use.
     bool nextUpscale() {
         using State = webgpu::UpscalePart::Status::State;
         auto& next = nextWindow;
@@ -1277,7 +1277,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         next.upscale->progress(upscales[0].asked.room);
         const auto state = next.upscale->status().state;
         if (state == State::failed)
-            dropUpscale(next.upscale); // The view asks again at its new size, and names what it is told.
+            dropUpscale(next.upscale); // The view requests it again at its new size and receives the reason.
         return state != State::preparing;
     }
     static webgpu::UpscalePart::Inputs upscaleInputs(const ViewImages& images) {
@@ -1300,7 +1300,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                             : "It shows the scene at " + pixels(size.width, size.height));
     }
 
-    // `history` also makes what the first frame of the window would otherwise ask for by itself.
+    // `history` also allocates the temporal history that the first window frame would otherwise request.
     void makeNext(bool history) {
         nextWindow.shape = wanted;
         nextWindow.sized = wanted.width != size.width || wanted.height != size.height;
@@ -1314,11 +1314,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             completeView(view, pixels, out, share);
         };
         try {
-            // One that was refused does not hold up the rest. The window asks for it by itself then.
+            // A failed history does not delay the other images. The window then requests it separately.
             if (const gpu::rhi::Extent pixels{wanted.width, wanted.height};
                 history && (camera.window.temporal.bytes || (windowDrew && wanted.views != old && !historyWait.refused())) && reconstruction && !field &&
                 (upscales.empty() || !upscales[0].policy.missesHistory()))
-                nextWindow.window.temporal = makeHistory(extent, historyWait.fits(passes::view::windowHistory(pixels, viewRoom(camera.samples)), pixels));
+                nextWindow.window.temporal = makeHistory(extent, historyWait.fits(windowShare(extent, camera.samples).history, pixels));
             const auto kept = nextWindow.window.temporal;
             if (nextWindow.sized) {
                 fillViewImages(camera, extent, kept, nextWindow.window, windowShare(extent, camera.samples));
@@ -1346,7 +1346,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         profile = old;
     }
-    // Whether the images still belong to the render targets and the scene samples in use.
+    // Whether the new images still match the render targets and the scene sample count in use.
     bool current() const {
         const auto same = [](const ViewImages& a, const ViewImages& b) { return a.hdr.texture.Get() == b.hdr.texture.Get(); };
         if (nextWindow.shape.views != profile && !std::ranges::equal(nextWindow.targets, display.items, same, {}, &DisplayTarget::scene))
@@ -1354,7 +1354,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return nextWindow.sized ? nextWindow.window.hdr.texture.GetSampleCount() == camera.samples : same(nextWindow.window, camera.window);
     }
     void discardNext() {
-        // Only what the profile adds is new in a set that is not `sized`.
+        // In a set that is not `sized`, only the additions of the profile are new.
         const auto retire = [&](ViewImages& images, bool whole) {
             DisplayTarget holder;
             if (whole)
@@ -1363,7 +1363,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 holder.scene.temporal = images.temporal, holder.scene.reflect = images.reflect;
             holder.retire(gpu, false);
         };
-        nextWindow.spare.temporal = {}; // The one of the window.
+        nextWindow.spare.temporal = {}; // Shared with the window.
         retire(nextWindow.window, nextWindow.sized);
         retire(nextWindow.spare, nextWindow.sized);
         for (auto& images : nextWindow.targets)
@@ -1387,7 +1387,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     void takeNext() {
         auto made = std::exchange(nextWindow, {});
         profile = made.shape.views;
-        dropHistory(); // It was for the earlier size or profile.
+        dropHistory(); // It was allocated for the previous size or profile.
         if (made.window.temporal.bytes)
             historyWait.granted();
         else
@@ -1442,15 +1442,15 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
     }
 
-    // Returns whether other shadow pages draw from now on.
+    // Returns whether the shadow pages changed.
     bool replacePages(unsigned side) {
         if (!repeatable)
-            return false; // settlePages asks for them and takes them.
+            return false; // settlePages requests and activates them.
         pageCheck.observe(gpu, [&] { askPages(side); });
         takePages();
         return true;
     }
-    // As settle, for a view that wants shadow pages of this size.
+    // Like settle, for the shadow page size that a view requests.
     bool settlePages(unsigned side) {
         using Late = decltype(latePages);
         while (pageImages.side) {
@@ -1465,12 +1465,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 try {
                     nextPages.grant.ask(gpu, [&] { askPages(side); });
                 } catch (const std::exception& error) {
-                    nextPages.fault = error.what(); // The answer counts as a refusal.
+                    nextPages.fault = error.what(); // Treated as a failed allocation.
                 }
                 return false;
             case Late::Step::take:
                 leaving.begin(queue);
-                if (nextPages.images.side != side) { // The game asked for a third size meanwhile.
+                if (nextPages.images.side != side) { // The requested size changed again in the meantime.
                     dropPages();
                     break;
                 }
@@ -1494,7 +1494,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         "shadow pages of " + pixels(nextPages.images.side), "Those of " + pixels(pageImages.side) + " stay");
     }
 
-    // The attachment for the window while its canvas has another size than the scene. Null when the browser refuses even that.
+    // Attachment for the scene while the canvas has another size. Null when it cannot be allocated.
     const Image* earlierPicture(bool hdr) {
         if (earlier.fit(gpu, size, hdr ? HDR : OUTPUT))
             return &earlier.picture();
@@ -1504,8 +1504,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return nullptr;
     }
 
-    // Actual held payload, including partially built candidates. Views may also
-    // contain scene-colour copies and reflection images at the same sample count.
+    // Allocated bytes, including partially built candidates. Views may also contain scene colour copies and reflection
+    // images at the same sample count.
     static std::uint64_t rasterImageBytes(const ViewImages& images) {
         std::uint64_t bytes = images.temporal.bytes;
         const auto texture = [&](const wgpu::Texture& image, unsigned pixelBytes) {
@@ -1535,7 +1535,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     std::uint64_t rasterCandidateBytes() const {
         return rasterImageBytes(rasterCandidate.images) + targetBytes(rasterCandidate.targets, rasterCandidate.replaceTargets);
     }
-    // Of images that no frame uses yet.
+    // Bytes of images that no frame uses yet.
     static std::uint64_t targetBytes(const DisplayTargets& set, bool pictures) {
         std::uint64_t bytes = 0;
         for (const auto& target : set.items) {
@@ -1565,7 +1565,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         discardRasterCandidate();
         farthest.retryPrograms(shared());
     }
-    // Render targets change their samples together with the window here, so their requests count as well.
+    // Render targets change their sample count together with the window, so their edits count as well.
     void askRaster(const Pipeline& owner) {
         auto edits = owner.direct.upscale->edits;
         for (const auto& view : owner.views) edits += view->history.upscale->edits;
@@ -1597,7 +1597,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool switchRaster() {
         if (lazyRaster && spareCamera)
             return prepareRasterTargets(spareCamera->samples);
-        // The absent-option path retains both image sets and switches synchronously.
+        // Without the option both image sets are retained and switched synchronously.
         swapSun();
         if (spareCamera) {
             std::swap(camera, *spareCamera);
@@ -1607,12 +1607,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return true;
     }
 
-    // Once for each edit of the scene.
+    // Called once per scene edit.
     void bindLobes(bool images = true) {
         if (!lobeLayout)
             return;
         detail::LobePlan plan(scene);
-        // Without another image or another binding the groups stay. New plain materials share one.
+        // Without new images or bindings the groups are kept. New plain materials share one.
         if (!images && plainLobes && plan.extends(lobePlan)) {
             for (auto m = lobePlan.rows.size(); m < plan.rows.size(); ++m)
                 materials[m].lobes = plainLobes;
@@ -1637,31 +1637,30 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             const auto at = [&](unsigned i) { return bind(i, row[i].pair < 0 ? sceneViews.at(row[i].map) : lobeImages.at(plan.pairs[size_t(row[i].pair)])); };
             return group(plan.packed ? lobeLayout : independentLayout, {at(0), at(1), at(2), at(3), at(4), at(5)});
         };
-        // A host may give a plain material its first lobe between two edits. It draws from the next
-        // frame, with neutral maps until the scene is edited.
+        // A host can enable lobes on a plain material between two edits. It is drawn from the next frame, with neutral
+        // maps until the scene is edited.
         plainLobes = bound(plan.plain);
         for (size_t m = 0; m < materials.size(); ++m)
             materials[m].lobes = scene.materials[m].lobes.active() ? bound(plan.rows[m]) : plainLobes;
         lobePlan = std::move(plan);
     }
 
-    // The programs of passes/scene-programs.hpp in the order of that list. The first picture waits for those that it needs, and
-    // the browser compiles the others behind it. With a second sample count those of its camera come after all of the first.
+    // Creates the programs of passes/scene-programs.hpp in the order of that list. The first image waits for the ones
+    // it needs, and the others compile after them. With a second sample count, its camera programs follow those of the
+    // first.
     void makeScenePrograms(const Config& cfg, const Quality& quality) {
         onlyCounted = quality.fixedMaterials;
         repeatable = cfg.repeatable;
-        // A discard anywhere in the camera program makes a tile-based GPU shade hidden surfaces too.
-        // It also keeps a desktop GPU from testing depth before the program. The depth of these surfaces
-        // goes first, so that only the front one is shaded. Measured on Apple and NVIDIA GPUs.
-        // Elsewhere the second pass over the triangles may cost more than it saves.
+        // A discard in the camera program disables hidden surface removal on tile-based GPUs and early depth tests on
+        // desktop GPUs. A depth prepass of these surfaces leaves only the front one to shade. Measured as faster on
+        // Apple and NVIDIA GPUs. On other GPUs the second geometry pass may cost more than it saves.
         wgpu::AdapterInfo info;
         gpu.GetAdapterInfo(&info);
         const std::string_view vendor(info.vendor);
         tiled = vendor == "apple";
         measured = tiled || vendor == "nvidia";
-        // Light points need the depth first on every GPU. So does the reflection pass, which draws only
-        // the surfaces that can reflect behind it. So do clusters, which may come with a later model, and
-        // the test for hidden objects.
+        // Light points need the depth prepass on every GPU. So do the reflection pass, which draws only the reflective
+        // surfaces behind it, clusters, which a later model can add, and occlusion culling.
         const bool ahead = quality.photometric && !quality.differentialMotion &&
                            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.contactShadows || quality.screenReflections || clusterStore || hiding.ready());
         wgpu::ShaderModule depthPixel, holesPixel;
@@ -1675,7 +1674,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (quality.upscale)
                 upscaleDepthSource(holesPixel);
         }
-        // Everything that draws the scene and its shadows, for a sample count of the camera.
+        // Programs of the scene and its shadows for a camera sample count.
         const auto listed = [&](unsigned samples) {
             auto own = quality;
             own.sceneSamples = samples;
@@ -1684,7 +1683,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                  .thin = widths != nullptr, .clusters = clusterStore.has_value(), .marks = quality.outlineSamples != 0},
                                 [&](const std::string& name) { return std::filesystem::exists(shaderDirectory / (name.ends_with(".txt") ? name : name + ".wgsl")); });
         };
-        // Each shader file and each layout is made once.
+        // Each shader module and each layout is created once.
         std::map<std::string, wgpu::ShaderModule> modules;
         const auto module = [&](const std::string& name, bool invariant = false) {
             auto& made = modules[name];
@@ -1703,13 +1702,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             return made;
         };
-        // What a map of the sun, a shadow page or an outline draws. It does not depend on the samples of a camera.
+        // Sun map, shadow page and outline programs. They do not depend on the camera sample count.
         const auto casts = [](Look look) { return look == Look::sun || look == Look::page || look == Look::solidPage || look == Look::marks; };
         const auto described = [&](std::span<const pr::Program> all, const pr::Program& of) {
             const auto [shader, lobes] = of.surface;
             const bool sun = of.look == Look::sun, paged = !sun && casts(of.look),
                        alone = of.look == Look::depth || of.look == Look::cutDepth;
-            // What it reads beside the maps of a material. Depth alone is a stock program, also for a host shader.
+            // Bindings in addition to the material maps. Depth-only programs are stock, also for a host shader.
             const wgpu::BindGroupLayout none;
             const auto& third = lobes != pr::Lobes::none ? sun || paged ? none : lobes == pr::Lobes::packed ? lobeLayout : independentLayout
                                 : shader < 0 || alone    ? none
@@ -1717,23 +1716,23 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                                          : pictures.layout;
             const auto& layout = groups(sun ? lightLayout : paged ? pageBindings : sceneLayout, third);
             Program program{.layout = layout.plain};
-            // Every camera program of a host shader that moves vertices has to reach the same depth.
+            // All camera programs of a host shader that moves vertices must produce identical depth.
             program.vertex = module(of.vertex, !sun && !paged && of.vertex.contains("material-"));
             if (alone)
                 program.fragment = of.look == Look::depth ? depthPixel : holesPixel;
             else if (!of.pixel.empty())
                 program.fragment = module(of.pixel);
             webgpu::describe(program, of);
-            // The depth goes first and the camera program follows it, so both must reach the same place.
+            // The depth prepass and the camera program must produce identical positions.
             if (const auto form = std::ranges::find_if(all, [&](const pr::Program& other) {
                     return other.look == of.look && other.surface == of.surface && other.version == pr::Version{.corners = pr::Corners::clusters}; });
                 form != all.end())
                 program.gathers = {layout.gathers, module(form->vertex, !paged), !third};
             return program;
         };
-        // The draws of the scene say which programs the first frame can need. The others compile afterwards.
-        // A triangle with its corners in one point shows nothing. A stage holds such draws for later
-        // models. A scene with no other draws says nothing about what will come, so every program counts.
+        // The draws of the scene determine which programs the first frame needs. The others compile afterwards. Stage
+        // reserves draws for later models as degenerate triangles, which are ignored here. When a scene has no other
+        // draws, every program is needed.
         const auto shows = [&](const render::Draw& draw) {
             const auto corner = [&](unsigned i) { return scene.vertices[scene.indices[draw.firstIndex + i]].position; };
             return draw.indexCount != 3 || corner(0) != corner(1) || corner(0) != corner(2);
@@ -1745,12 +1744,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             const bool shaded = of.look == Look::behind || (of.look == Look::whole && quality.photometric);
             if ((lobed && shader < 0) || !(over || shaded))
                 return Counted{true, true};
-            if (lobed && (lobes == pr::Lobes::packed) != pack) // The first frame draws with the maps that the scene has.
+            if (lobed && (lobes == pr::Lobes::packed) != pack) // The first frame draws with the current maps of the scene.
                 return Counted{};
             Counted both{!known, !known};
             // Reflections also draw blended surfaces with the opaque program. See `capture` in the frame.
             const bool captured = of.look == Look::whole && quality.screenReflections;
-            // A host shader has a program of its own for the materials that keep their lobes.
+            // A host shader has separate programs for the materials with lobes.
             const bool apart = shader >= 0 && size_t(shader) < lobedHosts.size() && lobedHosts[size_t(shader)];
             for (const auto& draw : scene.draws)
                 if (const auto& m = scene.materials[draw.material]; shows(draw) && std::max(m.shader, -1) == shader && (m.blend == over || captured) &&
@@ -1764,17 +1763,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             const bool lobed = of.surface.lobes != pr::Lobes::none, stock = of.surface == pr::Surface{};
             // A program with the same shaders waits for this one, so that the browser compiles them once.
             const auto after = [&](Look other) { return &into.find(other, of.surface)->whole[counted[0] ? 0 : 1]; };
-            // An upscaler asks ahead for its form of what the scene draws. The others come when a frame needs them.
+            // The upscaling variants of the drawn surfaces are created in advance, the others when a frame needs them.
             setUpscalePrewarm(of.look != Look::joint && of.look != Look::cutSamples && (!lobed || (of.surface.lobes == pr::Lobes::packed) == pack));
             webgpu::LookPrograms made;
             if (of.look == Look::whole && quality.photometric && !lobed)
                 made.whole = made.brief.emplace(versions(program, counted)).whole();
             else if (of.look == Look::behind && stock)
                 made.whole = made.brief.emplace(versions(program, counted, after(Look::whole))).whole();
-            else if (of.look == Look::behind) // Without a whole one. Until it is there the surface draws together with its depth.
+            else if (of.look == Look::behind) // Without a complete version. Until one is ready, the surface is drawn together with its depth.
                 made.brief.emplace(versions(program));
             else if (!stock && (of.look == Look::depth || (of.look == Look::emitter && !onlyCounted)))
-                made.whole = asleep(program); // Few games have a lamp of filterEmissiveSphere with a shader of their own.
+                made.whole = asleep(program); // Created on demand. Few scenes combine filterEmissiveSphere with a host shader.
             else
                 made.whole = pipelines(program, counted, of.look == Look::emitter ? after(Look::blended) : nullptr);
             if (of.look == Look::skin)
@@ -1789,7 +1788,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             view->programs = webgpu::ScenePrograms(quality.shaders.size());
             if (view != &camera && lazyRaster)
                 deferRasterPrograms(&view->deferred);
-            // A browser makes the other versions of a program from it when it needs them. See `versions` and startCamera.
+            // The other versions of a program are created when a frame needs them. See `versions` and startCamera.
             for (const auto all = listed(view->samples); const auto& of : all)
                 if (of.version == pr::Version{} && (!casts(of.look) || view == &camera))
                     make(casts(of.look) ? common : view->programs, all, of);
@@ -1797,21 +1796,22 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
     }
 
-    // `whole` in the versions that leave out what a frame does not use. The browser compiles them when a frame asks for them.
-    // Without `counted` there is no whole program to stand in. See Versions::ready.
+    // Versions of `whole` without the parts that a frame does not use, compiled when a frame needs them. Without
+    // `counted` there is no complete program as fallback. See Versions::ready.
     Versions versions(const Program& whole, std::optional<Counted> counted = {}, const Prepared* after = nullptr) const {
         return Versions([this, whole, counted, after](unsigned parts, Versions::Drawn drawn) {
             auto version = whole;
             if (parts != detail::PART_ALL)
                 version.parts = parts;
-            else if (counted) // Asked for by the constructor alone, so `after` is alive.
+            else if (counted) // Used only during construction, while `after` is alive.
                 return pipelines(version, *counted, after);
             return spare(version, drawn);
         }, repeatable, counted.has_value());
     }
 
-    // Reserve both paths up front. Both bind six maps. Count the copy in group 0 too: with shadow pages these are 16, all
-    // that a browser gives a stage. So a camera program has no room for another texture. tools/sky-bindings.test.mjs counts.
+    // Reserves both paths, with six maps each. Together with the copy in group 0 and the shadow pages a stage uses 16
+    // textures, the default limit of WebGPU, so a camera program has no room for another. See
+    // tools/sky-bindings.test.mjs.
     void reserveLobes() {
         lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
         independentLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
@@ -1859,7 +1859,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         completeView(view, extent, v, share);
     }
 
-    // What the view profile adds to a view's images.
+    // Adds the images of the view profile.
     void completeView(const Camera& view, wgpu::Extent3D extent, ViewImages& v, const passes::view::Share& share) {
         if (reflect.ready() && profile.screenReflections) {
             auto& r = *(v.reflect = std::make_shared<webgpu::ReflectionImages>());
@@ -1895,7 +1895,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
     }
 
-    // What a render target holds without the blur of scattered light.
+    // Bytes of a render target without its subsurface scattering images.
     std::uint64_t targetImages(std::size_t index, bool upscale = true) const {
         const auto& item = display.items[index];
         const auto mirror = item.scene.mirrored()
@@ -1908,7 +1908,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             bytes += upscales[index + 1].part->status().bytes;
         return bytes;
     }
-    // The blur of a render target counts against what all of them may hold. Without room it draws the edge.
+    // The scattering images of a render target count toward the memory budget of all targets.
     bool scatterFits(unsigned slot, unsigned w, unsigned h) const {
         return passes::scatter::fits(slot, scatter.fits(slot, w, h), {w, h}, camera.samples,
                                      display.items.size(), passes::temporal::targetBudget, [&](unsigned i, bool replacing) {
@@ -1921,8 +1921,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             throw std::logic_error("Display targets require Quality::materialMaps = false");
     }
 
-    // Build without replacing any live binding. A profile change borrows the
-    // output images so a skipped target keeps exactly its previous picture.
+    // Build without replacing any live binding. A profile change borrows the output images, so a skipped target keeps
+    // its previous image.
     wgpu::CommandBuffer buildTargets(std::span<const RenderTarget> list, const Camera& view,
                                     std::span<const passes::view::Share> shares, DisplayTargets& next,
                                     bool reusePictures, bool submitClear) {
@@ -1971,7 +1971,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return commands;
     }
 
-    // What the views of the targets keep from frame to frame, apart from their images.
+    // Persistent state of the target views, apart from their images.
     void forgetTargets() {
         for (unsigned i = 1; i < po::viewSlots; ++i) {
             if (mapping.ready())
@@ -2000,7 +2000,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 old.retire(gpu, replacement);
             } else old.destroy();
         }
-        // The browser frees them once the frames on their way are done. Another set or size asks for memory after that.
+        // The browser frees them after the frames in flight. Another set or size is allocated after that.
         if (!lazyRaster && !repeatable && !next.items.empty())
             leaving.begin(queue);
     }
@@ -2038,7 +2038,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             acceptTargets(made, true);
             return;
         }
-        // The images in use go on, for other views. Each of them starts again.
+        // The current images are reused by other views, each of which starts without a history.
         forgetTargets();
         std::ranges::fill(display.rendered, std::uint8_t(0));
         if (here) return;
@@ -2055,26 +2055,27 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 nextTargets.clear = buildTargets(*targetRequest, camera, shares, nextTargets.set, false, false);
             });
         } catch (const std::exception& error) {
-            nextTargets.fault = error.what(); // The answer counts as a refusal.
+            nextTargets.fault = error.what(); // Treated as a failed allocation.
         }
     }
-    // No frame has used them, so their memory is free for the next question.
+    // Not used by any frame, so their memory is released immediately.
     void dropTargets() {
         for (const auto& target : nextTargets.set.items)
             target.destroy();
         nextTargets = {};
     }
-    // Once before each view that begins a frame. Returns whether the targets have new images, and nothing without news.
+    // Call once before each view that begins a frame. Returns whether the targets have new images, or nothing when no
+    // result is available.
     std::optional<bool> settleTargets() {
         auto& next = nextTargets;
         if (!targetRequest || lazyRaster || next.grant.pending())
             return {};
-        if (!next.grant.asked()) { // Images of the window come first, and so does the memory of those that leave.
+        if (!next.grant.asked()) { // Window images and the release of old ones take precedence.
             if (!nextWindow.grant.asked() && !leaving && !targetWait.next())
                 askTargets();
             return {};
         }
-        if (next.views != profile) { // The window has taken another view profile since. The next view asks again.
+        if (next.views != profile) { // The view profile of the window changed in the meantime. The next view requests them again.
             dropTargets();
             return {};
         }
@@ -2082,7 +2083,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             const bool finer = std::ranges::any_of(next.set.items, [](const auto& target) { return target.scene.temporal.bytes != 0; });
             const auto fault = next.fault.empty() ? next.grant.fault() : next.fault;
             dropTargets();
-            if (finer) { // They can do without their finer histories.
+            if (finer) { // Retry without the higher-resolution histories.
                 askTargets(false);
                 return {};
             }
@@ -2091,7 +2092,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return false;
         }
         queue.Submit(1, &next.clear);
-        next.set.monitor = monitorMaterials(next.set.items); // An edit can have changed the materials since.
+        next.set.monitor = monitorMaterials(next.set.items); // An edit can have changed the materials since the request.
         auto made = std::exchange(next, {});
         targetRequest.reset();
         targetReason.clear();
@@ -2217,7 +2218,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         display.recorded = 0;
     }
 
-    // The views share one pair of outline images, which must not shrink and grow as they take turns.
+    // The views share one pair of outline images. They have the size of the largest view, so that alternating views do
+    // not reallocate them.
     glm::uvec2 largestView() const {
         glm::uvec2 out(size.width, size.height);
         for (const auto& target : display.items)
@@ -2225,7 +2227,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return out;
     }
 
-    // Null selects the window. Rejects before any queue write.
+    // Null selects the window. Throws before any queue write.
     DisplayTarget* select(const Packet& packet) {
         if (packet.target == UINT32_MAX)
             return nullptr;
@@ -2246,7 +2248,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
 
     // Each view is one submission. Queue writes to the shared frame, instance
     // and light buffers stay ordered with it, so views need no extra copies.
-    std::set<int> layersMade;   // Of PictureLayer, whose programs were all there in some frame.
+    std::set<int> layersMade;   // PictureLayer values whose programs were all ready in an earlier frame.
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, int wanted,
                 FrameStats::Totals* stats) {
         checkEdits();
@@ -2281,7 +2283,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         auto* const upscale = packet.upscalePrepared && outputSlot < upscales.size() ? &upscales[outputSlot] : nullptr;
         auto* const upPart = upscale ? upscale->part.get() : nullptr;
         const auto resolveRoute = passes::temporal::route(packet.upscale.active, upPart != nullptr, upscale && upscale->policy.stockOnly(),
-                                                          [] { return false; }, // No vendor program runs in a browser.
+                                                          [] { return false; }, // Vendor upscalers are not available in a browser.
                                                           [&] { return upPart->status().spatialReady; });
         const bool fsr = resolveRoute == mx::Resolve::upscale, spatial = resolveRoute == mx::Resolve::spatial;
         beginUpscaleCamera(fsr);
@@ -2293,7 +2295,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const unsigned viewWidth = target ? target->shape.width : size.width;
         const unsigned viewHeight = target ? target->shape.height : size.height;
         Lighting exposed = lights;
-        if (mapping.ready()) // Every frame of the view, so the history scale stays current across paths.
+        if (mapping.ready()) // Called for every frame of the view, so the history scale stays current across paths.
             exposed.exposure = mapping.begin(*effectContext, outputSlot, lights.exposure, packet.hostCut, finishing.automatic);
         const bool opened = openSky && effects.openSky.enabled();
         const passes::view::History last{.drawn = !target || display.rendered[packet.target], .picture = target || !historyStarts};
@@ -2318,8 +2320,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         // Decide quality at full capacity so later mesh edits cannot disable light points or shadows.
         const li::Room room{auxiliaryProbes ? packet.pointsBegin() : render::lights::MAX_BYTES, auxiliaryProbes ? diffuseEnd(diffuseDraws) : render::lights::MAX_BYTES,
                             std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)};
-        // The history holds the picture already unless a display effect, the sky, a caller's program or
-        // thin draws over it change what is shown.
+        // The history already holds the displayed image unless a display effect, the sky, a host program or thin draws
+        // change it.
         const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
         const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
         bool kept = false;
@@ -2351,7 +2353,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             [&](const detail::LobeRoute& route, const detail::Constants& frame) {
                 return depthHolds(packet.opaque, {packet.instances, frame}, route, target != nullptr);
             },
-            [](const PreparedView&) { return RayShadowState{}; }, // A browser traces none.
+            [](const PreparedView&) { return RayShadowState{}; }, // WebGPU has no ray tracing.
             [&](const PreparedView&, std::uint64_t bytes) {
                 if (bytes)
                     reserveLight(bytes);
@@ -2369,7 +2371,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 return word;
             },
             [&] { return reflect.ready() && profile.screenReflections ? &images.reflect->trace.past : nullptr; });
-        Submission submission(*this); // Behind what can refuse the view, which then uploads no maps.
+        Submission submission(*this); // After the checks that can reject the view, which then uploads no maps.
         const auto& uniforms = prepared.frame;
         const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
         const auto& [occlude, pointWork, occluder, touching, pointsBegin, contactBegin] = prepared.lights;
@@ -2425,8 +2427,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             queue.WriteBuffer(surfaceFrame, 0, &surface, sizeof(surface));
         }
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), streams.instances);
-        // The resolve reads its own copy, one for each history. The next frame can then write the shared
-        // constants and start while this resolve still runs.
+        // The resolve reads its own copy, one for each history. The next frame can then write the shared constants
+        // while this resolve is still running.
         for (unsigned i = 0; i < 2; ++i)
             if (i == images.write || (!fsr && !thin.features.empty())) // The foreground reads the other copy.
                 queue.WriteBuffer(images.frames[i], 0, &uniforms, sizeof(uniforms));
@@ -2446,10 +2448,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto hides = passes::visibility::look(shared(), farthest, hiding,
             {outputSlot, viewSize, reverse, packet.view.reset, picking, uniforms.vp, packet.hidden},
             [&] { return farthest.reserve(shared(), outputSlot, viewSize); },
-            [&](bool) { // covers() asks for both and knows which one has no memory.
+            [&](bool) { // covers() reserves both and determines which one is out of memory.
                 const bool fits = covers(outputSlot, viewSize, packet.hidden.boxes.size(), packet.hidden.words());
                 if (!fits)
-                    packet.hidden.refuse(uncovered[outputSlot].why); // Every object draws.
+                    packet.hidden.refuse(uncovered[outputSlot].why); // Every object is drawn.
                 return fits;
             });
         const bool culling = hides.culling;
@@ -2490,13 +2492,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             EffectContext::Recorder recorder(encoder);
             picks.record(shared(), recorder, *feed, {.buffer = instances});
         }
-        // A view that has to wait shows nothing new, but what it renewed for later frames is noted as done:
-        // the light of the sky, its clouds, the shelter from rain. So the graphics card gets that all the same.
+        // A waiting view displays nothing new, but its updates for later frames (sky light, clouds, precipitation
+        // occlusion) are already recorded as done, so they are submitted.
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
-            effectTurns[outputSlot] ^= 1u; // A record that is not submitted writes the same set again.
-            passes::submitted(0, gasWork, fogWork, weatherRecording); // A browser numbers no submissions.
+            effectTurns[outputSlot] ^= 1u; // A frame that is not submitted writes the same set again.
+            passes::submitted(0, gasWork, fogWork, weatherRecording); // WebGPU has no submission numbers.
         };
         // A prefix can advance the atmosphere or gas even when there is no
         // new picture or field update. A later queue rejection invalidates
@@ -2513,20 +2515,20 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             else
                 prefix();
             submittedScene();
-            submission.submitted(); // The queue has the maps, whether or not this view shows them.
+            submission.submitted(); // The maps are uploaded, whether or not this view is displayed.
             return false;
         };
         if (fsr) upPart->beginMasks(encoder);
-        wgpu::Buffer shade; // Of clouds on everything.
+        wgpu::Buffer shade; // Cloud shadows on all surfaces.
         if (air.ready() && air.begin(shared(), airs, airPlan.fogged))
-            bindScene(); // The volume grew.
+            bindScene(); // The volume was reallocated.
         if (blurs)
             scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
         if (opened)
             openSky->prepare(shared());
         passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
                             [&] { return volumes.reserve(shared(), smoke, *packet.volumes, packet.lamps.size(), viewSize); });
-        // A target with a material shows the original ones and never samples its own attachment.
+        // A target with a material shows the original materials and never samples its own attachment.
         const bool ownFeed = target && target->shape.material == UINT32_MAX;
         const FeedScope feeds(materials, display.monitor, ownFeed);
         const bool custom = routes != 0;
@@ -2538,8 +2540,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 sky.draw(behind, reverse);
             }
         };
-        // Recreate groups only when a fog buffer, a scene buffer, the sun map, an AO field or the image of the reflections
-        // changes. A game turns those on and off in play.
+        // Recreate groups only when a fog buffer, a scene buffer, the sun map, an AO field or the reflection image
+        // changes. These can be switched at run time.
         const auto* const shown = occlusion.ready() ? occlusion.field(outputSlot) : nullptr;
         const unsigned readIndex = shown ? occlusion.pending().step.cameraField() : 2;
         const auto& readField = shown ? shown->buffer : noOcclusion;
@@ -2550,7 +2552,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 cache = {sceneGeneration, readField, reflected, shadingGroup(sun, readField, copy, reflected, {}, velocity)};
             return cache.group;
         };
-        // Most frames use few of the camera program's parts. Their pipelines leave the others out.
+        // Most frames use few parts of the camera program. Reduced pipelines omit the others.
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
                                                packet.shadeOffset > 0, packet.generalLamps, packet.coated,
                                                air.lit(), packet.diffuseField != 0, airPlan.work.ground || airPlan.work.misty, openSky || falling,
@@ -2564,9 +2566,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return drawn;
         };
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
-        // Only the surfaces in front have points. All others look for probes themselves.
+        // Only the front surfaces have light points. All others sample the probes themselves.
         const auto frontParts = atPoints.probes ? parts & ~detail::PART_PROBES : parts;
-        // A program without `parts` that this frame does not use. Null while the browser compiles it.
+        // A version without the parts that this frame does not use. Null while it compiles.
         const auto brief = [&](webgpu::LookPrograms& of, unsigned held, std::span<const unsigned> ids) {
             return packet.upscalePrepared
                 ? of.brief->ready(held, sidesOf(ids), soon, [this](const Prepared& p) { return versionReady(p, repeatable); })
@@ -2579,17 +2581,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         };
         const mr::Surfaces materialPass(cameraWork, meshBinding().mesh, scene, routes, route, seeing);
         passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, look(Look::cutSamples) != nullptr};
-        // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
+        // Always beneficial on a tile-based GPU. On other GPUs a view with many triangles is drawn once.
         using passes::scene::Ahead;
         const bool depths = look(Look::depth) != nullptr;
         const passes::scene::Early early{depths && (tiled || recovery.active()) ? Ahead::all : Ahead::none, depths && measured ? 2.f : 0, true};
         const auto& reflection = images.reflect;
         const bool mirrored = reflections && packet.mirror.index != UINT32_MAX, joined = mirrored && reflection->frontRow;
         wgpu::BindGroup shading = shown && !reflections ? cachedGroup(fieldGroups[outputSlot][readIndex], {}, {}) : sun.shading;
-        wgpu::BindGroup bindings; // Instead of `shading`, for what draws in front of the solid scene.
+        wgpu::BindGroup bindings; // Replaces `shading` for draws in front of the opaque scene.
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-        auto drawnPoints = atPoints; // Without the probes where a longer program looks for them itself.
-        bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that keeps the whole programs.
+        auto drawnPoints = atPoints; // Without the probes where a longer program samples them itself.
+        bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that uses the complete programs.
         using Loan = passes::scene::Image;
         const auto lend = [&](Loan image, bool) -> EffectContext::Lent {
             switch (image) {
@@ -2603,7 +2605,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Loan::air: return {{.buffer = air.buffer().buffer}};
             case Loan::fogSamples: return {};
             case Loan::sky: return {{.buffer = opened ? openSky->shares() : wgpu::Buffer{}}};
-            case Loan::clouds: return {{.buffer = shade}}; // The map goes away some time after the clouds.
+            case Loan::clouds: return {{.buffer = shade}}; // The map is released some time after the clouds are disabled.
             case Loan::clearSky: return {{.buffer = noClouds}};
             case Loan::history: break;
             }
@@ -2611,7 +2613,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}};
         };
         const EffectContext::Source cameraConstants{.buffer = frame};
-        // The steps of passes/*-steps.hpp record through this.
+        // Recorder for the steps of passes/*-steps.hpp.
         const auto gathered = gathering();
         SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered, &drawOrder},
                             [&](const rhi::Opening& opening) -> ScenePlace {
@@ -2630,7 +2632,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                     if (joined) // Below the mirrored view.
                                         made.part = {packet.temporal.width, packet.temporal.height}, made.top = reflection->frontRow;
                                     break;
-                                case At::depth: // A cold traced field does not exist until this depth has placed the points.
+                                case At::depth: // A cold traced field exists only after this depth has placed the points.
                                     if (mixed.ambient == mx::Occlusion::current)
                                         made.group = sun.shading;
                                     break;
@@ -2651,14 +2653,13 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 const auto with = beside(program.shader, program.lobed);
                                 switch (wanted) {
                                 case Look::depth:
-                                case Look::cutDepth: // Those of a host shader wait for the first frame that wants them.
+                                case Look::cutDepth: // Those of a host shader are compiled when a frame first needs them.
                                     return {program.host < 0 || available(of->whole, sidesOf(run)) ? &of->whole : nullptr};
-                                case Look::emitter: // Blended while it compiles or where the driver refuses it. That has the same light, but
-                                                    // the history behind it can linger.
+                                case Look::emitter: // Blended while it compiles or when the driver rejects it, with equal light but possible ghosting.
                                     return {available(of->whole, sidesOf(run)) ? &of->whole : nullptr, with};
                                 case Look::whole: {
-                                    // While the depth of a run and what shades behind it are on their way, a shorter version of this
-                                    // one would compile in vain.
+                                    // While the depth of a run and the program behind it are pending, compiling a
+                                    // shorter version of this one would be wasted.
                                     const bool soonBehind = !bindings && program.shader >= 0 && solids.ahead == Ahead::all && look(Look::behind, program.shader) &&
                                                             std::ranges::none_of(run, cutOut);
                                     const auto* const shorter = solidStep && of->brief && !soonBehind ? brief(*of, parts, run) : nullptr;
@@ -2666,7 +2667,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 }
                                 case Look::behind:
                                 case Look::skin: {
-                                    // The program that reads light points may still compile. A longer one draws meanwhile and looks for
+                                    // Until the program that reads light points is compiled, a longer one samples the
                                     // probes at every pixel. Host shaders and lobes have it as Look::whole.
                                     const bool stock = wanted == Look::skin || program.shader < 0;
                                     const auto* const front = wanted == Look::behind || points ? brief(*of, frontParts, run) : nullptr;
@@ -2674,8 +2675,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                     return {front ? front : stock ? &of->whole : nullptr, with};
                                 }
                                 case Look::record:
-                                case Look::recordBehind: { // The camera's programs without their light, which stand in for them.
-                                    if (wanted == Look::record && program.lobed) // These end before the light only where their depth is there.
+                                case Look::recordBehind: { // Camera programs without lighting, or the complete ones until they are ready.
+                                    if (wanted == Look::record && program.lobed) // These skip the lighting only where their depth was drawn first.
                                         return {};
                                     auto* const from = look(wanted == Look::record ? Look::whole : Look::behind, program.shader);
                                     const auto held = detail::surfaceParts(parts);
@@ -2709,7 +2710,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                               picks.pick(shared(), recorder, turn);
                           });
         static_assert(passes::scene::DrawsPages<decltype(pageView)> && passes::scene::KnowsHoles<decltype(pageView)>);
-        // Glass traces the opaque copy, whose motion rests in the picture that the next resolve writes.
+        // Glass traces the opaque copy. Its motion is in the image that the next resolve writes.
         passes::scene::Travel<EffectContext> travel;
         if (reflections && sceneCopy.pairs() && images.colour) {
             const auto& next = fsr ? upPart->resultView() : images.history[images.write].view;
@@ -2733,14 +2734,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 shading = cachedGroup(reflection->samples[0][readIndex], {}, reflection->trace.result.view,
                                       camera.samples == 1 ? reflection->motion.view : wgpu::TextureView{});
                 return true;
-            case fo::opaque: return !cameraPending(); // Keep the submitted picture until its biased camera programs are ready.
+            case fo::opaque: return !cameraPending(); // Keep the submitted image until its biased camera programs are ready.
             case fo::front: return !fsr || !cameraPending();
             default: return true;
             }
         };
         auto maskPlan = passes::bridge::masks(fsr, needColour, opened && pictured && openSky->marched(), smoke.any(), reflections);
         const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
-        if (pageTable) // Its table also changes where no page is drawn.
+        if (pageTable) // The table also changes when no page is drawn.
             writePages(packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w);
         fo::Body body{
             .content = fo::Content{
@@ -2792,7 +2793,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                   : behind.distance               ? made.seen[readIndex]
                                   : reflections                   ? reflection->samples[1][readIndex]
                                                                   : made.samples[readIndex];
-                    // Glass finds the motion of the copy where others find the reflections.
+                    // Glass binds the motion of the copy in place of the reflections.
                     const auto beside = !reflections    ? wgpu::TextureView{}
                                         : !behind.glass ? reflection->trace.result.view
                                         : fsr           ? upPart->resultView()
@@ -2828,13 +2829,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             [&] { return std::pair{upPart->resultView(), upPart->resultTexture()}; });
         if (cameraPending() || (spatial && !upPart->status().spatialReady))
             return sendUnseen();
-        wgpu::TextureView output, canvasView; // Both while the scene has the size of the canvas.
+        wgpu::TextureView output, canvasView; // Equal while the scene has the size of the canvas.
         mx::Image outputImage;
         if (target) {
             outputImage = imageId(target->texture);
             output = target->view;
         } else {
-            // A frame that has the canvas must draw on it, or the browser shows it empty. So whatever can be refused comes first.
+            // A frame that acquires the canvas must draw to it, otherwise the browser shows it empty. Everything that
+            // can fail comes first.
             const bool scaled = canvas.width != size.width || canvas.height != size.height;
             const auto* const picture = scaled ? earlierPicture(finishing.hdr) : nullptr;
             if (scaled && !picture) {
@@ -2866,12 +2868,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             webgpu::EffectContext::Recorder recorder(encoder);
             field->record(shared(), recorder);
         }
-        // The browser can still refuse the picture of the earlier size, and with it every command of a submission that
-        // needs it. What later views build on then goes ahead in one of its own.
+        // The browser can still refuse the image of the previous size, which fails every command of the submission that
+        // uses it. The commands whose results later views read therefore go into an earlier submission.
         wgpu::CommandEncoder ahead;
         if (!target && output.Get() != canvasView.Get() && earlier.pending())
             ahead = std::exchange(encoder, gpu.CreateCommandEncoder());
-        const auto finished = linear ? linearTarget : output; // Where the scene is resolved.
+        const auto finished = linear ? linearTarget : output; // Target of the scene resolve.
         const auto constants = [&](unsigned turn) { return EffectContext::Source{.buffer = images.frames[turn]}; };
         const auto detail = [&](unsigned turn) { return EffectContext::Source{.buffer = (images.temporal.bytes ? images.temporal.fields : noDetail)[turn]}; };
         passes::temporal::Sample currentSample;
@@ -2879,7 +2881,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             focus.prepare(shared(), outputSlot, {viewWidth, viewHeight});
         if (overlays.outline)
             outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
-        // The quads and panels of the game have the size of the canvas.
+        // The HUD and panels are drawn at the size of the canvas.
         const auto reach = [&] {
             if (canvasView && output.Get() != canvasView.Get()) {
                 earlier.show(encoder, canvasView);
@@ -3008,16 +3010,16 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         return true;
     }
-    // What pipeline-calls.hpp asks of every graphics API.
-    static constexpr std::uint64_t MORE_COPIES = 0; // The queue of the browser holds what a frame writes.
-    decltype(auto) run(auto&& work) { return work(); } // The page tells the watch about a device that is lost.
+    // Interface that pipeline-calls.hpp requires of every graphics API.
+    static constexpr std::uint64_t MORE_COPIES = 0; // The WebGPU queue stores the data that a frame writes.
+    decltype(auto) run(auto&& work) { return work(); } // Watch reports a lost device.
     void requireUsable() const { checkEdits(); }
     bool stopped() const noexcept { return watch.stopped(); }
     std::optional<LostDevice> lostDevice() { return watch.lost(adapterName()); }
     static void lose() { engine_gpu_lose(); }
     render::MemoryReport memory() const { return watch.memory(); }
     double allocated() const { return watch.bytes(); }
-    static std::optional<std::uint64_t> headroom() noexcept { return std::nullopt; } // A browser does not tell.
+    static std::optional<std::uint64_t> headroom() noexcept { return std::nullopt; } // WebGPU does not report free memory.
     OutputState outputState() const {
         auto now = state;
         const auto add = [&](const std::string& reason) {
@@ -3092,9 +3094,9 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
     auto& p = *impl_;
     const unsigned slot = target == UINT32_MAX ? 0 : target + 1;
     if (p.upscales.size() <= slot) p.upscales.resize(slot + 1);
-    // The policy makes the finer history itself by now. Nobody else would look at the one that windowDetail() asked for.
+    // From here the policy allocates the higher-resolution history. A request of windowDetail() is no longer needed.
     if (!slot && (p.camera.window.temporal.bytes || p.upscales[0].policy.missesHistory())) p.dropHistory();
-    // Images, bindings and answers of one view. UpscalePolicy decides.
+    // Images, bindings and allocation results of one view. UpscalePolicy makes the decisions.
     struct Host final : passes::temporal::UpscaleHost {
         Pipeline& pipeline;
         Impl& p;
@@ -3114,7 +3116,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             if (!view.part) return;
             const auto held = view.part->status();
             if (!failed && held.state != Status::State::failed) return;
-            // A part that failed cannot start again. The next one asks for what is missing anew.
+            // A failed part cannot restart. Its replacement requests the missing resources again.
             p.retireUpscaleBytes(held.bytes);
             view.part.reset();
             view.inputColor = {};
@@ -3126,7 +3128,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             return {.tier = p.upscaleTier, .limits = p.upscaleLimits(), .linked = webgpu::makeUpscale != nullptr,
                     .temporal = p.reconstruction ? UpscaleReason::none : UpscaleReason::notPrepared,
                     .history = p.profile.temporalHistory, .restores = p.profile.temporalScale != TemporalScale::off,
-                    .historyLimit = p.historyLimit()};
+                    .historyLimit = slot ? p.historyLimit() : std::min(p.historyLimit(), passes::temporal::windowBudget / 2)};
         }
         bool refresh(bool) override {
             const bool replaced = view.inputColor.Get() != images.hdr.texture.Get() || view.inputReflection.Get() != images.reflected().Get();
@@ -3141,8 +3143,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             if (view.part) status = view.part->status();
             return replaced;
         }
-        // Released images leave the count when the queue is done with them. The stock pictures stay until the
-        // replacement is complete, so only the part goes first.
+        // Released images are counted until the queue has finished with them. The stock images stay until the
+        // replacement is complete, so only the part is released first.
         Memory memory() override {
             std::uint64_t total = Impl::stockBytes(p.camera.window) + p.rasterCandidateBytes();
             if (p.spareCamera) {
@@ -3160,9 +3162,10 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             return {.live = total + next, .own = Impl::stockBytes(images) + view.stock.bytes + status.bytes + (slot ? 0 : next),
                     .released = status.bytes};
         }
-        std::optional<std::uint64_t> headroom() override { return std::nullopt; } // A browser does not tell.
+        std::optional<detail::GpuMemory> card() override { return std::nullopt; } // WebGPU does not report its memory.
 
-        // One step further. The programs and images of the part and the camera programs answer in a later frame.
+        // Advances the preparation by one step. The programs and images of the part and the camera programs complete in
+        // later frames.
         Answer advance(std::uint64_t budget, bool progress) {
             if (progress) view.part->progress(budget);
             status = view.part->status();
@@ -3261,7 +3264,7 @@ bool Pipeline::prepareTargetFrame() {
     if (newCamera && spareRaster)
         std::swap(activeRaster, *spareRaster);
     if (generation != p.targetGeneration) {
-        // Other render targets alone leave the images of the window as they are, and have no history of their own yet.
+        // A change of render targets alone keeps the window images, and the new targets have no history yet.
         if (newCamera)
             reset();
         const auto accepted = [](upscaling::View& view) {
@@ -3274,7 +3277,7 @@ bool Pipeline::prepareTargetFrame() {
     }
     return true;
 }
-bool Pipeline::switchRaster(bool) { // setTargets leaves the change to prepareTargetFrame here.
+bool Pipeline::switchRaster(bool) { // setTargets defers the change to prepareTargetFrame.
     if (direct.upscale) impl_->askRaster(*this);
     const bool ready = impl_->switchRaster();
     if (!ready && direct.upscale) {
@@ -3293,7 +3296,7 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     auto& my = *impl_;
     const auto* const compiles = my.wakeClusters();
     my.retryClusters();
-    // Asks for the memory while the programs compile.
+    // Requests the memory while the programs compile.
     const auto fit = my.picks.reserve(my.shared(), my.farthest, slot, *my.clusterStore, pixels, detail, objects);
     geometryStale |= my.picks.widened();
     const char* const refused = webgpu::shortOfClusters(my.picks.missing(slot));
@@ -3302,7 +3305,8 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
         geometryComing = unsigned(std::ranges::count_if(renderer.source().clusters.meshes, [](const auto& mesh) { return bool(mesh); }));
     return compiles ? compiles : fit == rhi::Fit::later ? clusters::COMING : fit == rhi::Fit::no ? refused : nullptr;
 }
-bool Pipeline::geometryBegun() const { return true; } // Its buffers come together.
+bool Pipeline::geometryBegun() const { return true; } // Its buffers are created together.
+void Pipeline::returnMirror(unsigned) {} // The images of a view are granted together, and the budget of a mirror is fixed.
 const char* Pipeline::cullingWaits(unsigned slot) { return impl_->cullingWaits(slot); }
 bool Pipeline::selectResidentMaps(bool enabled) {
     return impl_->selectResident(enabled);
@@ -3344,7 +3348,7 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     unsigned slot = 0;
     for (const auto& item : impl_->display.items)
         storage.targets += item.scene.temporal.bytes + item.scene.mirrorExtra() + impl_->scatter.bytes(++slot);
-    if (impl_->targetRequest && !impl_->lazyRaster) { // The shared list describes images that are not there yet.
+    if (impl_->targetRequest && !impl_->lazyRaster) { // The shared list describes images that do not exist yet.
         storage.targets = Impl::targetBytes(impl_->nextTargets.set, true);
         for (unsigned i = 0; i < impl_->display.items.size(); ++i)
             storage.targets += impl_->targetImages(i) + impl_->scatter.bytes(1 + i);
@@ -3385,11 +3389,11 @@ void Pipeline::acceptWindow() {
         impl_->evaluate(); // A resize often follows a move to another display.
 }
 void Pipeline::settleWindow(bool view) {
-    // The views of one frame keep their images. A call that asks for others is legal at any time.
+    // The views of one frame keep their images. A call that requests others is valid at any time.
     if (batch || preparing)
         return;
     if (impl_->earlier.lostPictures())
-        reset(); // They were to write the histories.
+        reset(); // The failed submissions should have written the histories.
     if (impl_->settle(view))
         acceptWindow();
     if (view && impl_->settlePages(askedPageSize))
@@ -3413,7 +3417,7 @@ bool Pipeline::prepareTarget(unsigned target, render::ViewInput& input, glm::uve
         batch.missed(target, impl_->targetReason.empty());
         return false;
     }
-    if (input.width == size.x && input.height == size.y) { // The view refuses any other.
+    if (input.width == size.x && input.height == size.y) { // The view rejects any other size.
         size = {items[target].shape.width, items[target].shape.height};
         input.width = size.x;
         input.height = size.y;
@@ -3427,7 +3431,7 @@ void Pipeline::prepareWindow(render::ViewInput& input) {
         input.width = width;
         input.height = height;
     } else if (width != canvas.width || height != canvas.height) {
-        input.width = 0; // The game must draw at the size it asked for. The view then refuses this one.
+        input.width = 0; // The view must be drawn at the requested size. A width of zero makes it reject this one.
     }
 }
 passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& light, const Effects& effects,

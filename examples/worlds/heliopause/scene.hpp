@@ -56,7 +56,7 @@ class Heliopause final : public worlds::World {
   std::optional<Gate> ring;
   std::optional<Dust> dust;
   std::vector<render::lights::Light> lamps;
-  Tier tier = Tier::high, made = Tier::high; // In use, and the one the device was made for.
+  Tier tier = Tier::high, made = Tier::high; // The tier in use, and the tier that the device was created for.
   gpu::TemporalState active;
   unsigned triangles = 0;
 
@@ -94,7 +94,7 @@ public:
     made = t;
     gpu::Quality q{.photometric = true};
     q.shaders = {"heliopause_sky", "heliopause_sand", "heliopause_metal", "heliopause_stone", "heliopause_dust", "heliopause_cable"};
-    q.fixedMaterials = true; // Every material keeps its shader, so the browser compiles only what is drawn.
+    q.fixedMaterials = true; // One shader per material, so the browser compiles only what is drawn.
     q.environment = &light;
     q.outputPass = true;
     q.bloomPyramid = true;

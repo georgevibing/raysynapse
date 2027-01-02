@@ -51,52 +51,50 @@ struct MaterialLobes {
     // Quality::lobes binds four packed or six independent maps. Shadows use the factors.
     int transmissionMap = -1, sheenColourMap = -1, sheenRoughnessMap = -1, anisotropyMap = -1,
         specularMap = -1, specularColourMap = -1;
-    // KHR_materials_clearcoat. Material::coat is the strength. A roughness of 0-1 gives the coat a
-    // surface of its own: this roughness and the smooth normal of the mesh, so a rough or flaked
-    // base keeps a clear reflection on top. At -1 the coat follows the roughness and the normal
-    // map of the base, as without Quality::lobes.
+    // KHR_materials_clearcoat. Material::coat is the strength. A roughness in 0-1 gives the coat its own
+    // roughness and the interpolated mesh normal, independent of the base. At -1 the coat uses the roughness
+    // and normal map of the base, as without Quality::lobes.
     float coatRoughness = -1;
-    // Maps of a coat with its own surface: strength by red, roughness by green and a
-    // tangent-space normal (linear) scaled by coatNormalScale. One texture can hold the first two.
+    // Maps of a coat with its own surface: strength in red, roughness in green, and a tangent-space normal
+    // (linear) scaled by coatNormalScale. Strength and roughness may share a texture.
     int coatMap = -1, coatRoughnessMap = -1, coatNormalMap = -1;
     float coatNormalScale = 1;
-    // Light that enters and leaves beside the point where it came in, as in skin, wax and marble.
-    // scatter is the share of the diffuse light that does so, 0-1. scatterDistance is how far red,
-    // green and blue spread, in metres: half of the light leaves within one and a half times that.
-    // With thickness above zero, light behind the surface also shines through it, less the thicker
-    // it is. A material scatters light or transmits it, not both.
+    // Subsurface scattering, as in skin, wax and marble. scatter is the scattered share of the diffuse light,
+    // 0-1. scatterDistance is how far each colour channel spreads, in metres: half of the light leaves within
+    // about 1.5 times that distance. With thickness above zero, light from behind is also transmitted,
+    // attenuated by the thickness. Scattering and transmission are mutually exclusive.
     float scatter = 0;
     glm::vec3 scatterDistance{.001f};
     // Optional map (linear): scatter by red, thickness by green.
     int scatterMap = -1;
-    // An eye: a clear cornea above a flat iris. The base colour shows the iris as a round disc, seen from
-    // the front, around irisCentre. `iris` is its radius in UV, up to 0.5, and turns the eye on. The
-    // cornea then bends the view and every light on the way to the iris by `ior`, 1.336 for an eye.
-    // The lengths below count in radii of the iris, so they hold for a mesh of any size.
+    // Eye model: a refracting cornea above a flat iris. The base colour shows the iris as a disc around
+    // irisCentre, seen from the front. `iris` is its radius in UV, up to 0.5. Values above zero enable the
+    // model. View and light rays are refracted at the cornea with `ior`, 1.336 for an eye. The lengths below
+    // are in iris radii, so they are independent of the mesh scale.
     float iris = 0;
     glm::vec2 irisCentre{.5f};
-    // From the top of the cornea down to the iris, up to 2.
+    // Distance from the apex of the cornea to the iris plane, up to 2.
     float irisDepth = .61f;
-    // How far the mesh lies below that top at r radii from the middle: x r^2 + y r^4 + z r^6. These fit a
-    // human cornea. render::corneaShape reads them from a mesh.
+    // Depth of the cornea surface below its apex at radius r: x r^2 + y r^4 + z r^6. The defaults fit a human
+    // cornea. render::corneaShape derives them from a mesh.
     glm::vec3 corneaShape{.3817f, .0356f, .0401f};
-    // Radius of the pupil in the texture, and the radius to draw. Zero draws it as painted.
+    // Pupil radius in the texture, and the radius to draw. Zero keeps the painted radius.
     float pupilPainted = .35f, pupil = 0;
-    // Width of the soft ring where the white grows over the edge of the iris, up to 0.5.
+    // Width of the transition between iris and sclera, up to 0.5.
     float limbus = .1f;
-    // Hair or fur, drawn as cards or as a closed shape. `hair` turns it on: the distance in metres in which
-    // straight light falls to a third inside it. .004 suits a head of hair, less a denser one, up to 1. Set
-    // ior to 1.55. The base colour is the colour of the hair as you see it in daylight, at most .84, and the
-    // roughness of the material spreads the highlights along the strands. Its occlusion map says how deep a
-    // strand lies between its neighbours. Strands run along the texture's v, from root to tip.
+    // Hair or fur, as cards or as a closed surface. `hair` is the distance in metres over which direct light
+    // falls to about a third inside the volume, up to 1. Values above zero enable the model. .004 suits a
+    // head of hair, lower values denser hair. Use an ior of 1.55. The base colour is the apparent hair colour
+    // in daylight, at most .84. The material roughness is the longitudinal roughness. The occlusion map gives
+    // the depth of a strand below its neighbours. Strands run along the texture's v, from root to tip.
     float hair = 0;
-    // Roughness across the strand, 0-1: how evenly light goes round it. Low for sleek hair.
+    // Azimuthal roughness, 0-1. Lower for smooth hair.
     float hairAcross = .3f;
-    // How far the scales of a strand lift towards its tip, in radians up to 0.2. It parts the white highlight
-    // from the coloured one.
+    // Tilt of the cuticle scales toward the tip, in radians up to 0.2. Separates the white from the coloured
+    // highlight.
     float hairTilt = .035f;
-    // Turns the strands in the texture by these radians, from v towards u. With anisotropyMap the map gives
-    // the direction from root to tip instead, red along u and green along v, and this turns it.
+    // Rotation of the strand direction in the texture, radians from v toward u. With anisotropyMap the map
+    // supplies the direction from root to tip, red along u and green along v, and this rotates it.
     float hairRotation = 0;
 
     // True when any lobe differs from the stock surface.
@@ -110,7 +108,7 @@ struct MaterialLobes {
         return {transmissionMap,   sheenColourMap, sheenRoughnessMap, anisotropyMap, specularMap,
                 specularColourMap, coatMap,        coatRoughnessMap,  coatNormalMap, scatterMap};
     }
-    // The same maps, to rebase them when a scene's textures move, as albedo, normal and orm do.
+    // Pointers to the same maps, for rebasing texture indices together with albedo, normal and orm.
     [[nodiscard]] std::array<int*, mapCount> mapSlots() {
         return {&transmissionMap,   &sheenColourMap, &sheenRoughnessMap, &anisotropyMap, &specularMap,
                 &specularColourMap, &coatMap,        &coatRoughnessMap,  &coatNormalMap, &scatterMap};
@@ -124,11 +122,11 @@ struct MaterialLobes {
 namespace lobes {
 inline bool unit(float x) { return x >= 0 && x <= 1; }
 inline bool unit(glm::vec3 x) { return unit(x.x) && unit(x.y) && unit(x.z); }
-// How far a cornea of this shape falls below its top at most, between the middle and the edge of the iris.
+// Maximum depth of the cornea below its apex within the radius of the iris.
 inline float corneaFall(glm::vec3 shape) {
     const auto fall = [&](float r) { return r * (shape.x + r * (shape.y + r * shape.z)); }; // r squared.
     float most = std::max(fall(1), 0.f);
-    // It turns where x + 2 y r + 3 z r^2 is zero. Written so that a vanishing z or y divides nothing.
+    // Extrema at the roots of x + 2 y r + 3 z r^2, in a form that stays stable for z or y near zero.
     if (const float under = shape.y * shape.y - 3 * shape.x * shape.z; under >= 0) {
         const float q = -(shape.y + std::copysign(std::sqrt(under), shape.y));
         for (const float r : {shape.z != 0 ? q / (3 * shape.z) : 0.f, q != 0 ? shape.x / q : 0.f})
@@ -151,7 +149,7 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
         fail("thickness (0-1000 mesh units)");
     if (!unit(l.attenuationColour))
         fail("attenuationColour (each 0-1)");
-    if (!(l.attenuationDistance > 0)) // Infinity is allowed, NaN is not.
+    if (!(l.attenuationDistance > 0)) // Infinity is allowed.
         fail("attenuationDistance (> 0 metres)");
     if (!unit(l.sheenColour))
         fail("sheenColour (each 0-1)");
@@ -195,7 +193,7 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
     if (!(l.limbus >= 0 && l.limbus <= .5f))
         fail("limbus (0-0.5)");
     if (l.iris > 0) {
-        // The eye is stored where these are.
+        // The eye parameters share storage with these.
         const auto instead = [&](bool set, const char* field) {
             if (set)
                 fail((std::string("iris (an eye has no ") + field + ": set iris or " + field + " to its default)").c_str());
@@ -214,7 +212,7 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
     if (!std::isfinite(l.hairRotation))
         fail("hairRotation (finite radians)");
     if (l.hair > 0) {
-        // Hair has a reflection of its own in place of these.
+        // Hair replaces these lobes.
         const auto instead = [&](bool set, const char* field) {
             if (set)
                 fail((std::string("hair (hair has no ") + field + ": set hair or " + field + " to its default)").c_str());
@@ -248,7 +246,7 @@ inline MaterialLobes sampled(MaterialLobes l, const std::array<glm::vec4, Materi
     if (glm::dot(d, d) > 1e-8f)
         l.anisotropyRotation += std::atan2(d.y, d.x);
     l.anisotropy *= texel[3].b;
-    if (l.hair > 0 && l.anisotropyMap >= 0) // From v towards u, and the map counts from u towards v.
+    if (l.hair > 0 && l.anisotropyMap >= 0) // The rotation is from v toward u, the map from u toward v.
         l.hairRotation += 1.57079633f - (glm::dot(d, d) > 1e-8f ? std::atan2(d.y, d.x) : 0.f);
     l.specular *= texel[4].a;
     l.specularColour *= glm::vec3(texel[5]);
@@ -320,10 +318,10 @@ inline glm::vec3 absorption(const MaterialLobes& l) {
     return glm::min(sigma, glm::vec3(65504));
 }
 
-// The blur knows this many different scatterDistance values in one frame.
+// Maximum number of different scatterDistance values per frame.
 inline constexpr unsigned scatterProfiles = 16;
-// Number of a material's distances in `list`, which grows by them when they are new. Once the list
-// is full, a further material is blurred like the closest one.
+// Index of a material's scatterDistance in `list`, which is extended for a new value. When the list is full,
+// the closest entry is used.
 inline unsigned scatterProfile(std::vector<glm::vec3>& list, const MaterialLobes& l) {
     if (!(l.scatter > 0))
         return 0;
@@ -340,12 +338,11 @@ inline unsigned scatterProfile(std::vector<glm::vec3>& list, const MaterialLobes
     return unsigned(list.size() - 1);
 }
 
-// The blur of scattered light runs along one axis of the picture and then the other. One light in
-// the middle of a flat surface leaves scatterThrough's glow around it. Summed along one axis that
-// glow has this share beyond `x` on one side, for a distance of one.
+// The screen-space blur is separable. This is the integral of the profile of scatterThrough, projected onto
+// one axis, from `x` to infinity for a scatterDistance of one.
 inline double scatterBeyond(double x) {
     constexpr double pi = 3.14159265358979323846;
-    // The integral of the Bessel function K0 as one of exp(-x cosh u) / cosh u.
+    // Integral of the Bessel function K0, rewritten as the integral of exp(-x cosh u) / cosh u.
     const auto one = [](double rate) {
         constexpr double step = .1;
         double sum = .5 * std::exp(-rate);
@@ -359,11 +356,11 @@ inline double scatterBeyond(double x) {
     };
     return .25 * one(x) + .75 * one(x / 3);
 }
-// Taps on each side of the centre, as scatter.slang.
+// Taps on each side of the centre. Matches scatter.slang.
 inline constexpr unsigned scatterTaps = 6;
-// Weights by colour, and the offset in metres in w, of the centre and then of the taps on one side.
-// The taps lie where the widest colour needs them. Each stands for the light around it, so the shader
-// reads it from a copy of the light that is about as coarse as the space between taps.
+// Weights per colour channel, with the offset in metres in w, for the centre and the taps of one side. The
+// offsets follow the widest channel. Each tap represents an interval, so the shader samples a mip level that
+// matches the tap spacing.
 inline std::array<glm::vec4, scatterTaps + 1> scatterKernel(glm::vec3 distance) {
     constexpr std::array edges{.1511, .6135, 1.2972, 2.3072, 3.8926, 6.8364};
     constexpr std::array middles{.355, .9196, 1.7453, 2.9913, 5.0601, 9.4991};
@@ -386,27 +383,26 @@ inline std::array<glm::vec4, scatterTaps + 1> scatterKernel(glm::vec3 distance) 
 
 inline Packed pack(const MaterialLobes& l, unsigned profile = 0) {
     const auto two = [](float a, float b) { return std::uint32_t(half(a)) | (std::uint32_t(half(b)) << 16); };
-    // Scattering takes the place of transmission: distances instead of absorption, and a negative
-    // number that holds the profile and, as its fraction, the share. A half keeps both apart.
+    // Scattering replaces transmission: scatterDistance takes the place of absorption, and a negative value
+    // holds the profile index plus the scattered share as its fraction, which a half float can represent.
     const bool scatters = l.scatter > 0;
     const float share = float(profile) + l.scatter * (127.f / 128);
     const auto sigma = scatters ? l.scatterDistance : absorption(l);
-    // The sign of the index selects glTF anisotropy for Instance::detail.xy. The signs of the
-    // sheen roughness, the specular strength and the last absorption say which coat maps are
-    // there: strength, roughness and normal. A texture that holds only one of the first two may
-    // carry anything in the other channel.
+    // The sign of the ior selects glTF anisotropy for Instance::detail.xy. The signs of the sheen roughness,
+    // the specular strength and the last absorption value flag the coat maps for strength, roughness and
+    // normal. The flags also allow textures with unrelated data in the other channel.
     const float ior = l.anisotropy > 0 ? -l.ior : l.ior;
     const float sheen = std::copysign(l.sheenRoughness, l.coatMap >= 0 ? -1.f : 1.f);
     const float specular = std::copysign(l.specular, l.coatRoughnessMap >= 0 ? -1.f : 1.f);
     const float blue = std::copysign(sigma.b, l.coatNormalMap >= 0 ? -1.f : 1.f);
-    // The shader draws every roughness below 0.072 alike. Keep zero out of the high half.
+    // The shader clamps roughness to at least 0.072. Keep the upper half nonzero.
     const float coat = l.coatRoughness < 0 ? -1.f : std::max(l.coatRoughness, .001f);
     Packed packed{{packColour(l.sheenColour), two(sheen, coat), two(scatters ? -share : l.transmission, ior),
              two(l.thickness > 0 ? l.thickness : 0.f, specular), two(sigma.r, sigma.g), two(blue, l.coatNormalScale),
              packColour(l.specularColour)}};
-    // An eye takes the place of the sheen, the tint of the reflection and the thickness, whose sign says so.
-    // Hair takes that of the sheen and has the sign of the first word too. No word holds a number that a
-    // stock program reads, or bits that are not a number.
+    // The eye replaces sheen, specular colour and thickness, and hair replaces sheen. Both are flagged by the
+    // sign of the thickness, and hair also by the sign of the first word. The encoding avoids NaN bit
+    // patterns and values that the stock programs read.
     const auto step = [](float x, float low, float high, unsigned steps) {
         return std::uint32_t(std::lround(std::clamp((x - low) / (high - low), 0.f, 1.f) * float(steps)));
     };
@@ -428,9 +424,9 @@ inline Packed pack(const MaterialLobes& l, unsigned profile = 0) {
     return packed;
 }
 
-// Instance lanes the stock programs never read: the affine column and the projective row
-// of the normal transform. Host shaders own the column for their parameters, so the lobes of a material
-// with a host shader travel beside the lights. See gpu::detail::appendLobes.
+// Unused lanes of the instance data in the stock programs: the affine column and the projective row of the
+// normal transform. Host shaders use the column for their parameters, so lobes of materials with a host
+// shader are stored after the lights. See gpu::detail::appendLobes.
 template <class Matrix> void store(const Packed& p, Matrix& inverseTranspose) {
     for (int i = 0; i < 4; ++i)
         inverseTranspose[3][i] = std::bit_cast<float>(p.words[size_t(i)]);
@@ -438,19 +434,19 @@ template <class Matrix> void store(const Packed& p, Matrix& inverseTranspose) {
         inverseTranspose[i][3] = std::bit_cast<float>(p.words[size_t(4 + i)]);
 }
 
-// The values the shader decodes, as doubles.
+// Decoded values as the shader sees them, in double precision.
 struct Decoded {
     glm::dvec3 sheen{0}, sigma{0}, specularColour{1};
-    glm::dvec3 scatterDistance{0}; // Metres. Zero without scattering.
+    glm::dvec3 scatterDistance{0}; // Metres. Zero: no scattering.
     double scatter = 0;
     unsigned scatterProfile = 0;
     double sheenRoughness = 0, transmission = 0, ior = 1.5, thickness = 0, specular = 1;
-    double coatRoughness = -1, coatNormalScale = 1; // Below zero the coat follows the base.
-    double iris = 0, limbus = 0, pupil = 0, pupilPainted = .35; // An eye, as MaterialLobes. Zero: none.
+    double coatRoughness = -1, coatNormalScale = 1; // Below zero the coat uses the base roughness.
+    double iris = 0, limbus = 0, pupil = 0, pupilPainted = .35; // Eye, as in MaterialLobes. Zero: none.
     glm::dvec2 irisCentre{.5};
-    glm::dvec4 cornea{0}; // The depth of the iris, then the shape.
-    double hair = 0, hairAcross = .3, hairTilt = .035; // As MaterialLobes. Zero: none.
-    bool hairMapped = false;                           // A map gives the direction of the strands.
+    glm::dvec4 cornea{0}; // irisDepth, then corneaShape.
+    double hair = 0, hairAcross = .3, hairTilt = .035; // As in MaterialLobes. Zero: none.
+    bool hairMapped = false;                           // A map supplies the strand direction.
     bool gltfAnisotropy = false, coatMapped = false, coatRoughnessMapped = false, coatNormalMapped = false;
 };
 inline Decoded decode(const Packed& p) {
@@ -579,36 +575,34 @@ inline Brush gltfBrush(double roughness, double strength) {
     return {std::sqrt(along * alpha), std::sqrt(along / alpha)};
 }
 
-// Scattering after Christensen and Burley, "Approximate Reflectance Profiles for Efficient
-// Subsurface Scattering" (2015). Light that enters at a point leaves at distance r with the density
-// (exp(-r/d) + exp(-r/3d)) / (8 pi d r), which adds up to one.
+// Diffusion profile after Christensen and Burley, "Approximate Reflectance Profiles for Efficient Subsurface
+// Scattering" (2015), with the normalized density (exp(-r/d) + exp(-r/3d)) / (8 pi d r) at distance r.
 //
-// Share of the light that crosses `metres` of the material, for each colour. The part that a thin
-// ear or leaf lets through.
+// Light transmitted through `metres` of material, per colour channel.
 inline glm::dvec3 scatterThrough(glm::dvec3 distance, double metres) {
     return .25 * glm::exp(-metres / distance) + .75 * glm::exp(-metres / (3.0 * distance));
 }
-// Share of the diffuse reflection that such a thin body keeps. The rest has left on the far side. Both
-// are within about a tenth of light traced through a sheet, for every colour up to two distances thick.
+// Diffuse reflection that remains for a thin body, given its transmission. Both are within about 10 percent
+// of path-traced slabs up to a thickness of two scatterDistances.
 inline glm::dvec3 scatterKept(glm::dvec3 distance, double metres, glm::dvec3 pigment) {
     return 1.0 - glm::mix(scatterThrough(distance, 2 * metres), scatterThrough(distance, metres),
                           glm::pow(pigment, glm::dvec3(4)));
 }
-// Lambert's cosine with its shadow edge spread over -width to width, which keeps the light. It
-// stands in for the blur where that does not run. width = 0 is the cosine itself.
+// Lambert cosine with the terminator widened to [-width, width] at constant total energy. Replaces the
+// screen-space blur where that does not run. width = 0 is the unmodified cosine.
 inline double scatterCosine(double cosine, double width) {
     if (cosine >= width)
         return std::max(cosine, 0.0);
     return cosine <= -width ? 0 : square(cosine + width) / (4 * width);
 }
-// Width of that edge on a surface that turns by `curvature` radians a metre. It stops at half for the
-// widest colour: in a tighter bend the triangles of the mesh would show.
+// Terminator width for a surface curvature in radians per metre. Limited to 0.5 for the widest channel,
+// because a wider terminator would reveal the mesh tessellation.
 inline glm::dvec3 scatterWidth(glm::dvec3 distance, double curvature) {
     return distance * std::min(2.5 * curvature, .5 / std::max(max3(distance), 1e-9));
 }
 
-// An eye, as lobes.slang. Lengths count in radii of the iris, in a frame of the eye's own: x and y along
-// the texture and z out of it. The iris lies in the plane z = 0.
+// Eye model, as in lobes.slang. Lengths are in iris radii in a local frame: x and y along the texture, z
+// outward. The iris lies in the plane z = 0.
 inline double corneaHeight(const Decoded& e, glm::dvec2 p) {
     const double r = glm::dot(p, p);
     return e.cornea.x - r * (e.cornea.y + r * (e.cornea.z + r * e.cornea.w));
@@ -617,17 +611,17 @@ inline glm::dvec3 corneaNormal(const Decoded& e, glm::dvec2 p) {
     const double r = glm::dot(p, p);
     return glm::normalize(glm::dvec3(p * (2 * (e.cornea.y + r * (2 * e.cornea.z + 3 * r * e.cornea.w))), 1));
 }
-// Reflectance of a smooth surface at the cosine of the angle in air.
+// Unpolarized Fresnel reflectance of a smooth dielectric, for the cosine of the angle of incidence in air.
 inline double smoothFresnel(double cosine, double ior) {
     const double g = std::sqrt(ior * ior - 1 + cosine * cosine), a = (g - cosine) / (g + cosine);
     return .5 * a * a * (1 + square((cosine * (g + cosine) - 1) / (cosine * (g - cosine) + 1)));
 }
 struct Bent {
-    glm::dvec2 at;     // Where the ray meets the plane of the iris.
-    glm::dvec3 way, n; // Its direction inside, and the normal where it came in.
-    double cosine;     // Of the angle outside.
+    glm::dvec2 at;     // Intersection with the iris plane.
+    glm::dvec3 way, n; // Refracted direction, and the normal at the entry point.
+    double cosine;     // Of the angle of incidence.
 };
-// A ray that comes from the direction `from` and enters the cornea above `p`.
+// Refracts a ray toward the iris. It arrives from direction `from` and enters the cornea above `p`.
 inline Bent throughCornea(const Decoded& e, glm::dvec2 p, glm::dvec3 from) {
     Bent b;
     b.n = corneaNormal(e, p);
@@ -637,17 +631,16 @@ inline Bent throughCornea(const Decoded& e, glm::dvec2 p, glm::dvec3 from) {
     b.at = p + glm::dvec2(b.way) * (std::max(corneaHeight(e, p), 0.0) / std::max(-b.way.z, .05));
     return b;
 }
-// Where on the cornea light from `from` comes in to reach the iris at `at`: the first guess, which
-// treats the cornea as flat.
+// Initial estimate of the entry point on the cornea for light from direction `from` that reaches the iris at
+// `at`, for a locally flat cornea.
 inline glm::dvec2 corneaEntry(const Decoded& e, glm::dvec2 at, glm::dvec3 from) {
     const auto slant = glm::dvec2(from) / e.ior;
     const auto p = at + slant * (std::max(corneaHeight(e, at), .15) / std::sqrt(std::max(1 - glm::dot(slant, slant), .01)));
     return p * std::min(1.0, .97 / std::max(glm::length(p), 1e-6));
 }
-// Share of the light from one direction that reaches the iris at `at`, for a surface with the normal
-// `relief`. The cornea gathers light like a lens: a lamp at the side leaves a bright crescent on the
-// other side of the iris. Newton's method finds where the light came in, and how much closer
-// neighbouring rays have come says how bright it is. `entry` takes that place, where its shadow falls.
+// Irradiance on the iris at `at` with normal `relief` for directional light of unit irradiance, including the
+// focusing by the cornea (caustic). Newton iterations find the entry point, and the Jacobian of the refraction
+// map gives the concentration. `entry` receives the entry point for shadow lookups.
 inline double irisLight(const Decoded& e, glm::dvec2 at, glm::dvec3 relief, glm::dvec3 from, glm::dvec2* entry = nullptr) {
     if (entry)
         *entry = at;
@@ -676,13 +669,13 @@ inline double irisLight(const Decoded& e, glm::dvec2 at, glm::dvec3 relief, glm:
         p *= std::min(1.0, 1.08 / std::max(glm::length(p), 1e-6));
     }
 }
-// The same for even light from all sides. A curved cornea gathers up to ior^2 times as much as a flat
-// window. A fit of rays traced out of the iris through five corneas, from flat to steep.
+// The same for uniform illumination. A curved cornea concentrates light by up to ior^2 relative to a flat
+// interface. A fit to ray-traced results for five cornea shapes.
 inline double irisEven(const Decoded& e, glm::dvec2 at) {
     const double bend = std::pow(2 * e.cornea.x * e.cornea.y, 3.0);
     return glm::mix(.954, .98 * e.ior * e.ior, bend / (bend + .0045)) * (1 - glm::smoothstep(.55, 1.08, glm::length(at)));
 }
-// Where the texture shows what lies at `at` on the iris: a wider pupil pushes the iris together.
+// Maps a position on the iris to the texture. The iris tissue is compressed radially as the pupil dilates.
 inline glm::dvec2 irisTexture(const Decoded& e, glm::dvec2 at) {
     const double r = glm::length(at);
     if (e.pupil > 0 && r > 0)
@@ -690,15 +683,15 @@ inline glm::dvec2 irisTexture(const Decoded& e, glm::dvec2 at) {
                           : (e.pupilPainted + (r - e.pupil) * (1 - e.pupilPainted) / (1 - e.pupil)) / r;
     return e.irisCentre + at * e.iris;
 }
-// What one pixel of an eye shows. x, y and z are the axes of its frame in the world.
+// Eye inputs of one fragment. x, y and z are the axes of the local frame in world space.
 struct Iris {
     glm::dvec3 x{0}, y{0}, z{0};
-    glm::dvec2 at{0};          // The point of the iris behind the cornea.
+    glm::dvec2 at{0};          // Position on the iris behind the cornea.
     glm::dvec3 relief{0, 0, 1}; // Normal of the iris there, from the normal map.
-    double share = 0;          // Of the iris, against the white. Zero: no eye.
+    double share = 0;          // Weight of the iris against the sclera. Zero: no eye.
 };
-// The frame of the eye at a point of the mesh, from what survives skinning: the normal, the tangent
-// along the texture's u and `handed`, the side of the texture's v. `v` points to the viewer.
+// Local frame of the eye at a surface point, from data available after skinning: the normal, the tangent
+// along the texture's u and `handed`, the sign of the bitangent. `v` points to the viewer.
 inline Iris irisSeen(const Decoded& e, glm::dvec2 uv, glm::dvec3 n, glm::dvec3 t, double handed, glm::dvec3 v) {
     Iris seen;
     const auto p = (uv - e.irisCentre) / e.iris;
@@ -708,7 +701,7 @@ inline Iris irisSeen(const Decoded& e, glm::dvec2 uv, glm::dvec3 n, glm::dvec3 t
         return seen;
     t = glm::normalize(t - n * glm::dot(n, t));
     const auto b = glm::cross(n, t) * handed;
-    // The same three directions as the shape of the cornea has them.
+    // Align the frame with the analytic cornea normal at this position.
     const auto up = corneaNormal(e, p);
     const auto side = glm::normalize(glm::dvec3(up.z, 0, -up.x)), other = glm::cross(up, side);
     seen.x = t * side.x + n * up.x + b * other.x;
@@ -722,26 +715,26 @@ inline Iris irisSeen(const Decoded& e, glm::dvec2 uv, glm::dvec3 n, glm::dvec3 t
 struct Frame {
     glm::dvec3 n, t, b;    // Shading normal and the brush axis pair. Ignored when stretch is 0.
     glm::dvec3 coat{0};    // Normal of a coat with its own surface. Zero: the shading normal.
-    glm::dvec3 spread{0};  // scatterWidth of a scattering surface that is not blurred.
-    double depth = 0;      // Metres of a scattering body that light from behind crosses. Zero: none.
-    Iris iris{};           // What the pixel shows of the iris of an eye.
+    glm::dvec3 spread{0};  // scatterWidth of a scattering surface without the screen-space blur.
+    double depth = 0;      // Thickness in metres for light transmitted from behind. Zero: none.
+    Iris iris{};           // Visible part of the iris.
 };
-// GGX alpha squared of the coat: its own roughness, or sharper than the base it follows.
+// GGX alpha squared of the coat: from its own roughness, or a sharper version of the base.
 inline double coatAlpha2(const Decoded& l, double roughness) {
     if (l.coatRoughness >= 0)
         return square(square(std::max(.072, l.coatRoughness)));
     const double alpha = square(std::max(.072, roughness));
     return std::max(.00042, .35 * alpha * alpha);
 }
-// Share of the light that a rough mirror loses because one bounce of it hits the surface again. A
-// fit of the GGX albedo, at most 1.2% too bright and 6% too dark, as lobes.slang.
+// Energy lost by single scattering on a rough conductor. A fit of the GGX albedo with an error of +1.2% to
+// -6%, as in lobes.slang.
 inline double mirrorLoss(double cosine, double alpha) {
     const double t = alpha / (alpha + cosine);
     return std::clamp(alpha * (alpha * (1.917 - .8962 * alpha) - .1391 * cosine) +
                           t * (.1714 - 1.171 * alpha * t),
                       0.0, .75);
 }
-// Share of light the coat passes at a cosine. Its reflectance at normal incidence is 4%.
+// Transmittance of the coat at a cosine. F0 is 4%.
 inline double coatTransmission(double cosine, double filmA2) {
     return .96 * (1 - fresnelFit(cosine, std::sqrt(filmA2)));
 }
@@ -749,7 +742,7 @@ inline double coatTransmission(double cosine, double filmA2) {
 // roughness = sqrt(gltfBrush().alpha) and its stretch.
 inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const Frame& frame, glm::dvec3 v,
                        glm::dvec3 l, double coat, double stretch, const Decoded& lobe, bool soften = true) {
-    const auto sum = l + v; // Zero with the light right behind a thin body.
+    const auto sum = l + v; // Zero for light exactly opposite to the view.
     const auto h = sum / std::sqrt(std::max(glm::dot(sum, sum), 1e-16));
     const double nl = saturate(glm::dot(frame.n, l)), nv = std::clamp(glm::dot(frame.n, v), .001, 1.0);
     const double nh = saturate(glm::dot(frame.n, h));
@@ -772,34 +765,33 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
     const double w = pow5(1 - lh);
     glm::dvec3 f = glm::mix(dielectricFresnel(lobe, lh), pigment + (1.0 - pigment) * w, metal);
     if (coat > 0 && lobe.coatRoughness >= 0 && metal > 0) {
-        // The bounces after the first give a rough metal its lost light back, tinted once more.
-        // A brushed one loses less: count its smoother direction.
+        // Multiple-scattering compensation for rough metal, tinted by the pigment. With anisotropy, use the
+        // smoother direction.
         const double lost = mirrorLoss(nv, alpha / std::max(stretch, 1.0));
         f *= 1.0 + pigment * (saturate(4 * coat) * metal * lost / (1 - lost));
     }
     const double cosine = std::min(nl, nv);
     const double remainder = (1 - max3(f0)) - (lobe.specular - max3(f0)) * fresnelFit(cosine, alpha);
-    // A thin body sends back less: part of the light leaves on the far side.
+    // Diffuse reflection of a thin body is reduced by the light transmitted through it.
     glm::dvec3 kept((1 - metal) * (1 - lobe.transmission) * remainder / pi);
     if (lobe.scatter > 0 && frame.depth > 0)
         kept *= glm::mix(glm::dvec3(1), scatterKept(lobe.scatterDistance, frame.depth, pigment), lobe.scatter);
     glm::dvec3 base = pigment * kept + f * (masking * d);
     glm::dvec3 soft(0), back(0);
     if (lobe.scatter > 0) {
-        // Light past the shadow edge came in where the surface still faced the lamp.
+        // Light beyond the geometric terminator, entering where the surface still faces the lamp.
         const double x = glm::dot(frame.n, l), share = (1 - metal) * lobe.scatter / pi;
         if (frame.spread.x > 0)
             for (int c = 0; c < 3; ++c)
                 soft[c] = scatterCosine(x, frame.spread[c]) - nl;
         soft *= pigment * (share * ((1 - max3(f0)) -
                                     (lobe.specular - max3(f0)) * fresnelFit(std::min(std::max(nl, .25), nv), alpha)));
-        // Light behind a thin body shines through it. Such a body is round, so some of its far side is
-        // lit when this side stands edge on.
+        // Light transmitted from behind, with a widened cosine because thin parts are usually curved.
         if (frame.depth > 0)
             back = scatterThrough(lobe.scatterDistance, frame.depth) * (share * scatterCosine(-x, .5));
     }
     if (frame.iris.share > 0) {
-        // Behind the cornea lies the iris, lit by what the cornea lets in, from any side of it.
+        // The iris behind the cornea, lit by the refracted light.
         const glm::dvec3 from(glm::dot(frame.iris.x, l), glm::dot(frame.iris.y, l), glm::dot(frame.iris.z, l));
         const double seen = irisLight(lobe, frame.iris.at, frame.iris.relief, from) * (1 - smoothFresnel(nv, lobe.ior));
         soft -= pigment * kept * (frame.iris.share * nl);
@@ -813,7 +805,7 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
     }
     base = base * nl + soft;
     if (coat > 0) {
-        // The coat reflects at its own normal and passes what is left to the base below.
+        // The coat reflects at its own normal and attenuates the base.
         const bool own = lobe.coatRoughness >= 0 && glm::dot(frame.coat, frame.coat) > 0;
         const glm::dvec3 c = own ? frame.coat : frame.n;
         const double cl = saturate(glm::dot(c, l)), cv = std::clamp(glm::dot(c, v), .001, 1.0);
@@ -823,7 +815,7 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
         const double filmV = .5 / std::max(.00001, cl * std::sqrt(cv * cv * (1 - filmA2) + filmA2) +
                                                        cv * std::sqrt(cl * cl * (1 - filmA2) + filmA2));
         const double filmF = .04 + .96 * pow5(1 - lh);
-        // A coat with its own roughness passes what its reflection leaves at the view.
+        // A coat with its own roughness attenuates by its transmittance in the view direction.
         const double passing = lobe.coatRoughness >= 0 ? cv : std::min(cl, cv);
         base = glm::mix(base, base * coatTransmission(passing, filmA2) + filmF * filmD * filmV * cl,
                         saturate(coat));
@@ -837,18 +829,18 @@ inline glm::dvec3 refract(glm::dvec3 incident, glm::dvec3 n, double eta) {
     const double c = glm::dot(n, incident), k = 1 - eta * eta * (1 - c * c);
     return k < 0 ? glm::dvec3(0) : eta * incident - (eta * c + std::sqrt(k)) * n;
 }
-// The shader moves the scene-colour lookup at most this fraction of the shorter view side, and
-// keeps the unrefracted pixel when the lookup leaves the view or lands on a nearer surface.
+// Maximum offset of the scene colour lookup, as a fraction of the shorter view side. The shader falls back to
+// the unrefracted pixel when the lookup leaves the view or hits a nearer surface.
 constexpr double maxScreenOffset = .125;
-// Offset from the surface to the point seen through a volume: the refracted view ray, long
-// enough to cross `thickness` (world units) along the normal, as lobes.slang.
+// Offset from the surface to the exit point of the refracted view ray after crossing `thickness` (world
+// units) along the normal, as in lobes.slang.
 inline glm::dvec3 volumePath(glm::dvec3 v, glm::dvec3 n, double ior, double thickness) {
     const auto into = glm::normalize(refract(-v, n, 1 / ior));
     return into * (thickness / std::max(glm::dot(-n, into), .2));
 }
-// Beer-Lambert transmittance after travelling `metres` through the medium.
+// Beer-Lambert transmittance over `metres` of the medium.
 inline glm::dvec3 transmittance(glm::dvec3 sigma, double metres) { return glm::exp(-sigma * metres); }
-// Share of light the clear coat passes at the view. `cv` is the cosine at the coat's own normal.
+// Transmittance of the clear coat in the view direction. `cv` is the cosine at the coat normal.
 inline double coatPassed(const Decoded& l, double cv, double roughness, double coat) {
     if (!(coat > 0))
         return 1;

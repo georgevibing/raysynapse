@@ -1,26 +1,26 @@
 // Layered focus blur of gpu::Pipeline (Quality::focusBlur). See docs/game-optics.md.
 //
-// Reads the finished linear picture and the depth beside it, so temporal filtering is over and no
-// noise is left to hide. Everything but the last draw works in half the pixels:
+// Reads the finished linear picture and its depth, after temporal filtering, so its own result has no temporal filter.
+// All passes except the last draw work at half resolution:
 //   focusHalf    colour with the signed blur radius: below zero in front of the sharp distance. Beside it the
 //                share of the sharp surface in every pixel at its silhouette, four pixels to a texel
 //   focusLevel   three smaller copies, for the wide blurs
-//   focusTiles   the widest near and far radius in each 16x16 tile
-//   focusSpread  how far a near surface can reach into each tile
-//   focusGather  what lies behind the sharp distance, and what lies in front of it with its coverage
+//   focusTiles   the largest near and far radius in each 16x16 tile
+//   focusSpread  distance over which a near surface can reach into each tile
+//   focusGather  the layer behind the sharp distance, and the layer in front of it with its coverage
 //   psFocus      blends both over the picture
-// A sample adds its light to every pixel that its own disc covers, over the area of that disc, so a
-// lamp keeps its light and a sharp surface never leaks. Nine neighbouring pixels share nine turns of the
-// ring pattern. The last draw averages each 3x3 block, which holds every turn once: no pattern is left.
+// Scatter as gather: a sample adds its light to every pixel that its own disc covers, divided by the area of that disc.
+// This conserves energy and prevents leaks from a sharp surface. Nine neighbouring pixels use nine rotations of the
+// ring pattern. The last draw averages each 3x3 block, which holds every rotation once, and so removes the pattern.
 
 struct FocusFrame {
     float4 size; // xy the view, zw the layers, in pixels
-    float4 lens; // x sharp distance, y radius at an endless distance, z largest radius, w reach in tiles
+    float4 lens; // x sharp distance, y radius at infinite distance, z largest radius, w reach in tiles
 };
 [[vk::binding(0,0)]] ConstantBuffer<FocusFrame> focus : register(b0);
 static const int FOCUS_TILE=16;
 static const float FOCUS_BOUND=65000.; // Below the largest value of the format.
-static const float FOCUS_FAINT=1./32.; // The least share that a texel of the layer behind can have.
+static const float FOCUS_FAINT=1./32.; // The smallest share that a texel of the layer behind can have.
 
 // Radius in pixels of the view. A pixel without depth is the sky.
 float focusRadius(float depth) {
@@ -33,11 +33,11 @@ float focusRamp(float radius) { return smoothstep(.5,2.5,radius); }
 #ifdef COMPUTE
 [[vk::binding(6,0)]] [format("rgba16f")] WTexture2D<float4> focusOut : register(u0);
 
-// One texel for four. Bright texels say how wide it blurs, since their light is what shows.
-//  - With a near surface in it, the block is that surface over part of its area. The plain average holds
-//    the right light: the part it does not cover shows what lies behind.
-//  - Otherwise sharp texels stay out. They lie in front, so their colour must not enter the layers.
-// A texel below zero has a radius and no colour to give: it touches a sharp edge.
+// One texel for four. The blur radius is weighted by brightness, because bright texels dominate the result.
+//  - With a near surface in it, the block is that surface over part of its area. The plain average holds the right
+// light: the uncovered part shows the background.
+//  - Otherwise sharp texels are excluded. They lie in front, so their colour must not enter the layers.
+// A texel below zero has a radius and no colour: it touches a sharp edge.
 float4 focusMerge(float4 a,float4 b,float4 c,float4 d) {
     static const float3 LUMA=float3(.2126,.7152,.0722);
     static const float4 ONES=float4(1,1,1,1);
@@ -60,11 +60,11 @@ float4 focusMerge(float4 a,float4 b,float4 c,float4 d) {
 [[vk::binding(2,0)]] Texture2D<float4> focusDepth : register(t1); // Depth in alpha.
 [[vk::binding(7,0)]] [format("rgba16ui")] WTexture2D<uint4> focusShares : register(u1);
 
-// Antialiasing blends the colours at a silhouette, and the depth has steps there. So where a sharp surface
-// lies before a blurred one, the colours around a pixel say how much of it is the sharp one. 0 for a pixel
-// that needs no such answer. Else the low byte holds 1 for none of it up to 255 for all, and the high byte how
-// far the pixel must go towards the colours around it before they are swapped for blurred ones. A surface that
-// blurs by a pixel itself needs none of this: its own blur hides the steps.
+// Antialiasing blends the colours at a silhouette, while the depth has steps there. So where a sharp surface lies
+// before a blurred one, its share of a pixel is estimated from the colours around it. 0 for a pixel without such an
+// edge. Otherwise the low byte holds 1 for none of it up to 255 for all, and the high byte how far the pixel must move
+// towards the colours around it before they are replaced by blurred ones. A surface that is itself blurred by a pixel
+// needs none of this, because its blur hides the steps.
 uint focusShare(int at,float radii[16],float3 colors[16]) {
     float sharpest=1e9, widest=0., nearest=0.;
     [unroll] for(int i=0;i<9;++i) {
@@ -107,7 +107,7 @@ uint focusShare(int at,float radii[16],float3 colors[16]) {
     around/=max(count,1e-9);
     float3 way=front-back, color=colors[at];
     float apart=dot(way,way);
-    // Without a contrast the depth decides, and nobody sees its steps.
+    // Without contrast the depth decides, because its steps are not visible.
     float share=lerp(own ? 1. : 0.,saturate(dot(color-back,way)/max(apart,1e-12)),
                      saturate(400.*apart/(dot(front,front)+dot(back,back)+1e-6)));
     if(own) share=max(share,.25);
@@ -188,7 +188,7 @@ void focusSpread(uint3 id:SV_DispatchThreadID) {
         for(int x=-reach;x<=reach;++x) {
             int2 p=home+int2(x,y);
             if(any(p<0) || any(p>=tiles)) continue;
-            // Two tiles closer than it is: one for where the pixels lie in both, one for the filtering.
+            // Two tiles closer: one for the position of the pixels within both tiles, one for the filtering.
             float away=float(max(max(abs(x),abs(y))-2,0)*FOCUS_TILE), radius=focusOwn.Load(int3(p,0)).x;
             if(radius>away) near=max(near,radius);
         }
@@ -233,11 +233,11 @@ FocusRings focusRings(float radius,int2 pixel) {
     return r;
 }
 float2 focusOffset(FocusRings r,int ring,int step) {
-    // Each ring starts a golden angle further on, so no line of samples runs outwards.
+    // Each ring is rotated by the golden angle against the last, which avoids radial lines of samples.
     float angle=(float(step)+r.turn.x)*(6.2831853/float(max(8*ring,1)))+2.3999632*float(ring);
     return float2(cos(angle),sin(angle))*(r.spacing*(float(ring)+(ring==0 ? .5*r.turn.y : r.turn.y-.5)));
 }
-// How much of a disc of this radius covers a point that far away.
+// Coverage of a point at this distance by a disc of this radius.
 float focusCovers(float radius,float away,float soft) { return saturate((radius-away)/soft+.5); }
 
 [shader("compute")][numthreads(8,8,1)]
@@ -252,8 +252,8 @@ void focusGather(uint3 id:SV_DispatchThreadID) {
 
     float4 behind=float4(0,0,0,0), front=float4(0,0,0,0);
     [branch] if(own.w>.25) {
-        // A surface less blurred than this one lies in front of it and covers its own disc. One further
-        // back shows only as far as this surface is blurred.
+        // A surface less blurred than this one lies in front of it and covers its own disc. One further back is visible
+        // only as far as this surface is blurred.
         FocusRings r=focusRings(own.w,pixel);
         float3 sum=float3(0,0,0);
         float total=0.;
@@ -270,8 +270,8 @@ void focusGather(uint3 id:SV_DispatchThreadID) {
         }
         behind=float4(total>0. ? sum/total : max(own.rgb,0.),1.);
     }
-    // Beside a near surface a sharp pixel shows itself through the part of the lens that stays free. Its small
-    // weight keeps it out of the blurred texels around it.
+    // Beside a near surface a sharp pixel is visible through the uncovered part of the lens. Its small weight keeps it
+    // out of the blurred texels around it.
     if(near>.25 && abs(own.w)<=.25 && own.r>=0.) behind=float4(own.rgb,1.)*FOCUS_FAINT;
     [branch] if(near>.25) {
         FocusRings r=focusRings(near,pixel);
@@ -292,7 +292,7 @@ void focusGather(uint3 id:SV_DispatchThreadID) {
                     covered+=weight;
                     whole+=share;
                 }
-                // Under a near surface: what its surroundings show further back.
+                // Under a near surface: the background of its surroundings.
                 if(own.w<-.25 && known) {
                     float weight=saturate((tap.w-own.w)/-own.w*2.-.5);
                     hidden+=tap.rgb*weight;
@@ -302,8 +302,8 @@ void focusGather(uint3 id:SV_DispatchThreadID) {
         }
         if(covered>0.) front=float4(sum/covered,1.)*saturate(covered/max(all,1e-3));
         if(own.w<-.25) {
-            // The lens leaves 1-whole free, and there the background shows. While the blur fades in, the layer
-            // in front lacks whole-covered. That part is the surface itself and not what lies behind it.
+            // The share 1-whole of the lens is uncovered and shows the background. While the blur fades in, the layer
+            // in front lacks whole-covered. That part is the surface itself and not its background.
             float3 self=max(own.rgb,0.);
             float full=saturate(whole/max(all,1e-3));
             behind=float4(open>0. ? lerp(self,hidden/open,saturate((1.-full)/max(1.-front.a,1e-3))) : self,1.);
@@ -355,9 +355,9 @@ float4 psFocus(float4 position:SV_Position):SV_Target0 {
         widest=max(widest,focusRamp(beside));
         sharpest=min(sharpest,abs(beside));
     }
-    // The layer in front already holds all of a near surface, so little of the sharp one may stay below it.
-    // That goes for the pixel around it too, which antialiasing gave a part of its colour. Depth has steps
-    // where the picture is smooth, and they would show.
+    // The layer in front already holds all of a near surface, so little of the sharp one may remain below it. The same
+    // applies to the pixel around it, which received a part of its colour by antialiasing. The steps of the depth would
+    // be visible there.
     own=max(own,close);
     uint edge=focusEdge.Load(int3(pixel/2,0))[(pixel.x&1)+2*(pixel.y&1)];
     if(near<=.25 && own<=0. && edge==0u) discard;
@@ -366,8 +366,8 @@ float4 psFocus(float4 position:SV_Position):SV_Target0 {
     own*=saturate(behind.a/FOCUS_FAINT);
     float3 base=behind.rgb/max(behind.a,1e-4)*own;
     [branch] if(edge!=0u && behind.a>=FOCUS_FAINT) {
-        // Part of this pixel is a sharp surface. Leave that and swap only what it shows of the background: the
-        // blurred colour comes in for the plain one beside the silhouette.
+        // Part of this pixel is a sharp surface. Keep that and replace only the share of the background: the blurred
+        // colour instead of the plain one beside the silhouette.
         float share=float((edge&255u)-1u)/254., towards=float(edge>>8u)/255.;
         int2 home=int2(floor(at)), end=int2(focus.size.zw)-1;
         float3 plain=float3(0,0,0), least=float3(FOCUS_BOUND,FOCUS_BOUND,FOCUS_BOUND);
@@ -384,15 +384,14 @@ float4 psFocus(float4 position:SV_Position):SV_Target0 {
         }
         float3 blurred=behind.rgb/behind.a;
         plain=total>0. ? plain/total : blurred;
-        // Never take away more than the darkest of them, or a pixel could fall below black.
-        // It fades while the surface in front starts to blur, from half a pixel to one.
+        // Never subtract more than the darkest of them, which keeps the pixel nonnegative. Fades while the surface in
+        // front starts to blur, from half a pixel to one.
         float crisp=saturate(2.-2.*sharpest);
         base=lerp(base,widest*(towards*plain+(1.-share)*max(blurred-plain,-least)),crisp);
         own=lerp(own,widest*towards,crisp);
     }
     float3 color=base*(1.-front.a)+front.rgb;
-    // A wide blur is so smooth that the steps of an 8-bit display show as bands. Half a step of a fixed
-    // pattern hides them.
+    // A wide blur shows banding on an 8-bit display. A fixed dither pattern of half a step hides it.
     float light=dot(color,float3(.2126,.7152,.0722)), shown=max(sqrt(light/(1.+light)),.05);
     float pattern=frac(52.9829189*frac(dot(float2(pixel),float2(.06711056,.00583715))))-.5;
     return float4(color*(1.+pattern*.0086/shown),1.-(1.-own)*(1.-front.a));

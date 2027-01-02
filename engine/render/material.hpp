@@ -3,11 +3,20 @@
 #include "lobes.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <stdexcept>
 #include <string>
 
 namespace engine::render {
+// How rain and melting snow change a material. See gpu::Effects::groundWater.
+enum class Wetting : std::uint8_t {
+    automatic, // By roughness: the rougher a surface without metal is, the more water it takes in and the darker it gets.
+    sealed,    // Takes no water in at any roughness: matte paint, rough plastic, glazed tiles. A film and puddles form.
+    porous,    // Takes water in at any roughness: cloth, earth, smooth sandstone, bare wood.
+    foliage,   // Leaves and grass. Keeps most of its colour, and no film or puddle stays on it.
+};
+
 // Texture indices refer to the owning scene. A negative index means no map.
 struct Material {
     std::string name;                  // Material identifier used by Stage::material() and retexture().
@@ -24,6 +33,8 @@ struct Material {
     float coat = -1;                   // Clear-coat intensity in [0, 1], or -1 for off.
     float reflection = 1;              // Environment reflection scale in [0, 1].
     bool unlit = false; // Display base colour plus emission through the same exposure and finish.
+    // Used with gpu::Quality::weather. A glTF material states it in the custom property `raysynapseWetting`.
+    Wetting wetting = Wetting::automatic;
     // Index into gpu::Quality::shaders, or -1 for the stock surface. Pipeline only. The
     // forward Device draws the stock surface. Parameters are the host shader's own data.
     int shader = -1;

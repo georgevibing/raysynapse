@@ -131,7 +131,7 @@ test('projects beside the checkout are found and unrelated folders are not', (t)
   write('cloned', '{"title":"Cloned","renderer":{"repository":"https://example.org/r.git","revision":"' + 'a'.repeat(40) + '"}}');
   const host = Object.assign(bare([], true), { root: join(parent, 'checkout') });
   assert.deepEqual(projects(host).map(({ title, entry }) => [title, entry]), [['Mine', 'run.mjs'], ['Pinned', 'dev.mjs']]);
-  // A folder cannot vouch for itself, whatever it calls itself or has built.
+  // A folder cannot mark itself as trusted, regardless of its name or its builds.
   const find = () => menu(library(host).items);
   let state = find();
   assert.notEqual(selected(state).id, 'project:mine');

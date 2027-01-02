@@ -44,7 +44,7 @@ float3 lampLight(float4 look, float4 beat, float turn) {
     float on = 1;
     float pick = frac(tone * 37.7);
     if (pick < .12) on = step(.5, frac(t * 18 / LOOP + tone * 9));
-    else if (pick > .84) on = .004; // Dead.
+    else if (pick > .84) on = .004; // A broken lamp.
     else if (pick < .20) on = .35 + .65 * step(.25, hash(float2(floor(t * 14), floor(tone * 97))));
     return lerp(float3(3.1, 1.12, .14), float3(2.2, 3.4, 4.8), cold) * on * lerp(1, 1.5, beat.y);
 }

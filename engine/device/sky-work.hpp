@@ -1,13 +1,13 @@
 #pragma once
-// What Quality::openSky does in one frame of a view, shared by all adapters: the tables of the air, the light that the
-// sky gives and the clouds. GPU-free, so the portable tests check it. See docs/open-sky.md.
+// Work of Quality::openSky in one frame of a view, shared by all backends: the atmosphere tables, the light from the
+// sky and the clouds. GPU-free, so the portable tests check it. See docs/open-sky.md.
 
 #include "cloud-work.hpp"
 #include "open-sky.hpp"
 #include <cstring>
 
 namespace engine::gpu::detail {
-// What the pass of a backend knows about the view that it records.
+// Inputs from the backend about the view that it records.
 struct SkyWork {
     struct Inputs {
         glm::uvec2 size{0};
@@ -19,7 +19,7 @@ struct SkyWork {
         glm::vec4 depth{0}; // See cloudDepth.
         float held = 0;     // See rainInAir.
         bool many = false;  // The depth of the scene has four samples.
-        bool ready = false; // The programs of the clouds are there.
+        bool ready = false; // The cloud programs are compiled.
     };
     static constexpr unsigned STEPS = skyTiles + 1;
     SkyTrack track;
@@ -28,9 +28,9 @@ struct SkyWork {
     std::array<SkyLightStep, STEPS> light{};
     unsigned tile = skyTile; // Texels along a tile of the atlas.
     unsigned stars = 0;
-    float stored = 1;   // The atlas that surfaces read holds light times this.
-    bool fixed = false;  // The other half of that atlas came from the game, so it stays 1.
-    bool burned = false; // It has a flash in it.
+    float stored = 1;   // Surfaces read the atlas as light times this.
+    bool fixed = false;  // The other half of that atlas is supplied by the host, so this stays 1.
+    bool burned = false; // The atlas includes a flash.
 
     [[nodiscard]] bool waits() const { return clouds.coming || clouds.grows; }
     void release(unsigned slot) {
@@ -38,7 +38,7 @@ struct SkyWork {
         clouds.release(slot);
     }
 
-    // The light of a flash that drops and haze around the camera get, as if from everywhere.
+    // Light of a flash on drops and haze around the camera, as ambient light.
     [[nodiscard]] glm::vec3 lightning() const {
         const auto& l = clouds.lightning;
         return glm::vec3(l.shares.z, l.shares.w, l.more.x) * l.more.z;
@@ -54,7 +54,7 @@ struct SkyWork {
         light = skyLightSteps(now.shine, tile, stored, in.dim, in.ambient + lightning(), in.fog);
         if (clouds.on)
             light.back().tile.w = clouds.over.whole.y, light.back().turns.w = clouds.over.whole.x, light.back().blend.w = clouds.over.whole.z;
-        // A flash comes on top of the light that follows the sky over many frames, and is gone one frame after it ends.
+        // A flash is added to the sky light, which updates over many frames, and is removed one frame after it ends.
         const auto flash = flashSky(clouds.lightning, glm::vec3(now.frame.eye), stored);
         std::memcpy(light.back().flash.data(), &flash, sizeof(flash));
         if (now.drives) {

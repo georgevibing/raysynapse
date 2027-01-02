@@ -116,7 +116,7 @@ void checkHud(gpu::Device& device, render::Renderer<>& renderer, const fs::path&
     if (again.views != stats.views || again.quads != stats.quads || again.batches != stats.batches)
         throw std::runtime_error("The feed and HUD did not come back");
     device.capture(output / "hud-again.png");
-    std::printf("State views-hud on hud, off hud-off, again hud-again: %u view, %u quads, %u batches\n",
+    std::printf("State views-hud on hud, off hud-off, again hud-again: %u view, %zu quads, %zu batches\n",
                 again.views, again.quads, again.batches);
     // A window without a camera pass, then the camera.
     device.setTargets({});

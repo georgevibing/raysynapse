@@ -88,7 +88,7 @@ struct Step {
     int frames;
     Event of = pans; // cold: the run it starts again.
     int at = 0;      // cold: its frame. reference: the run's frame it draws.
-    // Two 5120 × 2880 targets exceed the combined reservation. Split both
+    // Two 5120 × 2880 targets exceed the 768 MiB of a browser. Split both
     // target controls into identical adjacent views on output pixel boundaries.
     unsigned columns() const { return mode == ceiling && route != window && spatialScale == 16 ? 2 : 1; }
 };

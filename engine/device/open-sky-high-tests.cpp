@@ -1,5 +1,5 @@
-// CPU contracts for the high clouds: messages of their settings, the packed constants, drift without a jump and the
-// order in which their maps are made.
+// CPU contracts for the high clouds: validation messages, the packed constants, continuous drift and the order in
+// which the maps are generated.
 #include "open-sky-bolt.hpp"
 #include "open-sky-high.hpp"
 #include "open-sky-optics.hpp"
@@ -79,7 +79,8 @@ void packing() {
     expect(f.body.w == 1 && f.power.w > 21, "lit by the sun, with a place for its dogs");
     for (const auto& l : f.lines)
         expect(l == glm::vec4(0), "no trail of an aircraft");
-    // The clouds go on where the shaders wrap. A step of the drift is a step of the clouds, also across the seam.
+    // The clouds are continuous where the shaders wrap. A step of the drift is a step of the clouds, also across
+    // the seam.
     const auto apart = [](float a, float b) { const double d = std::abs(double(a) - b); return std::min(d, gpu::highWide - d); };
     for (double x : {0., 1e5, 202000., 3.1e8, -5e6}) {
         s.driftX = x, s.time = std::abs(x) / 15;
@@ -95,7 +96,7 @@ void packing() {
     s.highClouds.trails[2] = {{0, 0}, {40000, 0}, 1800, .8f};
     f = gpu::highFrame(s, gpu::skyFrame(s));
     expect(f.lines[4] == glm::vec4(0, 0, 40, 0) && f.lines[5].y > 5 * f.lines[5].x && f.lines[5].w < f.lines[5].z, "a trail widens and fades");
-    // After dusk the moon takes over, but only while there is one, and no sooner than the sun is gone up there.
+    // After dusk the moon takes over, but only when it is up, and not before the sun has set at cloud height.
     s = cirrus();
     s.sun = {1, -.1f, 0}, s.moon = {-1, .5f, 0};
     expect(gpu::highFrame(s, gpu::skyFrame(s)).body.w == 1, "the sun still reaches the ice after sunset");
@@ -160,7 +161,7 @@ void bolts() {
         const auto light = flashLights(s, double(frames) / 30);
         const auto places = gpu::flashPlaces(s, double(frames) / 30, -100);
         expect(lines.empty() || light.intensity > 0, "no bolt without its light");
-        // The line goes sooner than the light, but not while it is bright.
+        // The channel fades before the light, but not at peak intensity.
         expect(!lines.empty() || light.intensity < .02 * flashCandela, "a bolt while its light is bright");
         expect((places.color.y > 0) == (light.intensity > 0) && (places.places[0].w > 0) == (light.intensity > 0), "and light for the clouds");
         if (light.intensity > 0)
@@ -171,6 +172,13 @@ void bolts() {
         }
     }
     expect(lit > 100 && lit < frames, "it comes and goes");
+    // The richest channels fill a path. All of it and its glow fit the buffer.
+    s.look = {.bolts = 1, .forks = 1, .glow = 10, .branches = 3, .reach = 3};
+    std::size_t longest = 0;
+    for (int f = 0; f < 1200; ++f)
+        longest = std::max(longest, gpu::boltPieces(s, f / 30., eye).size());
+    expect(longest > boltSegments && longest <= gpu::boltMost, "a full path keeps its glow: " + std::to_string(longest));
+    s.look = {.bolts = 1};
     s.look.bolts = 0, s.look.crawlers = 0;
     std::size_t shines = 0;
     for (int f = 0; f < 1200; ++f) {
@@ -179,7 +187,7 @@ void bolts() {
     }
     expect(shines > 100, "only its light");
     s.look.bolts = 1;
-    // What the game chooses: no line, no glow, no light on clouds.
+    // Settings of the host: no line, no glow, no light on clouds.
     const auto lines = [&] {
         std::array<double, 2> sum{};
         for (int f = 0; f < 600; ++f)
@@ -200,7 +208,7 @@ void bolts() {
     for (int f = 0; f < 600; ++f)
         if (const auto c = gpu::flashPlaces(s, f / 30., 0).color; c.y > 0)
             expect(c.x > 2 * c.z, "orange lightning");
-    // The air makes a far flash redder, as it does the bolt.
+    // The air reddens a distant flash, as it does the channel.
     const auto seen = [&](float away) {
         OpenSky sky;
         auto frame = gpu::skyFrame(sky);
@@ -216,7 +224,7 @@ void bolts() {
     expect(gpu::flashSeen({}, gpu::skyFrame({}), {}) == glm::vec3(0), "nothing without a flash");
 }
 
-// What surfaces and drops get of a flash.
+// The light of a flash on surfaces and drops.
 void flashOnSurfaces() {
     OpenSky sky;
     sky.air.seaLevel = -40;
@@ -236,7 +244,7 @@ void flashOnSurfaces() {
     const glm::vec3 color(l.shares.z, l.shares.w, l.more.x);
     const double lux = lit.intensity, grey = glm::dot(glm::dvec3(color), detail::skyLuma);
     expect(std::abs(grey / (lux * sky.sunlight / detail::sunLux) - 1) < .05, "in the unit of the sun: " + std::to_string(grey / (lux * sky.sunlight / detail::sunLux)));
-    // Around a camera it falls with the distance, faster than by its square where the air is thick.
+    // Around a camera it falls with the distance, faster than the inverse square in dense air.
     const auto around = [&](const gpu::FlashLight& f, float away) { return gpu::flashAround(f, lit.foot + glm::vec3(away, 1, 0)); };
     expect(around(l, 100) > 5 * around(l, 1000) && around(l, 1000) > 3 * around(l, 4000) && around(l, 4000) > 0, "less far away");
     auto other = sky;
@@ -246,8 +254,8 @@ void flashOnSurfaces() {
     expect(std::abs(light(other, when).shares.w / l.shares.w - 2) < 1e-3f, "a brighter unit of light");
     other = sky, other.lightning.ground = .5f;
     expect(std::abs(light(other, when).shares.x / l.shares.x - .5f) < 1e-3f, "what the game chooses");
-    // Rain and haze around a camera shine as well: brighter the thicker they are, never brighter than their light allows. `w`
-    // is what they send on, and 1/2pi all of it.
+    // Rain and haze around a camera scatter light as well: brighter the denser they are, never brighter than their
+    // light allows. `w` is the light that they scatter, and 1/2pi is the maximum.
     const auto shine = [&](const OpenSky& s, float falls) {
         const auto places = gpu::flashPlaces(skyStorm(s, 1), when, s.air.seaLevel, gpu::flashUnit(s));
         return gpu::flashLight(places, gpu::skyFrame(s), s.air, falls).more;
@@ -268,19 +276,24 @@ void flashOnSurfaces() {
         const glm::vec3 eye = lit.foot + glm::vec3(900, 2, 0), to(-1, 0, 0);
         const auto s = gpu::flashSky(rain, eye, 3);
         expect(std::abs(s.color.y / rain.shares.w - 3) < 1e-4f && glm::distance(glm::vec3(s.places[4]) + eye, lit.foot) < .01f, "exposed, and from the camera");
-        // The mean along a way, beside a sum of many steps.
-        const glm::vec3 a = s.places[3], b = s.places[4], d = glm::normalize(glm::vec3(-1, .3f, .2f));
-        double sum = 0;
-        for (int i = 0; i < 400; ++i)
-            for (int k = 0; k < 200; ++k) {
-                const glm::vec3 off = d * float((i + .5) * 900 / 400) - glm::mix(a, b, float((k + .5) / 200));
-                sum += 1 / (glm::dot(off, off) + 1e4) / 80000;
-            }
-        float away = 0;
-        expect(std::abs(gpu::flashAlong(d, 900, a, b, 1e4f, away) / sum - 1) < .5, "light along a way through rain, near enough for a soft glow");
+        // The mean along a ray, compared with a sum of many steps. The error depends on how far the channel leans. The second
+        // shape has the largest error of 1,800 flashes in this view.
+        const auto along = [&](glm::vec3 lean) {
+            const glm::vec3 b = s.places[4], a = b + lean, d = glm::normalize(glm::vec3(-1, .3f, .2f));
+            double sum = 0;
+            for (int i = 0; i < 400; ++i)
+                for (int k = 0; k < 200; ++k) {
+                    const glm::vec3 off = d * float((i + .5) * 900 / 400) - glm::mix(a, b, float((k + .5) / 200));
+                    sum += 1 / (glm::dot(off, off) + 1e4) / 80000;
+                }
+            float away = 0;
+            return std::abs(gpu::flashAlong(d, 900, a, b, 1e4f, away) / sum - 1);
+        };
+        expect(along({486, 1500, -305}) < .25, "light along a way through rain, near enough for a soft glow");
+        expect(along({-979, 1500, 206}) < .65, "and with the channel that leans most toward the way");
         const auto dome = [&](const gpu::FlashSky& f, glm::vec3 way) { return gpu::flashDome(f, glm::normalize(way)); };
         expect(dome(s, {-1, .2f, 0}) > 2 * dome(s, {1, .2f, 0}) && dome(s, {1, .2f, 0}) > 0 && dome(s, {0, -1, 0}) == 0, "brighter toward the strike, dark below");
-        // The lit underside 15 km away is a stripe as high as a texel. Between texels it must not break into spots.
+        // The lit cloud base 15 km away is a stripe one texel high. It must not break into spots between texels.
         gpu::FlashSky distant;
         distant.color = {1, 1, 1, 3e-5f};
         for (int k = 0; k < 5; ++k)
@@ -331,7 +344,7 @@ void rain() {
     expect(std::isfinite(gpu::rainFrame(r, 0, {}).lean.z), "no division by nothing");
     const auto a = gpu::rainFrame(r, 1e9, {1e9, -1e9}), b = gpu::rainFrame(r, 1e9 + 1, {1e9 + 10, -1e9});
     expect(a.streaks.x >= 0 && a.streaks.x <= 2048 && a.streaks.y >= 0 && a.streaks.y <= 2048, "drift within one repeat");
-    // The shader looks at the noise at these scales, and it repeats after 256 cells.
+    // The shader samples the noise at these scales, and it repeats after 256 cells.
     for (double scale : {1., .125, 4., .5})
         expect(std::fmod(scale * gpu::rainRepeats, 256) == 0, "no jump where the drift wraps");
     expect(std::abs(b.streaks.x - a.streaks.x - .01f) < 3e-4f && std::abs(b.streaks.z - a.streaks.z - .001f) < 3e-4f, "small steps after years");

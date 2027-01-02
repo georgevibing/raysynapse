@@ -1,5 +1,5 @@
 #pragma once
-// Screen-space reflections for gpu::Pipeline: the controls a host sets, the constants both devices
+// Screen-space reflections for gpu::Pipeline: the controls a host sets, the constants every backend
 // upload, the per-view source track and a CPU copy of the ray march in shaders/reflections.slang.
 // Header-only and GPU-free, so the portable tests check the same march the shaders run against a
 // synthetic depth image. See docs/reflections.md.
@@ -22,7 +22,9 @@ enum class ReflectionQuality : std::uint32_t { low, medium, high };
 struct ScreenReflections {
     float maxRoughness = .5f; // Surfaces rougher than this keep the environment alone. 0.05 to 1.
     float maxDistance = 20;   // Metres a ray travels before it fades out. 0.1 to 1000.
-    float thickness = .3f;    // Metres behind a visible surface that still count as a hit. 0.01 to 100.
+    // Metres behind a visible surface that still count as a hit, at most. An object that looks narrow in the image
+    // counts as deep as it is wide. Lower it where wide things are thin, such as signs and screens. 0.01 to 100.
+    float maxThickness = 3;
     float edgeFade = .1f;     // Share of the image width near each edge over which hits fade. 0.01 to 0.5.
     ReflectionQuality quality = ReflectionQuality::medium;
     bool operator==(const ScreenReflections&) const = default;
@@ -55,10 +57,13 @@ struct ReflectionState {
     bool roughFallback = false;  // Wide footprints fade to the local probe or sky.
     bool glassFallback = false;  // Reconstructed panes use local or distant light for their own reflection.
     bool movingMirror = false;   // Co-visible moving solids use the camera's sample density and motion.
-    // The draws in view that can show a reflection. They are drawn once more for it. See
+    // Visible draws that can receive a reflection. The reflection pass draws them again. See
     // render::DrawStyle::reflects.
     std::uint32_t draws = 0;
     std::uint64_t triangles = 0; // Of these draws.
+    // GPU memory that the mirrored camera of this view needs and did not get, in bytes. The screen trace draws instead.
+    // Zero with its images in place, and for a view that asks for none.
+    std::uint64_t missingMirrorBytes = 0;
 };
 
 namespace detail {
@@ -141,8 +146,8 @@ inline void validateReflections(float strength, const ScreenReflections& r) {
         throw std::invalid_argument("ScreenReflections::maxRoughness must be 0.05 to 1");
     if (!within(r.maxDistance, .1f, 1000))
         throw std::invalid_argument("ScreenReflections::maxDistance must be 0.1 to 1000 metres");
-    if (!within(r.thickness, .01f, 100))
-        throw std::invalid_argument("ScreenReflections::thickness must be 0.01 to 100 metres");
+    if (!within(r.maxThickness, .01f, 100))
+        throw std::invalid_argument("ScreenReflections::maxThickness must be 0.01 to 100 metres");
     if (!within(r.edgeFade, .01f, .5f))
         throw std::invalid_argument("ScreenReflections::edgeFade must be 0.01 to 0.5");
     reflectionTier(r.quality);
@@ -183,16 +188,14 @@ inline std::uint64_t mirrorBytes(unsigned w, unsigned h, unsigned samples, bool 
                                                   reflectionTiles(size.x, size.y) - 12 : 0;
     return pixels * (samples * 20 + (temporal ? 16 : 0)) + mips;
 }
-inline constexpr std::uint64_t mirrorLimit = 128ull << 20; // Of one view.
-inline bool canMirror(unsigned w, unsigned h, unsigned samples, bool temporal = false) {
-    return w && h && mirrorBytes(w, h, samples, temporal) <= mirrorLimit;
-}
+// Mirrored camera of one view where the driver does not report free memory. See GpuMemory for the other devices.
+inline constexpr std::uint64_t mirrorBudget = 128ull << 20;
 
 // The previous frame of one view: where its camera was and how it stored colour. The history it
 // describes is rewritten by every resolve. Reject a host cut, a new size, a measurement frame
 // or a profile switch. Shared reconstruction also rejects a reset of colour history.
 struct ReflectionSource {
-    glm::mat4 viewProjection{1}; // Unjittered: the resolved history lives at pixel centres.
+    glm::mat4 viewProjection{1}; // Unjittered: the resolved history is defined at pixel centres.
     glm::vec3 eye{0}, forward{0, 0, -1};
     float gain = 1; // Pre-exposure the history was stored at.
     glm::uvec2 size{0};
@@ -229,7 +232,7 @@ struct ReflectionConstants {
     glm::mat4 source{1};   // World to the previous unjittered clip space.
     glm::vec4 eye{0};      // xyz previous eye in metres, w 1 / previous pre-exposure.
     glm::vec4 forward{0};  // xyz previous forward, w frame index for the step dither.
-    glm::vec4 limits{0};   // x strength (0 = no source), y max distance m, z thickness m, w max roughness.
+    glm::vec4 limits{0};   // x strength (0 = no source), y max distance m, z largest thickness m, w max roughness.
     glm::vec4 march{0};    // x steps, y refinements, negative while water lies on surfaces, z edge fade,
                            // w pyramid levels.
     glm::vec4 currentEye{0};     // w 1 for an orthographic camera.
@@ -246,14 +249,13 @@ inline ReflectionConstants reflectionConstants(const ReflectionSource& source, b
     c.source = source.viewProjection;
     c.eye = {source.eye, source.gain > 0 ? 1 / source.gain : 0};
     c.forward = {source.forward, float(frame % 64)};
-    c.limits = {usable ? strength : 0.f, r.maxDistance, r.thickness, r.maxRoughness};
+    c.limits = {usable ? strength : 0.f, r.maxDistance, r.maxThickness, r.maxRoughness};
     c.march = {float(tier.steps), float(tier.refinements), r.edgeFade, float(reflectionLevels)};
     c.viewport = viewport;
     return c;
 }
 
-// While weather wets the ground, whole streets reflect. They take fewer rays (see reflectTrace), and what a ray passes
-// behind counts as deep as it looks (see reflectionDepth).
+// On wet ground reflections cover large areas, so they take fewer rays. See reflectTrace.
 inline void reflectWet(ReflectionConstants& c) { c.march.y = -c.march.y; }
 
 // Mirrors reflectionMarch in shaders/reflections.slang. depth(x, y) returns the previous frame's
@@ -263,19 +265,23 @@ struct ReflectionHit {
     glm::vec2 pixel{0};
     float travelled = -1; // 0 to 1 of the clipped segment's world length over maxDistance.
     float lengthPixels = 0;
-    float confidence = 0; // 1 at the surface, falling to 0 at thickness behind it.
+    float confidence = 0; // 1 at the surface, falling to 0 at the thickness behind it.
     [[nodiscard]] bool hit() const { return travelled >= 0; }
 };
 
-// How far something reaches behind the pixel p that shows it at depth d, for a ray from wet ground that passes behind it.
-// The picture knows only its front. With too little, a bright strip of what lies beyond shines below every car. With too
-// much, each post casts a wide dark band. So walk to the edges of the thing, left and right, up and down, as long as its
-// depth goes on. A post is narrow, and as deep as it is wide. What measures .7 metres both ways, such as a car, takes `most`.
+// Largest distance in metres that a ray at grazing angles has to pass a surface by before it counts as a hit.
+// REFLECT_MARGIN in shaders/reflections.slang.
+inline constexpr float reflectionMargin = .15f;
+
+// Estimated thickness of the object at pixel p and depth d, for a ray that passes behind it. The depth buffer has only
+// its front face. An underestimate lets background light leak below the object, and an overestimate widens its
+// occlusion. The search walks left, right, up and down to the edges of the object while the depth is continuous, and
+// takes the smaller extent as the thickness. An object that measures .7 metres both ways gets `most`.
 // Mirrors reflectDeep in shaders/reflections.slang.
 inline float reflectionDepth(glm::vec2 p, float d, glm::uvec2 size, const ReflectionConstants& c, float most,
                              const std::function<float(int, int)>& depth) {
     const glm::vec3 row(c.source[0][1], c.source[1][1], c.source[2][1]);
-    // Metres across a cell of two by two pixels.
+    // Width in metres of a cell of 2 x 2 pixels.
     const float pitch = 4 * (c.source[3][3] == 1 ? 1.f : d) / std::max(1e-4f, float(size.y) * glm::length(row));
     const glm::ivec2 cell(p * .5f), end((size + 1u) / 2u);
     float narrow = .7f;
@@ -291,11 +297,11 @@ inline float reflectionDepth(glm::vec2 p, float d, glm::uvec2 size, const Reflec
                 for (int k = 0; k < 4; ++k)
                     if (const float v = depth(std::min(at.x * 2 + k % 2, int(size.x) - 1), std::min(at.y * 2 + k / 2, int(size.y) - 1)); v > 0)
                         nearest = std::min(nearest, v), farthest = std::max(farthest, v);
-                const float slack = .1f + 2 * float(step) * pitch; // A face that turns away gets deeper on the way.
+                const float slack = .1f + 2 * float(step) * pitch; // Allows for the depth slope of an oblique face.
                 if (farthest == 0 || nearest > last + slack || farthest < last - slack)
                     break;
                 last = std::clamp(last, nearest, farthest);
-                reach = 1.5f * float(step) - .5f; // The edge lies between here and twice as far.
+                reach = 1.5f * float(step) - .5f; // The edge lies between this distance and twice as far.
             }
             cells += reach;
         }
@@ -339,7 +345,7 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
     const float pixels = std::max(std::abs(delta.x), std::abs(delta.y)) * sEnd;
     if (!(pixels >= 1) || !(sEnd > 0))
         return none;
-    const auto steps = std::min(unsigned(c.march.x), unsigned(std::ceil(pixels))), // Never two in one pixel.
+    const auto steps = std::min(unsigned(c.march.x), unsigned(std::ceil(pixels))), // At most one step per pixel.
                refinements = unsigned(std::abs(c.march.y));
     // Start a pixel and a half out so the ray leaves the texel it starts in.
     const float s0 = std::min(sEnd, 1.5f / pixels * sEnd);
@@ -358,11 +364,11 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
     // The stored depth is the jittered sample of a whole texel: it can sit up to about a pixel's
     // worth of depth in front of the surface the ray passes. Near grazing that is about what the
     // ray's own depth changes over a pixel and a half, so the ray must pass the surface by that
-    // much, at most half the thickness so a steep ray still lands inside the window.
+    // much, up to a limit that a steep ray still meets.
     const float perPixel = (sEnd - s0) / pixels;
-    const float thickness = c.march.y < 0 ? std::max(c.limits.z, 3.f) : c.limits.z;
+    const float thickness = c.limits.z, most = std::min(.5f * thickness, reflectionMargin);
     const auto margin = [&](float s) {
-        return std::min(.5f * c.limits.z, std::abs(rayDepth(std::min(sEnd, s + 1.5f * perPixel)) - rayDepth(s)));
+        return std::min(most, std::abs(rayDepth(std::min(sEnd, s + 1.5f * perPixel)) - rayDepth(s)));
     };
     // A crossing (McGuire and Mara 2014): over the step the ray reaches the surface and is not
     // yet thickness behind it.
@@ -384,13 +390,13 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
                 else
                     lo = mid;
             }
-            // Exact at the refined sample: outside [surface, surface + thickness] the ray passed
+            // Exact at the refined sample: outside [surface, surface + bound] the ray passed
             // behind something, so the march goes on. Confidence falls across the window
             // (FidelityFX SSSR), from the grazing margin on: within it the sample is as close as
             // the stored depth can tell.
             const float d = scene(hi), behind = rayDepth(hi) - d, bias = d * (1.f / 512);
             const float from = margin(hi);
-            const float bound = c.march.y < 0 && d > 0 && behind > from ? reflectionDepth(at(hi), d, size, c, thickness, depth) : thickness;
+            const float bound = d > 0 && behind > from ? reflectionDepth(at(hi), d, size, c, thickness, depth) : thickness;
             if (!(d > 0) || behind < -bias || behind > bound + bias) {
                 previous = s;
                 continue;

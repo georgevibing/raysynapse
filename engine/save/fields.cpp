@@ -1,6 +1,6 @@
-// The bytes behind Fields. A pack is a byte 1, the length of the value, the value, and the names that it uses.
-// A value is a byte that tells its type and then its content. Texts, numbers in a row, lists and objects say how
-// long they are, so a reader can step over anything that it does not know.
+// Binary format of Fields. A pack consists of a byte 1, the length of the value, the value, and a table of the names it
+// uses. A value is a type byte followed by its content. Strings, number arrays, lists and objects are prefixed with
+// their length, so that a reader can skip unknown values.
 #include "fields.hpp"
 #include "pack.hpp"
 
@@ -12,24 +12,24 @@
 namespace engine::save {
 namespace {
 enum class Tag : std::uint8_t { nothing, no, yes, integer, natural, f32, f64, text, numbers, list, object };
-constexpr std::size_t deepest = 200, most = 100; // Levels, and problems.
+constexpr std::size_t deepest = 200, most = 100; // Maximum nesting depth, which bounds the recursion, and maximum number of reported problems.
 constexpr std::byte format{1};
 
 struct Source {
     std::span<const std::byte> value;
     std::vector<std::string_view> names;
-    Bytes own; // What a migration made.
+    Bytes own; // Data produced by a migration.
 };
 struct Frame {
     const Source* source = nullptr;
     const std::byte *begin = nullptr, *next = nullptr, *end = nullptr;
     unsigned version = 0;
-    std::size_t asked = 0;             // Where its part of State::asked begins.
-    const Source* outside = nullptr;   // Both are for the way back.
+    std::size_t asked = 0;             // Start of its range in State::asked.
+    const Source* outside = nullptr;   // The parent source, restored at the end.
     const std::byte *resume = nullptr, *limit = nullptr;
 };
 struct Step {
-    const char* name = nullptr; // Or the place in a list.
+    const char* name = nullptr; // Null for an element of a list.
     std::size_t index = 0;
 };
 
@@ -43,10 +43,11 @@ bool number(const std::byte*& at, const std::byte* end, std::uint64_t& out) {
     }
     return false;
 }
-std::int64_t folded(std::uint64_t n) { // 0, 1, 2, 3 are 0, -1, 1, -2.
+std::int64_t folded(std::uint64_t n) { // Zigzag decoding: 0, 1, 2, 3 are 0, -1, 1, -2.
     return std::int64_t(n >> 1) ^ -std::int64_t(n & 1);
 }
-// The first byte after the value at `at`, or null. `inside` looks at everything in lists and objects as well.
+// Returns the end of the value at `at`, or null when it is invalid. `inside` also validates the contents of lists and
+// objects.
 const std::byte* past(const Source& source, const std::byte* at, const std::byte* end, bool inside, std::size_t depth = 0) {
     if (at >= end || depth > deepest)
         return nullptr;
@@ -101,13 +102,13 @@ const char* called(Tag tag) {
     switch (tag) {
     case Tag::nothing: return "nothing";
     case Tag::no:
-    case Tag::yes: return "yes or no";
+    case Tag::yes: return "true or false";
     case Tag::integer:
     case Tag::natural:
     case Tag::f32:
     case Tag::f64: return "a number";
     case Tag::text: return "a text";
-    case Tag::numbers: return "numbers in a row";
+    case Tag::numbers: return "an array of numbers";
     case Tag::list: return "a list";
     case Tag::object: return "an object";
     }
@@ -133,7 +134,7 @@ bool parse(std::span<const std::byte> bytes, Source& out) {
     }
     return at == end;
 }
-struct Known { // What a pointer leads to.
+struct Known { // Target of a pointer.
     void* at = nullptr;
     const void* type = nullptr;
     std::shared_ptr<void> shared;
@@ -158,8 +159,8 @@ struct Fields::State {
         std::uint32_t place = 0;
     };
     std::array<Recent, 64> recent{};
-    std::vector<std::size_t> objects; // Where the open ones begin.
-    std::map<std::pair<const void*, const void*>, std::pair<std::int64_t, bool>> ids; // And if they are in the pack.
+    std::vector<std::size_t> objects; // Start offsets of the open objects.
+    std::map<std::pair<const void*, const void*>, std::pair<std::int64_t, bool>> ids; // ID of each object, and whether it is part of the pack.
     const char* failed = nullptr;
 
     std::byte* more(std::size_t bytes) {
@@ -184,7 +185,7 @@ struct Fields::State {
     std::deque<Source> sources;
     const Source* source = nullptr;
     const std::byte *at = nullptr, *end = nullptr;
-    bool broken = false, row = false; // The numbers that are read come from a list.
+    bool broken = false, row = false; // `row`: the current numbers are read from a list.
     std::vector<Frame> frames;
     std::vector<const std::byte*> asked;
     std::vector<Step> path;
@@ -319,7 +320,7 @@ void Fields::problem(std::string_view what) {
 void Fields::key(const char* name) {
     auto& s = *state;
     auto& recent = s.recent[(reinterpret_cast<std::uintptr_t>(name) >> 2 ^ reinterpret_cast<std::uintptr_t>(name) >> 9) % 64];
-    if (recent.name != name || s.names[recent.place] != name) { // The same address can have another text by now.
+    if (recent.name != name || s.names[recent.place] != name) { // The same address can hold another text in the meantime.
         auto at = s.places.find(name);
         if (at == s.places.end())
             at = s.places.emplace(s.names.emplace_back(name), std::uint32_t(s.places.size())).first;
@@ -473,7 +474,7 @@ bool Fields::seek(const char* name) {
         return false;
     auto& frame = s.frames.back();
     const std::string_view wanted = name;
-    // Fields mostly come in the order in which they were written, so the next one is the first to look at.
+    // Fields are usually read in the order in which they were written, so the search starts at the next one.
     const auto look = [&](const std::byte* at, const std::byte* end) {
         while (at < end) {
             std::uint64_t place = 0;
@@ -519,7 +520,7 @@ bool Fields::getBool(bool& value) {
     if (tag != Tag::no && tag != Tag::yes) {
         detail::Scalar from;
         if (tag != Tag::integer)
-            return wrong("yes or no");
+            return wrong("true or false");
         return getScalar(from) && (value = from.i != 0, true);
     }
     ++state->at;
@@ -591,7 +592,7 @@ bool Fields::openNumbers(std::size_t& count, Number& type, const std::byte*& byt
     if (s.row)
         return openList(count);
     if (s.broken || tag != Tag::numbers)
-        return s.broken ? false : wrong("numbers in a row");
+        return s.broken ? false : wrong("an array of numbers");
     const auto* from = s.at + 1;
     std::uint64_t n = 0;
     if (!s.skip())
@@ -625,7 +626,7 @@ bool Fields::openList(std::size_t& count) {
         return s.broken = true, false;
     s.push(false);
     std::uint64_t n = 0;
-    // Each takes a byte at least, so a wrong count cannot make this long.
+    // An element has at least one byte, which limits the count for damaged data.
     if (!s.length(n) || n > std::uint64_t(s.end - s.at))
         return s.broken = true, false;
     count = std::size_t(n);
@@ -690,7 +691,7 @@ unsigned Fields::version(unsigned now, const std::function<void(Value&, unsigned
         problem("a newer version of the game saved this");
     if (was >= now || !migrate)
         return was;
-    // Take it apart, change it, and read from the result as if it had been saved like that.
+    // The object is converted to a Value, migrated and serialized again, and then read as current data.
     const auto frame = s.frames.back();
     Value::Object all;
     s.at = frame.begin, s.end = frame.end;
@@ -709,7 +710,7 @@ unsigned Fields::version(unsigned now, const std::function<void(Value&, unsigned
     auto old = Value::of(std::move(all));
     migrate(old, was);
     if (old.kind() != Value::Kind::object)
-        throw std::logic_error("A migration has to leave an object");
+        throw std::logic_error("A migration must leave an object");
     Fields again;
     again.putValue(old);
     auto& source = s.sources.emplace_back();
@@ -797,7 +798,7 @@ void Fields::later(void* object, std::function<void(void*)> call) {
 }
 void Fields::settle(void* from, std::size_t size, void* to, Problems* problems) {
     auto& s = *state;
-    // What lies in the object itself was moved with it. Everything on the heap stayed.
+    // Pointers into the object itself are relocated. Heap addresses did not change.
     const auto moved = [&](void* p) -> void* {
         const auto place = reinterpret_cast<std::uintptr_t>(p), begin = reinterpret_cast<std::uintptr_t>(from);
         return from && place >= begin && place - begin < size ? static_cast<std::byte*>(to) + (place - begin) : p;
@@ -816,7 +817,7 @@ void Fields::settle(void* from, std::size_t size, void* to, Problems* problems) 
 }
 void Fields::report(Problems* problems) {
     if (reading && state->broken && state->problems.size() < most)
-        state->problems.push_back("These bytes are damaged, or they are something else");
+        state->problems.push_back("The data is damaged or is not a saved value");
     if (problems)
         problems->insert(problems->end(), std::make_move_iterator(state->problems.begin()), std::make_move_iterator(state->problems.end()));
     state->problems.clear();

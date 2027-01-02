@@ -8,8 +8,7 @@
 #include <span>
 
 namespace engine::render {
-// Each lamp in its own colour: where it is, how far it reaches and the cone of a spot. Every other value of the
-// style is used as it is.
+// Draws position, range and cone of each light in its colour. All other values of the style are used unchanged.
 inline void drawLights(DebugDraw& draws, std::span<const lights::Light> all, DebugStyle style = {}) {
     for (const auto& light : all) {
         const float strongest = std::max({light.intensity.r, light.intensity.g, light.intensity.b});
@@ -19,7 +18,7 @@ inline void drawLights(DebugDraw& draws, std::span<const lights::Light> all, Deb
             draws.sphere(light.position, light.range, style);
             continue;
         }
-        // The cone ends in the ball of the range. A very wide one is cut off, because a flat cone has no end.
+        // The cone ends at the range sphere. Its angle is limited to less than 90 degrees, where it becomes flat.
         const float outer = std::min(light.outer, 1.5f), inner = std::min(light.inner, outer);
         const auto along = light.range * std::cos(outer) * light.direction;
         draws.cone(light.position, light.position + along, light.range * std::sin(outer), style);

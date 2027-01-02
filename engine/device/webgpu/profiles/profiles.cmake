@@ -1,6 +1,6 @@
-# The image profiles of tests/pictures in one WebGPU page. Every source compiles as it is, with a name
-# of its own in place of `main`. Its shaders go into one file per profile, so a missing engine_stage call
-# shows here as it does in a game. See tests/webgpu-profile.mjs.
+# The image profiles of tests/pictures in one WebGPU page. Each source is compiled unchanged, with its `main`
+# renamed. Each profile has its own shader file, so a missing engine_stage call fails here as it does in a game. See
+# tests/webgpu-profile.mjs.
 if(NOT ENGINE_WEB_EXCEPTIONS STREQUAL "-fwasm-exceptions")
     # A profile waits inside main. A browser cannot suspend the script frames of -fexceptions.
     message(FATAL_ERROR "ENGINE_WEB_PROFILES needs -DENGINE_WEB_EXCEPTIONS=-fwasm-exceptions")
@@ -35,7 +35,7 @@ function(_engine_web_profile name source)
     target_sources(engine-web-profiles PRIVATE $<TARGET_OBJECTS:${target}>)
     set_property(GLOBAL APPEND PROPERTY ENGINE_WEB_PROFILE_NAMES "${name}")
     set_property(GLOBAL APPEND PROPERTY ENGINE_WEB_PROFILE_ENTRIES "${entry}")
-    # Everything that the stage calls ask this target to link after, in copy order. The archive itself is never made.
+    # Collects everything the stage calls link into this target, in copy order. The archive itself is never built.
     set(folder "${ENGINE_WEB_PROFILE_FOLDER}/${name}")
     set(inputs "$<TARGET_PROPERTY:${target},LINK_DEPENDS>")
     file(GENERATE OUTPUT "${folder}/inputs.txt" CONTENT "$<JOIN:${inputs},\n>\n")

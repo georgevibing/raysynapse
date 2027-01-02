@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import { compile } from './build.mjs';
 import { guides, writeGuides } from './docs.mjs';
 
@@ -28,6 +29,30 @@ test('steps are read, and a wrong one is named', () => {
   assert.deepEqual(keyOf('w'), { code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
   assert.equal(keyOf('space').code, 'Space');
   for (const wrong of ['jump:w', 'hold:w', 'hold:w:-1', 'click:3', 'view:1,2:3', 'press:hyper']) assert.throws(() => parseSteps([wrong]), /needs|No step|No key|take/, wrong);
+});
+
+test('the scene check covers every object, and says how many it left out', () => {
+  const model = (name, min, max) => ({ name, bounds: () => ({ min, max }), animated: false, clips: [], notes: [] });
+  const thing = (model, x, y, z, pickable = true) => ({ model, position: { x, y, z }, rotation: { x: 0, y: 0, z: 0, w: 1 }, scale: { x: 1, y: 1, z: 1 }, visible: true, opacity: 1, pickable });
+  const floor = thing(model('floor', [-5000, -1, -5000], [5000, 0, 5000]), 0, 0, 0), crate = model('crate', [-0.25, 0, -0.25], [0.25, 0.5, 0.25]), rug = model('rug', [-1, 0, -1], [1, 0.1, 1]), mat = model('mat', [-1, 0, -1], [1, 0.1, 1]);
+  const objects = [
+    floor, thing(mat, 1197.5, 0, 50, false), // Beside the last rug and as high.
+    ...Array.from({ length: 1000 }, (_, i) => thing(crate, i * 2, i === 900 ? 0.2 : 0, 0)), ...Array.from({ length: 400 }, (_, i) => thing(rug, i * 3, 0, 50, false)),
+  ];
+  const notes = (rayMs) => {
+    let time = 0;
+    const page = vm.createContext({ performance: { now: () => time }, requestAnimationFrame() {}, cancelAnimationFrame() {} });
+    vm.runInContext(readFileSync(join(own, 'cli/page.js'), 'utf8'), page);
+    vm.runInContext("globalThis[Symbol.for('raysynapse')]", page).renderers.add({
+      disposed: false, canvas: { isConnected: true, clientWidth: 1280, clientHeight: 720 }, objects, lighting: { direction: [0, 1, 0], radiance: [1, 1, 1] }, effects: { fog: { extinction: 0 } },
+      camera: { position: { toArray: () => [0, 5, 20] }, target: { toArray: () => [0, 0, 0] }, direction: [0, -0.24, -0.97], fov: 1 }, stats: { quality: 'high', width: 1280, height: 720 },
+      project: () => ({ inside: true }), raycast: ([x, , z]) => { time += rayMs; return { object: floor, position: [x, 0, z] }; },
+    });
+    return [...vm.runInContext('__raysynapse.inspect()', page).notes];
+  };
+  const fight = 'rug and mat have their tops at the same height, 0.1 m, and will flicker. Move one by 0.01 m';
+  assert.deepEqual(notes(0), ['crate floats 0.2 m above floor at [1800,0.45,0], 1 of 1000', fight]);
+  assert.deepEqual(notes(5), ['Only the 201 nearest of 1000 objects were checked for gaps, which took 2 s. Move the camera to check others', fight]);
 });
 
 test('a picture is judged by its numbers', () => {
@@ -62,7 +87,7 @@ test('an answer is short, names its file and links to pages that exist', () => {
   }
   const missing = run(['docs', 'zzyzx']);
   assert.equal(missing.status, 1);
-  assert.match(missing.text, /^FAILED: Nothing here is about zzyzx\.\nTo fix it: /);
+  assert.match(missing.text, /^FAILED: No page is about zzyzx\.\nTo fix it: /);
   const map = new Set([...guides(dist).keys()]);
   for (const [name, text] of guides(dist)) for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) if (!/^(https:|#)/.test(target)) assert.ok(map.has(target.split('#')[0]), `${name} links to ${target}`);
 });

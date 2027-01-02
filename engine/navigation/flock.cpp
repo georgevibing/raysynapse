@@ -14,72 +14,72 @@
 namespace engine::navigation {
 namespace detail {
 namespace {
-float cubeRoot(float of) { // Above 1. std::cbrt is not the same everywhere.
+float cubeRoot(float of) { // For values above 1. std::cbrt differs between platforms.
     double root = of;
     for (int i = 0; i < 40; ++i)
         root = (2 * root + double(of) / (root * root)) / 3;
     return float(root);
 }
-constexpr float ahead = 2.5f, aheadWall = .5f; // Seconds that they look ahead for others, and for walls.
-constexpr std::size_t around = 8;              // Neighbours that one minds.
+constexpr float ahead = 2.5f, aheadWall = .5f; // Avoidance time horizon for other agents and for walls, s.
+constexpr std::size_t around = 8;              // Maximum number of neighbours per agent.
 constexpr glm::vec3 none{0};
 glm::vec3 unit(glm::vec3 a) {
     const float size = length(a);
     return size > 1e-6f ? a / size : none;
 }
-glm::vec3 leftOf(glm::vec3 a) { // Level, and across.
+glm::vec3 leftOf(glm::vec3 a) { // Horizontal, and at a right angle to `a`.
     const auto out = unit({a.z, 0, -a.x});
     return out == none ? glm::vec3(1, 0, 0) : out;
 }
 bool real(glm::vec3 p) { return std::abs(p.x) < 1e6f && std::abs(p.y) < 1e6f && std::abs(p.z) < 1e6f; }
-// Six ways along the axes of a body, and eight between them.
+// Sample directions: six along the axes of a body, and eight diagonals.
 constexpr float edge = .57735027f;
 constexpr float directions[14][3]{{1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {-1, 0, 0}, {edge, edge, edge}, {edge, edge, -edge}, {edge, -edge, edge}, {edge, -edge, -edge}, {-edge, edge, edge}, {-edge, edge, -edge}, {-edge, -edge, edge}, {-edge, -edge, -edge}};
 } // namespace
 
-struct Wing { // One of them.
+struct Wing { // A member of the flock.
     std::uint32_t number = 0;
     FlyerSettings set;
     glm::vec3 at{0}, velocity{0}, desired{0}, wanted{0}, facing{0, 0, 1}, before{0}, push{0};
-    glm::vec3 post{0}; // Where it stays when it has nothing to do.
-    glm::vec3 goal{0}; // As seen from its platform.
-    std::uint32_t on = 0; // That platform.
+    glm::vec3 post{0}; // Resting position while it has no goal.
+    glm::vec3 goal{0}; // In the space of its platform.
+    std::uint32_t on = 0; // Number of that platform.
     Go how;
     Doing doing = Doing::standing;
     Why why = Why::nothing;
-    bool aims = false; // It has a goal, also when it could not get there.
-    std::vector<glm::vec3> line; // Its way, and the next corner of it.
+    bool aims = false; // It has a goal, including one that could not be reached.
+    std::vector<glm::vec3> line; // Its route, and the index of the next corner.
     std::uint32_t next = 0;
-    glm::vec3 aimed{0}, asks{0}; // The goal that its way is for, and the one that it has asked for.
+    glm::vec3 aimed{0}, asks{0}; // The goal of its route, and the goal of the pending request.
     std::uint32_t ticket = 0;
-    std::uint64_t since = 0; // The step in which it has asked.
-    bool part = false;       // Its line is only a first stretch. The rest comes from there on, and it has a ticket for that.
-    unsigned parts = 0;      // How often that was so in a row.
+    std::uint64_t since = 0; // Step of the request.
+    bool part = false;       // The route is partial. The pending request continues from its end.
+    unsigned parts = 0;      // Number of partial routes in a row.
     std::uint32_t follows = 0;
     std::uint32_t party = 0; // Those that were sent together have one number.
     float distance = 0, asked = 0;
     float left = 0, held = 0, progress = 1, last = 0, touching = 0, hurry = 0;
-    float soon = 0; // Seconds until it turns anyway. Whoever is further away on this line does not matter.
-    bool stale = false, better = false; // Its way may be blocked, or there may be a better one.
-    bool within = false, exits = false; // Something has been put where it is, and it knows the way out,
-    glm::vec3 exit{0};                  // which goes there,
-    bool inSight = false;               // and through no wall of the level.
-    bool beside = false;                // It does not see its next corner.
+    float soon = 0; // Seconds until it changes direction. Later collisions on this line do not count.
+    bool stale = false, better = false; // The route can be blocked, or a better one can exist.
+    bool within = false, exits = false; // It is inside an obstacle, and whether the way out is known.
+    glm::vec3 exit{0};                  // End of the way out.
+    bool inSight = false;               // The way out crosses no wall of the level.
+    bool beside = false;                // The next corner is not in line of sight.
     std::array<std::pair<float, std::uint32_t>, around> near{};
     std::uint32_t nears = 0;
-    std::array<float, 6> room{}; // To the walls along the axes, as in `sidesOf`.
+    std::array<float, 6> room{}; // Distance to the walls along the axes, as in `sidesOf`.
 };
 
 struct Flyers {
     Air* air = nullptr;
-    std::shared_ptr<bool> lives; // Of the volume.
+    std::shared_ptr<bool> lives; // False once the volume is gone.
     FlockSettings settings;
     std::vector<Wing> wings;
     std::vector<Flyer> out;
     std::unordered_map<std::uint32_t, std::uint32_t> where;
     std::uint32_t id = 0, numbers = 0, parties = 0;
     std::uint64_t tick = 0, seen = 0, opened = 0;
-    std::uint32_t turn = 0; // Who is looked at next when only some can be.
+    std::uint32_t turn = 0; // The member to start with when only some are checked in a step.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> grid;
     float cell = 1;
 
@@ -98,14 +98,14 @@ struct Flyers {
         return space == nobody ? std::nullopt : std::optional(space ? World::outOf(air->world->spaces[space], w.goal) : w.goal);
     }
 
-    // ---- Goals and ways ----
+    // ---- Goals and routes ----
     void forget(Wing& w) {
         w.part = false;
         if (const auto number = std::exchange(w.ticket, 0))
             air->forget(number);
     }
-    // An answer that is there already is taken, and a question that still waits keeps its turn. A long search goes on, at
-    // least for a second. So a game can give a new goal in every step. `quick`: a first stretch of the way is welcome.
+    // Takes a finished answer first. A queued request keeps its turn. A running search continues for at least 30 steps
+    // before it is replaced, so a caller can change the goal in every step. `hurry`: a partial route is accepted.
     void ask(Wing& w, glm::vec3 goal, bool hurry = true) {
         hear(w);
         const auto quick = !hurry ? Air::Asked::no : w.line.empty() || w.next + 1 == w.line.size() ? Air::Asked::now : Air::Asked::soon;
@@ -113,7 +113,7 @@ struct Flyers {
         const float within = std::max(2.f, w.how.stop);
         if (w.ticket) {
             if (auto* waits = air->waits(w.ticket)) {
-                w.part = w.part && length(goal - w.asks) < .3f * length(goal - w.line.back()); // It goes on from its end for that goal too.
+                w.part = w.part && length(goal - w.asks) < .3f * length(goal - w.line.back()); // A partial route stays valid when the new goal is close to the old one.
                 if (!w.part)
                     waits->from = w.at, waits->quick = quick, w.parts = 0;
                 waits->to = w.asks = goal, waits->within = within;
@@ -163,7 +163,7 @@ struct Flyers {
                 ask(w, *there);
         }
         if (w.line.empty())
-            w.left = length(*there - w.at); // Until its way is there.
+            w.left = length(*there - w.at); // Estimate until the route is known.
     }
     void hear(Wing& w) {
         if (!w.ticket)
@@ -179,7 +179,7 @@ struct Flyers {
             line = std::move(first->second), ++w.parts;
             air->stretches.erase(first);
         } else {
-            if (w.part && w.parts < 4 && w.left - length(w.asks - w.line.back()) < w.set.speed) // Soon at its end.
+            if (w.part && w.parts < 4 && w.left - length(w.asks - w.line.back()) < w.set.speed) // Close to the end of the partial route.
                 if (auto* waits = air->waits(w.ticket))
                     waits->quick = Air::Asked::soon;
             return;
@@ -188,7 +188,7 @@ struct Flyers {
             w.why = Why::noGround, w.part = false, w.line.clear();
             return rest(w, Doing::stopped);
         }
-        if (w.part) { // On from the end of the stretch.
+        if (w.part) { // Continues from the end of the partial route.
             if (!(line[0] == w.line.back()) && !air->clear(w.line.back(), line[0]))
                 return w.part = false, ask(w, w.asks);
             w.line.insert(w.line.end(), line.begin() + (line[0] == w.line.back()), line.end());
@@ -196,7 +196,7 @@ struct Flyers {
         } else {
             if (line.size() > 1 && air->clear(w.at, line[1]))
                 line[0] = w.at;
-            else if (!air->clear(w.at, line[0])) // It has moved on.
+            else if (!air->clear(w.at, line[0])) // The agent has moved since the request.
                 return ask(w, w.asks);
             else
                 line.insert(line.begin(), w.at);
@@ -204,7 +204,7 @@ struct Flyers {
         }
         w.why = !all || is == Is::complete ? Why::nothing : is == Is::notLoaded ? Why::notLoaded : Why::unreachable;
     }
-    void lead(Wing& w, float dt) { // Everything about its goal that may have changed.
+    void lead(Wing& w, float dt) { // Follows changes of its goal and of the level.
         w.asked += dt;
         if (w.follows) {
             const auto at = where.find(w.follows);
@@ -230,7 +230,7 @@ struct Flyers {
                 return;
             w.doing = Doing::going;
         }
-        if (length(*goal - (w.ticket ? w.asks : w.aimed)) > 1e-3f && w.line.size() > 1 && w.why == Why::nothing) { // The end of its way goes with the goal.
+        if (length(*goal - (w.ticket ? w.asks : w.aimed)) > 1e-3f && w.line.size() > 1 && w.why == Why::nothing) { // The end of the route follows a goal that moves.
             if (air->clear(w.line[w.line.size() - 2], *goal) && (w.next + 1 < w.line.size() || air->clear(w.at, *goal)))
                 forget(w), w.line.back() = w.aimed = *goal;
             else if (w.asked > .25f)
@@ -240,7 +240,7 @@ struct Flyers {
         if (w.line.empty() && !w.ticket && !straight(w, *goal))
             ask(w, *goal);
     }
-    void renew() { // Some in each step, since a world can change in every step too.
+    void renew() { // Checks at most 64 routes per step, since the level can change in every step.
         if (std::exchange(seen, air->changes) != air->changes)
             for (auto& w : wings)
                 w.stale = true, w.within = !air->free(Air::cellOf(air->local(w.at)));
@@ -252,7 +252,7 @@ struct Flyers {
             auto& w = wings[(turn + i) % wings.size()];
             if (w.stale && w.doing == Doing::going && !w.line.empty()) {
                 --checks;
-                for (std::size_t k = w.next; k < w.line.size(); ++k) // From where it is.
+                for (std::size_t k = w.next; k < w.line.size(); ++k) // Starting at its position.
                     if (!air->clear(k == w.next ? w.at : w.line[k - 1], w.line[k])) {
                         if (const auto goal = goalOf(w); goal && (!w.ticket || std::exchange(w.part, false)))
                             ask(w, *goal);
@@ -276,9 +276,10 @@ struct Flyers {
     glm::ivec3 cellAt(glm::vec3 p) const { return {int(std::floor(p.x / cell)), int(std::floor(p.y / cell)), int(std::floor(p.z / cell))}; }
     void sortOut() {
         cell = 0;
+        float largest = 0;
         for (const auto& w : wings)
-            cell = std::max(cell, w.set.radius * 5 + w.set.speed * .6f);
-        cell = std::clamp(cell, 1.f, 64.f);
+            cell = std::max(cell, w.set.radius * 5 + w.set.speed * .6f), largest = std::max(largest, w.set.radius);
+        cell = std::clamp(cell, 1.f, std::max(64.f, largest * 5)); // A high speed alone does not widen it further.
         grid.clear();
         for (std::uint32_t i = 0; i < wings.size(); ++i) {
             const auto c = cellAt(wings[i].at);
@@ -296,7 +297,7 @@ struct Flyers {
                     if (at->second == self)
                         continue;
                     const auto& other = wings[at->second];
-                    const float away = std::max(length(other.at - w.at) - other.set.radius, 0.f); // A larger one is nearer than its middle.
+                    const float away = std::max(length(other.at - w.at) - other.set.radius, 0.f); // Distance to the surface of the other body.
                     if (away > cell || (w.nears == around && away >= w.near[around - 1].first))
                         continue;
                     std::size_t i = w.nears < around ? w.nears++ : around - 1; // The nearest first.
@@ -310,7 +311,7 @@ struct Flyers {
             w.room[side] = far * float(air->trace(air->local(w.at), air->local(w.at + glm::vec3(sidesOf[side]) * far)).t);
         }
     }
-    // Where it would go if it were alone.
+    // Preferred velocity, without avoidance.
     void steer(Wing& w, float dt) {
         w.desired = none, w.soon = ahead, w.exits = w.exits && w.within;
         const auto to = [&](glm::vec3 there, float speed) {
@@ -318,7 +319,7 @@ struct Flyers {
             const float size = length(way);
             w.desired = size > 1e-6f ? way * (std::min(speed, size / dt) / size) : none;
         };
-        if (w.within) { // Out of what stands there now. Where nothing is loaded it waits.
+        if (w.within) { // Leaves an obstacle that was placed over it. Where nothing is loaded it waits.
             if (air->gone(Air::cellOf(air->local(w.at)))) {
                 if (!w.set.driven)
                     w.velocity = none;
@@ -331,7 +332,7 @@ struct Flyers {
         const float brake = w.set.acceleration * .7f;
         if (w.doing != Doing::going || w.line.empty()) {
             if (const float away = length(w.post - w.at); w.doing != Doing::going && away > w.set.radius * .2f) { // It was pushed away.
-                // Does it get nearer? Others can be there now, who want the same.
+                // Measures progress. Another agent can occupy the post.
                 w.touching = dot(w.velocity, w.post - w.at) > .1f * w.set.speed * away ? std::max(0.f, w.touching - dt * .5f) : w.touching + dt;
                 if (!w.on && (w.touching > 1.5f || ((tick + w.number) % 32 == 0 && !air->clear(w.at, w.post))))
                     w.post = w.at, w.touching = 0;
@@ -350,11 +351,11 @@ struct Flyers {
                 break;
             ++w.next, w.beside = false;
         }
-        // It looks at a place further on, as soon as it sees it. So its way becomes a curve.
+        // Aims at a visible point further along the route, which turns its corners into curves.
         const auto corner = w.line[w.next];
         const float away = length(corner - w.at);
         auto aim = corner;
-        if (w.beside && w.next) { // Back to the line that it was pushed away from, which is free, and along it.
+        if (w.beside && w.next) { // Back to the line that it was pushed away from, and along it.
             const auto from = w.line[w.next - 1], way = corner - from;
             const float size = length(way), along = size > 0 ? std::clamp(dot(w.at - from, way) / size, 0.f, size) : 0;
             aim = from + way * (along / std::max(size, 1e-6f));
@@ -376,7 +377,7 @@ struct Flyers {
                     break;
                 }
         }
-        // As fast as the next corners and its goal allow.
+        // Speed limit from the braking distance to the next corners and to the goal.
         float speed = top, along = away;
         auto from = unit(corner - w.at);
         for (std::size_t i = w.next; i < w.line.size() && speed * speed > 2 * brake * along; ++i) {
@@ -390,10 +391,11 @@ struct Flyers {
         w.hurry = speed, w.soon = std::clamp(away / std::max(speed, .05f * top) + .3f, .7f, ahead);
         to(aim, std::max(speed, .05f * top));
     }
-    // The best velocity among some around the last choice: near to what it wants, and without running into anybody.
+    // Samples velocities around the last choice. The cost is the deviation from the preferred velocity and the time to
+    // collision.
     void choose(Wing& w) {
         struct Other {
-            glm::vec3 at, base; // From here, and what to take from a velocity to get the one towards it.
+            glm::vec3 at, base; // Relative position, and the offset of the relative velocity.
             float share, c, size, later;
         };
         std::array<Other, around> others;
@@ -404,17 +406,17 @@ struct Flyers {
             const float share = o.set.weight / (w.set.weight + o.set.weight);
             if (share < .02f || (stands && dot(o.velocity, o.velocity) < .01f))
                 continue;
-            if (w.held > 3 && o.doing != Doing::going && o.set.weight < w.set.weight * 4) // Somebody rests where there is no way around. It is pushed, and comes back later.
+            if (w.held > 3 && o.doing != Doing::going && o.set.weight < w.set.weight * 4) // A resting agent is ignored while it blocks the route. It is pushed aside, and returns later.
                 continue;
             const auto at = o.at - w.at;
-            const float size = (w.set.radius + o.set.radius) * 1.05f, mine = std::max(share, .5f); // Whoever has the right of way cares later, and not less exactly.
+            const float size = (w.set.radius + o.set.radius) * 1.05f, mine = std::max(share, .5f); // Right of way delays the reaction. The share stays at one half or more.
             others[count++] = {at, w.velocity * (1 / mine - 1) + o.velocity, 1 / mine, dot(at, at) - size * size, size, std::max(1.f, .5f / share)};
         }
         w.wanted = w.desired;
-        if (!count || w.within) // Whoever comes out of a wall is let through.
+        if (!count || w.within) // An agent that leaves an obstacle does not avoid others.
             return;
         const float top = std::max(w.set.speed * std::max(1.f, w.how.pace), .1f);
-        const float hurry = stands ? 0 : std::min(2.5f, std::max(0.f, w.held - .5f)); // Rather aside than still, after a while.
+        const float hurry = stands ? 0 : std::min(2.5f, std::max(0.f, w.held - .5f)); // Cost of standing still, which grows while it is blocked.
         const auto score = [&](glm::vec3 v, float worst, bool walls) {
             float cost = 2 * length(v - w.desired) / top + .75f * length(v - w.velocity) / top + hurry * std::max(0.f, 1 - length(v) / top);
             if (cost >= worst)
@@ -422,16 +424,16 @@ struct Flyers {
             float first = ahead, side = 0;
             for (std::size_t i = 0; i < count; ++i) {
                 const auto& o = others[i];
-                const auto to = v * o.share - o.base; // As one sees the other come.
+                const auto to = v * o.share - o.base; // Relative velocity.
                 const float b = dot(to, o.at), a = dot(to, to);
                 if (b <= 0)
                     continue;
-                if (o.c <= 0) { // Too near already: only away.
+                if (o.c <= 0) { // Already overlapping: only separating velocities are free of cost.
                     first = std::min(first, .02f * std::min(o.later, 4.f));
                     continue;
                 }
                 const float disc = b * b - a * o.c, soon = 1 - b / (a * w.soon);
-                if (soon > 0) { // Others are to pass on the left: a near miss on the other side costs most.
+                if (soon > 0) { // Others are to pass on the left. A near miss on the other side costs most.
                     const auto miss = o.at - to * (b / a) - leftOf(to) * (-.5f * o.size);
                     side += soon * std::max(0.f, 1 - length(miss) / (1.5f * o.size));
                 }
@@ -445,7 +447,7 @@ struct Flyers {
             return cost + 2.5f * (1 / (.1f + first / ahead) - 1 / 1.1f);
         };
         auto best = w.desired;
-        float least = score(best, 1e30f, false); // That way is free.
+        float least = score(best, 1e30f, false); // The preferred direction is known to be free.
         const auto consider = [&](glm::vec3 v) {
             const float size = length(v);
             if (size > top)
@@ -471,19 +473,25 @@ struct Flyers {
                 ring(best, radius);
         }
         if (stands && dot(best, best) < .25f && score(none, 1e30f, true) < least + .2f)
-            best = none; // Whoever stays does not shuffle.
+            best = none; // Standing agents ignore small gains.
         w.wanted = best;
     }
-    void update(float dt) {
-        ++tick;
-        if (!(dt > 0) || !std::isfinite(dt) || !*lives || wings.empty())
+    void update(float seconds) {
+        if (!(seconds > 0) || !std::isfinite(seconds) || !*lives || wings.empty()) {
+            ++tick;
             return;
-        dt = std::min(dt, .1f);
+        }
+        const auto steps = stepsOf(seconds);
+        for (int i = 0; i < steps.count; ++i)
+            advance(steps.seconds);
+    }
+    void advance(float dt) { // One step of up to 0.1 s.
+        ++tick;
         renew();
         for (auto& w : wings)
             hear(w), lead(w, dt);
         sortOut();
-        const unsigned often = std::max(1u, unsigned(.05f / dt + .5f)); // 20 times a second.
+        const unsigned often = std::max(1u, unsigned(.05f / dt + .5f)); // Steps between two decisions, at 20 Hz.
         for (std::uint32_t i = 0; i < wings.size(); ++i) {
             auto& w = wings[i];
             w.before = w.at;
@@ -507,11 +515,11 @@ struct Flyers {
             const auto to = w.at + w.velocity * dt;
             w.at = !w.within ? air->slide(w.at, to) : w.exits && w.inSight ? air->slide(w.at, to, true) : to;
         }
-        for (int pass = 0; pass < 4; ++pass) { // Bodies that touch.
+        for (int pass = 0; pass < 4; ++pass) { // Resolves overlaps.
             for (auto& w : wings) {
                 w.push = none;
                 float count = 0;
-                for (std::uint32_t k = 0; k < w.nears && !w.set.driven && !w.within; ++k) { // Whoever comes out of a wall is not held back.
+                for (std::uint32_t k = 0; k < w.nears && !w.set.driven && !w.within; ++k) { // An agent that leaves an obstacle is not pushed.
                     const auto& o = wings[w.near[k].second];
                     auto apart = w.at - o.at;
                     const float size = length(apart), deep = w.set.radius + o.set.radius - size;
@@ -533,14 +541,14 @@ struct Flyers {
     void finish(Wing& w, float dt) {
         if (w.within)
             w.within = !air->free(Air::cellOf(air->local(w.at)));
-        if (!w.set.driven) { // What it really did. But far out, what is added in a small step is lost in the numbers of its place.
+        if (!w.set.driven) { // Velocity from the actual change of position. Far from the origin it is kept where float precision is coarser than the change.
             const auto did = (w.at - w.before) / dt;
             const float finest = 2.5e-7f * std::max({std::abs(w.at.x), std::abs(w.at.y), std::abs(w.at.z)}) / dt;
             if (w.set.acceleration * dt > finest * 4 || !(length(did - w.velocity) < finest))
                 w.velocity = did;
         }
         const float speed = length(w.velocity);
-        if (speed > .1f) { // Turns to where it goes, by no more than it can.
+        if (speed > .1f) { // Turns towards the velocity at a limited rate.
             const auto to = w.velocity / speed, gap = to - w.facing;
             const float limit = w.set.turning * dt, size = length(gap);
             const auto part = unit(size > limit ? w.facing + (dot(w.facing, to) < -.99f ? leftOf(w.facing) : gap / size) * limit : to);
@@ -558,13 +566,13 @@ struct Flyers {
                 ask(w, *goal);
         const auto end = w.line.back();
         const float away = length(end - w.at);
-        const auto there = [&](bool own) { // `own`: it goes on as soon as the others have left.
+        const auto there = [&](bool own) { // `own`: it keeps the goal as its post, to go on when the others have left.
             const auto why = w.why;
             rest(w, why == Why::nothing ? Doing::arrived : Doing::stopped), w.why = why;
             if (own)
                 w.post = end;
         };
-        if (w.held > 6 && !w.part && (w.why != Why::nothing || away < w.how.stop + w.set.radius * 4)) // No further because of a wall, or of others. The rest it goes later.
+        if (w.held > 6 && !w.part && (w.why != Why::nothing || away < w.how.stop + w.set.radius * 4)) // Blocked by a wall or by other agents.
             return there(true);
         if (w.next + 1 != w.line.size() || w.ticket)
             return;
@@ -572,8 +580,8 @@ struct Flyers {
             return there(false);
         if (w.held > 1 && away < w.how.stop + w.set.radius * 1.5f)
             return there(true);
-        const auto far = [](glm::vec3 a, glm::vec3 b) { return dot(a - b, a - b); }; // Squared, so that it comes to an end.
-        if (w.party && w.held > .7f) // One of its own is in its way: that one goes on to its place, and it takes the other one.
+        const auto far = [](glm::vec3 a, glm::vec3 b) { return dot(a - b, a - b); }; // Squared distances, so that the exchanges below terminate.
+        if (w.party && w.held > .7f) // Blocked by a member of its own group: the two exchange their goals.
             for (std::uint32_t k = 0; k < w.nears; ++k)
                 if (auto& o = wings[w.near[k].second]; o.party == w.party && o.doing == Doing::arrived && length(o.at - w.at) < (w.set.radius + o.set.radius) * 2 && far(o.at, end) + far(w.at, o.post) < .95f * (far(w.at, end) + far(o.at, o.post))) {
                     const auto mine = w.goal, theirs = o.goal;
@@ -581,7 +589,7 @@ struct Flyers {
                     w.held = 0, w.progress = 1;
                     return;
                 }
-        // Others are there already: next to them is there too.
+        // Contact with agents that have arrived at the same goal counts as arrival.
         bool touches = false;
         for (std::uint32_t k = 0; k < w.nears && !touches; ++k) {
             const auto& o = wings[w.near[k].second];
@@ -600,7 +608,7 @@ struct Flyers {
         const auto& w = wings[i];
         out[i] = {{w.number, id}, w.set.tag, w.at, w.velocity, w.wanted, w.facing, w.doing, w.why, w.left, w.held};
     }
-    void show(const Wing& w) { show(where[w.number]); } // A game that gives a goal and asks at once gets no old answer.
+    void show(const Wing& w) { show(where[w.number]); } // Updates the public state at once after a new goal.
 };
 namespace {
 FlyerSettings checked(FlyerSettings s, const Air& air) {
@@ -609,7 +617,7 @@ FlyerSettings checked(FlyerSettings s, const Air& air) {
     if (s.radius == 0)
         s.radius = most;
     if (!real(s.at))
-        refuse("FlyerSettings::at is no place");
+        refuse("FlyerSettings::at must be a finite position within 1,000 km of the origin");
     if (!(s.radius > 0) || s.radius > most * 1.001f)
         refuse("FlyerSettings::radius is " + number(double(s.radius)) + " m, and its volume was made for " + number(double(most)) + " m. Make a volume with a larger radius for it");
     if (!(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !std::isfinite(s.speed) || !std::isfinite(s.acceleration) || !std::isfinite(s.weight))
@@ -701,7 +709,7 @@ void Flock::go(std::span<const Member> members, glm::vec3 goal, const Go& how) {
     float wide = 0, slowest = 1e30f;
     for (const auto* w : who)
         middle += w->at / float(who.size()), wide = std::max(wide, w->set.radius), slowest = std::min(slowest, w->set.speed);
-    // Places as balls lie in a heap, as many as members.
+    // Goals on a face-centred cubic lattice, one per member.
     const auto spot = f.air->nearest(centre, 4).value_or(centre);
     auto forward = unit(spot - middle);
     if (forward == none)
@@ -732,7 +740,7 @@ void Flock::go(std::span<const Member> members, glm::vec3 goal, const Go& how) {
     }
     while (places.size() < who.size())
         places.push_back({glm::vec3(0), spot});
-    // The ones on the left go to the left, the upper ones up and those in front to the front, so that nobody crosses.
+    // Assigns the goals by the position in the group, so that the routes do not cross.
     const auto seenAs = [&](const Wing* w) { const auto off = w->at - middle; return glm::vec3(dot(off, side), dot(off, up), dot(off, forward)); };
     const auto by = [&](int axis, std::size_t from, std::size_t count) {
         detail::sort(std::span(who).subspan(from, count), [&](const Wing* a, const Wing* b) { const float x = seenAs(a)[axis], y = seenAs(b)[axis]; return x != y ? x < y : a->number < b->number; });
@@ -765,7 +773,7 @@ void Flock::follow(Member member, Member whom, float distance) {
     if (!w || !all->need(whom, "follow") || member.number == whom.number)
         return;
     distance = std::max(distance, w->set.radius * 2);
-    if (w->doing != Doing::going && (w->follows != whom.number || w->distance != distance)) // It may have to come nearer.
+    if (w->doing != Doing::going && (w->follows != whom.number || w->distance != distance)) // The distance can be shorter than before.
         all->rest(*w, Doing::standing);
     w->follows = whom.number, w->party = 0, w->distance = distance, w->asked = 1;
 }
@@ -852,7 +860,7 @@ bool Flock::restore(std::span<const std::byte> bytes) {
     for (std::uint32_t i = 0; i < f.wings.size(); ++i) {
         auto& w = f.wings[i];
         f.where[w.number] = i, w.within = !f.air->free(Air::cellOf(f.air->local(w.at)));
-        if (w.doing == Doing::going) { // The way there it finds again.
+        if (w.doing == Doing::going) { // The route is not saved. It is searched again.
             const auto why = w.why;
             if (const auto goal = f.goalOf(w); !goal)
                 f.halt(w);

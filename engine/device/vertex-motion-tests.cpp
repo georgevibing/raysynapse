@@ -123,7 +123,8 @@ void detection() {
     std::filesystem::remove_all(dir);
 }
 
-// A build that finds behind() in a shader leaves a mark beside its programs, and those surfaces draw late.
+// The build writes a marker file for a shader that calls behind(), and its surfaces draw after the opaque
+// scene.
 void looking() {
     const auto dir = gpu::test::temporaryFolder("engine-looking-behind-tests");
     std::filesystem::remove_all(dir);
@@ -154,7 +155,7 @@ void looking() {
     std::filesystem::remove_all(dir);
 }
 
-// Shaders staged with LOBES keep the lobes of their materials, through programs of their own.
+// Shaders staged with LOBES keep the lobes of their materials, through separate programs.
 void keeping() {
     const auto dir = gpu::test::temporaryFolder("engine-kept-lobes-tests");
     std::filesystem::remove_all(dir);
@@ -209,7 +210,8 @@ void keeping() {
     require(anyScattering(std::span(ids).subspan(6, 1), scene, route) && !anyScattering(std::span(ids).subspan(6, 1), scene),
             "a host shader gets the softer edge but no blur");
 
-    // The lobes go behind the words that are there, once for each material, and each draw knows the place.
+    // The lobes are appended to the existing words, once for each material, and each draw stores its
+    // index.
     std::vector<uint32_t> words{1, 2, 3, 4, 5};
     std::vector<render::Instance> instances(9);
     for (auto& instance : instances)
@@ -241,7 +243,7 @@ struct Recorded : render::FramePacket<1> {
     }
 };
 
-// Knows which materials keep their lobes, as the packet of gpu::Pipeline.
+// Tracks which materials keep their lobes, as the packet of gpu::Pipeline does.
 struct Glassy : Recorded {
     bool keeps = true;
     [[nodiscard]] bool keepsLobes(const Material& m) const { return keeps && m.shader >= 0 && m.lobes.active(); }
@@ -259,7 +261,7 @@ void clearing() {
     put(1, 0, 0);
     put(.4f, 0, 0);
     put(1, 1, 0);
-    put(1, 0, -1); // The programs of the stock surface see to it themselves.
+    put(1, 0, -1); // The stock shadow programs handle this themselves.
     auto scene = b.finish();
     const render::ViewInput view{.camera = {{0, 0, 10}, {0, 0, -1}, 1, 1, .1f, 50}, .width = 64, .height = 64};
     const render::ShadowView sun{glm::orthoRH_ZO(-7.f, 7.f, -7.f, 7.f, .1f, 50.f) *

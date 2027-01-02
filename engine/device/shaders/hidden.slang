@@ -1,6 +1,6 @@
-// Quality::occlusionCulling. The graphics card tests the box of every object against the depth of what the first
-// round drew and counts, for each later draw, the copies that show. The order of the objects never changes, so the
-// picture is the one that all of them draw. Lists, limits and the processor's part: ../hidden.hpp.
+// Quality::occlusionCulling. Tests the box of every object against the depth of the first round on the GPU and counts
+// the visible instances of each later draw. The order of the objects is preserved, so the picture equals that of
+// drawing all of them. Lists, limits and the CPU side: ../hidden.hpp.
 #include "types.slang"
 
 struct Frame {
@@ -12,8 +12,8 @@ struct Frame {
 [[vk::binding(0,0)]] ConstantBuffer<Frame> frame : register(b0);
 static const uint DRAWN=0,ADDED=1,SHOWS=2,PARTS=3; // The words of bits: hidden::Part.
 
-// How many objects before the first of a word show, and the bits of the word. One list for the second round, and
-// one for it and the first together.
+// Number of visible objects before the first one of a word, and the bits of the word. One list for the second round,
+// and one for both rounds together.
 uint placeOf(uint both,uint id) { return both*frame.sizes.y+(id>>5); }
 uint below(uint id) { return (1u<<(id&31))-1; }
 
@@ -31,14 +31,14 @@ bool hidden(Transform vp,float3 center,float3 reach) {
     float front=-3e38;
     [unroll] for(uint i=0;i<8;++i) {
         float4 p=c+((i&1)!=0 ? x : -x)+((i&2)!=0 ? y : -y)+((i&4)!=0 ? z : -z);
-        // A box that reaches behind the camera covers more than its corners do.
+        // The projected corners of a box that crosses the camera plane do not bound it.
         if(!(p.w>1e-4)) return false;
         float3 at=p.xyz/p.w;
         lo=min(lo,float2(at.x,-at.y)); hi=max(hi,float2(at.x,-at.y));
         front=max(front,frame.screen.z>0 ? at.z : -at.z);
     }
     float farthest=farthestIn((lo*.5+.5)*frame.screen.xy-.01,(hi*.5+.5)*frame.screen.xy+.01);
-    // A face of the box can lie in the surface that is there already. Rounding must not hide it.
+    // A face of the box can coincide with the surface in the depth. Rounding must not hide it.
     return front<farthest-1e-5*abs(farthest)-1e-7;
 }
 [numthreads(64,1,1)]
@@ -74,7 +74,7 @@ void hiddenStarts(uint i:SV_DispatchThreadID) {
 
 #ifdef DRAWS
 struct Command {
-    uint4 run;       // The first object, how many follow each other, where their list starts, and which list.
+    uint4 run;       // The first object, number of consecutive ones, start of their list, and which list.
     uint4 triangles; // First index and how many.
 };
 [[vk::binding(3,0)]] StructuredBuffer<uint2> starts : register(t2);

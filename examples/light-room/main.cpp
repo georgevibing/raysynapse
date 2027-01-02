@@ -71,9 +71,9 @@ class LightRoom final : public host::Game {
     } block, emitter;
     void bind() {
         if (world.models.empty())
-            throw std::invalid_argument("Restore the starter player in game.json.");
+            throw std::invalid_argument("game.json names no player model. Restore \"player\" from the starter.");
         if (!world.level || world.level->cameras() < 4)
-            throw std::runtime_error("Restore levels/room.glb with all four cameras.");
+            throw std::runtime_error("The level has fewer than four cameras. Restore levels/room.glb.");
         if (!world.view) world.view = 1;
         block.bind(*world.level, "Short");
         emitter.bind(*world.level, "Panel");
@@ -122,12 +122,12 @@ class LightRoom final : public host::Game {
         // Validate the room-specific controls before the starter replaces the live level.
         const auto nextGame = host::readDescription(content);
         if (nextGame.models.empty())
-            throw std::invalid_argument("Restore the starter player in game.json.");
+            throw std::invalid_argument("game.json names no player model. Restore \"player\" from the starter.");
         if (nextGame.level.empty())
-            throw std::invalid_argument("Restore room.glb as the level in game.json.");
+            throw std::invalid_argument("game.json names no level. Set \"level\" to room.glb.");
         stage::Level next(stage::readLevel(host::readFile(content / "models" / nextGame.level), nextGame.level));
         if (next.cameras() < 4)
-            throw std::invalid_argument("Export the four cameras with the level.");
+            throw std::invalid_argument("The level has fewer than four cameras. Export them with it.");
         Slider{}.bind(next, "Short");
         Slider{}.bind(next, "Panel");
         world.reload(content, saved != host::Saved::values);

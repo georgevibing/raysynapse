@@ -44,7 +44,7 @@ function parse(text, at, stop) {
       at += kind.length;
       space();
       const cond = kind === 'loop' ? '' : round();
-      if (kind === 'switch') { // Kept whole.
+      if (kind === 'switch') { // Not analysed.
         space();
         at = closing(text, at) + 1;
         if (/\bcontinue\b/.test(text.slice(start, at))) throw Error('A switch that continues a loop');
@@ -83,7 +83,7 @@ function readLater(body, name, target) {
       if (/^continue\b/.test(s.text)) return again;
       const set = write.exec(s.text);
       if (set) return uses(set[1] ?? set[2] ?? '');
-      return uses(s.text) || (!/^return\b/.test(s.text) && out); // A program goes on after `discard`.
+      return uses(s.text) || (!/^return\b/.test(s.text) && out); // Execution continues after `discard`.
     }
     if (s.kind === 'block') return block(s.blocks[0], out, quit, again);
     if (s.kind === 'if') return uses(s.cond) || block(s.blocks[0], out, quit, again) || (s.blocks[1] ? block(s.blocks[1], out, quit, again) : out);
@@ -168,7 +168,7 @@ export function plainLoops(code) {
       const { name } = loop;
       let safe = false;
       try {
-        // A `for` keeps its counter to itself, so nobody may ask for the last value.
+        // The counter of a `for` is local to it, so its last value must not be read later.
         safe = !readLater(parse(text, 1, text.length - 1), name, loop.start);
       } catch {
         return whole;
@@ -187,11 +187,12 @@ export function plainLoops(code) {
   }
 }
 
-// Slang indents its text and leaves empty lines, a fifth of what a player downloads. One statement a
-// line is kept, so a browser's message still names a useful place.
+// Slang indents its output and leaves empty lines, about a fifth of the download size. Each
+// statement keeps its own line, so that compiler messages of a browser still have a useful line
+// number.
 export const withoutIndents = (code) => code.replace(/^[ \t]+|[ \t]+$/gm, '').replace(/(?:\r?\n){2,}/g, '\n').trimStart();
-// The spaces beside brackets, commas and colons are another 6%. One between two operators stays, since `--` and
-// `>=` are words of their own.
+// The spaces beside brackets, commas and colons are another 6%. Spaces between operators stay, because `--` and
+// `>=` are separate tokens.
 export const withoutSpaces = (code) => code.replace(/ *([,;:{}]) */g, '$1').replace(/\( +/g, '(').replace(/ +\)/g, ')').replace(/([\w)\]]) = /g, '$1=');
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

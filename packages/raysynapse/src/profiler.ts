@@ -114,7 +114,7 @@ export class Profiler {
       this.#native.call('profileClose');
     }
   }
-  /** A number of this frame, such as how many enemies are awake. The same name again adds up. At most 32 names. */
+  /** A number of this frame, such as how many enemies are awake. The same name again adds up. */
   count(name: string, value: number): void { if (this.#running) this.#native.call('profileCount', this.#name(name), value); }
   /** This frame does not count, for example because the game was paused. */
   skip(): void { if (this.#running) this.#native.call('profileSkip'); }

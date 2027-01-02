@@ -14,26 +14,26 @@
 
 namespace engine::gpu::d3d12 {
 
-// The images of a place, and the constants of the view that belongs to it.
+// The attachments of a place, and the constants of its view.
 struct ScenePlace {
     struct Target {
         D3D12_CPU_DESCRIPTOR_HANDLE view{};
-        ID3D12Resource* image = nullptr; // Only one that rests in another state than that of a target.
+        ID3D12Resource* image = nullptr; // Set only if the image rests in a state other than RENDER_TARGET.
         D3D12_RESOURCE_STATES rests = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        bool fresh = false; // For this place alone. It starts with zeros, whatever an opening keeps.
+        bool fresh = false; // Always cleared to zero, even when the opening keeps the other targets.
     };
     GpuAddress constants = 0;
     std::array<Target, 4> colours{};
-    UINT count = 0; // None for a place that has depth alone.
+    UINT count = 0; // Zero for depth only.
     D3D12_CPU_DESCRIPTOR_HANDLE depth{};
-    rhi::Extent size{}; // None: whoever opens many of one size sets the viewport once.
-    float empty = 1; // What a cleared depth holds.
+    rhi::Extent size{}; // Zero if the caller sets the viewport once for many openings.
+    float empty = 1; // Clear depth.
     glm::vec4 clear{0};
 };
 
-// passes::scene::SceneView. The frame lends the rest as functions, each asked once for a pass, a list or a material:
-// `Places` gives the ScenePlace of an opening, `Looks` the programs of a run of draws or null, and `Surfaces` fills the
-// surface of a material. `Lends` is passes::scene::Lends, or nothing for a view without effects.
+// passes::scene::SceneView. The frame supplies the rest as callables, each invoked once per pass, list or material:
+// `Places` returns the ScenePlace of an opening, `Looks` the programs of a run of draws or null, and `Surfaces` fills in
+// the surface of a material. `Lends` is passes::scene::Lends, or nothing for a view without effects.
 template<class Places, class Looks, class Surfaces, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
@@ -54,7 +54,7 @@ class SceneView : public Lends {
         if (!on)
             close();
         if (!on || std::string_view(now->label) != opening.label) {
-            pass.reset(); // Its time ends before the next one starts.
+            pass.reset(); // Ends the timing of the previous pass first.
             pass.emplace(from.list, opening.label);
         }
         now = opening;

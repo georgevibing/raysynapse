@@ -74,6 +74,17 @@ bool parseSceneMagicVersion(std::string_view magic, uint32_t& outVersion) {
     return true;
 }
 
+// The errors of a pack whose images are read later. They name the file and what to do.
+std::string changedPack(const std::string& name) {
+    return "The scene pack " + name + " was changed, moved or deleted after it was opened. Load the scene again";
+}
+std::string outsidePack(const std::string& name) {
+    return "The scene pack " + name + " places an image outside of the file. Import the model again";
+}
+std::string damagedPack(const std::string& name) {
+    return "The scene pack " + name + " has an image that does not match its checksum. Import the model again";
+}
+
 std::string_view rebuildFor(const ReadOptions& options) {
     return options.rebuildHint.empty() ? kRebuildHint : options.rebuildHint;
 }
@@ -125,6 +136,7 @@ void validateSurface(const Scene& scene) {
                 "Invalid surface vertex colour");
     }
     for (const auto& draw : scene.draws) {
+        CancelScope::check(); // Draws that share triangles can have far more indices than the file.
         require(glm::determinant(scene.nodes[draw.node].world) > 0, "Bake mirrored surface transforms");
         for (auto i = draw.firstIndex; i < draw.firstIndex + draw.indexCount; ++i) {
             const auto p = scene.vertices[scene.indices[i]].position;
@@ -151,9 +163,9 @@ void validateSurface(const Scene& scene) {
     }
 }
 
-// A file that stays open. For .pages files someone can replace or delete the path meanwhile and
-// what is open stays as it was. For immutable .pack range streaming, unchanged() verifies the path
-// and handle still refer to the original unmodified file.
+// A file that stays open. For a .pages file the open handle stays valid when the path is replaced or deleted. For
+// immutable .pack range streaming, unchanged() verifies that the path and the handle still refer to the original
+// unmodified file.
 #ifdef _WIN32
 class Disk {
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -400,7 +412,7 @@ class File final : public render::clusters::Source {
         try {
             worker = std::thread([this] { work(); });
             threaded = true;
-        } catch (const std::system_error&) { // Then take() reads.
+        } catch (const std::system_error&) { // No thread: take() reads instead.
         }
 #endif
     }
@@ -559,9 +571,9 @@ class File final : public render::clusters::Source {
         : file(where), name(where.string()), immutable(true), packPath(where), packSize(expectedSize),
           packModified(expectedModified), ranges(std::move(mapped)) {
         if (!file.open() || !file.unchanged(packPath, packSize, packModified))
-            throw std::runtime_error("Missing or changed texture pack: " + name);
+            throw std::runtime_error(changedPack(name));
         if (ranges.empty())
-            throw std::runtime_error("Bad texture range in " + name);
+            throw std::runtime_error(outsidePack(name));
         for (std::size_t i = 0; i < ranges.size(); ++i) {
             const auto& r = ranges[i];
             const bool ordered = i == 0 || r.at > ranges[i - 1].at;
@@ -569,7 +581,7 @@ class File final : public render::clusters::Source {
             const bool inBounds = sized && r.byteOffset <= packSize &&
                                   static_cast<std::uint64_t>(r.words) * 4u <= packSize - r.byteOffset;
             if (!ordered || !inBounds)
-                throw std::runtime_error("Bad texture range in " + name);
+                throw std::runtime_error(outsidePack(name));
         }
         startWorker(useWorker);
     }
@@ -624,13 +636,13 @@ class File final : public render::clusters::Source {
         } else {
             switch (found->second.failure) {
             case Failure::changed:
-                why = "Missing or changed texture pack: " + name;
+                why = changedPack(name);
                 break;
             case Failure::corrupt:
-                why = "Corrupt texture pack: " + name;
+                why = damagedPack(name);
                 break;
             case Failure::bounds:
-                why = "Bad texture range in " + name;
+                why = outsidePack(name);
                 break;
             case Failure::none:
             case Failure::io:
@@ -670,7 +682,7 @@ class PackImage final : public TextureSource {
     void check() const {
         std::error_code ec;
         if (std::filesystem::last_write_time(path, ec) != modified || ec)
-            throw std::runtime_error("Missing or changed texture pack: " + path.string());
+            throw std::runtime_error(changedPack(path.string()));
     }
   public:
     std::optional<std::array<std::uint8_t, 4>> texel;
@@ -688,8 +700,10 @@ class PackImage final : public TextureSource {
     void read(std::span<std::uint8_t> destination) const override {
         check();
         Reader input(path);
-        if (destination.size() != count || input.left() != length || offset > SIZE_MAX)
-            throw std::runtime_error("Bad texture range in " + path.string());
+        if (input.left() != length)
+            throw std::runtime_error(changedPack(path.string()));
+        if (destination.size() != count || offset > SIZE_MAX)
+            throw std::runtime_error(outsidePack(path.string()));
         input.skip(static_cast<std::size_t>(offset));
         input.read(destination.data(), count);
         check();
@@ -761,14 +775,14 @@ void restoreStreamedTexture(const std::filesystem::path& packPath, std::uint64_t
     const auto checkUnchanged = [&] {
         std::error_code ec;
         if (std::filesystem::last_write_time(packPath, ec) != packModified || ec)
-            throw std::runtime_error("Missing or changed texture pack: " + packPath.string());
+            throw std::runtime_error(changedPack(packPath.string()));
         if (std::filesystem::file_size(packPath, ec) != packLength || ec)
-            throw std::runtime_error("Missing or changed texture pack: " + packPath.string());
+            throw std::runtime_error(changedPack(packPath.string()));
     };
     checkUnchanged();
     Reader input(packPath);
     if (input.left() != packLength)
-        throw std::runtime_error("Missing or changed texture pack: " + packPath.string());
+        throw std::runtime_error(changedPack(packPath.string()));
     for (std::uint64_t left = pending.byteBase; left > 0;) {
         const auto step = static_cast<std::size_t>(std::min<std::uint64_t>(left, SIZE_MAX));
         input.skip(step);
@@ -795,7 +809,8 @@ void restoreStreamedTexture(const std::filesystem::path& packPath, std::uint64_t
             writePos += raw.size();
             left -= n;
         }
-        require(sum == pending.levelSums[k], "Corrupt texture pack");
+        if (sum != pending.levelSums[k])
+            throw std::runtime_error(damagedPack(packPath.string()));
     }
     checkUnchanged();
     if (!tex.bytes.empty())
@@ -813,6 +828,7 @@ Texture readTexture(Reader& file, [[maybe_unused]] std::size_t defer, [[maybe_un
                     [[maybe_unused]] std::size_t textureIndex, [[maybe_unused]] StreamReadContext* stream) {
     Texture t;
     t.name = file.name();
+    // The largest side of a 2D texture in Direct3D 12.
     t.width = file.count(16384);
     t.height = file.count(16384);
     t.format = file.scalar<Format>();
@@ -824,10 +840,9 @@ Texture readTexture(Reader& file, [[maybe_unused]] std::size_t defer, [[maybe_un
     if (block && (t.width % 4 != 0 || t.height % 4 != 0))
         throw std::runtime_error("Misaligned " + formatName(t.format) + " image: " + t.name);
     const uint64_t bytes = textureByteSize(t.format, t.width, t.height, t.levels);
-    require(bytes <= 512ULL * 1024 * 1024, "Texture too large for scene pack");
+    file.requireBytes(bytes); // Before any allocation.
 #ifndef __EMSCRIPTEN__
     if (defer && bytes >= defer && !file.path().empty()) {
-        file.requireBytes(bytes);
         auto source = std::make_shared<PackImage>(file, static_cast<std::size_t>(bytes));
         if (keepLastTexel && t.levels == full && (t.format == Format::srgb8 || t.format == Format::rgba8)) {
             auto& texel = source->texel.emplace();
@@ -842,7 +857,6 @@ Texture readTexture(Reader& file, [[maybe_unused]] std::size_t defer, [[maybe_un
     if (stream && stream->targetBytes && textureIndex < stream->eligible.size() && stream->eligible[textureIndex] &&
         !file.path().empty()) {
         if (const uint32_t away = streamAwayLevels(t, bytes, stream->targetBytes); away > 0) {
-            file.requireBytes(bytes);
             PendingStream pending;
             pending.textureIndex = textureIndex;
             pending.width = t.width;
@@ -873,10 +887,7 @@ Texture readTexture(Reader& file, [[maybe_unused]] std::size_t defer, [[maybe_un
     return t;
 }
 
-// The LOBE chunk, version 1 (engine/assets/lobes.mjs lobeSection): a record count, then per
-// material with lobes its index, 17 floats (attenuationDistance 0 means infinite) and six int32
-// texture indices, -1 for none. Reads exactly byteLength bytes.
-// Simpler versions of the draws. engine/assets/levels.mjs writes them.
+// The LODS chunk: simpler versions of the draws. engine/assets/levels.mjs writes it.
 void readLevels(Reader& file, uint32_t byteLength, render::Scene& scene) {
     static_assert(sizeof(render::DrawLevel) == 16);
     require(byteLength >= 8, "the chunk is shorter than its counts");
@@ -890,9 +901,8 @@ void readLevels(Reader& file, uint32_t byteLength, render::Scene& scene) {
     render::checkLevels(scene);
 }
 
-// Clusters of the draws. engine/assets/cluster-pack.mjs writes them.
-// Version 2 keeps the pages with this bit in the file beside the pack. Version 3 is one of the two for meshes that
-// follow joints.
+// The CLUS chunk: clusters of the draws. engine/assets/cluster-pack.mjs writes it and describes the layout. Version 2
+// keeps the pages with the AWAY bit in the .pages file. Version 3 is one of the two for skinned meshes.
 constexpr uint32_t AWAY = 0x80000000u;
 void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std::shared_ptr<render::clusters::Source>& source,
                   uint32_t body, render::Scene& scene) {
@@ -925,8 +935,8 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
     if (skinned)
         file.array(joints, count(4, "invalid joint count"));
     file.array(sizes, count(4, "invalid page count"));
-    uint64_t place = 0, link = 0; // In the other file, and in `above`.
-    // For every page: its checksum, how many others hold the coarser versions of what is in it, and those.
+    uint64_t place = 0, link = 0; // Word offset in the .pages file, and index in `above`.
+    // For each page: its checksum, the number of pages with its coarser versions, and those pages.
     std::vector<uint32_t> sums, counts, above;
     if (version == 2) {
         if (!source)
@@ -949,8 +959,8 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
     for (const auto size : sizes)
         words += version == 2 && size & AWAY ? 0 : size;
     require(words * 4 == left, "the chunk length does not match its counts");
-    size_t joint = 0; // Where the next mesh that follows joints has its own.
-    // The meshes follow each other in every list.
+    size_t joint = 0; // Start of the joints of the next skinned mesh.
+    // The ranges of the meshes are contiguous in every list.
     for (size_t i = 0, record = 0, page = 0; i < heads.size(); ++i) {
         const auto last = i + 1 == heads.size();
         const size_t nextRecord = last ? records.size() : heads[i + 1].record, nextPage = last ? sizes.size() : heads[i + 1].page;
@@ -1000,6 +1010,9 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
     render::clusters::check(set, scene.draws.size());
 }
 
+// The LOBE chunk, version 1 (engine/assets/lobes.mjs lobeSection): a record count, then per material with lobes its
+// index, 17 floats (attenuationDistance 0 means infinite) and six int32 texture indices, -1 for none. Reads exactly
+// byteLength bytes.
 void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>& materials, uint32_t textures) {
     constexpr uint32_t record = 4 + 17 * 4 + 6 * 4;
     require(byteLength >= 4, "the chunk is shorter than its record count");
@@ -1031,7 +1044,7 @@ void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>&
             *map = file.scalar<int32_t>();
             require(*map >= -1 && *map < int64_t(textures), "lobe map index past the texture count");
         }
-        // The COAT chunk may have come first.
+        // The COAT chunk may precede this one.
         const auto& kept = materials[index].lobes;
         l.coatRoughness = kept.coatRoughness;
         l.coatNormalScale = kept.coatNormalScale;
@@ -1083,13 +1096,29 @@ void readCoats(Reader& file, uint32_t byteLength, std::vector<render::Material>&
     }
 }
 
-// Reads the chunks it knows (LOBE, COAT, LODS and MIPS, version 1, and CLUS, version 1 to 3), skips and counts any other optional chunk, and
-// refuses a required one by name. A LOBE chunk of another version is optional data this reader
+// The WETS chunk, version 1 (engine/assets/lobes.mjs wettingSection): a record count, then per record the material
+// index and its render::Wetting. The other materials stay automatic.
+void readWettings(Reader& file, uint32_t byteLength, std::vector<render::Material>& materials) {
+    require(byteLength >= 4, "the chunk is shorter than its record count");
+    const auto records = file.scalar<uint32_t>();
+    require(records >= 1 && records <= materials.size(), "invalid record count");
+    require(uint64_t(byteLength) == 4 + uint64_t(records) * 8, "the chunk length does not match its records");
+    for (uint32_t r = 0; r < records; ++r) {
+        const auto index = file.scalar<uint32_t>(), wetting = file.scalar<uint32_t>();
+        require(index < materials.size(), "material index past the material count");
+        require(materials[index].wetting == render::Wetting::automatic, "repeated material");
+        require(wetting >= 1 && wetting <= uint32_t(render::Wetting::foliage), "invalid Material::wetting");
+        materials[index].wetting = render::Wetting(wetting);
+    }
+}
+
+// Reads the chunks it knows (LOBE, COAT, WETS, LODS and MIPS, version 1, and CLUS, version 1 to 3), skips and counts any
+// other optional chunk, and refuses a required one by name. A LOBE chunk of another version is optional data this reader
 // cannot draw: it is skipped and counted, and the materials keep their base surface.
 uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
                         render::Scene& scene, uint32_t textures, const ReadOptions& options) {
-    bool lobes = false, coats = false, levels = false, clusters = false, mips = false;
-    const uint32_t extCount = file.count(64, 0);
+    bool lobes = false, coats = false, wettings = false, levels = false, clusters = false, mips = false;
+    const uint32_t extCount = file.count(std::numeric_limits<uint32_t>::max(), 0);
     file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
     for (uint32_t i = 0; i < extCount; ++i) {
@@ -1113,15 +1142,14 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                                      std::to_string(kMinSceneVersion) + "..v" + std::to_string(kMaxSceneVersion) +
                                      ", flag mask " + hex32(ExtensionFlag::knownMask) + "). " + std::string(rebuild));
         }
-        require(byteLength <= (tagStr == "CLUS" ? 0x7fffffffu : 64u * 1024u * 1024u), "Oversized extension payload in scene pack");
         if (byteLength > file.bytesRemaining())
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                      " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
                                      " is longer than the file (Truncated asset pack). " + std::string(rebuild));
-        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS" || tagStr == "CLUS" || tagStr == "MIPS") && (chunkVersion == 1 || (chunkVersion <= 3 && tagStr == "CLUS"))) {
+        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "WETS" || tagStr == "LODS" || tagStr == "CLUS" || tagStr == "MIPS") && (chunkVersion == 1 || (chunkVersion <= 3 && tagStr == "CLUS"))) {
             const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                       " extension '" + tagStr + "' v" + std::to_string(chunkVersion) + ": ";
-            auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : tagStr == "LODS" ? levels : tagStr == "MIPS" ? mips : clusters;
+            auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : tagStr == "WETS" ? wettings : tagStr == "LODS" ? levels : tagStr == "MIPS" ? mips : clusters;
             if (read)
                 throw std::runtime_error(where + "repeated chunk. " + std::string(rebuild));
             read = true;
@@ -1130,6 +1158,8 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                     readLobes(file, byteLength, scene.materials, textures);
                 else if (tagStr == "COAT")
                     readCoats(file, byteLength, scene.materials, textures);
+                else if (tagStr == "WETS")
+                    readWettings(file, byteLength, scene.materials);
                 else if (tagStr == "LODS")
                     readLevels(file, byteLength, scene);
                 else if (tagStr == "MIPS") {
@@ -1241,13 +1271,16 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
     const auto limit = options.coordinateLimit;
     require(std::isfinite(limit) && limit > 0, "Invalid coordinate limit");
     Scene scene;
-    const auto nodes = file.count(65536);
-    const auto drawCount = file.count(65536);
-    const auto materials = file.count(16384);
-    const auto textures = file.count(4096, options.minimumTextures);
-    const auto vertices = file.count(16'000'000);
+    // The fields that refer to a record limit its count: node parents and material maps are int32, all others uint32.
+    // The length of the file limits them further, below and before any allocation.
+    constexpr uint32_t signedIndex = std::numeric_limits<int32_t>::max(), anyIndex = std::numeric_limits<uint32_t>::max();
+    const auto nodes = file.count(signedIndex);
+    const auto drawCount = file.count(anyIndex);
+    const auto materials = file.count(anyIndex);
+    const auto textures = file.count(signedIndex, options.minimumTextures);
+    const auto vertices = file.count(anyIndex);
     require(options.expectedVertices == 0 || options.expectedVertices == vertices, "Unexpected vertex count");
-    const auto indices = file.count(96'000'000);
+    const auto indices = file.count(anyIndex);
 
     // Require space for all fixed fields, one-byte names and at least one
     // RGBA8 texel per image before any count can drive a vector allocation.
@@ -1283,8 +1316,9 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
         require(bounded(draw.minimum, limit) && bounded(draw.maximum, limit) &&
                     glm::all(glm::lessThanEqual(draw.minimum, draw.maximum)),
                 "Invalid mesh bounds");
+        // Draws may share triangles. Totals over all draws are counted in 32 bits.
         drawn += draw.indexCount;
-        require(drawn <= 96'000'000, "Excessive scene draw count");
+        require(drawn <= anyIndex, "The draws of the scene have more than 4294967295 indices together");
     }
     for (auto& m : scene.materials) {
         m.name = file.name();
@@ -1327,7 +1361,7 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
         packModified = std::filesystem::last_write_time(packPath, ecTime);
         const auto diskSize = std::filesystem::file_size(packPath, ecSize);
         if (ecTime || ecSize || diskSize != packLength)
-            throw std::runtime_error("Missing or changed texture pack: " + packPath.string());
+            throw std::runtime_error(changedPack(packPath.string()));
         streamCtx.targetBytes = options.streamTextureBytes;
         streamCtx.eligible.assign(textures, false);
         for (const auto& m : scene.materials)

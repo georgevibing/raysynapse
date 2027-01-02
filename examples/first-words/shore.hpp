@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// The place where she meets you: a wet boardwalk over still water, lanterns, and lights on the far shore.
-// Everything here is made from numbers. The sky is the picture of Salt Flats.
+// The set: a wet boardwalk over still water, lanterns and lights on the far shore, all procedural. The
+// sky is the panorama of Salt Flats.
 #pragma once
 #include <engine/render/mesh.hpp>
 #include <engine/render/paths.hpp>
@@ -17,21 +17,21 @@
 namespace shore {
 using namespace engine;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
-constexpr float water = -.55f, half = 1.15f; // The height of the water, and half the width of the walk, in metres.
-constexpr float from = -15, to = 5;          // The walk goes along z.
+constexpr float water = -.55f, half = 1.15f; // Height of the water and half the width of the walk in metres.
+constexpr float from = -15, to = 5;          // Extent of the walk along z.
 constexpr std::array lanterns{vec3(-1.16f, 1.11f, -3.9f), vec3(1.16f, 1.11f, -6.5f), vec3(-1.16f, 1.11f, -9.1f), vec3(1.16f, 1.11f, -11.7f), vec3(-1.16f, 1.11f, -14.3f)}; // On posts.
 
-inline float chance(std::uint32_t n) { // The same for the same number, from 0 to 1.
+inline float chance(std::uint32_t n) { // Hash of n to [0, 1).
     n = (n ^ 61) ^ (n >> 16), n *= 9, n ^= n >> 4, n *= 0x27d4eb2du, n ^= n >> 15;
     return float(n & 0xffffff) / float(0x1000000);
 }
-// Smooth noise that repeats after `side` cells.
+// Tileable value noise with a period of `side` cells.
 inline float noise(vec2 p, int side, std::uint32_t seed) {
     const vec2 cell = glm::floor(p), f = p - cell, u = f * f * (3.f - 2.f * f);
     const auto at = [&](int x, int y) { return chance(std::uint32_t(((int(cell.x) + x) % side + side) % side * 7919 + ((int(cell.y) + y) % side + side) % side * 104729) + seed); };
     return glm::mix(glm::mix(at(0, 0), at(1, 0), u.x), glm::mix(at(0, 1), at(1, 1), u.x), u.y);
 }
-// A square picture with four numbers for each pixel, and its smaller versions.
+// Square RGBA texture with its mip chain.
 inline render::Texture picture(std::string name, int side, bool colour, std::vector<std::uint8_t> pixels) {
     render::Texture t{.name = std::move(name), .width = std::uint32_t(side), .height = std::uint32_t(side), .levels = 1,
                       .format = colour ? render::Format::srgb8 : render::Format::rgba8, .bytes = std::move(pixels)};
@@ -61,7 +61,7 @@ template <class Height> render::Texture normals(std::string name, int side, floa
 
 inline render::Scene make() {
     render::MeshBuilder b;
-    // Eight planks fit in one picture, one above the other, with the grain along x.
+    // Eight planks per texture, stacked along y, with the grain along x.
     constexpr int side = 512, rows = 8;
     const auto grain = [](int x, int y) {
         const int plank = y * rows / side;
@@ -75,7 +75,7 @@ inline render::Scene make() {
             const int plank = y * rows / side;
             const float g = grain(x, y), age = .75f + .5f * chance(std::uint32_t(plank) + 400);
             const vec3 c = glm::clamp(glm::mix(vec3(.23f, .17f, .13f), vec3(.50f, .41f, .33f), g) * age, 0.f, 1.f);
-            // Water stands in some places and has run off in others.
+            // Puddles.
             const float pool = glm::smoothstep(.42f, .62f, noise(vec2(float(x), float(y)) / float(side) * 6.f, 6, 21) + .16f * (1 - g));
             auto *p = &wood[std::size_t(y * side + x) * 4], *q = &wet[std::size_t(y * side + x) * 4];
             for (int k = 0; k < 3; ++k)
@@ -114,7 +114,7 @@ inline render::Scene make() {
         std::vector<vec3> way;
         for (float z = from + .7f; z < to; z += 2.6f) {
             auto post = render::cylinder(.062f, .07f, 2.1f, 24);
-            for (auto& v : post.vertices) // The grain goes up, and one plank of the picture goes round.
+            for (auto& v : post.vertices) // The grain runs along the post, and one plank of the texture wraps around it.
                 v.uv = {v.position.y / 1.7f + z, (std::floor(chance(std::uint32_t(z * 10 + 900)) * rows) + .03f + .94f * std::abs(v.uv.x * 2 - 1)) / rows};
             render::recomputeFrames(post);
             put(std::move(post), timber, {float(s) * (half + .01f), -.05f, z});
@@ -156,7 +156,7 @@ inline render::Scene make() {
 
 inline render::Scene lake() {
     render::MeshBuilder b;
-    // Ripples: waves of whole numbers, so the picture repeats.
+    // Ripples: waves with whole numbers of periods, so the texture tiles.
     constexpr int side = 256;
     const auto ripple = [](int x, int y) {
         const vec2 p = glm::two_pi<float>() * vec2(float(x), float(y)) / float(side);

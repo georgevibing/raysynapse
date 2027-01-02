@@ -155,7 +155,7 @@ struct Pages::State {
     View array;
     Sampler wrap, compare, nearest;
     SetLayout bindings;
-    Layout layout, gatheredLayout; // The second one for collected clusters.
+    Layout layout, gatheredLayout; // The last is for collected clusters.
     Pool pool;
     Pass clear, load;
     ScenePrograms programs;
@@ -215,10 +215,7 @@ struct Pages::State {
             layer.view = View::make(device, "Create shadow page layer", vkCreateImageView, &view);
             layer.target = framebuffer(device, clear, extent, std::array{layer.view.value});
         }
-        wrap = sampler(device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                       ctx.features.samplerAnisotropy
-                           ? (std::min)(8.f, ctx.properties.limits.maxSamplerAnisotropy)
-                           : 1.f);
+        wrap = sampler(device, VK_SAMPLER_ADDRESS_MODE_REPEAT, ctx.anisotropy);
         compare = shadowFilter(device, true);
         nearest = shadowFilter(device, false);
         constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
@@ -328,12 +325,12 @@ void Pages::Recording::finish() {
     }
 }
 
-// passes::scene::DrawsPages. Each layer has a layout of its own, and all of them rest as what shaders read.
-// This is no vk::SceneView. That one times its passes with the timer of the frame, which a Worker must not touch. A layer
-// also changes its layout around its pass, finds its constants by an offset and shares the surfaces of all layers.
+// passes::scene::DrawsPages. Every layer is transitioned separately and rests in the layout for shader reads. Separate
+// from vk::SceneView, which writes to the frame timer and therefore cannot run on a Worker. A layer also changes its
+// layout around its pass, selects its constants with a dynamic offset, and shares the surfaces of all layers.
 struct Pages::Layers {
     using Recorder = SceneRecorder<>;
-    using Programs = const SceneLook; // Of every shader.
+    using Programs = const SceneLook; // Covers all shaders.
     State& p;
     const VkCommandBuffer cmd;
     const Geometry& geometry;
@@ -341,7 +338,7 @@ struct Pages::Layers {
     const Clusters* const taken;
     const bool lobes;
     const SceneLook look{&p.programs, rhi::Look::page, {.corners = passes::programs::Corners::clusters}, lobes};
-    VkImageLayout layout = read; // Of the layer that has begun.
+    VkImageLayout layout = read; // Current layout of the open layer.
     std::optional<Recorder> recorder{};
 
     Recorder& open(const rhi::Opening& opening) {

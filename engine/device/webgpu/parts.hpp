@@ -1,7 +1,7 @@
 #pragma once
-// What the Pipeline asks of the open sky and of the weather. Their bodies are files of their own in the library, and a
-// linker takes them only for a player that names them: engine_stage_open_sky and engine_stage_weather do. So a game without
-// a sky does not download their code. See open-sky.cpp and weather.cpp.
+// Interfaces between the Pipeline and the open sky and weather. Their implementations are separate files of the
+// library, linked only when engine_stage_open_sky or engine_stage_weather references them, so other games do not
+// download their code. See open-sky.cpp and weather.cpp.
 
 #include "effects.hpp"
 #include "../open-sky-bolt.hpp"
@@ -75,13 +75,13 @@ struct WeatherPart {
     virtual void release(unsigned slot) = 0;
 };
 
-// Set before main() by the files that are linked.
+// Set before main() by the files that are linked in.
 inline std::unique_ptr<OpenSkyPart> (*makeOpenSky)() = nullptr;
 inline std::unique_ptr<WeatherPart> (*makeWeather)() = nullptr;
 template <class Part>
 std::unique_ptr<Part> part(std::unique_ptr<Part> (*make)(), const char* quality, const char* stage) {
     if (!make)
-        throw std::runtime_error(std::string(quality) + " needs code that this player was linked without. Call " + stage + "(game) in CMakeLists.txt and link it again");
+        throw std::runtime_error(std::string(quality) + " is not linked into this player. Call " + stage + "(game) in CMakeLists.txt and build it again");
     return make();
 }
 

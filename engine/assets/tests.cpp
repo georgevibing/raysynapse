@@ -647,7 +647,7 @@ void verifyStreamPack(const std::filesystem::path& directory) {
         std::vector<uint32_t> words;
         require(pollRead(*t0.finer->source, t0.finer->away[0].at, t0.finer->away[0].words, words) ==
                         Source::State::failed &&
-                    t0.finer->source->error().find("Missing or changed texture pack") != std::string::npos,
+                    t0.finer->source->error().find("was changed, moved or deleted after it was opened") != std::string::npos,
                 "Same-size same-timestamp path replacement must fail streaming read");
         require(t0.bytes == keptTail, "Failed replacement read must preserve resident tail");
     }

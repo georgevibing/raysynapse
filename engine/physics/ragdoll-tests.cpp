@@ -1,4 +1,4 @@
-// A person of 15 bones who walks, is hit, falls and gets up.
+// A humanoid with 15 bones: walking, hits, falls and getting up.
 #include "ragdoll.hpp"
 
 #include <chrono>
@@ -272,6 +272,55 @@ void flinches() {
     check(doll.state() == Ragdoll::State::playing, "It never fell");
     std::printf("  Flinches by %.2f, turns at most %.2f in a frame\n", double(moved), double(jump));
 }
+void blows() {
+    // The limb takes the whole impulse, and the joints hold the figure together.
+    float moved[2]{};
+    for (const int i : {0, 1}) {
+        auto world = ground();
+        Ragdoll doll(world, figure().rig, parts(), stand({0, 0, 0}));
+        const auto chest = doll.body(1);
+        const auto before = world.velocity(chest);
+        check(doll.hit(chest, {0, 0, i ? -300.f : -100.f}, world.centre(chest)), "The chest is hit");
+        moved[i] = glm::length(world.velocity(chest) - before);
+        Health health;
+        for (int step = 0; step < 60; ++step)
+            world.update(frame), doll.update(frame), look(health, world, doll);
+        check(health.gap < .1f, "It stays in one piece: " + std::to_string(health.gap));
+    }
+    check(std::abs(moved[1] / moved[0] - 3) < .1f, "Three times the blow, three times the speed: " + std::to_string(moved[0]) + " and " + std::to_string(moved[1]));
+
+    { // A punch on the lightest limb does not pull its joint open.
+        auto world = ground();
+        Ragdoll doll(world, figure().rig, parts(), stand({0, 0, 0}));
+        std::size_t lightest = 1;
+        for (std::size_t i = 1; i < parts().size(); ++i)
+            if (parts()[i].share < parts()[lightest].share)
+                lightest = i;
+        check(doll.hit(doll.body(lightest), {0, 0, -30}, world.centre(doll.body(lightest))), "The lightest limb is hit");
+        Health health;
+        for (int step = 0; step < 60; ++step)
+            world.update(frame), doll.update(frame), look(health, world, doll);
+        check(health.gap < .1f, "Its joint holds a punch: " + std::to_string(health.gap));
+    }
+
+    // Without gravity a leg swings on only if its joints have no friction.
+    float angle[2]{};
+    for (const int i : {0, 1}) {
+        World space({.gravity = {0, 0, 0}});
+        Ragdoll doll(space, figure().rig, parts(), stand({0, 0, 0}), {.stiff = i ? RagdollSettings{}.stiff : 0});
+        doll.limp();
+        std::size_t shin = 0;
+        for (std::size_t k = 0; k < parts().size(); ++k)
+            if (parts()[k].name == "Shin.L")
+                shin = k;
+        doll.hit(doll.body(shin), {0, 0, -1}, space.exact(doll.body(shin)) * vec3(0, -.35f, 0));
+        for (int step = 0; step < 90; ++step)
+            space.update(frame), doll.update(frame);
+        const auto bent = doll_detail::shortest(glm::conjugate(space.exact(doll.body(std::size_t(parts()[shin].parent))).turn) * space.exact(doll.body(shin)).turn);
+        angle[i] = 2 * std::acos(std::min(1.f, bent.w));
+    }
+    check(angle[0] > .5f && angle[1] < .5f * angle[0], "Friction stops a knee without gravity: " + std::to_string(angle[1]) + " beside " + std::to_string(angle[0]));
+}
 void rises() {
     auto world = ground();
     Ragdoll doll(world, figure().rig, parts(), glm::rotate(stand({3, 0, 1}), .7f, vec3(0, 1, 0)));
@@ -326,8 +375,8 @@ void same() {
     check(world.stats().bodies == 1 + parts().size(), "And there when it does");
 }
 void shifts() {
-    // Two worlds in which the same happens, and one of them moves. How a fall ends hangs on the last bit, so this compares
-    // the moment and the next step: in the air, on the way down and at rest.
+    // Two identical worlds, one of them moved with World::shift. The end of a fall depends on the last bit, so the
+    // states are compared one step after the shift: in the air, during the fall and at rest.
     const vec3 by{-512, 32, 256};
     for (const int wait : {15, 60, 120, 300}) {
         struct One {
@@ -440,7 +489,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {limits, follows, falls, thrown, flinches, rises, same, shifts, goesBack})
+    for (const auto test : {limits, follows, falls, thrown, flinches, blows, rises, same, shifts, goesBack})
         try {
             test();
         } catch (const std::exception& error) {

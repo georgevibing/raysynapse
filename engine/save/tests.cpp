@@ -1,4 +1,4 @@
-// What the game's own types become when they are saved and loaded, and what damaged data does.
+// Serialization of application types, and behaviour for damaged data.
 #include "fields.hpp"
 #include "pack.hpp"
 
@@ -126,7 +126,7 @@ void everyType() {
     CHECK(Value(glm::vec3(1, 2, 3)).get<glm::vec3>() == glm::vec3(1, 2, 3) && Value(300).get<std::uint8_t>(7) == 7 && Value(2.f).get<int>() == 2);
 }
 
-// ---- An update of the game ----
+// ---- Versions ----
 struct Old {
     int hp = 80, coins = 3, gone = 5;
     float kmh = 36;
@@ -174,7 +174,7 @@ void updates() {
     CHECK(unpack(pack(newer), kept, &problems) && problems.size() == 1 && problems[0].contains("newer"));
 }
 
-// ---- Objects that know each other ----
+// ---- Pointers between objects ----
 struct Node {
     std::string name;
     Node* other = nullptr;
@@ -240,7 +240,7 @@ void pointers() {
     use = &both;
 }
 
-// ---- Objects that stay where they are, and simple memory ----
+// ---- Objects that are not movable, and raw memory ----
 struct World {
     explicit World(int size) : heights(std::size_t(size)) {}
     World(const World&) = delete;
@@ -263,7 +263,7 @@ void inPlace() {
     CHECK(!unpack(std::span(bytes).first(bytes.size() - 3), other) && other.heights == world.heights);
 }
 
-// ---- What changed ----
+// ---- Differences ----
 struct Door {
     int id = 0;
     bool open = false;
@@ -293,7 +293,7 @@ void differences() {
     const auto small = changes(from, Value(now));
     CHECK(pack(small).size() < 200 && changed(from, small) == Value(now));
     CHECK(!changes(from, from) && changed(from, Value()) == from && changed(from, changes(from, Value(3))) == Value(3));
-    // The next version of the level has no door 40 and one more. What the player did to the others stays.
+    // The next version of the level has no door 40 and one new door. Changes to the other doors are kept.
     auto next = shipped;
     next.name = "old harbour", next.doors.erase(next.doors.begin() + 40), next.doors.push_back({6000, false, {}});
     const auto result = changed(next, small, &problems).get<Level>();
@@ -310,9 +310,9 @@ void texts() {
             std::fprintf(stderr, "%.*s gave: %s\n", int(text.size()), text.data(), problem.c_str());
         return refused && problem.contains(why);
     };
-    CHECK(bad("", "too early") && bad("{\"a\": 1,}", "in quotes") && bad("[1 2]", "comma") && bad("{\"a\" 1}", "colon") && bad("\"a", "no end"));
-    CHECK(bad("[1]]", "after the end") && bad("nope", "Unknown word") && bad("\"\\ud800\"", "Half") && bad("1e", "no number") && bad("{\n\n\"a\": ?}", "Line 3"));
-    CHECK(bad(std::string(5000, '['), "brackets"));
+    CHECK(bad("", "too early") && bad("{\"a\": 1,}", "in quotes") && bad("[1 2]", "comma") && bad("{\"a\" 1}", "colon") && bad("\"a", "closing quote"));
+    CHECK(bad("[1]]", "after the end") && bad("nope", "Unknown word") && bad("\"\\ud800\"", "Half") && bad("1e", "not a number") && bad("{\n\n\"a\": ?}", "Line 3"));
+    CHECK(bad(std::string(5000, '['), "nested too deeply"));
     CHECK(fromJson("\"\\u00e4\\ud83d\\ude00\\n\"")->get<std::string>() == "ä😀\n");
     CHECK(json(*fromJson(" { \"a\" : [ 1, -2.5, true, null, \"x\\u0001\" ], \"b\" : { } } "), 0) == "{\"a\":[1,-2.5,true,null,\"x\\u0001\"],\"b\":{}}");
     CHECK(fromJson("18446744073709551615")->get<std::uint64_t>() == UINT64_MAX && fromJson("9007199254740993")->get<std::int64_t>() == 9007199254740993);
@@ -324,7 +324,7 @@ void sums() {
     CHECK(of("Nobody inspects the spammish repetition") == 0xFBCEA83C8A378BF1);
 }
 
-// Whatever comes in, blocks come out as they were, and damaged ones are refused.
+// Blocks are restored exactly, and damaged ones are rejected.
 void blocks() {
     std::mt19937 random(7);
     for (int round = 0; round < 3000; ++round) {
@@ -347,7 +347,7 @@ void blocks() {
         }
     }
 }
-// Every cut and thousands of changed bytes: no crash, and what is refused leaves everything as it was.
+// Truncation at every byte and thousands of modified bytes: no crash, and rejected data changes nothing.
 void damage() {
     const auto bytes = pack(sample());
     for (std::size_t length = 0; length < bytes.size(); ++length) {
@@ -374,10 +374,10 @@ void damage() {
             (void)json(value), (void)changes(value, Value(1));
     }
     CHECK(loaded > 1000);
-    // A count that asks for all of the memory.
+    // A count that exceeds the data.
     Node node;
     CHECK(!unpack(std::as_bytes(std::span("\1\7\0\0\0\11\2\0\0\0\377\177\0", 13)), node));
-    // Too deep.
+    // Exceeds the nesting limit.
     auto chain = std::make_unique<Node>();
     for (int i = 0; i < 300; ++i) {
         auto next = std::make_unique<Node>();

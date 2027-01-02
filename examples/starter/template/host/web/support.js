@@ -1,5 +1,5 @@
-// Decide whether this browser can run the game before anything large downloads.
-// check() never throws. It returns { ok, adapter, device, title, steps } and the page shows the rest.
+// Checks whether this browser can run the game before anything large downloads. check() never throws. It returns
+// { ok, adapter, device, title, steps } for the page to display.
 
 const BROWSERS = 'a current Chrome or Edge on a desktop computer';
 
@@ -26,29 +26,30 @@ const MISSING = {
   other: [OPEN],
 };
 
-// Which quality to start with, from what the browser reports about the device. Nothing is
-// measured here, so the page also lets the player choose. device is { adapter, agent, memory,
-// cores, touch }: the adapter from check(), navigator.userAgent, what computer() found
-// and whether the main pointer is a finger.
+// Initial quality preset from what the browser reports about the device, without a measurement. The player can
+// override it. device is { adapter, agent, memory, cores, touch }: the adapter from check(),
+// navigator.userAgent, the result of computer() and whether the main pointer is touch.
 export function suggest(device) {
   const info = device.adapter?.info ?? {};
   const kind = family(device.agent ?? '');
   const limits = device.adapter?.limits;
   const touch = device.touch || kind === 'ios' || kind === 'android';
   const start = startTier({ fallback: info.isFallbackAdapter, limits, touch, cores: device.cores, memory: device.memory });
-  // Only fall back to the original vendor guess when texture limits are unavailable.
+  // Guess from the vendor name only when the adapter reports no texture limit.
   if (!start.unknown) return { preset: start.tier, reason: start.reason + '.' };
   const maker = `${info.vendor ?? ''} ${info.description ?? ''}`.toLowerCase();
   if (/nvidia|geforce|rtx|amd|radeon/.test(maker)) return { preset: 'high', reason: 'The browser reports NVIDIA or AMD graphics.' };
   return { preset: 'medium', reason: 'The browser does not report the adapter limits.' };
 }
 
-// The requiredLimits for a large scene: what the adapter has, up to 1 GB. Without them every device
-// gets 256 MB for a buffer and 128 MB for one that a shader reads. A limit takes no memory by itself.
-export function largeBuffers(limits) {
+// requiredLimits for large scenes and images: what the adapter has, up to what the renderer accepts. The WebGPU defaults
+// are 256 MB for a buffer, 128 MB for a storage buffer binding and 8192 pixels for each side of a texture. A limit does not
+// allocate memory.
+const LARGEST = { maxBufferSize: Infinity, maxStorageBufferBindingSize: Infinity, maxTextureDimension2D: 16384 };
+export function largeLimits(limits) {
   const wanted = {};
-  for (const name of ['maxBufferSize', 'maxStorageBufferBindingSize'])
-    if (limits?.[name] > 0) wanted[name] = Math.min(limits[name], 2 ** 30);
+  for (const [name, largest] of Object.entries(LARGEST))
+    if (limits?.[name] > 0) wanted[name] = Math.min(limits[name], largest);
   return wanted;
 }
 
@@ -56,7 +57,7 @@ export function largeBuffers(limits) {
 export async function check(env) {
   const stop = (title, ...steps) => ({ ok: false, adapter: null, title, steps });
   if (!env.gpu) {
-    // Browsers hide WebGPU on plain http, except on this computer.
+    // Browsers expose WebGPU only in a secure context: https or localhost.
     if (!env.secure) return stop('This page needs a secure address.', 'Open it with https:// at the start of the address.', 'If this is your site, turn on HTTPS at your web host.');
     return stop('This browser cannot show 3D graphics with WebGPU, which the game needs.', ...MISSING[family(env.agent ?? '')]);
   }
@@ -77,36 +78,34 @@ export async function check(env) {
   if (!adapter)
     return stop('The browser has WebGPU, but no graphics adapter is available.', 'Turn on graphics acceleration in the browser settings and restart it.',
       'Update the graphics driver.', 'On a remote desktop or virtual machine, open the page on the computer itself.');
-  // Ask for whichever compressed texture formats the adapter supports and for the buffers of a
-  // large scene, without requiring either. A device without the formats transcodes universal
-  // textures to RGBA8. One that refuses the buffers starts with the smallest ones of WebGPU. Time stamps
-  // let a profiler see how long the graphics card takes.
+  // Request the compressed texture formats that the adapter supports and the limits for large scenes and images,
+  // without requiring either. Without the formats, universal textures are transcoded to RGBA8. Without the
+  // limits, the device uses the WebGPU defaults. Timestamp queries give a profiler GPU times.
   const requiredFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'timestamp-query', 'texture-formats-tier1']
     .filter((feature) => adapter.features?.has?.(feature));
   let device = null;
-  for (const wanted of [{ requiredFeatures, requiredLimits: largeBuffers(adapter.limits) }, { requiredFeatures }, {}]) {
+  for (const wanted of [{ requiredFeatures, requiredLimits: largeLimits(adapter.limits) }, { requiredFeatures }, {}]) {
     try {
       device = await adapter.requestDevice(wanted);
     } catch {
-      // The next one asks for less. After the last this counts as no device.
+      // The next attempt asks for less. After the last attempt the device counts as unavailable.
     }
     if (device) break;
   }
   if (!device)
     return stop('The browser has WebGPU, but its graphics device did not start.', 'Close other tabs and programs that use the graphics card, then reload this page.',
       'Update the graphics driver.');
-  // A software adapter draws correctly but slowly. The game still starts.
+  // A software adapter draws correctly but slowly, so the game still starts.
   return { ok: true, adapter, device, slow: adapter.info?.isFallbackAdapter === true, title: '', steps: [] };
 }
 
-// Decide from measured frame times whether to lower the quality. The aim is 60 frames a second:
-// at most `share` of the frames may take longer than `slow` milliseconds, one and a half refreshes
-// of a 60 Hz display. Give frame() the milliseconds between two frames. After the first `warm`
-// frames it judges `count` at a time and answers { preset, median, late } when the preset misses:
-// at once when the middle frame is slow, and when two groups in a row have too many late frames.
-// Once a preset has held, three groups in a row must miss, so one busy moment changes nothing but
-// a crowd that stays or a device that grows warm does. It never raises the quality, so it cannot
-// go back and forth.
+// Decides from measured frame times whether to lower the quality. The target is 60 frames a second: at most
+// `share` of the frames may take longer than `slow` milliseconds, 1.5 refresh intervals of a 60 Hz display. Pass
+// frame() the milliseconds between two frames. After the first `warm` frames it evaluates groups of `count`
+// frames and returns { preset, median, late } when the preset misses the target: at once when the median is
+// slow, or after two consecutive groups with too many late frames. Once a preset has held, three consecutive
+// groups must miss, so that a short load spike has no effect. It never raises the quality, which rules out
+// oscillation.
 export function tuner(preset, { warm = 45, count = 90, slow = 25, share = 0.05 } = {}) {
   const order = ['low', 'medium', 'high'];
   let skip = warm, times = [], missed = 0, held = false, done = order.indexOf(preset) <= 0;
@@ -114,7 +113,7 @@ export function tuner(preset, { warm = 45, count = 90, slow = 25, share = 0.05 }
     frame(milliseconds) {
       if (done) return null;
       if (milliseconds > 250) {
-        // The tab was hidden or the renderer restarted. Start the count again.
+        // The tab was hidden or the renderer restarted. Restart the warm-up.
         skip = warm;
         times = [];
         missed = 0;
@@ -143,13 +142,23 @@ export function tuner(preset, { warm = 45, count = 90, slow = 25, share = 0.05 }
   };
 }
 
-// Resolution presets, most pixels first. A preset caps the device pixel ratio and the pixel count.
-// "high" is the size the page has always drawn, and the scripted ?smoke run keeps it.
+// Resolution presets in descending order. Each caps the device pixel ratio and the pixel count. The scripted
+// ?smoke run uses "high".
 export const TIERS = {
   high: { label: 'High', ratio: 2, pixels: 2560 * 1440 },
   medium: { label: 'Medium', ratio: 1.5, pixels: 1920 * 1080 },
   low: { label: 'Low', ratio: 1, pixels: 1280 * 720 },
 };
+
+// Whether to keep waiting for work in the background. count is the number of unfinished parts. True while it changes,
+// and for `patience` ms after the last change.
+export function progress(patience = 10000) {
+  let left = 0, since = 0;
+  return (count, now) => {
+    if (count !== left) [left, since] = [count, now];
+    return left > 0 && now - since < patience;
+  };
+}
 
 // The canvas size in pixels for a box in CSS pixels. limit is the device's maxTextureDimension2D.
 export function renderSize({ width, height, ratio = 1, tier = 'high', limit = 8192 }) {
@@ -160,13 +169,12 @@ export function renderSize({ width, height, ratio = 1, tier = 'high', limit = 81
   return { width: side(width), height: side(height) };
 }
 
-// What the browser says about the computer, as startTier() and suggest() take it. Brave hands out random numbers
-// for both, so that nobody is tracked by them. A fast computer would start low, so there they count as unknown.
+// Memory and core count as startTier() and suggest() take them. Brave randomises both values to prevent
+// fingerprinting, so they count as unknown there.
 export const computer = (navigator) => (navigator.brave ? {} : { memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency });
 
-// The preset a new player starts with, from what the device reports. Nothing here reads a
-// graphics card or browser name. limits are the adapter's, since a device
-// reports only what the page asked for. This is a starting point and measures no frame.
+// Initial preset from what the device reports, without reading a graphics card or browser name. limits are those
+// of the adapter, because a device reports only what was requested. No frame is measured.
 export function startTier({ fallback = false, limits, cores = 0, memory = 0, touch = false } = {}) {
   const texture = Number(limits?.maxTextureDimension2D) || 0, buffer = Number(limits?.maxBufferSize) || 0;
   const start = (tier, reason) => ({ tier, reason });
@@ -180,8 +188,8 @@ export function startTier({ fallback = false, limits, cores = 0, memory = 0, tou
   return start('medium', 'adapter reports baseline limits');
 }
 
-// Which preset applies. query is ?quality=, stored is the player's saved choice, auto is startTier().tier.
-// An unknown name is ignored, so an old link or a damaged save still starts the game.
+// Selects the preset. query is ?quality=, stored is the saved choice and auto is startTier().tier. Unknown names
+// are ignored, so an outdated link or a damaged save still starts the game.
 export function pickQuality({ query, stored, auto, slow, smoke = false }) {
   for (const value of [query, smoke ? null : stored]) {
     const name = value === 'full' ? 'high' : value === 'balanced' ? 'medium' : value;
@@ -195,7 +203,7 @@ export function pickQuality({ query, stored, auto, slow, smoke = false }) {
   return { mode: 'auto', tier };
 }
 
-// What the player reads, for example "Automatic: Medium, 1920 × 1080".
+// Label for the player, for example "Automatic: Medium, 1920 × 1080".
 export function qualityLabel({ mode, tier, width, height }) {
   const who = mode === 'auto' ? 'Automatic' : mode === 'manual' ? 'Manual' : 'Fixed';
   return `${who}: ${(TIERS[tier] ?? TIERS.high).label}, ${width} × ${height}`;

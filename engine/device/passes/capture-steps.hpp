@@ -5,50 +5,50 @@
 #include "scene-steps.hpp"
 #include "visibility.hpp"
 
-// The step of frame-order.hpp that a trace for reflections starts from, and the trace.
+// The capture of surface attributes for reflections, and the trace. See frame-order.hpp.
 namespace engine::gpu::passes::scene {
 
-// What differs between the adapters in surfaces(), by name.
+// Differences between the backends in surfaces(), by name.
 struct Capture {
-    // The draws fall into those that need a depth alone and those that a trace starts from. See material::Front. Vulkan has
-    // the programs for it too, but nobody has measured it there yet.
+    // Draws are split into those that only need depth and those that a trace starts from. See material::Front. Not enabled
+    // on Vulkan, although its programs exist.
     bool parts = false;
-    bool always = false; // Their depth goes first whatever the size of the triangles. See Front::prepare.
-    bool covers = false; // material::separateDepth() holds, so the camera may go on with this depth.
-    bool points = false; // Light points will stand on it. They need the depth of their surface alone.
-    // The depth here is not that of the camera. It starts empty, and nobody reads it later: on Vulkan the first depth of the
-    // view comes after this step and clears it.
+    bool always = false; // Always use a depth prepass, independent of triangle size. See Front::prepare.
+    bool covers = false; // material::separateDepth() holds, so the camera can continue with this depth.
+    bool points = false; // Light points are placed on it. They need the depth of their surface only.
+    // This step uses a separate depth, which starts empty and is not read later. On Vulkan the first depth of the view
+    // follows this step and clears it.
     bool apart = false;
-    // The object test of this view and the second look at its clusters come later. So every object draws, with the clusters
-    // of the first look. See frame::captureLeads. Nobody has measured the other order on Vulkan yet.
+    // The object test of this view and its second cluster round come later, so every object is drawn, with the clusters of
+    // the first round. See frame::captureLeads.
     bool early = false;
-    // The surfaces have their place below the mirrored view and share its pass, with a depth that is not the camera's. It
-    // saves a pass where a view can do that. See JoinsPlaces.
+    // The surfaces are stored below the mirrored view and share its pass, with a separate depth. Saves a pass where a view
+    // supports it. See JoinsPlaces.
     bool joined = false;
-    // Surfaces that write their depth here end before the light too, not only those of `parts`. In a browser that would
-    // compile more programs, and nobody has measured it there yet.
+    // Surfaces that write their depth here also end before lighting, not only those of `parts`. In WebGPU this requires
+    // more programs and is not enabled.
     bool brief = false;
-    // Whose depth goes first in the mirrored view, and in front among the surfaces that the plan of `parts` leaves without
-    // one. It spares the light of what is hidden. Only Direct3D 12 does it, and nobody has measured the others with it yet.
+    // Depth prepass in the mirrored view, and for front surfaces that the plan of `parts` leaves without one. Avoids
+    // shading hidden surfaces. Enabled on Direct3D 12 only.
     Ahead mirror = Ahead::none, front = Ahead::none;
 };
 
-// The surfaces that a trace for reflections starts from: the mirrored view with its light, and then what stands in front of
-// the camera. `ordinary` are the opaque draws without thin pieces, and `sky(to)` draws behind the mirrored view.
-// Returns what the camera depth holds afterwards, or `none` where this left it alone.
+// The surfaces that a reflection trace starts from: the mirrored view with lighting, then the front surfaces of the camera.
+// `ordinary`: opaque draws without thin parts. `sky(to)` draws the background of the mirrored view. Returns what the camera
+// depth contains afterwards, or `none` if it was not changed.
 template<SceneView View, class Holes, class Live, class Packet, class Sky>
 [[nodiscard]] mixed::Producer surfaces(View& view, const Shaders& shaders, Solids<Holes, Live> solids, const mixed::Recording& camera, const Packet& packet,
                                        Draws ordinary, std::span<const render::Draw> triangles, detail::ReceiverDraws& parts, visibility::Rounds& rounds,
                                        const Capture& has, Sky&& sky) {
     using rhi::Look;
     constexpr Shading lit{}, traced{Look::record, Look::recordBehind};
-    solids.inspect = false; // A reflection shows the surfaces, whatever the camera counts.
+    solids.inspect = false; // Reflections show shaded surfaces, also if the camera counts layers.
     const bool mirrored = packet.mirror.index != UINT32_MAX, some = packet.captureFront();
     const auto list = [&](auto& to, Draws ids, Ahead ahead, const Shading& with) {
         if (ahead == Ahead::cuts || ahead == Ahead::plane)
             depth(view, to, solids, ids, ahead, true);
         shaders.runs(ids, [&](Draws run, const material::Program& shader) {
-            // A browser has such a program for lobes only where their depth is there. So that goes first.
+            // WebGPU has this program for materials with lobes only with an existing depth, so a depth prepass comes first.
             if (with.whole != Look::record || !shader.lobed || view.programs(Look::record, shader, run))
                 return shade(view, to, solids, shader, run, ahead, nullptr, with);
             if (ahead != Ahead::all)
@@ -58,7 +58,7 @@ template<SceneView View, class Holes, class Live, class Packet, class Sky>
     };
     if (mirrored) {
         auto& to = view.open({.label = has.joined ? "Mirror and front surfaces" : "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}});
-        // Nothing hides or stands for a draw in the mirror, which has a list of its own.
+        // The mirrored view has its own list, without occlusion culling or clusters.
         rounds.leave();
         list(to, packet.mirrorDraws, has.mirror, lit);
         rounds.camera();
@@ -97,8 +97,8 @@ template<SceneView View, class Holes, class Live, class Packet, class Sky>
         } else
             throw std::logic_error("The mirrored view has no place beside it");
     }
-    // The camera pass starts with the same depth, unless a blended surface or a thin one adds to it. Where nothing draws,
-    // the depth that was there stays. Glass is no exception: its program leaves no pixel in this step, so it is in no depth.
+    // The camera pass can start with the same depth, unless a blended or thin surface adds to it. If nothing is drawn, the
+    // existing depth stays valid. Glass does not matter, because its program discards every pixel in this step.
     const bool keeps = !has.apart && (some ? solids.surfaces.covers(has.covers, packet.opaque, ordinary, packet.panes) : camera.hasDepth());
     auto& to = view.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {!has.apart && camera.hasDepth(), keeps}});
     if (some)
@@ -106,12 +106,12 @@ template<SceneView View, class Holes, class Live, class Packet, class Sky>
     view.close();
     if (!some || has.apart)
         return mixed::Producer::none;
-    // A light point needs the depth of its surface alone, which a whole draw does not leave.
+    // A light point needs the depth of its surface only, which a whole draw does not provide.
     return (!has.points || parts.whole.empty()) && keeps ? mixed::Producer::reflection : mixed::Producer::partial;
 }
 
-// What those surfaces reflect. `kept` is what the trace has of this view, and `turn` the history that this frame writes. In a
-// frame with a mirrored view `mirror(loans)` lends that one too.
+// Traces those surfaces. `kept`: state of the trace for this view. `turn`: index of the history that this frame writes. In
+// a frame with a mirrored view `mirror(loans)` adds its images.
 template<RunsEffects View, class Trace, class Now, class Packet, class Effects, class Mirror>
 void reflections(View& view, const Trace& pass, typename Trace::View& kept, const Now& now, const Packet& packet, const Effects& effects, unsigned turn,
                  Mirror&& mirror) {

@@ -17,10 +17,10 @@ struct Surface {
     glm::vec4 base{1};     // Linear reflectance and opacity.
     glm::vec3 emissive{0}; // Linear radiance.
     float roughness = 1, metallic = 0, normalScale = 1, coat = 0;
-    // The stock brush, drawn the same with and without gpu::Quality::lobes. A brush above 0
-    // replaces glTF anisotropy (render::MaterialLobes::anisotropy), which is not a library
-    // setting and otherwise stays as imported.
-    float anisotropy = 0, rotation = 0; // Radians about the shading normal.
+    // Anisotropic highlight along `rotation`, independent of gpu::Quality::lobes. A value above 0 replaces the glTF
+    // anisotropy (render::MaterialLobes::anisotropy). That one is not a library setting and otherwise stays as
+    // imported.
+    float anisotropy = 0, rotation = 0; // Angle in radians about the shading normal.
     Alpha alpha = Alpha::opaque;
     float cutoff = .5f;
     bool doubleSided = false, unlit = false;
@@ -33,22 +33,23 @@ struct Surface {
     glm::vec3 sheenColour{0};
     float sheenRoughness = 0, specular = 1;
     glm::vec3 specularColour{1};
-    // Roughness of the clear coat, or -1 to follow `roughness`. Set it for a smooth coat over a rough
-    // or bumpy base. The maps of an imported coat stay while it has its own roughness.
+    // Roughness of the clear coat, or -1 to use `roughness`. Set it for a smooth coat over a rough or bumpy base.
+    // Textures of an imported coat are used only with a separate coat roughness.
     float coatRoughness = -1;
-    // Skin, wax and marble: the share of diffuse light that spreads below the surface, and how many
-    // metres red, green and blue spread. `thickness` lets light through from behind. The scatter map
-    // of a material stays while it scatters.
+    // Subsurface scattering for skin, wax and marble: the scattered share of the diffuse light, and the distance in
+    // metres for red, green and blue. `thickness` adds transmission from behind. The scatter texture of a material is
+    // used only while `scatter` is above 0.
     float scatter = 0;
     glm::vec3 scatterDistance{.001f};
-    // An eye, as render::MaterialLobes: the radius of the iris in the texture turns it on. The lengths
-    // after it count in radii of the iris.
+    // Eye, see render::MaterialLobes. `iris` is the radius of the iris in texture coordinates. Values above 0 enable
+    // it. The following lengths are in iris radii.
     float iris = 0;
     glm::vec2 irisCentre{.5f};
     float irisDepth = .61f;
     glm::vec3 corneaShape{.3817f, .0356f, .0401f};
     float pupilPainted = .35f, pupil = 0, limbus = .1f;
-    // Hair, as render::MaterialLobes: the metres in which straight light falls to a third turn it on.
+    // Hair, see render::MaterialLobes. `hair` is the distance in metres over which direct light falls to about a third.
+    // Values above 0 enable it.
     float hair = 0, hairAcross = .3f, hairTilt = .035f, hairRotation = 0;
     bool operator==(const Surface&) const = default;
 };
@@ -110,7 +111,8 @@ class Policy : public render::ScenePolicy {
         glm::vec2 axis{};
         float strength = 0, rotation = 0, cutoff = .5f;
         bool unlit = false, masked = false;
-        // Maps of a coat and of skin, kept while the material does without them, so an undo brings them back.
+        // Coat and scatter textures of the source material. Kept while the surface does not use them, so that undo
+        // restores them.
         std::array<int, 3> coatMaps{-1, -1, -1};
         float coatNormalScale = 1;
         int scatterMap = -1;
@@ -151,7 +153,8 @@ class Policy : public render::ScenePolicy {
     void begin(const render::FrameView&, const render::Frustum&) const { checkTopology(); }
     void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
         const auto& data = extra[source.draws[id].material];
-        // A slot without the brush keeps glTF anisotropy from Material::lobes, and hair its strands.
+        // Without the library anisotropy, the glTF anisotropy and the strand direction of hair in Material::lobes
+        // apply.
         if (!(material.lobes.hair > 0) && (data.axis != glm::vec2(0) || !(material.lobes.anisotropy > 0))) {
             style.detail.x = data.axis.x;
             style.detail.y = data.axis.y;

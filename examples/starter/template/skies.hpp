@@ -1,9 +1,9 @@
 #pragma once
-// Seventeen skies with their weather, ready to use and yours to change. Turn the open sky on first (docs/open-sky.md in
-// the RaySynapse repository), and Quality::weather for what falls near the camera (docs/rain-and-snow.md). Each frame:
+// Seventeen sky and weather presets. They need the open sky (docs/open-sky.md in the RaySynapse repository) and, for
+// precipitation near the camera, Quality::weather (docs/rain-and-snow.md). Each frame:
 //   const auto now = skies::blend(skies::fairWeather(), skies::downpour(), t); // t from 0 to 1 over 20 s or more
 //   skies::show(now, fx, engine::render::SkyTier::medium, seconds);
-// Lengths are metres, rain is millimetres an hour, wind is metres a second toward world X and Z.
+// Lengths are in metres, precipitation in mm/h and wind in m/s toward world X and Z.
 #include <engine/render/sky-blend.hpp>
 #include <engine/render/weather-sky.hpp>
 
@@ -17,32 +17,32 @@ namespace render = engine::render;
 struct State {
     render::OpenSky sky;
     render::Weather weather;
-    render::GroundWater ground; // Of ground that has had this weather for a while.
-    // For automatic exposure (docs/exposure.md), in photographic stops: +1 is twice as bright. `stops` is its compensation
-    // and keeps snow white, which a meter takes for grey. `darkest` is its minimum, in EV100: the meter goes no farther,
-    // so a night stays dark. They fit the finish of this starter. Add what your own scene needs.
+    render::GroundWater ground; // The ground after this weather has lasted for a while.
+    // Automatic exposure (docs/exposure.md) in photographic stops: +1 doubles the brightness. `stops` is the
+    // compensation, which keeps snow white instead of middle grey. `darkest` is the lower limit of the meter in EV100,
+    // which keeps nights dark. Both are tuned for the tone mapping of the starter.
     float stops = 0, darkest = -6;
 };
 
-// Degrees above the horizon, and around from -Z toward +X.
+// Unit vector from the elevation above the horizon and the azimuth from -Z toward +X, both in degrees.
 inline glm::vec3 toward(float height, float around) {
     const float up = glm::radians(height), turn = glm::radians(around);
     return {std::cos(up) * std::sin(turn), std::sin(up), -std::cos(up) * std::cos(turn)};
 }
-// Adds the clouds that rain and snow need. Blend only what has been through here.
+// Adds the clouds that rain and snow need. blend() expects states that this function returned.
 inline State finished(State s) {
     s.sky = render::weatherSky(s.sky, s.weather, s.ground);
     return s;
 }
 
-// Open worlds, flying, sport: the view goes as far as it can.
+// Cloudless day with a clear view into the distance.
 inline State clearDay() {
     State s;
     s.sky.sun = toward(48, 115);
     s.stops = 1.7f;
     return finished(s);
 }
-// The day to start with. For exploring, towns and farms.
+// Day with scattered low clouds. The default choice.
 inline State fairWeather() {
     State s;
     s.sky.sun = toward(42, 110);
@@ -52,7 +52,7 @@ inline State fairWeather() {
     s.stops = 1.8f;
     return finished(s);
 }
-// Summer heat and adventure. Big clouds say that something is coming.
+// Towering cumulus clouds in warm weather.
 inline State towers() {
     State s;
     s.sky.sun = toward(33, 105);
@@ -61,7 +61,7 @@ inline State towers() {
     s.stops = 1.8f;
     return finished(s);
 }
-// The way home, the end of a chapter.
+// Low sun under broken clouds.
 inline State brokenEvening() {
     State s;
     s.sky.sun = toward(5, 25);
@@ -71,7 +71,7 @@ inline State brokenEvening() {
     s.stops = 1.3f;
     return finished(s);
 }
-// Soft light without hard shadows. For cities, stealth and calm scenes.
+// Closed cloud layer: diffuse light without hard shadows.
 inline State overcast() {
     State s;
     s.sky.sun = toward(35, 60);
@@ -80,41 +80,40 @@ inline State overcast() {
     s.stops = 1.9f;
     return finished(s);
 }
-// Things turn for the better. Look away from the sun for the rainbow.
+// Light rain with a low sun. A rainbow appears opposite the sun.
 inline State sunShower() {
     State s;
     s.sky.sun = toward(15, 180);
     s.sky.clouds.cover = .4f, s.sky.clouds.thickness = 2500, s.sky.clouds.size = 1;
-    s.sky.clouds.rain = 15; // Below the widest clouds. What falls around the camera is in `weather`.
+    s.sky.clouds.rain = 15; // Rain below the widest clouds. Precipitation around the camera is in `weather`.
     s.weather = {.temperature = 15, .humidity = .7f, .visibility = 80000, .precipitation = .6f, .wind = {5, 2}};
     s.ground = {.wetness = .7f, .puddles = .3f};
     s.stops = 1.7f;
     return finished(s);
 }
-// Chases, escapes, bad news. It hides what is far.
+// Heavy rain that hides distant objects.
 inline State downpour() {
     State s;
     s.sky.sun = toward(35, 60);
     s.sky.clouds.height = 400, s.sky.clouds.heaps = .2f, s.sky.clouds.ragged = 1, s.sky.clouds.thickness = 6000;
-    s.sky.look.cloudContrast = .08f; // Lighter and darker places in a closed layer.
+    s.sky.look.cloudContrast = .08f; // Brightness variation within a closed layer.
     s.weather = {.temperature = 14, .humidity = .9f, .visibility = 60000, .precipitation = 15, .wind = {7, 2}, .gustiness = .3f};
     s.ground = {.wetness = 1, .puddles = 1};
     s.stops = .9f;
     return finished(s);
 }
-// A threat far off, for sailing or before a great fight. The storm stands 26 km from the middle of the world toward -Z, and
-// its anvil blows across the view. Move storms[0] to where your player looks. To bring it, turn the wind toward the player
-// and blend to a downpour when it arrives.
+// Distant thunderstorm, 26 km from the world origin toward -Z, with its anvil across the view. storms[0] holds its
+// position. To let it arrive, turn the wind toward the player and blend to downpour().
 inline State thunderstorm() {
     State s;
     s.sky.sun = toward(10, 120);
-    s.sky.clouds.cover = .12f, s.sky.clouds.thickness = 900, s.sky.clouds.size = .3f; // More of them would hide the storm.
+    s.sky.clouds.cover = .12f, s.sky.clouds.thickness = 900, s.sky.clouds.size = .3f; // Little cover, to show the storm.
     s.sky.clouds.storms[0] = {.x = -7500, .z = -25000, .radius = 6000, .age = .6f, .anvil = 50000, .rain = 60, .flashes = 8};
     s.weather = {.temperature = 19, .humidity = .7f, .visibility = 60000, .wind = {9, -3}, .gustiness = .35f};
     s.stops = 1.4f;
     return finished(s);
 }
-// The same storm just after sunset: its tower and its anvil still stand in the sun, and the land lies in blue shade.
+// thunderstorm() just after sunset: the tower and the anvil are sunlit, the land is in shade.
 inline State stormAtDusk() {
     State s;
     s.sky.sun = toward(-.5f, 230);
@@ -124,7 +123,7 @@ inline State stormAtDusk() {
     s.stops = 1;
     return finished(s);
 }
-// Quiet winter: villages, holidays, tracks in fresh snow.
+// Light snowfall on snow-covered ground.
 inline State snowfall() {
     State s;
     s.sky.sun = toward(18, 60);
@@ -135,7 +134,7 @@ inline State snowfall() {
     s.stops = 1.2f + render::weather::snowExposure(s.ground);
     return finished(s);
 }
-// Survival. Nobody sees farther than a few hundred metres.
+// Snowstorm with a visibility of a few hundred metres.
 inline State blizzard() {
     State s;
     s.sky.sun = toward(15, 60);
@@ -144,19 +143,18 @@ inline State blizzard() {
     s.stops = 1.6f + render::weather::snowExposure(s.ground);
     return finished(s);
 }
-// Secrets and beginnings: hunting, fishing, old ruins. `ground` is the world Y of the meadow or the water that the mist
-// lies on.
+// Shallow fog at sunrise. `ground` is the world Y of the meadow or the water below the fog.
 inline State mistAtDawn(float ground = 0) {
     State s;
     s.sky.sun = toward(3, 40);
     s.sky.highClouds.cirrus = .25f;
-    s.sky.air.hazeSize = 4; // Mist has large droplets, which glow far around the sun.
+    s.sky.air.hazeSize = 4; // Large droplets scatter mostly forward and glow around the sun.
     s.weather = {.temperature = 6, .humidity = .97f, .visibility = 6000, .fog = .015f, .fogTop = ground + 3, .fogFalloff = 2, .wind = {.6f, .2f}, .gustiness = .1f};
     s.ground = {.wetness = .3f}; // Dew.
     s.stops = 1.1f;
     return finished(s);
 }
-// Deserts, races, a world after its end. The sun is a pale disc and hills are flat shapes. Five times the dust hides them.
+// Dust storm: a pale sun disc and hills without shading. Five times the dust hides the hills.
 inline State dust() {
     State s;
     s.sky.sun = toward(20, 12);
@@ -165,22 +163,22 @@ inline State dust() {
     s.stops = 1.5f;
     return finished(s);
 }
-// Eyes lose colours in the dark and what is left looks blue. This goes farther than nature, as films do.
+// Blue shift of night vision (Purkinje effect), exaggerated as in films.
 inline render::SkyLook blueNight() {
     return {.nightColor = {.4f, 1, 1.45f}, .nightVision = .8f, .nightLight = 3, .galaxy = 3};
 }
-// Camp fires, stars, a quiet talk. Lamps and windows stand out.
+// Moonless night with a strong blue grade, in which lamps and windows stand out.
 inline State deepBlueNight() {
     State s;
-    s.sky.sun = toward(-40, 60), s.sky.moon = toward(-30, 240); // No moon. The milky way stands in the south.
-    s.sky.starTurn = 4.9f, s.sky.stars = 6;
+    s.sky.sun = toward(-40, 60), s.sky.moon = toward(-30, 240); // Both below the horizon.
+    s.sky.starTurn = 4.9f, s.sky.stars = 6; // The Milky Way is in the south.
     s.sky.look = blueNight();
     s.sky.air.visibility = 150000;
     s.weather.temperature = 8;
     s.darkest = -9.1f;
     return finished(s);
 }
-// A dark place far from any town, as a photographer shows it. For space, wonder and quiet endings.
+// Moonless night with a bright Milky Way, as in a long-exposure photograph.
 inline State brightGalaxy() {
     State s;
     s.sky.sun = toward(-40, 60), s.sky.moon = toward(-30, 240);
@@ -191,10 +189,10 @@ inline State brightGalaxy() {
     s.darkest = -9.1f;
     return finished(s);
 }
-// Stealth and ghosts, with enough light to play by.
+// Full moon with scattered clouds, bright enough for play.
 inline State moonlitClouds() {
     State s;
-    s.sky.sun = toward(-40, 160), s.sky.moon = toward(35, 340); // Opposite each other: a full moon.
+    s.sky.sun = toward(-40, 160), s.sky.moon = toward(35, 340); // Opposite directions give a full moon.
     s.sky.stars = 6;
     s.sky.clouds.cover = .4f, s.sky.clouds.thickness = 700;
     s.sky.look = blueNight();
@@ -202,7 +200,7 @@ inline State moonlitClouds() {
     s.darkest = -5.8f;
     return finished(s);
 }
-// A title screen, a farewell, the last picture.
+// High clouds lit from below, just after sunset.
 inline State highCloudsAtSunset() {
     State s;
     s.sky.sun = toward(-1.5f, 15);
@@ -212,7 +210,7 @@ inline State highCloudsAtSunset() {
     return finished(s);
 }
 
-// For a menu, or to try them one after the other.
+// Every preset by name, for a menu.
 struct Named {
     const char* name;
     State (*make)();
@@ -222,52 +220,52 @@ inline constexpr std::array<Named, 17> all{{{"clear day", clearDay}, {"fair weat
     {"mist at dawn", [] { return mistAtDawn(); }}, {"dust", dust}, {"deep blue night", deepBlueNight}, {"moonlit clouds", moonlitClouds},
     {"high clouds at sunset", highCloudsAtSunset}, {"bright galaxy", brightGalaxy}, {"storm at dusk", stormAtDusk}}};
 
-// From 0 to 1 without a jerk at either end.
+// Smoothstep: zero slope at 0 and 1.
 inline float smooth(float x) {
     x = std::clamp(x, 0.f, 1.f);
     return x * x * (3 - 2 * x);
 }
-// Of the sun above the horizon, in degrees.
+// Elevation of the sun above the horizon in degrees.
 inline float height(const render::OpenSky& sky) { return glm::degrees(std::asin(glm::normalize(sky.sun).y)); }
-// How far the sun is on its way from night to day: 0 from 8 degrees below the horizon, 1 above it.
+// Progress from night to day: 0 with the sun 8 degrees or more below the horizon, 1 with the sun above it.
 inline float dawn(const render::OpenSky& sky) { return smooth(1 + height(sky) / 8); }
 
-// From any of them to any other. Rain begins a little after the middle of the change and stops before its clouds are
-// gone. For a change that the player lives through, take 20 seconds or more and let the ground follow by itself:
-// ground = render::weather::settle(ground, now.weather, step).
+// Interpolates two states. Rain starts after the middle of the change and stops before its clouds are gone. For a
+// change during play take at least 20 seconds and let the ground settle by itself: ground =
+// render::weather::settle(ground, now.weather, step).
 inline State blend(const State& a, const State& b, float t) {
     const auto part = [t](float from, float to) { return std::clamp((t - from) / (to - from), 0.f, 1.f); };
     const float more = b.weather.precipitation - a.weather.precipitation;
-    // The sky itself makes clouds go over evenly, so their share has no ease.
+    // render::blend() already changes the clouds evenly, so this share stays linear.
     const float sky = more > 0 ? part(0, .85f) : more < 0 ? part(.15f, 1) : part(0, 1);
     const float step = more > 0 ? part(.55f, 1) : more < 0 ? part(0, .45f) : part(0, 1), weather = step * step * (3 - 2 * step);
     State s;
     s.sky = render::blend(a.sky, b.sky, sky);
-    // Between night and day the moon keeps its place, and with it its phase, while the sun is down. It moves by day, when
-    // nobody misses its light.
+    // Across sunrise or sunset the moon keeps its direction, and so its phase, while the sun is down. It moves by day,
+    // when its light is negligible.
     if (const float ha = height(a.sky), hb = height(b.sky); (ha > 0) != (hb > 0))
         s.sky.moon = render::blend(a.sky, b.sky, hb > 0 ? smooth(height(s.sky) / hb) : 1 - smooth(height(s.sky) / ha)).moon;
     s.weather = render::weather::blend(a.weather, b.weather, weather);
     s.ground = {std::lerp(a.ground.wetness, b.ground.wetness, weather), std::lerp(a.ground.puddles, b.ground.puddles, weather),
                 std::lerp(a.ground.snowWater, b.ground.snowWater, weather), std::lerp(a.ground.dustCover, b.ground.dustCover, weather)};
-    // Eyes that see at night go on doing so until dawn is bright enough. By time alone the last of a night would be black.
+    // The night exposure limit follows the height of the sun, not time. Otherwise the end of a night would be black.
     const float from = dawn(a.sky), way = dawn(b.sky) - from, light = std::abs(way) > .01f ? std::clamp((dawn(s.sky) - from) / way, 0.f, 1.f) : sky;
     s.stops = std::lerp(a.stops, b.stops, sky), s.darkest = std::lerp(a.darkest, b.darkest, light);
     return s;
 }
 
-// A real night is a million times darker than a day: too dark for the meter, and any lamp of your game would outshine it.
-// This makes it 3000 times brighter, more and more while the sun goes from 3 to 8 degrees below the horizon. There dusk is
-// about as bright, so one takes over from the other. The renderer lets `nightLight` in only from 6 to 13 degrees, and
-// `late` makes up for that.
+// A real night is about a million times darker than a day: too dark for the meter, and any lamp of a scene outshines it.
+// This raises the light of the night by up to 2^11.5 (about 3000), growing while the sun goes from 3 to 8 degrees below
+// the horizon, where dusk has a similar brightness. The renderer fades `nightLight` in between 6 and 13 degrees; `late`
+// compensates for that.
 inline void liftNight(render::OpenSky& sky) {
     const float up = glm::normalize(sky.sun).y, lift = smooth((-height(sky) - 3) / 5), times = std::exp2(11.5f * lift);
     const float late = std::lerp(1.f, 1 / std::max(.1f, smooth((-up - .1f) / .13f)), lift);
     sky.moonlight *= times, sky.stars *= times, sky.look.nightLight *= times * late;
 }
 
-// Gives a state to the effects of a frame. `seconds` is the time of your game: clouds change with it, and stand still
-// when it does. Move them with sky.driftX and driftZ, or leave both at 0 and Quality::weather does it.
+// Writes a state to the effects of a frame. `seconds` is the game time that animates the clouds. sky.driftX and
+// driftZ move them; with both at 0, Quality::weather derives the drift from the wind.
 template <class Effects>
 void show(const State& s, Effects& fx, render::SkyTier tier, double seconds) {
     fx.openSky = s.sky;

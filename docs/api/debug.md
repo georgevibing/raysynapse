@@ -6,8 +6,8 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 
 ## Free Functions, Enums and Constants
 - `enum class engine::render::ZoneKind : std::uint8_t { work, wait }`
-- `inline void engine::render::nameProfileThread(std::string_view name)` — What the current thread is called in tables and files.
-- `enum class engine::render::FrameLimit { unknown, processor, graphics, both, display }` — What keeps the frame from being shorter.
+- `inline void engine::render::nameProfileThread(std::string_view name)` — Names the current thread in tables and files.
+- `enum class engine::render::FrameLimit { unknown, processor, graphics, both, display }` — The limiting factor of the frame time.
 - `constexpr const char* engine::render::describe(FrameLimit limit) noexcept`
 - `enum class engine::render::ProfileTrack { game, threads, graphics }`
 - `enum class engine::render::LogLevel : std::uint8_t { detail, info, warning, error }`
@@ -17,53 +17,53 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `inline const char* engine::render::memoryKindName(MemoryKind kind)`
 - `enum class engine::render::MemoryHeap : std::uint8_t { unknown, device, upload, readback }` — The heap a resource was created on, independent of physical residency.
 - `inline std::string engine::render::describeBytes(std::uint64_t bytes)`
-- `inline void engine::gpu::addCommands(render::Console& console, ConsoleParts parts)` — Adds `graphics`, `memory`, `capture` and `lose-device`, and what the parts allow.
-- `enum class engine::gpu::CaptureTool { none, renderDoc, pix }` — A program that records all that the graphics card is asked to do, to look at it later step by step.
+- `inline void engine::gpu::addCommands(render::Console& console, ConsoleParts parts)` — Registers `graphics`, `memory`, `capture` and `lose-device`, plus the commands enabled by `parts`.
+- `enum class engine::gpu::CaptureTool { none, renderDoc, pix }` — External GPU frame capture tool.
 - `constexpr const char* engine::gpu::captureToolName(CaptureTool tool) noexcept`
 - `CaptureTool engine::gpu::prepareCapture()` — Direct3D can start PIX before the first Pipeline or Device.
 - `CaptureTool engine::gpu::captureTool() noexcept`
-- `CaptureAnswer engine::gpu::captureFrames(const std::filesystem::path& file, unsigned frames = 1)` — Records the next frames that the window shows.
-- `CaptureAnswer engine::gpu::beginCapture(const std::filesystem::path& file)` — Records all that is drawn between the two, for a program without a window.
+- `CaptureAnswer engine::gpu::captureFrames(const std::filesystem::path& file, unsigned frames = 1)` — Captures the next presented frames.
+- `CaptureAnswer engine::gpu::beginCapture(const std::filesystem::path& file)` — Captures all work submitted between the two calls, for a program without a window.
 - `CaptureAnswer engine::gpu::endCapture()`
 - `#elif defined(_WIN32) struct ID3D12Device`
-- `inline void engine::render::addCommands(Console& console, TimeControl& time)` — Adds `pause`, `step` and `speed`. The time control must outlive the console.
-- `inline void engine::render::addCommands(Console& console, DebugHistory& history, TimeControl& time)` — Adds `back`, `forward` and `now`. All of them must outlive the console.
-- `inline void engine::input::drive(render::TimeControl& time, Devices& devices, Key pause = Key::p, Key step = Key::n)` — Pauses the game with one key and moves it by one frame with another.
-- `inline void engine::input::drive(render::DebugHistory& history, render::TimeControl& time, Devices& devices, Key back = Key::comma, Key forward = Key::period)` — Pauses and shows an earlier frame with one key, and a later one with another.
-- `inline std::string engine::stage::describe(const Stage& stage, const Hit& hit)` — What a ray has met, in a few lines for a person: the model, the part, its triangles, material and images.
-- `inline void engine::stage::draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, glm::vec2 corner = {16, 96}, const render::DebugStyle& style = {})` — Draws a box around the copy, an arrow where it was hit and the words in a corner of the picture, in pixels.
-- `inline void engine::stage::drawJoints(render::DebugDraw& draws, Stage& stage, Object object, bool names = false, const render::DebugStyle& style = {.depth = render::DebugDepth::always})` — Lines from each joint of an animated copy to its parent, with the names if you want them.
+- `inline void engine::render::addCommands(Console& console, TimeControl& time)` — Adds the commands `pause`, `step` and `speed`. `time` must outlive the console.
+- `inline void engine::render::addCommands(Console& console, DebugHistory& history, TimeControl& time)` — Adds the commands `back`, `forward` and `now`. All three objects must outlive the console.
+- `inline void engine::input::drive(render::TimeControl& time, Devices& devices, Key pause = Key::p, Key step = Key::n)` — Toggles the pause with one key and advances by one frame with another. Ignored during text input.
+- `inline void engine::input::drive(render::DebugHistory& history, render::TimeControl& time, Devices& devices, Key back = Key::comma, Key forward = Key::period)` — Steps to an earlier and a later frame of the history.
+- `inline std::string engine::stage::describe(const Stage& stage, const Hit& hit)` — Description of a ray hit as text: the model, the part, its triangles, material and images.
+- `inline void engine::stage::draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, glm::vec2 corner = {16, 96}, const render::DebugStyle& style = {})` — Draws a box around the copy, an arrow at the hit point and the description in a corner of the picture, in pixels.
+- `inline void engine::stage::drawJoints(render::DebugDraw& draws, Stage& stage, Object object, bool names = false, const render::DebugStyle& style = {.depth = render::DebugDepth::always})` — Lines from each joint of an animated copy to its parent, with the joint names as an option.
 - `inline void engine::stage::drawBounds(render::DebugDraw& draws, const Stage& stage, const render::DebugStyle& style = {})` — A box around every visible copy, in its rest pose.
-- `inline void engine::stage::addCommands(render::Console& console, Stage& stage, std::function<std::optional<render::Ray>()> ray)` — Adds `what`, which describes the thing that the ray meets, such as the middle of the picture. The stage and all that the ray needs must outlive the console.
-- `enum class engine::render::DebugDepth : std::uint8_t { faded, tested, always }` — What happens to the part of a shape that something in the scene hides.
-- `inline void engine::render::drawLights(DebugDraw& draws, std::span<const lights::Light> all, DebugStyle style = {})` — Each lamp in its own colour: where it is, how far it reaches and the cone of a spot.
-- `inline void engine::sound::drawVoices(render::DebugDraw& draws, const Mixer& mixer, const render::DebugStyle& style = {.depth = render::DebugDepth::always})` — Every playing sound that has a place: its file, how loud it is and how far away, or why nobody hears it.
-- `enum class engine::gpu::PictureLayer { finished = 0, brightness = 1, motion = 2, depth = 3, history = 4, headroom = 5, normals = 6, textureDetail = 7, overdraw = 8, baseColor = 9, roughness = 10, metalness = 11, occlusion = 12, emission = 13, triangles = 14, facing = 15, objects = 16, textureSpace = 17, sunMaps = 18, clusters = 19, light = 32, faults = 33 }` — What a camera shows instead of the finished picture, to find out why it looks as it does.
-- `std::span<const PictureLayerName> engine::gpu::pictureLayers() noexcept` — All layers in the order in which a key should go through them.
+- `inline void engine::stage::addCommands(render::Console& console, Stage& stage, std::function<std::optional<render::Ray>()> ray)` — Adds the command `what`, which describes the surface that the ray meets, for example at the centre of the picture. The stage and everything that the ray needs must outlive the console.
+- `enum class engine::render::DebugDepth : std::uint8_t { faded, tested, always }` — How the part of a shape behind scene geometry is drawn.
+- `inline void engine::render::drawLights(DebugDraw& draws, std::span<const lights::Light> all, DebugStyle style = {})` — Draws position, range and cone of each light in its colour.
+- `inline void engine::sound::drawVoices(render::DebugDraw& draws, const Mixer& mixer, const render::DebugStyle& style = {.depth = render::DebugDepth::always})` — Draws every voice with a position: its file, level and distance, or why it is silent.
+- `enum class engine::gpu::PictureLayer { finished = 0, brightness = 1, motion = 2, depth = 3, history = 4, headroom = 5, normals = 6, textureDetail = 7, overdraw = 8, baseColor = 9, roughness = 10, metalness = 11, occlusion = 12, emission = 13, triangles = 14, facing = 15, objects = 16, textureSpace = 17, sunMaps = 18, clusters = 19, light = 32, faults = 33 }` — Diagnostic output that a camera shows instead of the finished image.
+- `std::span<const PictureLayerName> engine::gpu::pictureLayers() noexcept` — All layers in the order for cycling through them.
 - `const char* engine::gpu::pictureLayerName(PictureLayer layer) noexcept`
 - `std::optional<PictureLayer> engine::gpu::pictureLayerNamed(std::string_view name) noexcept`
 
-### `engine::render::ProfileName` — The name of a zone or a counter: a literal, or a text the Profiler keeps for you with name().
+### `engine::render::ProfileName` — The name of a zone or a counter: a string literal, or a string stored with Profiler::name().
 - `template <std::size_t N> consteval ProfileName(const char (&literal)[N])`
 - `constexpr const char* c_str() const noexcept`
 
-### `engine::render::ProfileSpan` — One finished zone.
+### `engine::render::ProfileSpan` — One completed zone.
 - `const char* name = ""`
 - `std::int64_t begin = 0`; `std::int64_t end = 0`
 - `std::uint16_t track = 0`; `std::uint16_t depth = 0`
 - `ZoneKind kind = ZoneKind::work`
 
-### `engine::render::Zone` — Times the rest of its scope, on any thread.
+### `engine::render::Zone` — Measures the remainder of its scope, on any thread.
 - `explicit Zone(ProfileName name, ZoneKind kind = ZoneKind::work)`
-- `void end() noexcept` — Ends before the scope does.
+- `void end() noexcept` — Ends the zone before the scope ends.
 
 ### `engine::render::ProfileFrame` — All times are milliseconds.
 - `std::uint64_t number = 0` — Counted from 1.
 - `double ms = 0` — From the start of this frame to the start of the next.
-- `double cpu = 0` — Without waits and without what follows the last zone of the frame.
-- `std::optional<double> gpu` — While a pass ran. Empty until it arrives, or where nothing measures it.
+- `double cpu = 0` — Without waits and without idle time after the last zone.
+- `std::optional<double> gpu` — GPU busy time. Empty until it arrives, or if it is not measured.
 - `bool hitch = false`
-- `bool skipped = false` — Marked with skip(). Left out of every summary.
+- `bool skipped = false` — Marked with skip(). Excluded from all summaries.
 
 ### `engine::render::ProfileSummary`
 - `std::size_t frames = 0`
@@ -71,19 +71,19 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `double p95 = 0`; `double p99 = 0`
 - `double worst = 0`
 - `double cpu = 0` — Average.
-- `std::optional<double> gpu` — Average of the frames that have one.
+- `std::optional<double> gpu` — Average of the frames with GPU times.
 - `double late = 0` — Share of the frames that took more than 1.5 times the target.
 - `std::size_t hitches = 0`
 - `FrameLimit limit = FrameLimit::unknown`
 
-### `engine::render::ProfileRow` — One line of the table: a zone below the zone that holds it.
+### `engine::render::ProfileRow` — One row of the table, in depth-first order of the zone hierarchy.
 - `std::string_view name`
 - `unsigned depth = 0`
 - `ZoneKind kind = ZoneKind::work`
-- `double ms = 0` — Average of a frame.
-- `double own = 0` — Without the zones inside it.
-- `double worst = 0` — Of a single frame.
-- `double calls = 0` — Average of a frame.
+- `double ms = 0` — Average per frame.
+- `double own = 0` — Excluding nested zones.
+- `double worst = 0` — Maximum in a single frame.
+- `double calls = 0` — Average per frame.
 
 ### `engine::render::ProfileCount`
 - `std::string_view name`
@@ -91,72 +91,71 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 
 ### `engine::render::ProfileHitch`
 - `std::uint64_t frame = 0`
-- `double ms = 0` — This frame, and the median of those before.
+- `double ms = 0` — This frame, and the median of the preceding frames.
 - `double usual = 0`
   - **`struct Cause`**
   - `std::string_view name`
   - `double ms = 0`; `double usual = 0`
-- `std::vector<Cause> causes` — What took longer than usual, the longest first. At most 4.
+- `std::vector<Cause> causes` — Zones with the largest increase, in descending order. At most 4.
 - `std::string why() const`
 
-### `engine::render::Profiler` — Records the last seconds in memory of a fixed size. All calls belong to the thread that draws, while zones may come from any.
+### `engine::render::Profiler` — Records recent frames in fixed-size ring buffers. All calls belong to the render thread. Zones may come from any thread.
   - **`struct Settings`**
-  - `std::size_t spans = 65536` — Zones kept, 32 bytes each. A quarter as many passes of the graphics card.
-  - `std::size_t frames = 1200` — Frames kept.
-  - `double target = 1000. / 60` — Milliseconds a frame should take.
-  - `double hitch = 2` — A frame this many times the median and the target is a hitch.
-  - `bool holdOnHitch = false` — Stop recording soon after a hitch, so trace() still has it.
+  - `std::size_t spans = 65536` — Recorded zones, 32 bytes each. GPU passes get a quarter of this number.
+  - `std::size_t frames = 1200` — Recorded frames.
+  - `double target = 1000. / 60` — Target frame time in milliseconds.
+  - `double hitch = 2` — A hitch is a frame longer than this factor times both the median and the target.
+  - `bool holdOnHitch = false` — Stop recording shortly after a hitch, to keep it in the buffers for trace().
 - `static constexpr std::size_t maxNames = 1024`
 - `static constexpr std::size_t maxHitches = 32`
-- `static constexpr std::size_t maxCounts = 32`
 - `Profiler()`; `explicit Profiler(const Settings& chosen)`
-- `void start()` — Starts again from nothing. Throws while another profiler records.
-- `void stop() noexcept` — What was recorded stays readable.
+- `void start()` — Clears all data and starts recording. Throws std::logic_error while another profiler records.
+- `void stop() noexcept` — Recorded data stays readable.
 - `bool running() const noexcept`
 - `const Settings& settings() const noexcept`
-- `void frame()` — At the start of each frame, outside every zone.; `void frame(std::chrono::steady_clock::time_point began)` — The same for a loop that knows when its frame began.
-- `void skip() noexcept` — This frame does not count: the game was paused, hidden or waited for a debugger.
-- `void count(ProfileName name, double value)` — A number of this frame, such as bodies awake.
-- `ProfileName name(std::string_view text)` — Keeps a text that is made at run time, so that a zone can have it.
-- `static Profiler* active() noexcept` — For a renderer: the profiler that records now, a ticket for the frame it records, and the passes of that frame once they are known, some frames later.
+- `void frame()` — Call at the start of each frame, outside all zones.; `void frame(std::chrono::steady_clock::time_point began)` — The same with an explicit start time.
+- `void skip() noexcept` — Excludes the current frame from summaries, for example after a pause or a breakpoint.
+- `void count(ProfileName name, double value)` — A named value of this frame.
+- `ProfileName name(std::string_view text)` — Stores a string created at run time for use as a zone name.
+- `static Profiler* active() noexcept` — Renderer interface: the active profiler, a ticket for the frame being recorded, and the GPU passes of that frame, which are added once their timestamps arrive. Tickets from an earlier recording are ignored.
 - `std::uint64_t ticket() const noexcept`
 - `void addPasses(std::uint64_t ticket, std::span<const ProfileSpan> measured)`
-- `std::optional<ProfileFrame> latest(std::size_t before = 0) const` — The newest finished frame, and those before it with 1, 2 and so on. Empty when it is no longer kept.
+- `std::optional<ProfileFrame> latest(std::size_t before = 0) const` — A completed frame, counted back from the newest (0).
 - `std::size_t kept() const noexcept`
-- `std::uint64_t lost() const noexcept` — Zones that did not fit, because a thread ended more than 8192 in one frame.
+- `std::uint64_t lost() const noexcept` — Number of zones dropped because a thread recorded more than 8192 in one frame.
 - `std::span<const ProfileHitch> hitches() const noexcept`
-- `ProfileSummary summary(std::size_t newest = 0) const` — Of the newest frames.
-- `std::vector<ProfileCount> counters(std::size_t newest = 60) const` — Average numbers of the newest frames, in the order they were first counted.
-- `std::vector<ProfileRow> rows(ProfileTrack track = ProfileTrack::game, std::size_t newest = 60) const` — The table of a track: every zone below the one that holds it, in the order they first ran.
-- `std::string trace() const` — Everything that is kept as a file for https://ui.perfetto.dev, Tracy's import tool or speedscope.
-- `std::string csv() const` — A table with a row for each frame that is kept: its times and its counters.
-- `std::string json(std::size_t newest = 0) const` — The summary, the tables, the counters and the hitches as JSON, for a script or an agent.
+- `ProfileSummary summary(std::size_t newest = 0) const` — Summary of the newest frames.
+- `std::vector<ProfileCount> counters(std::size_t newest = 60) const` — Average counter values of the newest frames, in order of first use.
+- `std::vector<ProfileRow> rows(ProfileTrack track = ProfileTrack::game, std::size_t newest = 60) const` — Zone hierarchy of a track in depth-first order, with the zones of one level in the order in which they first ran.
+- `std::string trace() const` — All stored data in the Chrome trace event format, for https://ui.perfetto.dev, the import tool of Tracy or speedscope.
+- `std::string csv() const` — All stored frames as CSV, with times and counters per frame.
+- `std::string json(std::size_t newest = 0) const` — Summary, tables, counters and hitches as JSON.
 
-### `engine::render::ProfilePanel` — The profiler on the screen: what limits the frame, the last frames as bars, the passes of the graphics card, the zones of the game and the counters. Numbers change twice a second.
-- `glm::vec2 corner{12, 12}` — Upper left, in pixels of the picture.
-- `float size = 9` — Height of a capital in pixels.
-- `unsigned passes = 10` — The longest of the graphics card, and the rest as one line. 0 hides them.
-- `unsigned zones = 14` — Lines of the game. 0 hides them.
-- `float smallest = .05f` — Milliseconds. Zones and passes below it are left out.
+### `engine::render::ProfilePanel` — On-screen profiler: the limiting factor, a frame time graph, GPU passes, zones of the game and counters. The values are updated twice per second.
+- `glm::vec2 corner{12, 12}` — Upper left, in pixels of the output.
+- `float size = 9` — Cap height in pixels.
+- `unsigned passes = 10` — Number of GPU passes, by duration. The rest is summed up. 0 hides them.
+- `unsigned zones = 14` — Number of game zones. 0 hides them.
+- `float smallest = .05f` — Milliseconds. Shorter zones and passes are omitted.
 - `void draw(DebugDraw& draws, const Profiler& profiler)`
 
 ### `engine::render::LogLine`
-- `std::uint64_t number = 0` — Counts all lines since the log began.
-- `double seconds = 0` — Since the log began.
+- `std::uint64_t number = 0` — Counts all lines since the log was created.
+- `double seconds = 0` — Since the log was created.
 - `LogLevel level = LogLevel::info`
 - `std::string topic`; `std::string text`
-- `unsigned repeats = 1` — How often it came in a row.
+- `unsigned repeats = 1` — Number of consecutive occurrences.
 
-### `engine::render::Log` — Keeps the last lines in memory and passes each one on. Any thread may write.
+### `engine::render::Log` — Keeps the most recent lines and forwards each new one to a sink. Thread-safe.
 - `using Sink = std::function<void(const LogLine&)>`
 - `explicit Log(std::size_t lines = 500)`
-- `void start()` — The renderer writes here from now on.
+- `void start()` — Makes this the active log.
 - `void stop()`
 - `static Log* active()`
 - `void write(LogLevel level, std::string_view topic, std::string_view text)`
-- `void show(LogLevel from, std::string_view topic = {})` — Takes lines of a topic from this level on.
-- `void pass(Sink to)` — Hears each new line, on the thread that writes it and one after another. It must not write to this log.
-- `std::vector<LogLine> last(std::size_t most = SIZE_MAX, LogLevel from = LogLevel::detail) const` — The newest lines, oldest first.
+- `void show(LogLevel from, std::string_view topic = {})` — Minimum level for a topic.
+- `void pass(Sink to)` — Sink for new lines, for example a file or a crash reporter. Calls are serialized and run on the writing thread. The sink must not write to this log.
+- `std::vector<LogLine> last(std::size_t most = SIZE_MAX, LogLevel from = LogLevel::detail) const` — The most recent lines, oldest first.
 - `void clear()`
 - `std::string json(std::size_t most = SIZE_MAX, LogLevel from = LogLevel::detail) const`
 - `static void print(std::string_view topic, std::string_view text)`
@@ -164,85 +163,85 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 ### `engine::render::ConsoleRange`
 - `double low = -INFINITY`; `double high = INFINITY`
 
-### `engine::render::Console` — Settings and commands with names, for a line on the screen, a file, a script or a tool: fog.density 0.02 sets it fog.density says what it is spawn crate 3 runs a command help fog lists what has these letters One thread uses it. What it names must outlive its entry.
+### `engine::render::Console` — Named settings and commands for a console line, a file, a script or a tool: fog.density 0.02 sets a value fog.density prints value and help spawn crate 3 runs a command help fog searches the entries Not thread-safe. Referenced variables must outlive their entries.
 - `using Words = std::span<const std::string>`
   - **`struct Entry`**
   - `std::string help`
-  - `std::function<std::string()> read` — Of a setting. Commands have none.; `std::function<std::string(Words)> run` — Changes the setting or does the work. Answers in words.
-  - `std::function<std::vector<std::string>()> choices` — For suggestions. May be empty.
+  - `std::function<std::string()> read` — Current value. Empty for commands.; `std::function<std::string(Words)> run` — Sets the value or runs the command. Returns the reply.
+  - `std::function<std::vector<std::string>()> choices` — Completion candidates. May be empty.
   - `std::string kind` — "number", "switch", "text", "choice" or "command".
   - `std::string first`
   - `ConsoleRange range`
 - `Console()`
-- `void start()` — Lets tools outside the game reach it, such as window.game.console in the starter's page.
+- `void start()` — Makes this the active console for external tools, such as window.game.console in the starter's page.
 - `void stop()`
 - `static Console* active()`
-- `void add(std::string name, bool& value, std::string help = {}, std::function<void()> changed = {})` — A setting is a variable of yours.; `void add(std::string name, float& value, std::string help = {}, ConsoleRange range = {}, std::function<void()> changed = {})`; `void add(std::string name, int& value, std::string help = {}, ConsoleRange range = {}, std::function<void()> changed = {})`; `void add(std::string name, std::string& value, std::string help = {}, std::function<void()> changed = {})`; `template <class T> void add(std::string name, T& value, std::vector<std::pair<std::string, T>> names, std::string help = {}, std::function<void()> changed = {})` — One of several, by name.
-- `void command(std::string name, std::string help, std::function<std::string(Words)> work, std::function<std::vector<std::string>()> choices = {})` — Does something and answers in words.
-- `void remove(std::string_view name)` — Before what it names goes away.
-- `std::string run(std::string_view line, bool* good = nullptr)` — Runs a line.
-- `std::vector<std::string> suggest(std::string_view line, std::size_t most = 8) const` — What the last word could become, best first.
-- `std::string changes() const` — Lines that bring back every setting that is no longer as it was added.
+- `void add(std::string name, bool& value, std::string help = {}, std::function<void()> changed = {})` — Registers a variable as a setting.; `void add(std::string name, float& value, std::string help = {}, ConsoleRange range = {}, std::function<void()> changed = {})`; `void add(std::string name, int& value, std::string help = {}, ConsoleRange range = {}, std::function<void()> changed = {})`; `void add(std::string name, std::string& value, std::string help = {}, std::function<void()> changed = {})`; `template <class T> void add(std::string name, T& value, std::vector<std::pair<std::string, T>> names, std::string help = {}, std::function<void()> changed = {})` — A setting with named values, for example an enum.
+- `void command(std::string name, std::string help, std::function<std::string(Words)> work, std::function<std::vector<std::string>()> choices = {})` — Registers a command.
+- `void remove(std::string_view name)` — Required before the referenced variable is destroyed.
+- `std::string run(std::string_view line, bool* good = nullptr)` — Runs one or more commands, separated by ';' or line breaks. '#' starts a comment.
+- `std::vector<std::string> suggest(std::string_view line, std::size_t most = 8) const` — Completions for the last word, best match first.
+- `std::string changes() const` — Commands that restore every setting that differs from its initial value.
 - `const std::map<std::string, Entry, std::less<>>& entries() const`
-- `std::string json() const` — All settings and commands, for a tool.
+- `std::string json() const` — All settings and commands.
 
-### `engine::render::ConsolePanel` — The console on the screen: the log and the answers above, the line that you write below, and what it could become. engine/input/console-keys.hpp gives it the keyboard.
+### `engine::render::ConsolePanel` — On-screen console with the log, the input line and its completions. engine/input/console-keys.hpp connects the keyboard.
 - `enum class Key : std::uint8_t { up, down, left, right, begin, end, remove, complete, back, forward }`
 - `explicit ConsolePanel(Console& console)`
 - `bool open = false`
-- `float size = 9` — Height of a capital in pixels.
-- `float share = .45f` — Of the height of the picture.
-- `void type(std::string_view text)` — What the player writes, in UTF-8. "\n" runs the line and "\b" takes a letter away.
+- `float size = 9` — Cap height in pixels.
+- `float share = .45f` — Of the output height.
+- `void type(std::string_view text)` — UTF-8 text input. "\n" runs the line and "\b" deletes a character.
 - `void press(Key key)`
-- `void print(std::string_view text, LogLevel level = LogLevel::info)` — Adds words of your own.
-- `void draw(DebugDraw& draws, glm::vec2 picture)` — Once a frame, also while it is closed: it then only keeps up with the log.
+- `void print(std::string_view text, LogLevel level = LogLevel::info)` — Appends text to the panel.
+- `void draw(DebugDraw& draws, glm::vec2 picture)` — Call once per frame, also while closed, so that the panel follows the log.
 
 ### `engine::render::TransferMemory`
 - `std::uint64_t upload = 0`; `std::uint64_t peakUpload = 0`
 - `std::uint64_t readback = 0`; `std::uint64_t peakReadback = 0`
 
-### `engine::render::MemoryUse` — All that has one name, kind and heap.
+### `engine::render::MemoryUse` — Total of all resources with the same name, kind and heap.
 - `std::string name`
 - `MemoryKind kind = MemoryKind::buffer`
 - `std::uint64_t bytes = 0`; `std::uint64_t peak = 0`
 - `unsigned count = 0`
 - `MemoryHeap heap = MemoryHeap::unknown`
 
-### `engine::render::MemoryReport` — What lies in memory.
-- `bool tracked = false` — Without Config::trackMemory there are no names and no sums.
-- `std::vector<MemoryUse> uses` — The largest first.
-- `std::uint64_t bytes = 0` — Of the renderer in graphics memory. A browser gives no number, so there it is worked out.
+### `engine::render::MemoryReport` — Memory use of the renderer and the process.
+- `bool tracked = false` — False without Config::trackMemory. Names and sums are then missing.
+- `std::vector<MemoryUse> uses` — Largest first.
+- `std::uint64_t bytes = 0` — GPU memory of the renderer. Estimated in browsers, which do not report it.
 - `std::uint64_t peak = 0`
-- `std::optional<std::uint64_t> used` — What Windows counts for the whole program on this graphics card, and what it lets it have.
-- `std::optional<std::uint64_t> budget`
-- `std::uint64_t program = 0` — Of the program in the memory of the computer.
-- `std::optional<std::uint64_t> workingSet` — Independent Windows counters in bytes.
+- `std::optional<std::uint64_t> used`
+- `std::optional<std::uint64_t> budget` — GPU memory of the process and its budget from the operating system (DXGI).
+- `std::uint64_t program = 0` — CPU memory of the process.
+- `std::optional<std::uint64_t> workingSet` — Independent Windows counters in bytes. Process, heap and adapter counters overlap and must not be added.
 - `std::optional<std::uint64_t> privateWorkingSet`
 - `std::optional<std::uint64_t> peakWorkingSet`
 - `std::optional<std::uint64_t> peakCommit`
 - `std::optional<std::uint64_t> sharedCommit`
 - `std::optional<std::uint64_t> nonLocalUsed`
 - `std::optional<std::uint64_t> nonLocalBudget`
-- `std::optional<std::uint64_t> heapAllocated` — Default process heap only.
+- `std::optional<std::uint64_t> heapAllocated` — Default process heap only, without private heaps and direct virtual allocations.
 - `std::optional<std::uint64_t> heapCommitted`
 - `std::optional<std::uint64_t> heapReserved`
-- `std::optional<TransferMemory> transfers` — Transfer allocations are included in bytes. Peaks need not coincide.
+- `std::optional<TransferMemory> transfers` — Transfer allocations are included in `bytes`.
 - `std::optional<std::uint64_t> failedResourceAllocations`
 - `std::string text(std::size_t most = 12) const`
 - `std::string json() const`
 
-### `engine::gpu::ConsoleParts` — What the renderer can show and do from a console. Everything named here must outlive the console.
-- `std::function<Pipeline&()> pipeline` — Asked each time, because a game may make a new one.
-- `PictureLayer* layer = nullptr` — Adds `layer`. Give it to Finish::layer in each frame.
-- `render::Profiler* profiler = nullptr` — Adds `profiler`.
+### `engine::gpu::ConsoleParts` — Renderer objects exposed to a console. All of them must outlive the console.
+- `std::function<Pipeline&()> pipeline` — Called for each command, because the game may recreate the Pipeline.
+- `PictureLayer* layer = nullptr` — Registers `layer`. Assign the value to Finish::layer each frame.
+- `render::Profiler* profiler = nullptr` — Registers `profiler`.
 
-### `engine::gpu::CaptureAnswer` — What became of a request.
+### `engine::gpu::CaptureAnswer` — Result of a capture request.
 - `CaptureTool tool = CaptureTool::none`
-- `std::string text` — For a person.
-- `std::filesystem::path file` — Where it goes. RenderDoc puts the number of the frame in the name.
+- `std::string text` — Human-readable status.
+- `std::filesystem::path file` — Capture destination. RenderDoc adds the frame number to the name.
 - `explicit operator bool() const noexcept`
 
-### `engine::gpu::LastPass` — Code of the game that draws over the finished picture by itself, such as a panel of Dear ImGui.
+### `engine::gpu::LastPass` — Host callback that draws over the finished image, such as a Dear ImGui panel.
   - **`struct Frame`** — Borrowed until draw returns.
   - `unsigned width = 0` — Of the picture, in pixels.
   - `unsigned height = 0`
@@ -259,26 +258,25 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
   - `#elif defined(_WIN32) ID3D12Device* device = nullptr`
   - `ID3D12CommandQueue* queue = nullptr`
   - `ID3D12GraphicsCommandList* list = nullptr`
-- `static constexpr unsigned framesInFlight = 3` — How many frames the graphics card can still read from.
-- `virtual void draw(const Frame& frame) = 0` — What it throws comes out of Pipeline::draw, and that frame is not sent. In a browser it is empty until the next frame, because a page cannot give back a canvas picture that it took.
+- `static constexpr unsigned framesInFlight = 3` — Frames that the GPU can still be reading.
+- `virtual void draw(const Frame& frame) = 0` — An exception propagates out of Pipeline::draw and the frame is not submitted. In a browser the canvas is empty until the next frame, because an acquired canvas texture cannot be returned.
 
-### `engine::render::TimeControl` — How the time of a game runs. Give it the real seconds of each frame and move the game by what comes back. Move the free camera and the menus by the real seconds, so that they work while the game stands still.
-- `static constexpr float maxSpeed = 100`
-- `float stepSeconds = 1.f / 60` — How far one step goes.
-- `float advance(float realSeconds)` — Game seconds for this frame.
+### `engine::render::TimeControl` — Scales, pauses and single-steps the game time.
+- `float stepSeconds = 1.f / 60` — Duration of a single step.
+- `float advance(float realSeconds)` — Game time of this frame in seconds.
 - `void pause(bool on = true) noexcept`
 - `bool paused() const noexcept`
-- `void step(unsigned frames = 1) noexcept` — Pauses, and goes on by this many frames, one with each advance().
-- `void speed(float value)` — 1 is as on a clock, 0.2 is slow motion.; `float speed() const noexcept`
-- `double seconds() const noexcept` — All game seconds so far.
+- `void step(unsigned frames = 1) noexcept` — Pauses, then advances by this many frames, one per advance().
+- `void speed(float value)` — Time scale: 1 is real time, 0.2 is slow motion.; `float speed() const noexcept`
+- `double seconds() const noexcept` — Accumulated game time in seconds.
 
-### `engine::render::DebugHistory` — Keeps the shapes, values and notes of the last frames, to look at them again while the game stands still. The game itself does not go back: see docs/look-back.md.
-- `explicit DebugHistory(std::size_t frames = 1200, std::size_t bytes = std::size_t(64) << 20)` — The oldest frames go when there are more than this. When the shapes need more memory, some of the older frames lose theirs, so that there are fewer the longer ago it was.
-- `void value(std::string_view name, double value)` — A number of this frame, for a graph over time. At most 32 names.
-- `void note(std::string_view text)` — Something that happened in this frame, such as "the guard saw the player".
-- `DebugDraw& show(DebugDraw& draws, double seconds, glm::vec2 picture)` — Once a frame, after your shapes and before the panels of other tools. `seconds` is the time of the game, as TimeControl::seconds. Returns the shapes to draw: yours, or those of the frame that is looked at with its values below, in a picture of this size in pixels.
-- `void look(int frames)` — Moves by this many frames. Below zero is earlier.
-- `void wind(int way)` — The same for as long as a key is held: -1, 1, or 0 to stop.
+### `engine::render::DebugHistory` — Records the debug shapes, values and notes of recent frames for inspection while the game is paused.
+- `explicit DebugHistory(std::size_t frames = 1200, std::size_t bytes = std::size_t(64) << 20)` — Keeps at most `frames` frames. If the shapes exceed `bytes`, they are dropped from some older frames, so that the spacing of frames with shapes increases with their age.
+- `void value(std::string_view name, double value)` — Records a named value of this frame for a graph over time. At most maxValues names. Further names are ignored and counted in leftOut().
+- `void note(std::string_view text)` — Records an event of this frame, such as "the guard saw the player".
+- `DebugDraw& show(DebugDraw& draws, double seconds, glm::vec2 picture)` — Call once per frame, after the shapes of the game and before the panels of other tools. `seconds` is the game time, as TimeControl::seconds. Returns the shapes to draw: the input, or the selected frame with its value panel for an output of `picture` pixels.
+- `void look(int frames)` — Moves the selection by this many frames. Negative is earlier.
+- `void wind(int way)` — Moves continuously while a key is held: -1, 1, or 0 to stop.
 - `void now() noexcept`
 - `bool looking() const noexcept`
 - `std::size_t frames() const noexcept`
@@ -286,19 +284,19 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `std::size_t leftOut() const noexcept` — Values and notes over a limit.
 - `double seconds() const`
 - `void clear()`
-- `std::string text() const` — The frame that is looked at, in words.
-- `std::string csv() const` — All frames, one a line, for a spreadsheet: the time, each value and the notes.
+- `std::string text() const` — Text description of the selected frame.
+- `std::string csv() const` — All frames as CSV, one per line: time, values and notes.
 
 ### `engine::render::DebugStyle`
 - `glm::vec4 color{1, .8f, .2f, 1}` — Straight alpha in display units, 0 to 1.
-- `float width = 2` — Of the lines, in pixels of the picture. 0 draws no lines.
-- `float fill = 0` — How solid the faces are, 0 to 1. 0 draws no faces.
+- `float width = 2` — Line width in pixels. 0 draws no lines.
+- `float fill = 0` — Opacity of the faces, 0 to 1. 0 draws no faces.
 - `DebugDepth depth = DebugDepth::faded`
-- `float seconds = 0` — How long it stays. 0 is one frame, or until the next fixed step.
-- `unsigned channel = 0` — From DebugDraw::channel(). 0 is the one that is always there.
+- `float seconds = 0` — Lifetime. 0 is one frame, or until the next fixed step.
+- `unsigned channel = 0` — From DebugDraw::channel(). 0 is the default channel.
 
-### `engine::render::DebugRecord`
-- `glm::vec3 a` — One line or one triangle, as a backend reads it.
+### `engine::render::DebugRecord` — One line or triangle in the layout that the backends read.
+- `glm::vec3 a`
 - `std::uint32_t color` — RGBA8, red in the low byte.
 - `glm::vec3 b`
 - `float width`
@@ -310,92 +308,91 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 ### `engine::render::DebugLabel`
 - `glm::vec3 position`
 - `std::string text`
-- `float size` — Height of a capital in pixels.
+- `float size` — Cap height in pixels.
 - `glm::vec4 color`
 - `DebugDepth depth`
 
-### `engine::render::DebugDrawStats` — Of the last build(), and what was turned away since the last frame().
-- `std::uint32_t lines = 0` — In the list.
+### `engine::render::DebugDrawStats` — Counts of the last build(), and of shapes rejected since the last frame().
+- `std::uint32_t lines = 0` — In the output list.
 - `std::uint32_t triangles = 0`; `std::uint32_t labels = 0`
-- `std::uint32_t culled = 0` — Outside the picture.
-- `std::uint32_t dropped = 0` — Whole shapes over a limit.
-- `std::uint32_t refused = 0` — Whole shapes with a number that cannot be drawn.
+- `std::uint32_t culled = 0` — Outside the view.
+- `std::uint32_t dropped = 0` — Shapes over a capacity limit.
+- `std::uint32_t refused = 0` — Shapes with non-finite or invalid values.
 
-### `engine::render::DebugDraw` — Shapes keep call order inside a group of faces and a group of lines. Nothing here throws for a bad number: the shape is left out and counted, because a tool that looks for mistakes must not stop the game that has one. One object belongs to one thread. Give each thread its own and add() them.
+### `engine::render::DebugDraw` — Shapes keep call order within the faces and within the lines. Invalid values never throw: the shape is skipped and counted in DebugDrawStats. Not thread-safe. Use one object per thread and merge them with add().
 - `static constexpr std::size_t capacity = 65536`
 - `static constexpr std::size_t maxLabels = 1024`
 - `static constexpr std::size_t maxText = 256`
-- `static constexpr std::size_t maxChannels = 32`
-- `static constexpr std::size_t screenCapacity = 16384` — The screen has its own room and as many texts again, so that a full world hides no panel.
+- `static constexpr std::size_t screenCapacity = 16384` — Screen shapes have a separate capacity, with another maxLabels texts, so a full world list does not hide panels.
 - `static constexpr float maxCoordinate = 1e12f`
 - `static constexpr float maxWidth = 64`
 - `static constexpr unsigned SEGMENTS = 32`
   - **`struct Channel`**
   - `std::string name`
   - `bool shown = true`
-- `void frame(float seconds)` — Once at the start of each frame, with its length.
-  - **`class Step`** — Around each fixed step. What the last step drew goes, and what is drawn while the result lives stays until the next step.
+- `void frame(float seconds)` — Call once at the start of each frame, with its length.
+  - **`class Step`** — Call once per fixed step. Shapes drawn while the returned object lives stay until the next step, so they neither flicker in frames without a step nor double in frames with several.
   - `explicit Step(DebugDraw& to)`; `Step(Step&& other) noexcept`
 - `Step step()`
-- `void freeze(bool value)` — Keeps the shapes as they are and takes no new ones, to fly around them.
+- `void freeze(bool value)` — Keeps the current shapes and rejects new ones, for inspection from other views.
 - `bool frozen() const noexcept`
-- `void enable(bool value)` — Off, every call returns at once.
+- `void enable(bool value)` — While disabled, every call returns immediately.
 - `bool enabled() const noexcept`
 - `void clear()`
-- `unsigned channel(std::string_view name, bool shown = true)` — The number of the group with this name. Past the limit it is group 0.
+- `unsigned channel(std::string_view name, bool shown = true)` — Index of the channel with this name, created on first use and never removed.
 - `bool show(unsigned channel, bool shown)`
 - `bool shown(unsigned channel) const`
 - `std::span<const Channel> channels() const noexcept`
 - `DebugDraw& line(glm::vec3 from, glm::vec3 to, const DebugStyle& style = {})`
 - `DebugDraw& lines(std::span<const glm::vec3> points, bool closed = false, const DebugStyle& style = {})`
 - `DebugDraw& arrow(glm::vec3 from, glm::vec3 to, const DebugStyle& style = {}, float head = .2f)`
-- `DebugDraw& ray(glm::vec3 from, glm::vec3 way, std::optional<glm::vec3> hit = {}, glm::vec3 normal = glm::vec3(0), const DebugStyle& style = {})` — A way through the world and where it met something: the rest of it is dim and a mark stands at the hit.
+- `DebugDraw& ray(glm::vec3 from, glm::vec3 way, std::optional<glm::vec3> hit = {}, glm::vec3 normal = glm::vec3(0), const DebugStyle& style = {})` — A ray with an optional hit: a cross marks the hit, and the part beyond it is dimmed.
 - `DebugDraw& cross(glm::vec3 center, float size = .2f, const DebugStyle& style = {})`
-- `DebugDraw& axes(const glm::mat4& world, float size = 1, const DebugStyle& style = {})` — X, Y and Z of a place in red, green and blue.
-- `DebugDraw& grid(glm::vec3 center, glm::vec3 normal = {0, 1, 0}, float cell = 1, unsigned count = 10, const DebugStyle& style = {})` — Lines on a plane, `count` cells to each side of the centre.
+- `DebugDraw& axes(const glm::mat4& world, float size = 1, const DebugStyle& style = {})` — The X, Y and Z axes of a transform in red, green and blue.
+- `DebugDraw& grid(glm::vec3 center, glm::vec3 normal = {0, 1, 0}, float cell = 1, unsigned count = 10, const DebugStyle& style = {})` — Grid on a plane with `count` cells to each side of the centre.
 - `DebugDraw& triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, const DebugStyle& style = {})`
-- `DebugDraw& polygon(std::span<const glm::vec3> corners, const DebugStyle& style = {})` — Flat, with the corners in order and no dents.
+- `DebugDraw& polygon(std::span<const glm::vec3> corners, const DebugStyle& style = {})` — Planar convex polygon with ordered corners.
 - `DebugDraw& box(glm::vec3 minimum, glm::vec3 maximum, const glm::mat4& world = glm::mat4(1), const DebugStyle& style = {})`
 - `DebugDraw& frustum(const Perspective& camera, float distance = 0, const DebugStyle& style = {})`
-- `DebugDraw& arc(glm::vec3 center, glm::vec3 normal, glm::vec3 from, float angle, float radius, const DebugStyle& style = {})` — Part of a circle around `normal`, from the direction `from` on, in radians.
+- `DebugDraw& arc(glm::vec3 center, glm::vec3 normal, glm::vec3 from, float angle, float radius, const DebugStyle& style = {})` — Arc around `normal` in radians, starting at the direction `from`.
 - `DebugDraw& circle(glm::vec3 center, glm::vec3 normal, float radius, const DebugStyle& style = {})`
-- `DebugDraw& plane(glm::vec3 center, glm::vec3 normal, float size = 1, const DebugStyle& style = {})` — A square on a plane, with the way it faces.
+- `DebugDraw& plane(glm::vec3 center, glm::vec3 normal, float size = 1, const DebugStyle& style = {})` — Square on a plane with its normal.
 - `DebugDraw& sphere(glm::vec3 center, float radius, const DebugStyle& style = {})`
-- `DebugDraw& capsule(glm::vec3 a, glm::vec3 b, float radius, const DebugStyle& style = {})` — Round at both ends, whose centres are a and b.
-- `DebugDraw& cylinder(glm::vec3 a, glm::vec3 b, float radius, const DebugStyle& style = {}, std::optional<float> top = {})` — From the centre of one end to the centre of the other.
+- `DebugDraw& capsule(glm::vec3 a, glm::vec3 b, float radius, const DebugStyle& style = {})` — Capsule with end cap centres a and b.
+- `DebugDraw& cylinder(glm::vec3 a, glm::vec3 b, float radius, const DebugStyle& style = {}, std::optional<float> top = {})` — From base centre a to base centre b.
 - `DebugDraw& cone(glm::vec3 tip, glm::vec3 base, float radius, const DebugStyle& style = {})`
-- `DebugDraw& mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> indices, const glm::mat4& world = glm::mat4(1), const DebugStyle& style = {})` — Every edge and face of a mesh.
-- `DebugDraw& add(const DebugLines& source, const DebugStyle& style = {})` — Lines that something else collected, such as physics::World::draw().
-- `DebugDraw& text(glm::vec3 position, std::string_view words, const DebugStyle& style = {}, float size = 12)` — Words that face the camera, with their middle at the position.
-- `DebugDraw& screenLine(glm::vec2 from, glm::vec2 to, const DebugStyle& style = {})` — Over everything else, and also while the shapes in the world are frozen.
+- `DebugDraw& mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> indices, const glm::mat4& world = glm::mat4(1), const DebugStyle& style = {})` — All edges and faces of a triangle mesh.
+- `DebugDraw& add(const DebugLines& source, const DebugStyle& style = {})` — Lines from another source, such as physics::World::draw(), with their own colour and width.
+- `DebugDraw& text(glm::vec3 position, std::string_view words, const DebugStyle& style = {}, float size = 12)` — Billboard text centred on the position.
+- `DebugDraw& screenLine(glm::vec2 from, glm::vec2 to, const DebugStyle& style = {})` — Drawn on top of everything, also while the world shapes are frozen.
 - `DebugDraw& screenBox(glm::vec2 low, glm::vec2 high, const DebugStyle& style = {})`
 - `DebugDraw& screenText(glm::vec2 corner, std::string_view words, const DebugStyle& style = {}, float size = 12)`
-- `DebugDraw& add(const DebugDraw& other)` — Everything another one holds now, such as that of a second thread, for one frame.
-- `void take(std::vector<DebugRecord>& records, std::vector<DebugLabel>& labels) const` — For a part of the program with a memory of its own, such as a second WebAssembly module: what the shown groups hold for the world, as plain lists. put() of another one draws them, with the group and the time of its style.
+- `DebugDraw& add(const DebugDraw& other)` — Copies the current content of another object, for example from a second thread, for one frame.
+- `void take(std::vector<DebugRecord>& records, std::vector<DebugLabel>& labels) const` — Exports the world shapes of all shown channels as plain arrays, for a module with separate memory such as a second WebAssembly module. put() of the receiving object draws them with the channel and lifetime of its style.
 - `DebugDraw& put(std::span<const DebugRecord> records, std::span<const DebugLabel> labels, const DebugStyle& style = {})`
 - `std::size_t size() const noexcept`
 - `std::size_t labelCount() const noexcept`
 - `bool empty() const noexcept`
-- `DebugDrawStats build(const Perspective& camera, float height, std::vector<DebugRecord>& out) const` — The list for one camera and a picture of `height` pixels: faces, then lines, then words. At most `capacity` records for the world and `screenCapacity` for the screen.
+- `DebugDrawStats build(const Perspective& camera, float height, std::vector<DebugRecord>& out) const` — Builds the list for one camera and an output of `height` pixels: faces, then lines, then text. At most `capacity` records for the world and `screenCapacity` for the screen.
 
 ### `engine::gpu::PictureLayerName`
 - `PictureLayer layer`
-- `const char* name` — Stable, and the same as in the enum: "baseColor".
-- `const char* shows` — One line for a person.
+- `const char* name` — Stable identifier, the same as in the enum: "baseColor".
+- `const char* shows` — One-line description for display.
 
-### `engine::gpu::LostDevice` — What is known about a graphics card that has stopped.
+### `engine::gpu::LostDevice` — Report of a lost graphics device.
 - `std::string adapter`
-- `std::string reason` — "DXGI_ERROR_DEVICE_HUNG" and its like, or "unknown" and "destroyed" in a browser.
-- `std::string meaning` — The same in words, with what usually helps.
-- `std::string message` — What the browser said, if anything.
-- `bool located = false` — The passes of the frame in which it stopped, by the names that the profiler has.
+- `std::string reason` — An error name such as "DXGI_ERROR_DEVICE_HUNG". In a browser "unknown" or "destroyed".
+- `std::string meaning` — Description of the reason, with the usual remedies.
+- `std::string message` — Message from the browser, or empty.
+- `bool located = false` — Passes of the lost frame, by their profiler names.
 - `std::vector<std::string> finished`
 - `std::vector<std::string> running`
 - `std::vector<std::string> waiting`
-- `std::vector<std::string> memory` — Windows with Config::debug: what lies at the address that a shader used wrongly, or lay there until lately.
+- `std::vector<std::string> memory` — Windows with Config::debug: resources that are, or recently were, at the faulting GPU address.
 - `std::string text() const`
 - `std::string json() const`
 
-### `engine::gpu::DeviceLost` — Thrown by the first call that needs the graphics card after it has stopped.
+### `engine::gpu::DeviceLost` — Thrown by the first call that needs the graphics device after its loss.
 - `explicit DeviceLost(LostDevice what)`
 - `const LostDevice& report() const noexcept`

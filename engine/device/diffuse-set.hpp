@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Which draws live light sees when a scene has more than Quality::diffuseDraws of them. Large ones near the camera
-// come first, and a light keeps the walls around it or stays dark. See docs/indirect-light.md.
+// Selects the draws that contribute to live indirect light when a scene has more than Quality::diffuseDraws of them.
+// Large draws near the camera have priority. An emissive draw is used only together with the blockers around it,
+// because its light would leak without them. See docs/indirect-light.md.
 #include "diffuse-mesh.hpp"
 
 #include <bit>
@@ -13,14 +14,14 @@
 namespace engine::gpu::detail {
 struct DiffuseCandidate {
     unsigned draw = 0;
-    bool blocks = true; // Light does not pass it. False for glass, and for a character, which probes do not see.
-    bool bounces = true; // DrawStyle::bounces. Without it the draw is here to receive light.
+    bool blocks = true; // Occludes light. False for glass and for skinned characters, which are not in the probe field.
+    bool bounces = true; // DrawStyle::bounces. When false the draw only receives light.
     glm::vec3 low{0}, high{0};
-    float glow = 0; // Brightness of its own light.
+    float glow = 0; // Luminance of its emission.
     DiffuseDetail detail{};
 };
 
-// The part of the sphere around `from` that a box fills, seen from its nearest point. Too much rather than too little.
+// Conservative fraction of the sphere around `from` covered by a box, evaluated at its nearest point.
 inline float diffuseShare(const DiffuseCandidate& box, glm::vec3 from) {
     const auto size = box.high - box.low, middle = (box.high + box.low) * .5f - from;
     const auto gap = glm::clamp(from, box.low, box.high) - from;
@@ -31,18 +32,17 @@ inline float diffuseShare(const DiffuseCandidate& box, glm::vec3 from) {
     return std::min(.5f, glm::dot(glm::abs(middle), faces) / (std::sqrt(far2) * 12.5663706f * d2));
 }
 
-// The draws of one view. It keeps its choice while the camera and the scene stand still, and prefers what it had, so
-// a slow camera does not make the light flicker.
+// Selection for one view. It is reused while the camera and the scene are static, and favours the previous selection
+// to avoid flicker under slow camera motion.
 class DiffuseSet {
   public:
-    // What stands around a light: all within REACH that fills at least RING of the sphere around it. LEAK of the
-    // sphere may be missing. Past REACH less than a hundredth of the light is left that falls on a wall one metre
-    // from the lamp.
+    // Blockers around a light: every draw within REACH metres that covers at least RING of the sphere. Up to LEAK of
+    // the sphere may stay uncovered. Beyond REACH the irradiance is below 1 % of its value at one metre.
     static constexpr float REACH = 12, RING = .0002f, LEAK = .02f;
     static constexpr std::size_t LIGHTS = 32;
-    static constexpr float STEP = 1.5f;   // Metres of travel before it chooses again.
+    static constexpr float STEP = 1.5f;   // Camera travel in metres before the selection is updated.
 
-    // Candidates come in the order of their draws. `lamps` are lights without a mesh, whose walls matter too.
+    // Candidates are in draw order. `lamps` are positions of lights without a mesh, whose blockers are selected too.
     void choose(std::span<const DiffuseCandidate> all, std::span<const glm::vec3> lamps, glm::vec3 eye, std::size_t slots) {
         limited_ = all.size() > slots;
         if (!limited_) {
@@ -63,15 +63,15 @@ class DiffuseSet {
         eye_ = eye;
         pick(all, lamps, slots);
     }
-    // Places in the candidates, in the order of their draws.
+    // Indices into the candidates, in draw order.
     [[nodiscard]] std::span<const unsigned> taken() const { return taken_; }
-    // Places in taken(), what matters most first.
+    // Indices into taken(), by descending priority.
     [[nodiscard]] std::span<const unsigned> order() const { return order_; }
-    // Whether the walls of this one did not fit. Its own light then stays out.
+    // True when the blockers of this emissive draw did not fit. Its emission is then excluded.
     [[nodiscard]] bool dark(std::size_t i) const { return dark_[i] != 0; }
     [[nodiscard]] bool limited() const { return limited_; }
 
-    // Whether a light still has its walls when the blockers in `missing` have no triangles.
+    // True when a light stays enclosed although the blockers in `missing` have no triangles.
     [[nodiscard]] static bool walled(std::span<const DiffuseCandidate> missing, const DiffuseCandidate& light) {
         float open = 0;
         for (const auto& wall : missing)
@@ -82,9 +82,9 @@ class DiffuseSet {
 
   private:
     static float reach(const DiffuseCandidate& light) { return std::max(REACH, 2 * glm::distance(light.low, light.high)); }
-    // The share that a draw fills around a light, or zero where it does not count.
+    // Fraction of the sphere a draw covers around a light, or zero when it is negligible.
     static float around(const DiffuseCandidate& c, glm::vec3 from, float reach) {
-        // No box of this size fills enough of the view from so far away.
+        // Early out: at this distance a box of this size covers less than RING.
         const auto size = c.high - c.low, gap = glm::max(glm::max(c.low - from, from - c.high), glm::vec3(0));
         const float d2 = glm::dot(gap, gap);
         if (d2 > reach * reach || d2 * (12.5663706f * RING) > glm::dot(size, size))
@@ -95,7 +95,8 @@ class DiffuseSet {
     static std::uint64_t state(std::span<const DiffuseCandidate> all, std::span<const glm::vec3> lamps, std::size_t slots) {
         std::uint64_t hash = 14695981039346656037ull ^ slots;
         const auto mix = [&hash](std::uint64_t word) { hash = (hash ^ word) * 1099511628211ull; };
-        // Half a metre, so that a door that swings does not choose anew on every frame.
+        // Positions are quantized to half a metre, so a small motion such as a door does not trigger a selection per
+        // frame.
         const auto place = [&mix](glm::vec3 p) {
             const glm::ivec3 cell(glm::floor(glm::clamp(p, -1e8f, 1e8f) * 2.f));
             mix(std::uint64_t(std::uint32_t(cell.x)) << 32 | std::uint32_t(cell.y));
@@ -111,7 +112,7 @@ class DiffuseSet {
             place(lamp);
         return hash;
     }
-    // Take what fills most of the view of a light. False if too much of it does not fit.
+    // Selects the blockers around a light by coverage. Returns false when more than the allowed leak does not fit.
     bool surround(std::span<const DiffuseCandidate> all, glm::vec3 from, float within, unsigned self, std::size_t slots, bool partly) {
         ring_.clear();
         for (unsigned i = 0; i < all.size(); ++i)
@@ -120,7 +121,7 @@ class DiffuseSet {
                     ring_.push_back({-share, i});
         std::ranges::sort(ring_);
         const auto before = marked_.size();
-        // One that shone may lose a little more before it goes out.
+        // Hysteresis: a light that was active may leak more before it is excluded.
         const float leak = self != NONE && std::ranges::binary_search(shone_, all[self].draw) ? 1.5f * LEAK : LEAK;
         float open = 0;
         for (const auto& [share, i] : ring_) {
@@ -180,7 +181,8 @@ class DiffuseSet {
                     take(i);
             }
         };
-        // A third for what stands around the camera, then the lights with their walls, then the rest.
+        // One third of the slots for draws near the camera, then the lights with their blockers, then the remaining
+        // draws.
         fill(slots / 3);
         for (const auto& lamp : lamps)
             surround(all, lamp, REACH, NONE, slots, true);
@@ -209,7 +211,7 @@ class DiffuseSet {
     std::uint64_t state_ = 0;
     glm::vec3 eye_{0};
     std::vector<unsigned> taken_, order_, marked_;
-    std::vector<unsigned> had_, shone_; // Draws of the last choice, and those that gave light.
+    std::vector<unsigned> had_, shone_; // Draws of the previous selection, and its active lights.
     std::vector<std::uint8_t> dark_, mark_, lit_;
     std::vector<std::pair<float, unsigned>> rank_, lights_, ring_;
 };

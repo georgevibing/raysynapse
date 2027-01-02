@@ -1,4 +1,4 @@
-// What the programs that draw the sky and its clouds into a view know about them.
+// Data of the sky and its clouds for the programs that draw them into a view.
 #ifndef OPEN_SKY_CLOUD_OVER
 #define OPEN_SKY_CLOUD_OVER
 // Mirrors gpu::detail::CloudOver in cloud-work.hpp.
@@ -10,7 +10,7 @@ struct CloudOver {
     float4 used;  // Texels that belong to this view. xy: of the high clouds. zw: of the shafts of light.
     float4 rays;  // Places that keep a ray, across and down, and how many pixels one spans. See open-sky-cloud-rays.slang.
     float4 spot;  // xy: from a point of the view to where the rays of this frame hold their distances. z: extinction per
-                  // kilometre of what falls around the eye. w: how far the picture has gone over from the clouds of one
+                  // kilometre of what falls around the eye. w: progress of the change from the clouds of one
                   // weather to those of another one, which have rays of their own.
 };
 #endif

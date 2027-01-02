@@ -1106,7 +1106,7 @@ Keep this backend experimental. Repeat after all shader changes on the same revi
 
 ### Vulkan alpha integration
 
-29 December 2026 · P1.3, P1.4, P1.5, P3.1, P3.5 · Experimental · Base `73787eed` · [Native builds](../examples/vulkan/README.md) · [Device coverage](devices.md#where-it-runs) · [Contribution checks](../AGENTS.md#develop-on-all-three-backends)
+29 December 2026 · P1.3, P1.4, P1.5, P3.1, P3.5 · Experimental · Base `73787eed` · [Native builds](../examples/vulkan/README.md) · [Device coverage](devices.md#where-it-runs) · [Contribution checks](engineering/decisions.md#develop-on-all-three-backends)
 
 **Mixed shadows.** The first `ray-shadows-r12a` control combined custom shaders with per-sample cutouts. The common API rejected it. Kept that rejection and split the [fixture](../engine/device/tests/pictures/ray-shadow-tests.cpp) into two legal profiles, each with a lit thin strip and an opaque caster. Run the [paired check](#vulkan-studio-and-reconstructed-effects) with `--only ray-shadows`. All 43 hardware pairs in `ray-shadows-r12b` stayed within 1/255 on an RTX 4090, driver 616.92. Both mixed cases traced two triangles and darkened 493 pixels at the tested edge. The host cutout stayed in the map. Vulkan maps all alpha casters. On Ubuntu under WSL, Mesa 22.2.5 llvmpipe was refused by default. Run `engine-vulkan-ray-shadows <shaders> <output> --software` with that adapter. All 21 image controls passed in `linux-mixed-r12/checks-12a`, including six unavailable versus mapped pairs identical by hash with zero traced triangles. Khronos validation 1.4.313 reported no warnings or errors.
 

@@ -9,14 +9,14 @@
 #include <vector>
 
 namespace engine::gpu::detail {
-// Which draws have values of their own in Scene::baked. Clusters have corners and no vertices, so they draw without
-// those values. A draw that has some keeps its triangles.
+// Determines which draws have non-neutral values in Scene::baked. Clusters store corners instead of scene vertices and
+// cannot use these values, so a draw that has any is drawn from its triangles.
 //
-// The Pipeline asks for each draw with clusters in each frame. A mesh is looked through once, for all of its copies, and
-// again after an edit that touches it.
+// Queried per frame for each draw with clusters. The result is cached per mesh, shared by its instances, and
+// recomputed after an edit that touches the mesh.
 class BakedDraws {
   public:
-    // The device has read the scene.
+    // Call after the device has read the scene.
     void begin(const render::Scene& from) {
         const auto count = from.bakedCount();
         scene = &from;
@@ -24,7 +24,7 @@ class BakedDraws {
         meshes.clear();
         draws.clear();
     }
-    // Whether a vertex of the draw has another value than a neutral one.
+    // True when any vertex of the draw has a non-neutral baked value.
     [[nodiscard]] bool operator()(unsigned id) {
         if (!size)
             return false;
@@ -35,14 +35,14 @@ class BakedDraws {
             known = look(scene->draws[id]) ? VALUES : NEUTRAL;
         return known == VALUES;
     }
-    // The scene changed under the device.
+    // Call after the scene was edited.
     void edited(const render::SceneEdit& change) {
         const auto next = scene->bakedCount();
         const auto old = std::exchange(size, next);
         for (const auto& r : change.draws)
             for (std::size_t id = r.first; id < std::min(draws.size(), std::size_t(r.first) + r.count); ++id)
                 draws[id] = UNKNOWN;
-        // Entries that came or went count as changed, whatever the edit lists.
+        // Added and removed entries count as changed, whether or not the edit lists them.
         const Runs vertices(change.vertices), indices(change.indices);
         const auto less = std::min(old, size), more = std::max(old, size);
         bool any = false;
@@ -64,10 +64,10 @@ class BakedDraws {
   private:
     enum State : std::uint8_t { UNKNOWN, NEUTRAL, VALUES };
     struct Mesh {
-        std::uint32_t low = 0, high = 0; // Its vertices, both included.
+        std::uint32_t low = 0, high = 0; // Inclusive vertex range.
         State state = UNKNOWN;
     };
-    // Ranges of an edit, with one around all of them for the meshes that are far from every one.
+    // Edit ranges with their common bounds for early rejection.
     struct Runs {
         std::span<const render::SceneEdit::Range> all;
         std::uint64_t from = UINT64_MAX, to = 0;
@@ -85,7 +85,7 @@ class BakedDraws {
         if (!draw.indexCount)
             return false;
         const auto& indices = scene->indices;
-        // The caller has let go of what the device read. The triangles are right in every case.
+        // The caller released the source data. Drawing triangles is always correct.
         if (scene->bakedCount() < size || draw.firstIndex > indices.size() || draw.indexCount > indices.size() - draw.firstIndex)
             return true;
         const auto [at, fresh] = meshes.try_emplace({draw.firstIndex, draw.indexCount});
@@ -116,8 +116,8 @@ class BakedDraws {
     }
 
     const render::Scene* scene = nullptr;
-    std::size_t size = 0; // Entries that the device has read.
-    std::map<std::pair<std::uint32_t, std::uint32_t>, Mesh> meshes; // By first index and count.
+    std::size_t size = 0; // Entries read by the device.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, Mesh> meshes; // Keyed by first index and index count.
     std::vector<State> draws;
 };
 } // namespace engine::gpu::detail

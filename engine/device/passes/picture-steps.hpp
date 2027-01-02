@@ -8,77 +8,77 @@
 #include "scene-view.hpp"
 #include <type_traits>
 
-// From the finished scene of a view to the picture that it shows, after the last step of frame-order.hpp.
+// From the finished scene of a view to its displayed image, after the last step of frame-order.hpp.
 namespace engine::gpu::passes::output {
 
-// What a view decided about that before its commands.
+// Decisions of a view for these steps, made before its first command.
 struct Way {
-    unsigned turn;    // Of the two histories, the one that this frame writes.
-    rhi::Extent size; // Of the picture.
+    unsigned turn;    // Index of the history that this frame writes.
+    rhi::Extent size; // Of the image.
     mixed::Resolve resolve;
     resolve::Into into;
-    bool hosted; // A field or the program of a game resolves the scene.
-    bool linear; // The display effects run.
-    bool detail; // The stock resolve keeps finer detail beside the history.
+    bool hosted; // A field or a host program resolves the scene.
+    bool linear; // The display effects are active.
+    bool detail; // The stock resolve keeps a finer history too.
 };
 
-// Draws are going to write a picture, or programs to read it. Each call follows the opposite one.
+// Transition of an image to a render target or to a shader resource. The calls for each image alternate.
 enum class Turn : std::uint8_t { drawLinear, readLinear, drawHistory, readHistory };
 
-// An adapter without a display program of its own.
+// For a backend without a display program of its own.
 struct None {
     [[nodiscard]] constexpr bool operator()() const { return false; }
 };
 
-// All that an adapter gives for it: the effects, where they draw, and what only one graphics API does there. It is made when
-// the picture to show is known, and nothing in it outlives the call.
+// Everything that a backend provides for these steps: the effects, their targets and the API-specific parts. Created once
+// the displayed image is known, and used only during the call.
 template<class Parts, class Kept, class Stock, class Rain, class Drops, class Lens, class Target, class Lent, class Source, class Turns, class Upscale,
          class Thin, class Told, class Bind, class Emit, class Window, class Host, class Own = None>
 struct Screen {
     const Composition& steps;
     Way way;
-    Parts& parts;      // The effects of a view, and those of the scene. See effect-set.hpp.
+    Parts& parts;      // Effects of the view, and those of the scene. See effect-set.hpp.
     Kept& kept;
-    Stock* stock;      // The resolve for the samples of this view. Null for a field, which has its own.
-    Rain* rain;        // Null in a game without weather.
+    Stock* stock;      // Resolve for the sample count of this view. Null for a field, which has its own.
+    Rain* rain;        // Null without weather.
     const Drops& drops;
-    const Lens& lens;  // The distance in focus and the blur around it.
+    const Lens& lens;  // Focus distance and blur.
 
-    Target resolved;   // For the resolve: the shown or the linear picture, and beside it the history of this frame.
-    Target over;       // The same picture. It keeps what is there.
-    Target mapped;     // For the display effects: all of the shown picture.
-    Lent linear;       // What they read, at a time when draws can write it. Empty without them.
-    Lent result;       // What the resolve leaves for the next frame, with the distance of every pixel.
-    Source frame, foreground; // The constants of the camera for the resolve, and for what lies over its picture.
-    Source atmosphere, prior; // The sky behind the scene, if an atmosphere has one, and the finer detail of the last frame.
-    Lent next;                // That of this one.
+    Target resolved;   // For the resolve: the displayed or the linear image, and the history of this frame.
+    Target over;       // The same image with its content kept.
+    Target mapped;     // For the display effects: the whole displayed image.
+    Lent linear;       // Their input, in the state for drawing. Empty without them.
+    Lent result;       // Result of the resolve for the next frame, with depth in alpha.
+    Source frame, foreground; // Camera constants for the resolve, and for what is drawn over its result.
+    Source atmosphere, prior; // `atmosphere`: the sky behind the scene, if there is one. `prior`: the finer history of the last frame.
+    Lent next;                // The finer history of this frame.
 
     Turns turn;        // turn(Turn), before the first use of the other kind.
-    Upscale upscale;   // upscale(exposure): the upscaler of this API makes the resolved picture.
-    Thin thin;         // thin(): the scene draws its foreground into the images of the camera.
+    Upscale upscale;   // upscale(exposure): the upscaler of this API produces the resolved image.
+    Thin thin;         // thin(): draws the foreground of the scene into the camera images.
     Told told;         // told(): the constants for a resolve that is not the stock one.
 
-    Target shown;      // The shown picture for what lies over it.
+    Target shown;      // The displayed image, for overlays.
     const Overlays& overlays;
     const detail::OutlineWork& outline;
-    glm::vec2 motion;  // Of the vertices of outlined shapes, as the scene moved them.
-    float white;       // Of an HDR window, or zero.
+    glm::vec2 motion;  // As in detail::PageFrame, for the vertices of outlined shapes.
+    float white;       // Diffuse white of an HDR window, or zero.
     Bind bind;         // Both draw the outlined shapes, see OutlinePass::record.
     Emit emit;
-    Window window;     // window(): the picture for the interface of a game. A browser first enlarges a smaller one into its canvas.
-    Host host;         // host(): the pass of a game.
+    Window window;     // window(): the target for the host's interface. WebGPU first scales a smaller image to its canvas.
+    Host host;         // host(): the host's own pass.
 
-    Own own{};         // own(): whether a program of this API alone has shown the linear picture.
+    Own own{};         // own(): whether an API-specific program has shown the linear image.
 };
 
-// Resolves or upscales the scene, lays over it what the lens and the meter see, and shows it.
+// Resolves or upscales the scene, draws what depth of field and exposure metering include, and shows the result.
 template<scene::RunsEffects View, class On>
 void picture(View& view, const On& on) {
     using scene::Image;
     const auto& way = on.way;
     auto& gpu = view.gpu();
     const auto slot = view.slot();
-    typename View::Gpu::Source exposure{}; // That the resolve reads.
+    typename View::Gpu::Source exposure{}; // Read by the resolve.
     if (way.linear) {
         auto recorder = view.recorder();
         on.parts.mapping.open(recorder, slot);
@@ -125,7 +125,7 @@ void picture(View& view, const On& on) {
         auto recorder = view.recorder();
         on.parts.mapping.record(gpu, recorder, slot, on.mapped);
     });
-    // Over what the meter has seen. Nothing here changes the next frame.
+    // Overlays after exposure metering. Nothing here affects the next frame.
     on.overlays.record([&] {
         auto recorder = view.recorder();
         on.parts.outlines.record(gpu, recorder, slot, on.outline, on.motion, on.result.source, on.shown, on.white, on.bind, on.emit);

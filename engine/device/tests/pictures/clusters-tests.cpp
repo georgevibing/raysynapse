@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A blue ordinary quad, a red square at full detail and a green triangle at a
 // coarse cut. A backend that keeps drawing the original mesh fails even when
-// both devices take the same fallback.
+// every backend takes the same fallback.
 #include "cluster-panel.hpp"
 #include <array>
 #include <cstdio>

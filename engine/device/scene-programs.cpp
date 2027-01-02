@@ -80,7 +80,7 @@ std::string Names::shades(Look look, Surface s, Version v) const {
         return name(std::string(lobes) + "scatter-" + pass);
     if (s.lobes != Lobes::none) // One program with and without ambient occlusion.
         return name(stem(s) + lobes + pass);
-    if (s.shader >= 0) // Layered ground is drawn without darkening, and still darkens others through its depth.
+    if (s.shader >= 0) // Layered terrain receives no ambient occlusion, but occludes other surfaces through its depth.
         return name(stem(s) + (q.ambientOcclusion && host(s) != terrainLayersShader ? "occlusion-" : "") + pass);
     const bool cut = look == Look::cutSamples || look == Look::cutLayers;
     return name(physical + (cut ? "coverage-" : q.differentialMotion ? "motion-" : "") + (q.indirectSurfaces ? "indirect-" : "") +
@@ -105,7 +105,7 @@ State state(const Settings& of, Look look, Surface s, Version v) {
     case Look::solidPage:
     case Look::marks:
         made.numbers = made.baked = false;
-        // Vulkan leaves equal depths out, which writes the same map. It becomes one value when both are measured.
+        // Vulkan skips equal depths, with the same resulting map. Use one setting once both are measured.
         made.reversed = true;
         made.marks = look == Look::marks;
         made.samples = made.marks ? q.outlineSamples : 1;
@@ -119,7 +119,8 @@ State state(const Settings& of, Look look, Surface s, Version v) {
     case Look::cutLayers:
         made.test = Test::always, made.writesDepth = false;
         made.each = look == Look::cutLayers;
-        // A layer adds no motion. So its second target can blend like the first where all of them have to.
+        // A layer writes no motion, so its second target can use the blend state of the first where all
+        // targets must match.
         two({.blend = Blend::count, .writes = Channels::red},
             of.traits.splitBlend ? Target{.blend = Blend::count, .writes = Channels::red} : Target{.writes = Channels::none});
         return made;
@@ -158,7 +159,8 @@ State state(const Settings& of, Look look, Surface s, Version v) {
         two();
     }
     if (v.scaled && (Names::blends(look) || look == Look::thin)) {
-        // The motion and the depth of the solid surface behind stay, also behind an emitter. Its mask says how much it covers.
+        // The motion and depth of the opaque surface behind are kept, also behind an emitter. The mask stores the
+        // coverage.
         made.colours[1].writes = Channels::none;
         made.colours[2] = {Colour::mask, Blend::most, Channels::redGreen};
         made.targets = 3;
@@ -176,14 +178,15 @@ unsigned parts(const Quality& q, Version v) {
 }
 
 namespace {
-// What the staged files say about a host shader. `staged(name)` answers for a program, or for a note with its ending.
+// Traits of a host shader, from its staged files. `staged(name)` takes a program name, or a marker file with its
+// extension.
 struct Host {
     bool moves = false;    // Has vertex programs of its own.
-    bool clusters = false; // And all of those that read the clusters.
+    bool clusters = false; // Also has every vertex program that reads clusters.
     bool lobes = false;    // Keeps the lobes of its materials.
-    bool cuts = false;     // Has a depth of its own, through what it discards.
-    bool holes = false;    // It discards by itself. So its first depth is that one for every material.
-    bool depth = false;    // Has a depth that can be drawn first: that one, or the stock one if it never discards.
+    bool cuts = false;     // Has its own depth program, because it discards.
+    bool holes = false;    // Discards by itself, so its own depth program applies to every material.
+    bool depth = false;    // Supports a depth prepass: with its own program, or with the stock one if it never discards.
 };
 } // namespace
 
@@ -192,7 +195,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
     const Names names(of);
     std::vector<Program> all;
     std::vector<Host> hosts;
-    const bool pages = q.shadowPages != 0, casts = pages || q.weather; // What keeps rain away is drawn like a page.
+    const bool pages = q.shadowPages != 0, casts = pages || q.weather; // The weather shelter map is drawn like a shadow page.
     const bool upscales = q.photometric && q.upscale && q.sceneSamples == 1;
     const auto add = [&](Look look, Surface s, Version v = {}) {
         const bool moves = s.shader >= 0 && hosts[std::size_t(s.shader)].moves;
@@ -219,7 +222,8 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         if (look != Look::page && look != Look::depth && look != Look::cutDepth)
             v.corners = Corners::clusterLayer, both(v);
     };
-    // The records of a surface, and shorter programs, where they are staged.
+    // The reflection capture programs of a surface, and their shorter variants, where they are
+    // staged.
     const auto records = [&](Surface s, bool after) {
         if (of.traits.shorter && q.screenReflections && staged(names.pixel(Look::record, s, {}))) {
             if (after)
@@ -303,7 +307,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
                          .cuts = staged(names.pixel(Look::cutDepth, own, {})),
                          .holes = of.traits.holes && !staged(stem + "solid.txt")});
         auto& host = hosts.back();
-        // Layered ground without a depth of its own draws once.
+        // Layered terrain without its own depth program has no prepass.
         host.depth = host.cuts || (of.depth && names.host(own) != terrainLayersShader && staged(stem + "solid.txt"));
         add(Look::sun, own);
         camera(own, host.depth, host);
@@ -326,7 +330,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
                 camera({shader, Lobes::packed}, true);
             camera({shader, Lobes::separate}, true);
         };
-        // Its map of the sun and its shadow pages thin out the shadow of a surface that lets light through.
+        // The sun map and shadow pages of a transmissive surface attenuate its shadow.
         const Surface own{-1, Lobes::separate};
         add(Look::sun, own);
         if (casts)
@@ -343,7 +347,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
 
 namespace {
 std::vector<std::string> pyramidFiles() {
-    std::vector<std::string> all(visibility::coverPrograms.begin(), visibility::coverPrograms.end()); // A game can change the samples later.
+    std::vector<std::string> all(visibility::coverPrograms.begin(), visibility::coverPrograms.end()); // The host can change the sample count later.
     all.emplace_back(visibility::reduceProgram);
     return all;
 }

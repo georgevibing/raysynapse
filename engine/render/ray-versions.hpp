@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Which version of an animated mesh shadow rays meet. Every such mesh has a tree of its own that follows its pose, and a
-// tree of a simpler version costs less of everything. What it gets wrong shows where the shadow falls, which can be much
-// closer to the camera than the body. So the choice looks along the light, for as long as that stays in the picture.
+// Level of detail selection for the ray-traced shadows of animated meshes. Each animated mesh has its own bottom-level
+// acceleration structure (BLAS) that is updated with the pose, and a simpler version reduces its build, update and
+// traversal cost. Its error is visible where the shadow lands, which can be much closer to the camera than the caster,
+// so the selection follows the light direction within the view frustum.
 
 #include "error-scale.hpp"
 #include "scene.hpp"
@@ -16,19 +17,19 @@
 #include <vector>
 
 namespace engine::render {
-// Pixels that an error of a caster can cover in one view: on the caster and in its shadow.
+// Projected scale of a caster's geometric error in one view, in pixels per unit, on the caster and in its shadow.
 class ShadowScale {
     ErrorScale scale;
-    std::array<glm::dvec4, 6> planes{}; // Of the view. A point inside has no negative distance to any of them.
+    std::array<glm::dvec4, 6> planes{}; // Frustum planes, positive inside.
     glm::dvec3 eye{0};
     struct Light {
-        glm::dvec3 place; // Towards the sun, or a lamp.
-        double range;     // Of a lamp. Negative for the sun.
+        glm::dvec3 place; // Direction toward the sun, or the position of a lamp.
+        double range;     // Range of a lamp in metres. Negative for the sun.
     };
     std::vector<Light> lights;
-    static constexpr double REACH = 1e5; // As far as rays go.
+    static constexpr double REACH = 1e5; // Maximum ray length, metres.
 
-    // The largest scale along a line on which the sphere and its error grow by `growth` a metre, inside the view.
+    // Largest scale inside the view along a line, while the sphere and its error grow by `growth` per metre.
     [[nodiscard]] double along(glm::dvec3 center, double radius, glm::dvec3 way, double length, double growth) const {
         double from = 0, to = length;
         for (const auto& plane : planes) {
@@ -43,7 +44,7 @@ class ShadowScale {
         }
         if (!(from <= to))
             return 0;
-        // The error over the depth, both straight along the line, so it is largest at one of the ends.
+        // Error and depth are both linear along the line, so the maximum of their ratio is at an end point.
         const auto at = [&](double s) {
             const double grown = 1 + growth * s, depth = scale.depth(center + way * s) - scale.spread() * radius * grown;
             return depth > 0 ? scale.unit() * grown / depth : std::numeric_limits<double>::infinity();
@@ -59,17 +60,17 @@ class ShadowScale {
     }
     void sun(glm::vec3 towards) { lights.push_back({glm::normalize(glm::dvec3(towards)), -1}); }
     void lamp(glm::vec3 place, float range) { lights.push_back({glm::dvec3(place), range > 0 ? range : REACH}); }
-    // Pixels that a metre covers in the picture where this box is closest to the camera, wherever the camera looks.
+    // Pixels per metre at the point of the box closest to the camera, independent of the view direction.
     [[nodiscard]] double metre(const Bounds& box) const {
         const glm::dvec3 center(box.center), half(box.half);
         const double away = scale.spread() > 0 ? scale.spread() * glm::distance(eye, glm::clamp(eye, center - half, center + half)) : 1;
         return away > 0 ? scale.unit() / away : std::numeric_limits<double>::infinity();
     }
-    // For a unit of a mesh that lies in this box.
+    // Largest number of pixels per unit for a caster in this box, over direct view and all shadows.
     [[nodiscard]] double pixels(const Bounds& box) const {
         const glm::dvec3 center(box.center);
         const double radius = glm::length(glm::dvec3(box.half));
-        // What the camera does not see now, it may see after a turn. This changes with the distance alone.
+        // Depends on the distance only. A caster outside the frustum can enter it when the camera rotates.
         const double away = scale.spread() > 0 ? scale.spread() * (glm::distance(center, eye) - radius) : 1;
         double most = away > 0 ? scale.unit() / away : std::numeric_limits<double>::infinity();
         most = (std::max)(most, along(center, radius, glm::dvec3(0), 0, 0));
@@ -89,37 +90,40 @@ class ShadowScale {
     }
 };
 
-// The versions of all animated draws, from frame to frame. A choice is an order: the tree has to be of that version in the
-// frame that chose it. After a cut each has the version it needs at once. Otherwise a frame changes a few of them.
+// Selected version per animated draw, kept between frames. The BLAS must match the selected version in the same frame.
+// New draws take the required version at once, and so do versions that are too coarse after a cut. Other changes are
+// limited per frame by BUDGET.
 class RayVersions {
   public:
-    static constexpr std::uint64_t BUDGET = 500'000; // Triangles of new trees in a frame, or one tree with more.
-    // Share of the error that a caster allows. A simpler version has to stay below it, so a small step back and forth changes
-    // nothing.
+    // Bounds the BLAS builds of a frame, in triangles. Further changes wait for later frames. One larger BLAS is allowed.
+    static constexpr std::uint64_t BUDGET = 500'000;
+    // Hysteresis: a simpler version is selected only when its error is below this fraction of the allowed error.
     static constexpr double SIMPLER = .75;
-    // A mesh keeps every triangle where a metre covers more pixels than this. Light that grazes a surface shows there what a
-    // version within a pixel gets wrong: thin lines of light, longer than the error by far.
+    // Full detail is used above this many pixels per metre, whatever Caster::allowed is. Near the camera this sets the
+    // cost of animated draws. At grazing light angles a simplified mesh with an error below one pixel still causes thin
+    // light leaks that are much longer than the error.
     static constexpr double CLOSE = 215;
-    // What a view needs counts a little less in each frame after it. So a view that draws every few frames, such as a
-    // monitor in the scene, does not take turns with the others.
+    // Decay factor per frame of the recorded requirement, so that views that render every few frames do not alternate
+    // versions.
     static constexpr double FADE = .95;
-    static constexpr double MOST = 4; // Times what is allowed. More counts as this much, so that it fades soon.
+    // Upper bound of the recorded requirement, as a multiple of the allowed error. It limits the decay time.
+    static constexpr double MOST = 4;
 
     struct Caster {
-        std::uint32_t id = 0;              // From 0, for one draw after the other.
-        std::span<const MeshLevel> levels; // Each simpler than the one before.
-        std::uint32_t triangles = 0;       // Of the whole mesh.
-        double pixels = 0;                 // ShadowScale::pixels, times the stretch of the mesh.
-        double allowed = 1;                // Pixels that a version may be off. 0 for every triangle.
+        std::uint32_t id = 0;              // Dense index of the animated draw, from 0.
+        std::span<const MeshLevel> levels; // In order of decreasing detail.
+        std::uint32_t triangles = 0;       // Of the full mesh.
+        double pixels = 0;                 // ShadowScale::pixels times the scale of the mesh transform.
+        double allowed = 1;                // Maximum error of a version in pixels. 0 always selects the full mesh.
         double metre = 0;                  // ShadowScale::metre.
     };
 
   private:
     static constexpr std::uint8_t NEW = 255;
     struct Mesh {
-        double need = 0;          // The largest scale of the views.
-        double close = 0;         // The largest share of CLOSE.
-        std::uint8_t level = NEW; // 0 is every triangle.
+        double need = 0;          // Largest scale over recent views.
+        double close = 0;         // Largest ratio of Caster::metre to CLOSE.
+        std::uint8_t level = NEW; // 0 is the full mesh.
         bool seen = false;
     };
     struct Wish {
@@ -129,10 +133,10 @@ class RayVersions {
     };
     std::vector<Mesh> meshes;
     std::vector<Wish> wishes;
-    std::vector<bool> drawn; // The pictures that this frame has drawn.
+    std::vector<bool> drawn; // Pictures already drawn in this frame.
     std::uint64_t spent = 0;
 
-    // Of what is allowed. Over 1 is too much.
+    // Error relative to the allowed error. Above 1 is too coarse.
     [[nodiscard]] static double off(const Caster& c, const Mesh& mesh, unsigned level) {
         const double error = level ? c.levels[level - 1].error : 0;
         return error > 0 ? (std::max)(error * mesh.need / c.allowed, mesh.close) : 0;
@@ -143,7 +147,7 @@ class RayVersions {
             ++level;
         return std::uint8_t(level);
     }
-    // Enough pixels for every triangle, and no more, so that it can fade from there.
+    // Upper bound of Mesh::need: the scale at which the first simplified version has MOST times the allowed error.
     [[nodiscard]] static double enough(const Caster& c) {
         for (const auto& level : c.levels)
             if (level.error > 0)
@@ -158,8 +162,8 @@ class RayVersions {
     }
 
   public:
-    // For one view. `picture` is FrameView::picture: a frame is over once a picture comes again. `cut`: nobody can compare
-    // this one with the picture before.
+    // Selects versions for one view. `picture` is FrameView::picture. A repeated value starts a new frame. `cut` allows
+    // immediate changes, because the previous picture is not comparable.
     void choose(std::span<const Caster> casters, unsigned picture, bool cut) {
         if (drawn.size() <= picture)
             drawn.resize(std::size_t(picture) + 1);
@@ -185,8 +189,8 @@ class RayVersions {
             else if (const auto less = simplest(c, mesh, SIMPLER); less > mesh.level)
                 wishes.push_back({1 / (1. + c.triangles), i, less});
         }
-        // The worst first, then what saves most. The nearest first showed more: each of those takes its whole mesh, while the
-        // others wait with trees that are off by more.
+        // Largest error first, then the largest savings. Sorting by distance instead would spend the budget on full
+        // meshes nearby while casters with larger errors wait.
         std::ranges::sort(wishes, {}, [](const Wish& w) { return std::pair(w.order, w.caster); });
         for (const auto& w : wishes) {
             const auto& c = casters[w.caster];
@@ -197,7 +201,7 @@ class RayVersions {
             meshes[c.id].level = w.level;
         }
     }
-    // 0 is every triangle, and so is a draw that nobody chose for.
+    // 0 is the full mesh, also for a draw without a selection.
     [[nodiscard]] unsigned level(std::uint32_t id) const { return id < meshes.size() && meshes[id].level != NEW ? meshes[id].level : 0; }
 };
 } // namespace engine::render

@@ -252,6 +252,16 @@
                     "minimum": 0,
                     "maximum": 65504
                   }
+                },
+                "wetting": {
+                  "type": "string",
+                  "enum": [
+                    "automatic",
+                    "sealed",
+                    "porous",
+                    "foliage"
+                  ],
+                  "description": "How rain changes it: by its roughness (\"automatic\"), takes no water in (\"sealed\"), takes water in (\"porous\") or leaves and grass (\"foliage\")."
                 }
               }
             }

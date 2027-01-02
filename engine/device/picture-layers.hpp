@@ -1,42 +1,42 @@
 #pragma once
-// The layers of a picture that a camera can show alone. Choose one with Finish::layer.
+// Diagnostic layers of the image. Select one with Finish::layer.
 #include <optional>
 #include <span>
 #include <string_view>
 
 namespace engine::gpu {
-// What a camera shows instead of the finished picture, to find out why it looks as it does. Everything
-// still moves. Names for people and tools are in pictureLayers(). See docs/picture-layers.md.
+// Diagnostic output that a camera shows instead of the finished image. Animation and simulation
+// continue. pictureLayers() has the display names. See docs/picture-layers.md.
 enum class PictureLayer {
-    finished = 0,       // The picture itself.
+    finished = 0,       // The finished image.
     brightness = 1,     // Light after exposure, in false colours.
-    motion = 2,         // How far each pixel moved since the last frame.
+    motion = 2,         // Screen motion of each pixel since the last frame.
     depth = 3,          // Distance from the camera.
-    history = 4,        // How much of a pixel comes from earlier frames.
-    headroom = 5,       // Light that is brighter than the screen's white.
-    normals = 6,        // Which way surfaces face, with their normal maps.
-    textureDetail = 7,  // The size of the texture level that is read.
-    overdraw = 8,       // Surfaces drawn over each other. Requires Quality::layerInspection.
-    baseColor = 9,      // Colour without light.
+    history = 4,        // Weight of earlier frames in each pixel.
+    headroom = 5,       // Light above display white.
+    normals = 6,        // World-space surface normals, including normal maps.
+    textureDetail = 7,  // Mip level of the texture that is read.
+    overdraw = 8,       // Number of surfaces drawn over each pixel. Requires Quality::layerInspection.
+    baseColor = 9,      // Base colour without light.
     roughness = 10,     // Black is smooth and white is rough.
     metalness = 11,     // White is metal.
-    occlusion = 12,     // The occlusion that a material brings.
-    emission = 13,      // Light that surfaces send out.
-    triangles = 14,     // Each triangle in the colour of the way it faces.
-    facing = 15,        // Front sides blue, back sides red.
-    objects = 16,       // Every instance in a colour of its own.
-    textureSpace = 17,  // Texture coordinates as a checkerboard, eight fields for one repeat.
-    sunMaps = 18,       // Which shadow map of the sun a place reads. Grey reads none.
-    clusters = 19,      // Every cluster of virtual geometry in a colour of its own. Grey for triangles.
-    light = 32,         // The light alone, on matte grey surfaces.
-    faults = 33,        // Light that is no number, endless or below zero, in magenta.
+    occlusion = 12,     // Ambient occlusion of the material.
+    emission = 13,      // Emitted light.
+    triangles = 14,     // Each triangle coloured by its normal.
+    facing = 15,        // Front faces blue, back faces red.
+    objects = 16,       // Every instance in a distinct colour.
+    textureSpace = 17,  // Texture coordinates as a checkerboard, eight squares per repeat.
+    sunMaps = 18,       // Shadow map of the sun that is sampled. Grey samples none.
+    clusters = 19,      // Every cluster of virtual geometry in a distinct colour. Grey for triangles.
+    light = 32,         // Light alone, on matte grey surfaces.
+    faults = 33,        // NaN, infinite or negative light, in magenta.
 };
 struct PictureLayerName {
     PictureLayer layer;
-    const char* name;  // Stable, and the same as in the enum: "baseColor".
-    const char* shows; // One line for a person.
+    const char* name;  // Stable identifier, the same as in the enum: "baseColor".
+    const char* shows; // One-line description for display.
 };
-// All layers in the order in which a key should go through them. The finished picture is first.
+// All layers in the order for cycling through them. The finished image is first.
 [[nodiscard]] std::span<const PictureLayerName> pictureLayers() noexcept;
 [[nodiscard]] const char* pictureLayerName(PictureLayer layer) noexcept;
 [[nodiscard]] std::optional<PictureLayer> pictureLayerNamed(std::string_view name) noexcept;

@@ -1,4 +1,4 @@
-// CPU oracle for P1.2 4x MSAA area-coverage bloom diagnostics on the 21x16 viewport.
+// CPU oracle for 4x MSAA area-coverage bloom diagnostics on the 21x16 viewport.
 // Assumptions: zero-based pixel centres (support [-0.5, 20.5] x [-0.5, 15.5]), single
 // axis-aligned square emitter inside bounds, achromatic radiance 8 * opacity over
 // opaque black at exposure 1, flat typed array [postBloom, perSampleBloom, mask4].

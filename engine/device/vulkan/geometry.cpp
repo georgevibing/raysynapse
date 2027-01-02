@@ -16,7 +16,7 @@ constexpr auto vertexUsage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | editableUsage;
 constexpr auto indexUsage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | editableUsage;
 constexpr size_t maxDeferredBytes = 4u << 20;
 
-// Into a buffer that the processor writes, or into its staging.
+// Writer into a mapped buffer or its staging memory.
 auto into(Buffer& buffer, size_t at) {
     return [&buffer, at](const void* rows, size_t bytes, size_t offset) { buffer.write(rows, bytes, at + offset); };
 }
@@ -222,7 +222,10 @@ Geometry::Bindings Geometry::bind(Context& context, std::span<const render::Mate
         return next;
     const auto d = context.device;
     if (plan && !plan->images.empty()) {
-        (void)detail::measureResolvedMapSet(*plan, textureSet.stats.support, "Vulkan setMaterialMaps");
+        const auto free = context.headroom();
+        const auto kept = (std::min)(edited.overlays.stats.gpuBytes, detail::mapBudget); // Until the new set replaces it.
+        detail::requireMaps(detail::measureResolvedMapSet(*plan, textureSet.stats.support, "Vulkan setMaterialMaps"),
+                            free ? detail::optionalShare(*free) : detail::mapBudget - kept);
         next.overlays = TextureSet(context, plan->images, config);
     }
     const auto count = uint32_t(materialMaps.size());
@@ -329,7 +332,7 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
         nextSkin.rebind();
     const auto& patch = update.patch;
     const auto bytes = size_t(update.staged.bytes);
-    storage.uploaded = bytes; // The pictures add their own bytes below, without the padding that Direct3D 12 counts.
+    storage.uploaded = bytes; // Textures add their size below, without the row padding that D3D12 includes.
 
     const bool editTextures = !edit.textures.empty();
     materialsGrew = scene.materials.size() > old.maps.size();
@@ -351,7 +354,7 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
     if (materialsGrew)
         nextOriginal = old.bind(ctx, maps(), textures(), nullptr, config);
 
-    // A little spare room avoids reallocating for each appended mesh.
+    // Round up to a power of two if that adds at most half, to avoid a reallocation for each appended mesh.
     const auto roomFor = [](size_t required) {
         const auto wanted = std::bit_ceil(required);
         return wanted > required + required / 2 ? required : wanted;
@@ -374,7 +377,8 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
         nextInstances = Buffer(ctx, std::min(roomFor(instanceBytes), maxRange), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         storage.grew = true;
     }
-    // Every new material or picture counts, because their tables are made anew here. The other adapters often have room.
+    // A new material or texture always recreates the descriptor sets here. The other backends often have spare
+    // descriptors.
     storage.grew |= materialsGrew || textures().images.size() > old.textures.images.size();
 
     waitRequired = moved || texturesChanged() || !dirtyMaterials.empty() || lobesDirty || instancesGrew() ||
@@ -400,7 +404,7 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
         uploads = Buffer(ctx, (std::min)(VkDeviceSize(all), maxStagingBytes), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         packedUploads = all <= size_t(uploads.size);
         if (!packedUploads)
-            return; // It goes in pieces, see put().
+            return; // Uploaded in parts, see put().
         for (const auto s : which) {
             packed[s].reserve(update.copies(s).count());
             update.write(s, [&](rhi::CopyRegion region, const auto& rows) {
@@ -432,7 +436,7 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
         old.pending.reserve(old.pending.size() + 1);
 }
 
-// The rows that are not staged yet.
+// Uploads the rows that are not staged yet.
 void SceneUpdate::put(Stream s, Buffer& target) {
     if (update.copies(s).empty())
         return;

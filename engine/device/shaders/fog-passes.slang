@@ -94,8 +94,8 @@ float fogExtinction(float3 p) {
 #include "air-light.slang"
 #include "air-lamps.slang"
 
-// A fixed rotation of the frame's jitter for each froxel, so neighbouring samples along a ray
-// do not all sit at the same place in their froxels.
+// A rotation of the frame's jitter for each froxel, constant over time, so neighbouring samples along a ray have
+// different positions in their froxels.
 float3 froxelRotation(uint3 id) {
     uint3 v=id*uint3(1664525u,1013904223u,2654435761u)+uint3(374761393u,668265263u,2246822519u);
     v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
@@ -145,7 +145,8 @@ bool reproject(float3 p,uint3 n,out float3 c) {
     return all(c>=0.) && all(c<=float3(n));
 }
 
-// What the clouds of the open sky leave of the sun. Their map lies in the volume before the froxels are lit.
+// Transmittance of the clouds of the open sky for the sun. Their map is written to the volume before the froxels are
+// lit.
 #ifdef OPEN_AIR
 float fogClouds(float3 p) {
     [branch] if(airHas(AIR_CLOUDS)) return cloudSun(p,airPart(AIR_CLOUDS));
@@ -214,7 +215,7 @@ float fogRadical(uint i,uint base) {
 // takes the first FOG_FIRST of the same sequence instead, so its mean is the settled one.
 #define FOG_FIRST 8u
 
-// This frame's jittered sample of the lit medium, before any history.
+// This frame's jittered sample of the lit medium, without history.
 [numthreads(8,8,1)]
 void injectFog(uint3 id:SV_DispatchThreadID) {
     uint3 n=uint3(fog.grid.xyz);
@@ -267,7 +268,7 @@ void integrateFog(uint3 id:SV_DispatchThreadID) {
     uint3 n=uint3(fog.grid.xyz);
     if(all(id.xy==0u)) {
 #ifdef OPEN_AIR
-        fogOut[0]=uint2(1u|uint(fog.shapes.w),n.x); // The parts behind the froxels stand in the header already.
+        fogOut[0]=uint2(1u|uint(fog.shapes.w),n.x); // The header has the offsets of the parts behind the froxels.
 #else
         fogOut[0]=uint2(1u,n.x);
 #endif

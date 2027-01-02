@@ -10,38 +10,38 @@
 
 namespace engine::gpu::passes::lighting {
 
-// The light list, the table of the shadow pages, the probes, the surface grid and room for one view, at fixed places of a
-// buffer that all views share. The probes last, so a larger buffer takes over what the old one holds.
+// A buffer shared by all views, with fixed sections: the light list, the table of the shadow pages, the probes, the surface
+// grid and space for one view. The probes persist between frames, so a larger buffer gets a copy of the previous content.
 template<rhi::EffectDevice Gpu>
 class LightBuffer {
     using Piece = rhi::Piece<Gpu>;
 
   public:
-    // What a frame adds to its words.
+    // Data that a frame adds to its light words.
     struct Extras {
-        const typename Gpu::Source* sky = nullptr; // The light of an open sky, 64 bytes, for a list that has a place for it.
-        float skyScale = 1;                        // What that light is times.
-        bool clouds = false;                       // The solve gets a map of what clouds leave of the sun.
-        Piece pages{};                             // The table of the shadow pages, on an API that keeps it here.
+        const typename Gpu::Source* sky = nullptr; // Lighting of an open sky, 64 bytes, for a light list that reserves space for it.
+        float skyScale = 1;                        // Scale factor of that light.
+        bool clouds = false;                       // The solver gets the cloud shadow map.
+        Piece pages{};                             // The table of the shadow pages, on an API that stores it here.
     };
 
     [[nodiscard]] std::uint64_t bytes() const { return wanted ? wanted : held; }
-    // What this frame uses. Ask after reserve().
+    // The buffer of this frame. Valid after reserve().
     [[nodiscard]] const typename Gpu::Buffer& buffer() const { return wanted ? next : live; }
 
-    // Room for what the largest view so far keeps there, before the frame records anything. Says whether the buffer is another
-    // one now. Nothing waits for it: the frame takes the content over, and earlier ones go on with the old one. Without memory
-    // for both it throws and keeps the old one.
+    // Call before the frame records anything. Ensures space for the largest view so far. Returns whether the buffer was
+    // replaced. Does not block: this frame copies the content, and earlier frames keep the old buffer. If the allocation
+    // fails it throws and keeps the old buffer.
     bool reserve(Gpu& gpu, std::uint64_t size) {
         if (size <= bytes())
             return false;
-        if (held) // Otherwise the first one stays until there is a larger one: no frame can draw without any.
+        if (held) // The first buffer is kept until a larger one exists, because no frame can draw without one.
             next = {}, wanted = 0;
         next = gpu.buffer({.bytes = size, .label = "Lights and bounce light", .zeroed = true});
         wanted = size;
         return true;
     }
-    // Before anything reads the lights. `room` is where the space of the view begins.
+    // Call before anything reads the lights. `room`: offset of the view's section.
     template<class Packet>
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const Packet& packet, std::uint64_t room, const Extras& with) {
         const Upload upload(packet);
@@ -50,7 +50,7 @@ class LightBuffer {
         const auto put = [&](std::uint64_t at, auto words) { pieces[count++] = {.at = at, .bytes = std::as_bytes(words)}; };
         typename Gpu::Source old;
         if (wanted) {
-            recorder.zero(next); // A probe must not find a key that nobody wrote.
+            recorder.zero(next); // Probe lookups must not find uninitialized keys.
             if (held)
                 old = gpu.source(live), pieces[count++] = {.from = &old, .size = held};
         }
@@ -66,7 +66,8 @@ class LightBuffer {
         pieces[count++] = with.pages;
         recorder.load(gpu, buffer(), std::span<const Piece>(pieces).first(count));
     }
-    // After a frame with these lights was sent. An abandoned one leaves the old buffer, and the next frame fills the new one again.
+    // Call after submitting a frame with these lights. An abandoned frame keeps the old buffer, and the next one fills the new
+    // buffer again.
     void submitted(Gpu& gpu) {
         if (!wanted)
             return;
@@ -77,7 +78,7 @@ class LightBuffer {
 
   private:
     typename Gpu::Buffer live, next;
-    std::uint64_t held = 0, wanted = 0; // Their sizes. The second one is there from reserve() to submitted().
+    std::uint64_t held = 0, wanted = 0; // Sizes in bytes. `wanted` is set from reserve() to submitted().
 };
 
 } // namespace engine::gpu::passes::lighting

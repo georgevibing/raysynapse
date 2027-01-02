@@ -36,7 +36,8 @@ const outside = /(?:^|\/)(?:examples|stages|scenes|website)\//i;
 const demos = /\b(?:last[-_ ]?coal|night[-_ ]?line|the[-_ ]?visitor|quiet[-_ ]?array|model[-_ ]?viewer|demo\.(?:rig|pack|stage)|coal\.bin|studio\.pack|ribbon\.rig|brazier|moteVS|motePS|woodFire|sparksPerSecond|smokeTicks|flameGrid|integrateFire|fire-lights|pyro-render|log[AB]\d+|maxLogs)\b/i;
 const recipes = /\b(?:fx\s*::\s*Log|struct\s+(?:Log|Sparks)|WOOD|logs(?=\s*\[)|(?:array\s*<\s*(?:glm::)?vec4\s*,\s*\d+\s*>\s*logs))\b/;
 
-// This catches literal references and known regressions. Review new effect semantics in the diff.
+// Catches literal references and known leaks. New semantics need a manual review. Whoever finds a leak that passes here adds
+// it below as an example that has to fail.
 function violations(file, source) {
   if (media.test(file) || source.includes("\0")) return [file + " contains packaged content. Keep assets in the host."];
   if (file.endsWith(".md") || diagnostic.test(file) || fixtures.has(file)) return [];

@@ -81,7 +81,7 @@ void run(const gpu::Config& config) {
         require(ownThreads() == threads, "A worker thread outlived the pipeline");
         std::printf("Turn %u: programs were still compiling, the destructor took %.0f ms, device references %u to %u\n", turn, waited, running, after);
     }
-    // The control: a thread that nobody joins keeps the device, and the count shows it.
+    // The control: a thread that is never joined keeps the device alive, and the count shows it.
     device.p->AddRef();
     std::thread late([&] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); device.p->Release(); });
     const bool seen = device.references() != before && ownThreads() == threads + 1;

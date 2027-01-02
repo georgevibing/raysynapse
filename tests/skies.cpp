@@ -1,4 +1,4 @@
-// The skies that a new game starts with: each is valid by itself, and so is every step from any one to any other.
+// Tests the sky presets of the starter: every preset and every step of a blend between two presets is valid.
 #include "../examples/starter/template/skies.hpp"
 
 #include <cstdio>
@@ -23,7 +23,7 @@ int main() {
         if (!good)
             std::fprintf(stderr, "FAILED: %s\n", what.c_str()), ++failures;
     };
-    // Tells what is wrong with a state, in one line. Rain needs `closed` of clouds above it at every step of a change.
+    // Returns the error of a state, or an empty text. Rain needs a cloud cover of at least `closed`, except in a storm.
     const auto wrong = [](const skies::State& s, float closed) -> std::string {
         try {
             render::validateOpenSky(s.sky);
@@ -42,17 +42,18 @@ int main() {
         const auto s = n.make();
         const std::string name = n.name;
         check(names.insert(name).second, "two skies are called " + name);
-        const float closed = s.sky.clouds.heaps > .5f ? .3f : .45f; // Rain below single clouds, with the sun out.
+        const float closed = s.sky.clouds.heaps > .5f ? .3f : .45f; // Showers from separate clouds have less cover.
         check(wrong(s, closed).empty(), name + ": " + wrong(s, closed));
         auto sky = s.sky;
         sky.tier = render::SkyTier::medium;
         for (const auto& note : render::weather::inspect(s.weather, sky))
             check(false, name + ": " + note);
-        // Snow stays white, and nothing else strays far from what the meter says. It must reach what it has to measure.
+        // Exposure compensation is 1.5 to 3 stops over snow, which a meter underexposes, and at most 2 stops elsewhere.
+        // `darkest` has to stay in the range of the meter.
         const bool night = s.sky.sun.y < -.1f, snow = s.ground.snowWater > 0;
         check(snow ? s.stops >= 1.5f && s.stops <= 3 : std::abs(s.stops) <= 2, name + ": odd exposure");
         check(s.darkest >= -12 && s.darkest <= -4, name + ": the meter goes too far");
-        // What a frame gets: the same day, and a night within reach.
+        // show() copies the state to the effects of a frame. At night it also raises the moonlight.
         Frame frame;
         skies::show(s, frame, render::SkyTier::medium, 12);
         try {
@@ -70,7 +71,7 @@ int main() {
             const auto first = skies::blend(a, b, 0), last = skies::blend(a, b, 1);
             check(first.sky == a.sky && first.stops == a.stops && first.weather.precipitation == a.weather.precipitation, way + ": starts elsewhere");
             check(last.sky == b.sky && last.stops == b.stops && last.weather.precipitation == b.weather.precipitation, way + ": ends elsewhere");
-            // Six tenths of the clouds that this rain falls from are there at its first drop and at its last. A sun shower has few.
+            // While it rains, a blend has at least 60% of the cloud cover of the preset with the rain.
             float closed = 1;
             for (const auto* s : {&a, &b})
                 if (s->weather.precipitation > 0)

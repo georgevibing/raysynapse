@@ -22,22 +22,22 @@ inline constexpr std::array<rhi::Slot, 3> coverSlots{{
 inline constexpr std::array<rhi::Slot, 3> reduceSlots{{
     {.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
     {.number = 1, .access = rhi::BindingAccess::storageReadWrite},
-    {.number = 3, .access = rhi::BindingAccess::uniform, .place = 1}, // The level that it reads.
+    {.number = 3, .access = rhi::BindingAccess::uniform, .place = 1}, // The level to read.
 }};
 
-// The programs: the first level from depth with one sample or with four, and the levels after it.
+// The programs: level 0 from depth with one or four samples, and the remaining levels.
 inline constexpr std::array<const char*, 2> coverPrograms{"depth-pyramid", "depth-pyramid4"};
 inline constexpr const char* reduceProgram = "depth-pyramid-reduce";
 
-// The farthest depth of every square of a picture, one pyramid for each view, for what tests against it: clusters and hidden
-// objects. Without memory for it a view draws everything. See ../depth-pyramid.hpp and shaders/depth-pyramid.slang.
+// Farthest-depth pyramid of each view, for occlusion tests of clusters and objects. Without memory for it a view draws
+// everything. See ../depth-pyramid.hpp and shaders/depth-pyramid.slang.
 template<rhi::EffectDevice Gpu>
 class DepthPyramid {
   public:
-    // Enough for reserve(), ahead of the programs.
+    // Enough for reserve(). The programs can follow later.
     void open(unsigned views) { eyes.resize(views); }
-    // The programs for depth with this many samples. With `later` a browser compiles them in the background. Asking again makes
-    // only what is missing.
+    // Creates the programs for depth with this many samples. With `later` WebGPU compiles them in the background. Repeated
+    // calls create only what is missing.
     void add(Gpu& gpu, unsigned views, unsigned samples, bool later) {
         open(views);
         const auto program = [&](const char* file, std::span<const rhi::Slot> slots, unsigned bytes) {
@@ -52,8 +52,8 @@ class DepthPyramid {
         if (auto& first = cover[samples > 1]; !first)
             first = samples > 1 ? program(coverPrograms[1], coverSlots<true>, 0) : program(coverPrograms[0], coverSlots<false>, 0);
     }
-    [[nodiscard]] bool ready() const { return levels.ready(); } // The last that all kinds of depth share.
-    // Whether a view with this many samples has its programs, and why it never will.
+    [[nodiscard]] bool ready() const { return levels.ready(); } // The last member that is shared by all sample counts.
+    // The state of the programs for this sample count, and the error if they failed.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu, unsigned samples) const {
         const auto& first = cover[samples > 1];
         return first && reduce ? std::max(gpu.state(*reduce), gpu.state(*first)) : rhi::Compiled::coming;
@@ -64,31 +64,31 @@ class DepthPyramid {
             return gpu.fault(*first);
         return reduce ? gpu.fault(*reduce) : std::string();
     }
-    // Forgets the programs that were refused, so that add() tries again. No table holds anything for one that never ran.
+    // Discards the programs that failed, so that add() tries again. No table refers to a program that never ran.
     void retryPrograms(const Gpu& gpu) {
         for (auto* const each : {&reduce, &cover[0], &cover[1]})
             if (*each && gpu.state(**each) == rhi::Compiled::refused)
                 each->reset();
     }
 
-    // Before a frame of a view: whether there is memory for a picture of this size. A window that somebody drags asks for
-    // half as much again, so that its next sizes need no other buffer. A smaller one keeps what it has.
+    // Call before a frame of a view. Returns whether there is memory for an image of this size. A growing view requests 50
+    // percent more, so that interactive resizing does not allocate at every size. A smaller view keeps its buffer.
     [[nodiscard]] rhi::Fit reserve(Gpu& gpu, unsigned view, glm::uvec2 pixels) {
         auto& eye = eyes.at(view);
         if (eye.pixels == pixels)
             return rhi::Fit::yes;
         const std::uint64_t bytes = 4ull * pyramid::Pyramid(pixels).texels, had = eye.texels.bytes();
         const auto fit = rhi::fits(gpu, "Depth bounds", {{eye.texels, bytes, had ? bytes / 8 * 12 : 0}});
-        if (eye.texels.bytes() != had) // What it held is gone, and the tables would hold on to the old one.
+        if (eye.texels.bytes() != had) // The content is lost, and the tables would keep the old buffer alive.
             eye.pixels = {}, covers.release(view), levels.release(view);
         return fit;
     }
-    // Something changed that may leave more memory.
+    // Call when more memory may be available.
     void retry() {
         for (auto& eye : eyes)
             eye.texels.retry();
     }
-    // Whether a view has one, maybe of an older size. Without that nothing can test against it.
+    // Whether a view has a pyramid, possibly of an earlier size. Without one there is no occlusion test.
     [[nodiscard]] bool has(unsigned view) const { return bool(eyes.at(view).texels); }
     [[nodiscard]] bool any() const { return std::ranges::any_of(eyes, [](const auto& eye) { return bool(eye.texels); }); }
     [[nodiscard]] std::uint64_t bytes() const {
@@ -99,8 +99,8 @@ class DepthPyramid {
     }
     [[nodiscard]] const typename Gpu::Buffer& texels(unsigned view) const { return eyes.at(view).texels.buffer(); }
 
-    // Once for each frame of a view that has one, before anything reads it. `vp` is the camera of this frame. Where reserve()
-    // had no yes, `room` is false. Nothing is hidden then, and record() must not run.
+    // Call once per frame of a view that has a pyramid, before anything reads it. `vp`: the camera of this frame. `room`:
+    // the result of reserve(). If false, nothing is culled and record() must not be called.
     [[nodiscard]] pyramid::Seen begin(Gpu& gpu, unsigned view, glm::uvec2 pixels, bool reversed, const glm::mat4& vp, bool cut, bool room = true) {
         auto& eye = eyes.at(view);
         if (eye.pixels != pixels) {
@@ -119,13 +119,13 @@ class DepthPyramid {
         eye.opened = false;
         return {eye.shape.mips, std::exchange(eye.before, vp), cut, std::exchange(eye.covered, false) && !cut};
     }
-    // Before something reads the depth of the last frame.
+    // Call before something reads the depth of the last frame.
     void keep(typename Gpu::Recorder& recorder, unsigned view) {
         auto& eye = eyes.at(view);
         order(recorder, eye, rhi::State::read, rhi::State::read);
         eye.opened = true;
     }
-    // Look at the depth that this view has now.
+    // Builds the pyramid from the current depth of this view.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned view, unsigned samples, const typename Gpu::Lent& depth) {
         auto& eye = eyes.at(view);
         const auto constants = gpu.write(*eye.block, std::as_bytes(std::span(&eye.constants, 1)), false);
@@ -149,7 +149,8 @@ class DepthPyramid {
         recorder.give(loans);
         eye.covered = true;
     }
-    // Let go of the depth image that a view bound. Submitted work must not read it. The pyramid stays for the next size.
+    // Forgets the depth image that a view bound. Submitted work must not be reading it. Keeps the pyramid for the next
+    // size.
     void release(unsigned view) { covers.release(view); }
 
   private:
@@ -160,14 +161,14 @@ class DepthPyramid {
         pyramid::Pyramid shape;
         glm::uvec2 pixels{0};
         glm::mat4 before{1};
-        bool covered = false; // The last frame looked at its depth.
-        bool opened = false;  // This frame reads what the last one left.
+        bool covered = false; // The last frame built the pyramid.
+        bool opened = false;  // This frame reads the pyramid of the last one.
     };
     static void order(typename Gpu::Recorder& recorder, const Eye& eye, rhi::State from, rhi::State to) {
         recorder.order(std::array{rhi::Change<Gpu>{.buffer = &eye.texels.buffer(), .from = from, .to = to}});
     }
     std::optional<typename Gpu::Kernel> reduce;
-    std::array<std::optional<typename Gpu::Kernel>, 2> cover; // One sample, then four.
+    std::array<std::optional<typename Gpu::Kernel>, 2> cover; // For one sample, then for four.
     rhi::LiveTables<Gpu> covers, levels;
     std::vector<Eye> eyes;
 };

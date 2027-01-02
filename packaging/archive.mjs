@@ -1,4 +1,4 @@
-// Package only the C++ inputs. The port depends on the archive hash and stays outside it.
+// Packs the sources of the C++ SDK. The vcpkg port contains the hash of this archive, so the archive leaves it out.
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdirSync, writeFileSync} from "node:fs";

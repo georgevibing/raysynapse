@@ -1,4 +1,4 @@
-// Quality::openSky: lays the clouds over what a view shows already. All of them draw the triangle of vsOpenSky.
+// Quality::openSky: composites the clouds over the view. All programs draw the triangle of vsOpenSky.
 //   WHOLE  on the far plane from the picture of the whole sky: mirrored views and small pictures
 //   PLANE  on the far plane from the clouds of this view, with their motion
 //   NEAR   over surfaces, as far as the clouds lie in front of them
@@ -37,7 +37,7 @@ struct SkyVarying {
     float4 position:SV_Position;
     float3 direction:DIRECTION;
 };
-// What is there already is dimmed by alpha, which blending takes from here.
+// The background is attenuated by alpha in the blend stage.
 struct CloudResult {
     float4 hdr:SV_Target0;
     float4 motion:SV_Target1;
@@ -53,23 +53,24 @@ CloudResult psCloudsWhole(SkyVarying i) {
     a=lerp(a,b,evenShare(a.g+a.a*open,b.g+b.a*open,over.whole.z));
     CloudResult o;
     o.hdr=float4(min(a.rgb*frame.reserved[1].w,60000.),a.a);
-    o.motion=0; // Not written. They move as the sky does.
+    o.motion=0; // Not written. The motion of the sky stays.
     return o;
 }
 #else
 #include "open-sky-cloud-rays.slang"
-// The clouds between the eye and something `far` kilometres away along the ray: light, and what is left behind them.
-// falls: extinction per kilometre of the rain around the eye.
+// The clouds between the eye and a surface `far` kilometres away along the ray: light and transmittance. falls:
+// extinction per kilometre of the rain around the eye.
 float4 cloudsOver(Texture2D<uint2> clouds,Texture2D<float4> places,float2 uv,float far,float falls) {
     float ends; float4 c=cloudMix(clouds,uv,over.rays.xy,over.rays.zw,far>RAY_LAND && far<1e5 ? 1. : 0.,ends), p=places.SampleLevel(smooth,uv+over.spot.xy,0);
-    // A flash shines in all that lies before the surface: p.w is its light in a kilometre from the first cloud or rain on.
+    // A flash adds light in front of the surface: p.w is its light per kilometre from the first cloud or rain on.
     float3 flash=(far>=1e5 ? p.z : min(p.z,max(0.,far-p.y)*p.w))*over.flash.rgb;
     if(far>=1e5 || c.a>=1.) return float4(c.rgb+flash,c.a);
-    // Thinned evenly from the first cloud on, so that the mean place is right.
-    // A ray that ended at the land knows it already.
+    // Extinction is uniform from the first cloud on, which keeps the mean place. A ray that ended at the land needs no
+    // correction.
     float thin=saturate(1.02-1.02*exp(-max(0.,far-p.y)/max(.01,p.x-p.y))), share=lerp(thin,1.,ends);
-    // Before what stands near, rays go on into the clouds or end a little behind it, half of what they found on each side of
-    // their mean place. Neither tells what the rain in between hides. That is even so close to the eye, so it is known.
+    // Near surfaces: rays continue into the clouds or end slightly behind the surface, and neither gives the
+    // transmittance of the rain in front of it. Rain is uniform that close to the eye, so it is computed from its
+    // extinction.
     if(far<RAY_LAND && falls>0.) {
         float own=1.-exp(-falls*far);
         share=max(lerp(thin,saturate(.5*(far-p.y)/max(.01,p.x-p.y)),ends),own/max(own,1.-c.a));
@@ -84,7 +85,7 @@ float4 cloudsOver(float2 uv,float far) {
     }
     return c;
 }
-// Weather and fog lie in front of the clouds, and they are in the picture already.
+// Weather and fog in front of the clouds are in the picture already.
 float4 cloudsBehindFog(float4 c,float2 pixel,float depth) {
     [branch] if((fogVolume[0].x&33u)!=0u) {
         float4 near=airNear(pixel,depth);

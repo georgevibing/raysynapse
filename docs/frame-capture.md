@@ -54,7 +54,7 @@ Nothing until you ask, unless RenderDoc started the game or `prepareCapture` fou
 
 ## When it fails
 
-- **`No tool can record`.** The answer says what is missing.
+- **`No capture tool is available`.** The answer says what is missing.
 - **`prepareCapture must come before the first Pipeline or Device`.** Move it to the start of the program.
 - **`PIX could not record`.** Record the game once from PIX itself. It says what is missing, such as the developer mode of Windows. Leave `Config::debug` off.
 - **`This version of PIX has no ...`.** Install a newer one.

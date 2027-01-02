@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// First Words: a woman walks up a wet boardwalk, looks at you, smiles and says something.
-// Her body plays four clips. Everything that makes her a person is on top of them: stage.face() for
-// expressions, blinks and gaze (docs/faces.md), sounds.mouth() for the lips (docs/speech.md) and
-// stage.swing() for the ponytail (docs/swinging-parts.md). The window and the page are the starter's (host/).
+// First Words: a character walks up a wet boardwalk, turns to the camera and speaks. The body plays four clips.
+// On top of them run stage.face() for expressions, blinks and gaze (docs/faces.md), sounds.mouth() for the lips
+// (docs/speech.md) and stage.swing() for the ponytail (docs/swinging-parts.md). The window and the page come
+// from the starter (host/).
 #include "host/game.hpp"
 #include "host/state.hpp"
 #include "host/world.hpp"
@@ -26,8 +26,8 @@ using namespace engine;
 using glm::vec2, glm::vec3, glm::vec4, glm::mat4;
 
 namespace {
-// How far a clip that walks on the spot would go. The foot that stands goes back as fast as the body would move
-// forwards, and the other one comes forwards. One place for each 120th of a second.
+// Distance that an in-place walk clip covers, sampled at 120 Hz. In each step the planted foot moves backwards
+// at the speed of the body, so the faster backward motion of the two feet is the travelled distance.
 std::vector<float> wayOf(const animation::Rig& rig, int clip) {
     animation::Player player;
     if (clip < 0 || !player.bind(rig) || !player.play(clip, false))
@@ -51,12 +51,12 @@ float along(const std::vector<float>& way, float seconds) {
     return glm::mix(way[i], way[i + 1], at - float(i));
 }
 
-// What she says, when, and what her face does with it.
+// The spoken lines with their start times, and the facial expressions beside them.
 struct Line {
     float at;
     const char *file, *words;
 };
-constexpr int loops = 4; // Of the walk, before she stops.
+constexpr int loops = 4; // Walk cycles before the stop.
 constexpr std::array lines{Line{8.1f, "rainbow", "When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow."},
                            Line{13.0f, "gold", "There is, according to legend, a boiling pot of gold at one end."},
                            Line{17.1f, "nobody", "People look, but no one ever finds it."}};
@@ -66,24 +66,24 @@ struct Look {
     float amount, seconds;
 };
 constexpr std::array looks{
-    Look{.1f, "eyeSquint", .12f, .5f}, // Eyes at rest are never wide open.
+    Look{.1f, "eyeSquint", .12f, .5f}, // A relaxed eye is slightly narrowed.
     Look{7.0f, "mouthSmile", .42f, .7f},   Look{7.0f, "cheekSquint", .30f, .7f},   Look{7.9f, "mouthSmile", .16f, .5f},  Look{7.9f, "cheekSquint", .10f, .5f},
     Look{8.5f, "browInnerUp", .35f, .3f},  Look{9.6f, "browInnerUp", .05f, .5f},   Look{11.3f, "browOuterUp", .4f, .3f}, Look{12.4f, "mouthSmile", .3f, .5f},
     Look{12.4f, "browOuterUp", 0, .6f},    Look{13.0f, "mouthSmile", .1f, .4f},    Look{13.8f, "browDown", .22f, .3f},   Look{14.7f, "browDown", 0, .4f},
     Look{14.8f, "browInnerUp", .45f, .3f}, Look{14.8f, "browOuterUp", .35f, .3f},  Look{16.6f, "browInnerUp", 0, .6f},   Look{16.6f, "browOuterUp", 0, .6f},
     Look{17.5f, "mouthSmile", .25f, .8f},  Look{18.7f, "mouthSmile", .62f, .7f},   Look{18.7f, "cheekSquint", .55f, .7f}, Look{18.9f, "eyeSquint", .3f, .6f},
     Look{18.9f, "mouthDimple", .3f, .6f},  Look{21.4f, "mouthSmile", .25f, 1.2f},  Look{21.4f, "cheekSquint", .15f, 1.2f}, Look{21.4f, "eyeSquint", .12f, 1.f}};
-constexpr float ends = 21.6f; // Then the camera is yours.
+constexpr float ends = 21.6f; // End of the film and start of the free orbit camera.
 
 enum class View { film, orbit };
 } // namespace
 
 class FirstWords final : public host::Game {
-    stage::Stage stage{{}, stage::Skin::gpu}; // The graphics card poses her. Only the vertices of her face travel each frame.
+    stage::Stage stage{{}, stage::Skin::gpu}; // Skinned on the GPU. Only the vertices of the face are uploaded each frame.
     stage::Model woman;
     stage::Object her{}, land{}, water{};
     std::vector<float> walk, stop;
-    float stride = 0, halt = 0; // Metres in one turn of the walk, and while she stops.
+    float stride = 0, halt = 0; // Metres covered by one walk cycle and by the stop clip.
     materials::SkyPicture picture;
     materials::Environment light;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -91,7 +91,7 @@ class FirstWords final : public host::Game {
     text::Fonts fonts;
     text::Fonts::Id font;
     gpu::Hud hud;
-    std::shared_ptr<sound::Offline> reel; // In automated runs the sound goes by the clock of the pictures, and nobody hears it.
+    std::shared_ptr<sound::Offline> reel; // Automated runs render sound offline, in step with the frames and without an audio device.
     sound::Mixer sounds;
     sound::Voice voice;
     std::string saying;
@@ -101,8 +101,8 @@ class FirstWords final : public host::Game {
     camera::Orbit orbit{.distance = .95f, .settle = .5f, .lowest = -.55f, .highest = .3f, .lens = {.focal = 50, .stop = 2.8f}, .walls = false};
     std::vector<camera::Key> meet, arrive, close, side, last;
     camera::Film film;
-    vec3 eyes{0}, listener{0}, sway{0}; // Where her eyes are when she stands straight, where you stand, and how far she is from standing straight.
-    float place = 0;                    // Hers along the walk.
+    vec3 eyes{0}, listener{0}, sway{0}; // Eye position in the standing pose, position of the viewer, and offset of the eyes from the standing pose.
+    float place = 0;                    // Position of the character along the walk.
     float time = 0, before = 0, gust = 0;
     unsigned frames = 0;
     const char* clip = "";
@@ -119,7 +119,7 @@ class FirstWords final : public host::Game {
             skin.coat = oil;
             skin.lobes = {.coatRoughness = .34f, .coatNormalMap = skin.normal, .scatter = 1, .scatterDistance = {.0011f, .0004f, .0002f}};
         }
-        (void)stage.bakeThickness(woman, "face"); // Light through the ears.
+        (void)stage.bakeThickness(woman, "face"); // Transmission through the ears.
         auto& eye = find("eye");
         eye.roughness = .09f;
         eye.lobes = {.ior = 1.336f, .iris = .30f, .pupilPainted = .30f, .pupil = .36f, .limbus = .13f};
@@ -132,11 +132,12 @@ class FirstWords final : public host::Game {
         find("shade").reflection = 0;
         find("cloth").lobes = {.sheenColour = vec3(.09f, .09f, .10f), .sheenRoughness = .5f};
     }
-    // Five shots with real lenses. She looks at the place where you stand, whatever the camera does.
+    // Five shots with physical lenses. The gaze target stays at the position of the viewer, independent of the
+    // camera.
     void shots() {
         const vec3 e = eyes, chest = e - vec3(0, .32f, 0);
         const float whole = float(loops) * 1.2333f + 2.2333f, came = float(loops) * stride + halt;
-        const auto where = [&](float t) { // How far she still has to go.
+        const auto where = [&](float t) { // Remaining distance to the stop position.
             return -(came - (t < float(loops) * 1.2333f ? stride * t / 1.2333f : float(loops) * stride + along(stop, t - float(loops) * 1.2333f)));
         };
         meet = {{.at = 0, .eye = {.72f, .34f, .9f}, .target = {-.1f, 1.02f, where(0)}, .focal = 32, .stop = 2.8f, .focus = vec3(0, 1.4f, where(0))},
@@ -193,9 +194,9 @@ class FirstWords final : public host::Game {
         if (std::string_view(clip) != name)
             (void)stage.play(her, clip = name, loop, fade);
     }
-    // Everything that happens between two moments.
+    // Advances the scene and triggers every event within the step.
     void act(float seconds) {
-        // A page is silent until the first click or key. She stands and waits for it before she speaks.
+        // A page is silent until the first user gesture, so the first line waits for it.
         const auto status = sounds.state().status;
         waits = !host::quiet && (status == sound::Status::blocked || status == sound::Status::starting) && time < lines[0].at && time + seconds >= lines[0].at;
         before = time, time += waits ? 0 : seconds;
@@ -219,7 +220,7 @@ class FirstWords final : public host::Game {
             if (passes(look.at) && face.has(look.shape))
                 face.set(look.shape, look.amount, look.seconds);
         face.mouth(sounds.mouth(voice));
-        // She notices you after a few steps.
+        // The gaze turns to the viewer after the first steps.
         if (time < 2.2f)
             face.lookAhead();
         else
@@ -238,7 +239,7 @@ class FirstWords final : public host::Game {
             const text::Style style{.size = size * unit, .width = float(width) * .9f, .align = text::Align::center};
             if (style.size < 4)
                 return;
-            for (const vec2 off : {vec2(-1, 0), vec2(1, 0), vec2(0, -1), vec2(0, 1), vec2(0, 2.2f)}) // Dark all round, for bright water.
+            for (const vec2 off : {vec2(-1, 0), vec2(1, 0), vec2(0, -1), vec2(0, 1), vec2(0, 2.2f)}) // Dark outline, for contrast against bright water.
                 text::draw(hud, fonts, font, words, vec2(float(width) * .05f, y * unit) + off * 1.1f * unit, style, {.05f, .03f, .02f, .5f * colour.a});
             text::draw(hud, fonts, font, words, vec2(float(width) * .05f, y * unit), style, colour);
         };
@@ -260,7 +261,7 @@ class FirstWords final : public host::Game {
         materials::turnPanorama(evening, sunTurn);
         picture = materials::makeSkyPicture(evening);
         for (auto& p : evening.pixels)
-            p = glm::min(p, vec3(9, 6, 3.6f)); // The sun is a light of its own.
+            p = glm::min(p, vec3(9, 6, 3.6f)); // Clamp the sun out of the image-based light, because it is a separate light.
         light = materials::bakeEnvironment(evening.width, evening.height, evening.pixels, 128, 128);
         land = stage.spawn(stage.load(shore::make(), "Boardwalk"));
         water = stage.spawn(stage.load(shore::lake(), "Water"));
@@ -269,7 +270,7 @@ class FirstWords final : public host::Game {
         const auto& rig = *stage.rig(woman);
         walk = wayOf(rig, rig.clip("Walk")), stop = wayOf(rig, rig.clip("Stop"));
         stride = walk.back(), halt = stop.back();
-        // Where her eyes are when she stands.
+        // Eye position in the idle pose.
         animation::Player still;
         if (!still.bind(rig) || !still.play(rig.clip("Idle")) || !still.seek(0))
             throw std::runtime_error("speaker.rig has no clip called Idle");
@@ -277,8 +278,8 @@ class FirstWords final : public host::Game {
         eyes = .5f * (joint("eye.L") + joint("eye.R")), listener = eyes + vec3(.05f, 0, 1.1f);
         shots();
         her = stage.spawn(woman);
-        (void)stage.layers(her, 2); // For the lamp in front of her. The lanterns cast no shadows and would shine through her head onto her teeth.
-        // The ponytail. The joint above it holds the band.
+        (void)stage.layers(her, 2); // Light layer of the key lamp. The lanterns cast no shadows, so they must not light the character through the head.
+        // The ponytail. Its parent joint holds the band.
         (void)stage.swing(her, {{.joint = "hair.1", .stiffness = .9f, .drag = .1f, .radius = .018f}});
         for (const auto& line : lines)
             (void)sounds.load(line.file);
@@ -298,7 +299,7 @@ class FirstWords final : public host::Game {
         out.stats = observed.stats, out.localLights = observed.localLights, out.cascades = observed.cascades;
     }
 
-    // ./dev film, smoke tests and captures: the film, then a smile, a wink and a look around her.
+    // Input of ./dev film, smoke tests and captures: the film, then a smile, a wink and an orbit.
     host::Input script(unsigned frame) override {
         host::Input input;
         const float at = float(frame) / 60 - ends;
@@ -337,7 +338,7 @@ class FirstWords final : public host::Game {
 
         const bool flying = flight.update(input, seconds, cameras.frame(16, 9).camera);
         film.update(waits ? 0 : seconds);
-        // She sways as she stands and talks. The cameras go along, softly, and stay sharp on her eyes.
+        // The cameras follow the sway of the standing character with a short lag and keep the eyes in focus.
         if (const auto* body = stage.player(her); body && !body->joints().empty()) {
             const auto& rig = *stage.rig(woman);
             const vec3 now = .5f * vec3(body->joints()[std::size_t(rig.bone("eye.L"))][3] + body->joints()[std::size_t(rig.bone("eye.R"))][3]);
@@ -377,7 +378,7 @@ class FirstWords final : public host::Game {
         fx.finish.bloomFilter = gpu::BloomFilter::pyramid;
         const bool high = host::preset == host::Preset::high, low = host::preset == host::Preset::low;
         fx.reflections = 1;
-        fx.screenReflections = {.maxRoughness = .35f, .maxDistance = 8, .thickness = .25f, .quality = high ? gpu::ReflectionQuality::medium : gpu::ReflectionQuality::low};
+        fx.screenReflections = {.maxRoughness = .35f, .maxDistance = 8, .maxThickness = .25f, .quality = high ? gpu::ReflectionQuality::medium : gpu::ReflectionQuality::low};
         fx.fog.albedo = {.97f, .95f, .95f}, fx.fog.anisotropy = .6f;
         fx.fog.layerExtinction = .0022f, fx.fog.layerFalloff = 9, fx.fog.distance = 600;
         fx.ambientOcclusion = {.enabled = !low, .radius = .35f, .strength = .9f, .quality = high ? gpu::OcclusionQuality::high : gpu::OcclusionQuality::medium};
@@ -387,7 +388,8 @@ class FirstWords final : public host::Game {
         std::array<render::lights::Light, shore::lanterns.size() + 1> lamps{};
         for (std::size_t i = 0; i < shore::lanterns.size(); ++i)
             lamps[i] = {.position = shore::lanterns[i], .range = 6, .intensity = vec3(5.2f, 2.5f, .85f), .radius = .04f, .layers = 1};
-        // The sun is behind her. A large soft lamp goes along in front, as on a film set, and lights only her.
+        // The sun is behind the character. A large soft key light moves along in front and lights only the
+        // character.
         lamps.back() = {.position = vec3(-1.05f, 2.1f, place + 1.35f), .range = 6, .intensity = vec3(7, 5.3f, 3.9f), .radius = .35f, .layers = 2};
         pipeline->setLights(lamps);
         write(width, height);

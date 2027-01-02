@@ -247,7 +247,7 @@ struct Policy::Prepared {
         float coatNormalScale;
         int scatterMap;
     };
-    // The lobes the slot gets, and the maps to keep for an undo.
+    // Lobes for the slot, and the textures kept for undo.
     Dressed dressed(const render::Material& slot, const Extra& extension) const {
         // The brush is the stock anisotropy in Material detail, drawn the same with and
         // without Quality::lobes. glTF anisotropy (strength, rotation and direction map) stays

@@ -110,7 +110,7 @@ void writeHistory(__ref Result o,uint id,float2 cameraPixel
     // Virtual colour already carries its own positive axial depth. In the
     // separate velocity attachment a negative W identifies a moving solid.
     // Zero previous depth bypasses the mirror history for this sample only.
-    // Read the two matrices here. Taken from `a` they would hold 32 registers through all the lighting.
+    // Read the two matrices here. Read from `a` they would occupy 32 registers during all the lighting.
     if(holds(PART_REFLECT) && frame.occlusion.y==-2. && frame.occlusion.z>0. && o.motion.z>0. &&
        (any(instances[id].world.w!=instances[id].previous.w) ||
         any(instances[id].world.x!=instances[id].previous.x) ||

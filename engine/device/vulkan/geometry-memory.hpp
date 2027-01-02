@@ -5,8 +5,8 @@
 #include <vulkan/vulkan.h>
 
 namespace engine::gpu::vk {
-// Mapped memory that is only copied into comes back to the processor, which reads cached memory far faster. The graphics
-// card reads that memory slower, so nothing that it uses goes there.
+// A mapped buffer that is only a transfer destination is used for readback. Cached memory makes CPU reads much faster. It
+// is slower for the GPU, so other buffers do not request it.
 inline VkMemoryPropertyFlags mappedPreference(VkBufferUsageFlags usage) noexcept {
     return VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
            (usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);

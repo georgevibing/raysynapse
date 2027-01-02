@@ -35,6 +35,8 @@ void ranges() {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     weather::validate(Weather{});
     check(!Weather{}.any() && !GroundWater{}.any(), "The default weather draws something");
+    weather::validate(Weather{.precipitation = 300, .flashRate = mostFlashes}); // The same limits as SkyClouds::rain and Storm::flashRate.
+    weather::validate(GroundWater{.snowWater = 1e6f});
     const auto with = [](auto set) {
         return [set] {
             Weather w;
@@ -52,7 +54,7 @@ void ranges() {
     refuse(with([](Weather& w) { w.fogFalloff = 0; }), "Weather::fogFalloff");
     refuse(with([](Weather& w) { w.dust = 2; }), "Weather::dust ");
     refuse(with([](Weather& w) { w.dustColor.y = 1.5f; }), "Weather::dustColor");
-    refuse(with([](Weather& w) { w.precipitation = 151; }), "Weather::precipitation");
+    refuse(with([](Weather& w) { w.precipitation = 301; }), "Weather::precipitation");
     refuse(with([](Weather& w) { w.snowFraction = -.5f; }), "Weather::snowFraction");
     refuse(with([](Weather& w) { w.wind = {80, 80}; }), "Weather::wind ");
     refuse(with([=](Weather& w) { w.wind.x = nan; }), "Weather::wind ");
@@ -65,7 +67,8 @@ void ranges() {
     refuse(with([=](Weather& w) { w.driftAloft.y = nan; }), "Weather::driftAloft");
     refuse([] { weather::validate(GroundWater{.wetness = 2}); }, "GroundWater::wetness");
     refuse([] { weather::validate(GroundWater{.puddles = -1}); }, "GroundWater::puddles");
-    refuse([] { weather::validate(GroundWater{.snowWater = 1001}); }, "GroundWater::snowWater");
+    refuse([] { weather::validate(GroundWater{.snowWater = -1}); }, "GroundWater::snowWater");
+    refuse([] { weather::validate(GroundWater{.snowWater = std::numeric_limits<float>::infinity()}); }, "GroundWater::snowWater");
     refuse([=] { weather::validate(GroundWater{.dustCover = nan}); }, "GroundWater::dustCover");
     refuse([] { weather::validate(GroundRates{.drying = 0}); }, "GroundRates::drying");
 }
@@ -104,7 +107,7 @@ void numbers() {
     const auto mixed = weather::derive({.temperature = 1, .precipitation = 4});
     check(mixed.snowFraction > .3f && mixed.snowFraction < .7f && mixed.rain > 0 && mixed.snow > 0, "Both at 1 degree");
 
-    // The wind of the clouds is faster and turned, seen from above, clockwise: from north toward east.
+    // The wind at cloud height is faster and rotated clockwise seen from above, from north toward east.
     const Weather wind{.wind = {0, -5}};
     const auto above = weather::windAloft(wind);
     check(glm::length(above) > 1.4f * 5 && glm::length(above) < 2.2f * 5 && above.x > 0 && above.y < 0, "Wind aloft");
@@ -145,7 +148,7 @@ void winds() {
     // The pattern repeats, also across its seam, and is smooth.
     check(glm::length(weather::gust({10, 20}, {0, 0}) - weather::gust({2410, -2380}, {0, 0})) < 2e-3f, "The gusts repeat");
     check(glm::length(weather::gust({2399.99f, 5}, {0, 0}) - weather::gust({.01f, 5}, {0, 0})) < 5e-3f, "The gusts have a seam");
-    // It travels with the air: what is here now is downwind later.
+    // The pattern is advected with the wind.
     Weather later = w;
     later.drift += glm::dvec2(w.wind) * 10.;
     const auto here = weather::windAt(w, {40, -7}), there = weather::windAt(later, {100, 13});
@@ -220,6 +223,7 @@ void ground() {
     }
     close(weather::settle({}, snow, 3600).snowWater, 3, 1e-4, "An hour of snow");
     close(weather::settle({}, snow, 3600, {.pace = 20}).snowWater, 3, 1e-4, "The pace leaves the snow that falls");
+    close(weather::settle({.snowWater = 5000}, snow, 3600).snowWater, 5003, .01, "Snow on a glacier");
     const auto melted = weather::settle({.snowWater = 2}, thaw, 1200);
     check(melted.snowWater == 0 && melted.wetness > .5f && melted.puddles > .1f, "Melting snow leaves water");
     check(weather::settle({.wetness = .5f}, sun, 1e9).wetness < 1e-6f, "It dries in the end");

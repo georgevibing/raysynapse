@@ -15,7 +15,7 @@ struct WGPURenderPassEncoderImpl;
 #endif
 
 namespace engine::gpu {
-// Code of the game that draws over the finished picture by itself, such as a panel of Dear ImGui. Give it to
+// Host callback that draws over the finished image, such as a Dear ImGui panel. Assign it to
 // Effects::lastPass. See docs/own-panels.md.
 class LastPass {
   public:
@@ -42,16 +42,17 @@ class LastPass {
         ID3D12CommandQueue* queue = nullptr;
         ID3D12GraphicsCommandList* list = nullptr;
 #else
-        WGPUDeviceImpl* device = nullptr; // The same as WGPUDevice and its like.
+        WGPUDeviceImpl* device = nullptr; // The type behind WGPUDevice. The next two follow the same pattern.
         WGPUQueueImpl* queue = nullptr;
         WGPURenderPassEncoderImpl* pass = nullptr;
 #endif
     };
-    static constexpr unsigned framesInFlight = 3; // How many frames the graphics card can still read from.
+    static constexpr unsigned framesInFlight = 3; // Frames that the GPU can still be reading.
 
     virtual ~LastPass() = default;
-    // What it throws comes out of Pipeline::draw, and that frame is not sent. The window then keeps its last picture. In a
-    // browser it is empty until the next frame, because a page cannot give back a canvas picture that it took.
+    // An exception propagates out of Pipeline::draw and the frame is not submitted. The window then keeps its last
+    // image. In a browser the canvas is empty until the next frame, because an acquired canvas texture cannot be
+    // returned.
     virtual void draw(const Frame& frame) = 0;
 };
 } // namespace engine::gpu

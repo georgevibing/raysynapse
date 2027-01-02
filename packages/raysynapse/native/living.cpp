@@ -63,5 +63,7 @@ Address Living::swingAt(unsigned count) {
 unsigned Living::swing(double id, bool given) { return unsigned(have(given ? stage.swing(object(id), parts) : stage.swing(object(id))).chains()); }
 Address Living::swingWind(double id) const { return address(swinging(id).wind()); }
 void Living::setSwingWind(double id, float x, float y, float z) { swinging(id).wind({x, y, z}); }
+float Living::swingAir(double id) const { return swinging(id).air(); }
+void Living::setSwingAir(double id, float perSecond) { swinging(id).air(perSecond); }
 void Living::swingRest(double id) { swinging(id).rest(); }
 } // namespace package

@@ -4,6 +4,7 @@
 #include "../device.hpp"
 #include "../rhi/storage.hpp"
 #include <array>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -143,7 +144,8 @@ struct Targets {
 class Display {
   public:
     void bindArguments(std::uint64_t object, std::uint64_t bytes, unsigned stride);
-    [[nodiscard]] Targets targets(std::span<const RenderTarget> list, size_t materials, unsigned limit, bool maps);
+    [[nodiscard]] Targets targets(std::span<const RenderTarget> list, size_t materials, unsigned limit, bool maps,
+                                  std::optional<std::uint64_t> free = {});
     void install(const Targets& next);
 
     [[nodiscard]] View window(const render::FramePacket<>&, const Lighting&, rhi::Extent, size_t draws,

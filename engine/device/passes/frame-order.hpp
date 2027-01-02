@@ -8,41 +8,41 @@
 #include <span>
 #include <string_view>
 
-// The steps of one view, from the sky to the finished scene, and what must come before what. What a game has edited is
-// copied before the first one. Vulkan also records a field there, the other two after the last one. record() walks them in
-// the order that all APIs share, with one difference that captureLeads explains. frame-steps.hpp says once for all of them
-// what a step does. A new step gets its name, its rules and its place in the order here first, then its case there. What
-// makes a picture of the scene, from the resolve to the last pass, has its order in output.hpp.
+// The steps of one view, from the sky to the finished scene, and their dependencies. Scene edits are uploaded before the
+// first step. Vulkan also records fields there, and the other two APIs after the last step. record() runs the steps in an
+// order that all APIs share, with one difference, see captureLeads. frame-steps.hpp implements the steps. A new step needs
+// its name, its rules and its place in the order here, then its case there. The passes after the scene, from the resolve
+// on, are ordered in output.hpp.
 namespace engine::gpu::passes::frame {
 
 enum class Step : std::uint8_t {
-    sky,         // The open sky, its light and the shadow of its clouds.
-    lights,      // The copy of the light list.
-    smoke,       // Fire and smoke move on, and lamps follow their fires.
+    sky,         // The open sky, its light and its cloud shadow.
+    lights,      // Upload of the light list.
+    smoke,       // Simulation of fire and smoke, and the lamps that follow a flame.
     bounce,      // Light probes and bounce light.
     pose,        // Skinned and bent vertices.
-    trees,       // Ray structures of the camera and of traced shadows.
+    trees,       // Acceleration structures of the camera and of ray-traced shadows.
     pages,       // Shadow pages and cascades.
     sun,         // The reflective shadow map.
-    air,         // Shelter, mist and wet ground.
+    air,         // Rain occlusion, mist and wet ground.
     fog,
-    smokeLight,  // The light on the smoke.
-    clusters,    // The pieces that the camera draws.
-    visibility,  // A first depth, and what it hides.
-    surfaces,    // The mirrored view and the surfaces that reflect.
-    reflections, // The trace from those surfaces.
-    depth,       // The camera depth, where nothing has left a whole one.
+    smokeLight,  // Lighting of the smoke.
+    clusters,    // Cluster selection for the camera.
+    visibility,  // First depth pass and occlusion culling.
+    surfaces,    // The mirrored view, and the surface attributes for reflections.
+    reflections, // Reflection tracing from those surfaces.
+    depth,       // Camera depth, if no earlier step has drawn all of it.
     points,      // Light points.
-    ambient,     // Occlusion of this view.
-    rays,        // Traced shadows.
+    ambient,     // Ambient occlusion of this view.
+    rays,        // Ray-traced shadows.
     contacts,    // Contact shadows.
-    opaque,      // The solid surfaces. They show what every step above has made. Every step below adds to them.
-    skin,        // Skin whose light scatters.
-    snapshot,    // The solid picture and its reflections, as an upscaler compares them later.
-    clouds,      // Clouds that hang in front of something solid.
-    front,       // Glass, blended surfaces and smoke, from far to near.
-    masks,       // What an upscaler has to know about the steps since the snapshot.
-    nextAmbient  // Occlusion that the next view reads.
+    opaque,      // Solid surfaces. They use the results of every step above, and every step below adds to them.
+    skin,        // Skin with subsurface scattering.
+    snapshot,    // Copy of the solid scene and its reflections, for the masks of an upscaler.
+    clouds,      // Clouds in front of solid surfaces.
+    front,       // Glass, blended surfaces and smoke, back to front.
+    masks,       // Upscaler masks for the steps since the snapshot.
+    nextAmbient  // Ambient occlusion for the next view.
 };
 inline constexpr std::array<std::string_view, 27> names{
     "sky", "lights", "smoke", "bounce", "pose", "trees", "pages", "sun", "air", "fog", "smokeLight", "clusters", "visibility",
@@ -52,10 +52,10 @@ static_assert(names.size() == std::size_t(Step::nextAmbient) + 1 && names[std::s
 
 enum Api : std::uint8_t { d3d12 = 1, webgpu = 2, vulkan = 4, vulkanAgain = 8, every = 15 };
 
-// Where the capture for reflections stands to the first depth of the view. After it, short programs shade only what is
-// in front. But glass in the capture writes into that depth, and later steps then need a whole one drawn again. Vulkan has
-// no such programs. Its capture comes first with a depth of its own, and what the first depth draws stays good. But where
-// clusters look again (vulkanAgain), that depth finds the ones that an older one had hidden, and the capture needs them.
+// Order of the reflection capture and the first depth of the view. After the first depth, short programs shade only the
+// visible surfaces, but glass in the capture writes into that depth, and later steps then need a complete one. Vulkan has
+// no such programs: its capture comes first with its own depth, and the first depth stays valid. With a second cluster
+// round (vulkanAgain) the first depth finds clusters that the older one had hidden, and the capture needs them.
 inline constexpr Api depthLeads = Api(d3d12 | webgpu | vulkanAgain), captureLeads = vulkan;
 static_assert((depthLeads | captureLeads) == every && (depthLeads & captureLeads) == 0);
 
@@ -75,7 +75,7 @@ inline constexpr std::array rules{
     Rule{lights, bounce, every, "Probes read the lamps, and their field lies in the same buffer"},
     Rule{smoke, bounce, every, "Probes read the lamps that follow a fire"},
     Rule{smoke, smokeLight, every, "The light falls on the smoke of this frame"},
-    // The probes of the other two trace a tree that the processor builds. It lies in the light list and holds no pose.
+    // On the other two APIs probes trace a tree that the CPU builds. It is part of the light list and has no poses.
     Rule{pose, bounce, d3d12, "Hardware probes trace ray structures over the vertices of this pose"},
     Rule{pose, trees, every, "Ray structures hold the pose of this frame"},
     Rule{pose, pages, every, "A shadow shows the pose of this frame"},
@@ -110,7 +110,7 @@ inline constexpr std::array rules{
     Rule{depth, ambient, every, "Occlusion reads the camera depth"},
     Rule{depth, rays, every, "Shadow rays start on the camera depth"},
     Rule{depth, contacts, every, "Contact shadows march over the camera depth"},
-    // Points, traced shadows and contact shadows are free among themselves. Each writes its own part of one buffer.
+    // Points, traced shadows and contact shadows are independent. Each writes its own part of one buffer.
     Rule{points, ambient, every, "Occlusion of the same view is read at its light points"},
     Rule{skin, snapshot, every, "Skin is a part of the solid picture"},
     Rule{skin, clouds, every, "Clouds hang in front of skin too"},
@@ -122,7 +122,7 @@ inline constexpr std::array rules{
     Rule{front, nextAmbient, every, "Glass can write into the depth that occlusion reads"},
 };
 
-// The first rule that these steps break. Empty when they keep all.
+// The first rule that these steps violate. Empty if they satisfy all rules.
 constexpr std::string_view broken(std::span<const Step> steps, Api api) {
     for (std::size_t i = 0; i < steps.size(); ++i)
         for (const auto step : steps.subspan(i + 1)) {
@@ -142,19 +142,19 @@ template <Api api> inline constexpr auto order = [] {
     auto steps = shared;
     if (api & captureLeads) {
         const auto first = std::ranges::find(steps, visibility);
-        std::rotate(first, first + 1, first + 3); // Behind the capture and its trace.
+        std::rotate(first, first + 1, first + 3); // After the capture and its trace.
     }
     return steps;
 }();
 static_assert(shared.size() == names.size() && broken(order<d3d12>, d3d12).empty() && broken(order<webgpu>, webgpu).empty() &&
               broken(order<vulkan>, vulkan).empty() && broken(order<vulkanAgain>, vulkanAgain).empty());
 
-// What a view has. A step that is not here comes in every view, and its case in frame-steps.hpp or the adapter's before()
-// knows whether there is work.
+// The optional steps of a view. All other steps run in every view, and their case in frame-steps.hpp or the before() of the
+// backend decides whether there is work.
 struct Has {
     bool sky = false, lights = false, bounce = false, pages = false, sun = false, clusters = false, reflections = false;
     bool skin = false, clouds = false;
-    bool contacts = false, rays = false, points = false, ambient = false, nextAmbient = false; // As the camera has them.
+    bool contacts = false, rays = false, points = false, ambient = false, nextAmbient = false; // As in the camera.
 
     constexpr bool operator()(Step step) const {
         switch (step) {
@@ -177,7 +177,7 @@ struct Has {
         }
     }
 };
-// Records a view. `act` gets each step in turn and returns false when the view ends there, as record() then does.
+// Records a view. Calls `act` for each step in order. If it returns false the view ends, and record() returns false.
 template <Api api, class Act> constexpr bool record(const Has& has, Act&& act, std::span<const Step> steps = order<api>) {
     return std::ranges::all_of(steps, [&](Step step) { return !has(step) || act(step); });
 }

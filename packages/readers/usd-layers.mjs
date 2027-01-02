@@ -15,11 +15,11 @@ class Crate extends USDCParser {
       const flags = reader.readUint8(), list = () => Array.from({ length: reader.readUint64() }, read);
       const [plain, added, first, last] = [2, 4, 32, 64].map((bit) => (flags & bit ? list() : []));
       const out = [...first, ...plain, ...added, ...last];
-      return out.length || flags & 1 ? out : null; // Only a list that is said to be empty hides weaker ones.
+      return out.length || flags & 1 ? out : null; // Only an explicitly empty list overrides weaker ones.
     };
     const arc = (version) => () => {
       const asset = text(), path = this.paths[reader.readUint32()] ?? '';
-      if (version >= 8) reader.position += 16; // A shift in time, which is not read.
+      if (version >= 8) reader.position += 16; // Skips the layer offset in time, which is not read.
       return { asset, path };
     };
     const payload = arc(this.version.major * 100 + this.version.minor);
@@ -33,7 +33,7 @@ class Crate extends USDCParser {
     });
     if (type === 47) return [payload()];
     if (type === 55) return items(payload);
-    if ((type >= 36 && type <= 39) || type === 13 || type === 14 || type > 48) return null; // No scene needs them, and the parser would warn.
+    if ((type >= 36 && type <= 39) || type === 13 || type === 14 || type > 48) return null; // Not needed for scenes, and the parser would warn.
     return super._readScalarValue(type);
   }
   _readInlinedValue(rep) {

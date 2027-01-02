@@ -6,20 +6,21 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
 namespace engine::render {
-// How the time of a game runs. Give it the real seconds of each frame and move the game by what comes back. Move
-// the free camera and the menus by the real seconds, so that they work while the game stands still.
+// Scales, pauses and single-steps the game time. Pass the real duration of each frame to advance() and update the
+// game with the returned duration. Use the real duration for the free camera and menus, so that they work while
+// the game is paused.
 class TimeControl {
   public:
-    static constexpr float maxSpeed = 100;
-    float stepSeconds = 1.f / 60; // How far one step goes.
+    float stepSeconds = 1.f / 60; // Duration of a single step.
 
-    // Game seconds for this frame. Nothing while it is paused, unless a step was asked for.
+    // Game time of this frame in seconds. 0 while paused, except for requested steps.
     [[nodiscard]] float advance(float realSeconds) {
-        float out = std::isfinite(realSeconds) && realSeconds > 0 ? realSeconds * speed_ : 0;
+        float out = std::isfinite(realSeconds) && realSeconds > 0 ? std::min(realSeconds * speed_, std::numeric_limits<float>::max()) : 0;
         if (paused_)
             out = steps ? (--steps, stepSeconds) : 0;
         total += double(out);
@@ -27,16 +28,17 @@ class TimeControl {
     }
     void pause(bool on = true) noexcept { paused_ = on, steps = 0; }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
-    // Pauses, and goes on by this many frames, one with each advance().
+    // Pauses, then advances by this many frames, one per advance().
     void step(unsigned frames = 1) noexcept { paused_ = true, steps = std::min(steps + frames, 100000u); }
-    // 1 is as on a clock, 0.2 is slow motion.
+    // Time scale: 1 is real time, 0.2 is slow motion. Any finite value from 0. Large values make long steps, which the
+    // game has to divide for its simulation.
     void speed(float value) {
-        if (!(value >= 0 && value <= maxSpeed))
-            throw std::invalid_argument("TimeControl::speed must be from 0 to 100");
+        if (!(value >= 0 && std::isfinite(value)))
+            throw std::invalid_argument("TimeControl::speed must be finite and not negative");
         speed_ = value;
     }
     [[nodiscard]] float speed() const noexcept { return speed_; }
-    // All game seconds so far.
+    // Accumulated game time in seconds.
     [[nodiscard]] double seconds() const noexcept { return total; }
 
   private:
@@ -46,29 +48,29 @@ class TimeControl {
     double total = 0;
 };
 
-// Adds `pause`, `step` and `speed`. The time control must outlive the console.
+// Adds the commands `pause`, `step` and `speed`. `time` must outlive the console.
 inline void addCommands(Console& console, TimeControl& time) {
     using Words = Console::Words;
-    console.command("pause", "Stops the game and lets it go on", [&time](Words) {
+    console.command("pause", "Pauses or resumes the game", [&time](Words) {
         time.pause(!time.paused());
-        return std::string(time.paused() ? "The game stands still. step moves it by one frame" : "The game goes on");
+        return std::string(time.paused() ? "The game is paused. step advances it by one frame" : "The game is running");
     });
-    console.command("step", "Moves a paused game by one frame. step 10 moves it by ten", [&time](Words words) {
+    console.command("step", "Advances a paused game by one frame. step 10 advances it by ten", [&time](Words words) {
         unsigned frames = 1;
         if (!words.empty())
             if (const auto [end, bad] = std::from_chars(words[0].data(), words[0].data() + words[0].size(), frames); bad != std::errc{} || !frames)
-                return "step needs a whole number, not " + std::string(words[0]);
+                return "step needs a whole number from 1, not " + std::string(words[0]);
         time.step(frames);
         return std::to_string(frames) + (frames == 1 ? " frame" : " frames");
     });
-    console.command("speed", "How fast the time runs. speed 0.2 is slow motion", [&time](Words words) {
+    console.command("speed", "Shows or sets the time scale. speed 0.2 is slow motion", [&time](Words words) {
         if (!words.empty()) {
-            // Not from_chars, which some standard libraries lack for float.
+            // std::from_chars for float is missing in some standard libraries.
             char* end = nullptr;
             const std::string text(words[0]);
             const float value = std::strtof(text.c_str(), &end);
-            if (end != text.c_str() + text.size() || !(value >= 0 && value <= TimeControl::maxSpeed))
-                return "speed needs a number from 0 to 100, not " + text;
+            if (end != text.c_str() + text.size() || !(value >= 0 && std::isfinite(value)))
+                return "speed needs a finite number from 0, not " + text;
             time.speed(value);
         }
         char out[48];

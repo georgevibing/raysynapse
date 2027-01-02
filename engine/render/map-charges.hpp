@@ -6,19 +6,25 @@
 #include <bit>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 
 namespace engine::render::map_detail {
-inline constexpr std::uint64_t limit = 96ull * 1024 * 1024;
+// Throws unless a GPU can hold a texture of this size. `name`: of the texture, or empty.
+inline void validateSize(std::uint32_t width, std::uint32_t height, std::uint32_t levels, Format format, const std::string& name = {}) {
+    const auto texture = "The texture " + (name.empty() ? std::string("of a material map") : name);
+    if (!isKnownFormat(format))
+        throw std::invalid_argument(texture + " has the unsupported format " + formatName(format));
+    const bool block = isBlockFormat(format);
+    const auto most = (std::max)(1u, static_cast<unsigned>(std::bit_width((std::max)(width, height))));
+    if (!width || !height || width > 16384 || height > 16384 || !levels || levels > most || (block && (width % 4 || height % 4)))
+        throw std::invalid_argument(texture + " is " + std::to_string(width) + " x " + std::to_string(height) + " with " +
+                                    std::to_string(levels) + " mip levels. Each side must be 1 to 16384" +
+                                    (block ? " and a multiple of 4" : "") + ", with 1 to " + std::to_string(most) + " levels");
+}
 
-// Compute the padded GPU resource charge for a validated texture uploaded in `target` format.
+// Padded size in GPU memory of a texture that is uploaded in the format `target`.
 inline std::uint64_t chargeForFormat(std::uint32_t width, std::uint32_t height, std::uint32_t levels, Format target) {
-    if (!isKnownFormat(target))
-        throw std::invalid_argument("Unsupported replacement texture format " + formatName(target));
-    const bool block = isBlockFormat(target);
-    if (!width || !height || width > 16384 || height > 16384 || !levels ||
-        levels > static_cast<unsigned>(std::bit_width((std::max)(width, height))) ||
-        (block && (width % 4 || height % 4)))
-        throw std::invalid_argument("Invalid replacement texture");
+    validateSize(width, height, levels, target);
     std::uint64_t padded = 0;
     const unsigned edge = blockEdge(target);
     const unsigned size = blockBytes(target);
@@ -31,21 +37,16 @@ inline std::uint64_t chargeForFormat(std::uint32_t width, std::uint32_t height, 
     return ((padded + 65535) / 65536) * 65536;
 }
 
-// Common admission check for live material maps on both devices. Charge
-// padded rows and mip placements, rounding each distinct image separately.
+// Validates a material map before an upload and returns its padded size in GPU memory: padded rows and mip placements, with
+// each image rounded up separately.
 inline std::uint64_t charge(const Texture& t) {
     if (t.source)
-        throw std::invalid_argument("Materialize replacement texture before editing: " + t.name);
-    if (!isKnownFormat(t.format))
-        throw std::invalid_argument("Unsupported replacement texture format " + formatName(t.format));
-    const bool block = isBlockFormat(t.format);
-    if (!t.width || !t.height || t.width > 16384 || t.height > 16384 || !t.levels ||
-        t.levels > static_cast<unsigned>(std::bit_width((std::max)(t.width, t.height))) ||
-        (block && (t.width % 4 || t.height % 4)))
-        throw std::invalid_argument("Invalid replacement texture");
+        throw std::invalid_argument("The texture " + t.name + " still reads its pixels from a file. Load them before it replaces a material map");
+    validateSize(t.width, t.height, t.levels, t.format, t.name);
     const std::uint64_t expected = textureByteSize(t.format, t.width, t.height, t.levels);
     if (expected != t.bytes.size())
-        throw std::invalid_argument("Invalid replacement mip bytes");
+        throw std::invalid_argument("The texture " + t.name + " has " + std::to_string(t.bytes.size()) + " bytes. Its size, format and " +
+                                    std::to_string(t.levels) + " mip levels need " + std::to_string(expected));
     return chargeForFormat(t.width, t.height, t.levels, t.format);
 }
 

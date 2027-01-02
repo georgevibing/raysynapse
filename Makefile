@@ -65,7 +65,7 @@ core: ## Build and test the C++23 CPU render core without a GPU
 	$(call build,core,.,-DBUILD_TESTING=ON $(core_options))
 	$(call ctest,core)
 
-portable: ## Build and test CPU core, text, assets, animation and materials without a GPU
+portable: ## Build and test the CPU core and the optional modules, such as sound and physics, without a GPU
 	$(call build,portable,.,-DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON)
 	$(call ctest,portable)
 

@@ -12,21 +12,21 @@
 #include <vector>
 
 namespace engine::gpu {
-// What is known about a graphics card that has stopped. See docs/graphics-failures.md.
+// Report of a lost graphics device. See docs/graphics-failures.md.
 struct LostDevice {
     std::string adapter;
-    std::string reason;  // "DXGI_ERROR_DEVICE_HUNG" and its like, or "unknown" and "destroyed" in a browser.
-    std::string meaning; // The same in words, with what usually helps.
-    std::string message; // What the browser said, if anything.
-    // The passes of the frame in which it stopped, by the names that the profiler has. `located` tells whether the
-    // card could say how far it came. Otherwise all of them are in `waiting`.
+    std::string reason;  // An error name such as "DXGI_ERROR_DEVICE_HUNG". In a browser "unknown" or "destroyed".
+    std::string meaning; // Description of the reason, with the usual remedies.
+    std::string message; // Message from the browser, or empty.
+    // Passes of the lost frame, by their profiler names. `located`: the device reported how far it got. Otherwise
+    // all of them are in `waiting`.
     bool located = false;
     std::vector<std::string> finished, running, waiting;
-    // Windows with Config::debug: what lies at the address that a shader used wrongly, or lay there until lately.
+    // Windows with Config::debug: resources that are, or recently were, at the faulting GPU address.
     std::vector<std::string> memory;
 
     [[nodiscard]] std::string text() const {
-        auto out = "The graphics card stopped: " + meaning + " (" + reason + (adapter.empty() ? "" : ", " + adapter) + ").";
+        auto out = "The graphics device was lost: " + meaning + " (" + reason + (adapter.empty() ? "" : ", " + adapter) + ").";
         if (!message.empty())
             out += " " + message + (message.ends_with('.') ? "" : ".");
         const auto list = [&](const char* title, std::span<const std::string> names, std::size_t most) {
@@ -71,7 +71,8 @@ struct LostDevice {
         return out + "}";
     }
 };
-// Thrown by the first call that needs the graphics card after it has stopped. Make a new Pipeline to go on.
+// Thrown by the first call that needs the graphics device after its loss. Create a new Pipeline to
+// continue.
 class DeviceLost : public std::runtime_error {
   public:
     explicit DeviceLost(LostDevice what) : runtime_error(what.text()), about(std::make_shared<const LostDevice>(std::move(what))) {}

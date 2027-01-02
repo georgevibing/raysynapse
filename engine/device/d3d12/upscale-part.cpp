@@ -10,7 +10,8 @@ namespace engine::gpu::d3d12 {
 namespace {
 constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 namespace up = passes::upscale;
-// Whether the programs of FSR are there and can run. They never read what they store into.
+// Checks that the FSR shaders exist and that the device supports their formats. No shader reads from an image that it
+// stores to.
 up::Refusal unfit(ID3D12Device& gpu, const std::filesystem::path& directory) {
     for (const auto format : {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM,
                               DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT}) {
@@ -58,7 +59,7 @@ class Shared final : public UpscaleShared, public std::enable_shared_from_this<S
                     made.around.add(owner, some);
             });
         };
-        made.ready = add(made.lost, {up::finishes}); // Without these nothing can draw, not even the spatial filter.
+        made.ready = add(made.lost, {up::finishes}); // Required by every technique, including the spatial filter.
         if (!made.ready || !add(made.steps, {up::masks, up::gas, up::clouds})) {
             made.refused = made.ready ? made.steps : made.lost;
             made.steps = made.refused;
@@ -94,7 +95,7 @@ class Bridge final : public UpscalePart {
     UpscaleSteps& steps() override { return view.around; }
     Ticket encode(List& list, upscaling::fsr31::Constants constants, const EffectContext::Source& frame,
                   D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) override {
-        constexpr auto readable = UpscaleLoans::REST; // From here on every stage only reads them.
+        constexpr auto readable = UpscaleLoans::REST; // All later stages only read these images.
         auto& around = view.around;
         auto &mask = *around.own(Picture::mask).resource.Get(), &colour = *around.lights().colour.resource.Get(), &motion = *around.lights().motion.resource.Get();
         transition(list, mask, D3D12_RESOURCE_STATE_RENDER_TARGET, readable);

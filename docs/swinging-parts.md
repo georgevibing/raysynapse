@@ -38,9 +38,10 @@ stage.swing(avatar);
 ```cpp
 auto* swing = stage.swing(hero);
 swing->wind({2 + std::sin(time * 3), 0, 0}); // Metres a second. Vary it for gusts.
+swing->air(0);                               // No air, as on the moon: no wind and no drag. At first 1.6.
 ```
 
-A copy that you [teleport](stage.md) takes its hair along without a whip. `swing->rest()` forgets all motion by hand, for example at a cut.
+In TypeScript these are `hero.swing().wind` and `hero.swing().air`. A copy that you [teleport](stage.md) takes its hair along without a whip. Every other move counts as motion, at any speed. `swing->rest()` forgets all motion by hand, for example at a cut.
 
 ### Bodies of your own
 
@@ -64,7 +65,8 @@ A copy that you [teleport](stage.md) takes its hair along without a whip. `swing
 - **`swing` throws and names the joints there are.** No joint has this name. In Blender the bones have it, not the mesh.
 - **The part stands still.** Its joints have no weight on the mesh, or the first joint has nothing below it. The last joint of a part marks its end and does not bend.
 - **It trembles or stands off the body.** It starts inside a capsule. Lower `radius` or set `.collides = false`.
-- **It hangs like a rope.** Raise `stiffness`. For short, stiff hair use 2 to 4.
+- **It whips when the character appears elsewhere.** The copy was moved and not [teleported](stage.md). Teleport it, or call `rest()`.
+- **It hangs like a rope.** Raise `stiffness`. For short, stiff hair use 2 to 4. Above about 1500 times the length of a joint in metres, divided by the number of joints, more changes little: 18 for five joints of 6 cm. Fewer, longer joints hold stiffer.
 - **`Stage::swing` returns null.** The model has no joints. [Keep its skeleton](faces.md#models-that-work-at-once).
 
 How it works inside is in the [engineering record](engineering/how-it-works.md#hair-and-straps-that-swing).

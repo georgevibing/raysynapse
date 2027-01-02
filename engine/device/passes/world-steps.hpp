@@ -12,10 +12,10 @@
 #include <concepts>
 #include <functional>
 
-// The steps of frame-order.hpp that bring the world to this frame before the camera looks at it.
+// The steps of frame-order.hpp that update the world for this frame before the camera passes.
 namespace engine::gpu::passes::scene {
 
-// The open sky with its clouds, and the light and the shade that the rest of the frame takes from it.
+// The open sky with its clouds, its lighting and the cloud shadow.
 template<RunsEffects View, class Sky>
 void sky(View& view, Sky& sky) {
     auto recorder = view.recorder();
@@ -28,11 +28,11 @@ void farAir(View& view, Sky& sky, const detail::AirTable& table) {
     sky.farAir(view.gpu(), recorder, view.lent(Image::air, true), table);
 }
 
-// What follows joints takes the pose of this frame, before anything draws it or traces rays to it. A scene has either skins or a
-// bend. `posed` and `bent` say whether this view has a new pose for them, because views of one frame share it, see deform::View.
-// `tail` lends the vertices from the first skinned one on, and `all` those of the scene. They are asked only for a pose, because a
-// scene without skins has no such tail. What they lend waits for the readers of earlier frames before the pose and lets every
-// reader see it afterwards. False when the last pose stays.
+// Skins or bends vertices for this frame, before anything draws them or traces rays to them. A scene has either skins or a
+// bend. `posed` and `bent` say whether this view computes a new pose, because views of one frame share it, see
+// deform::View. `tail` lends the vertices from the first skinned one on, and `all` those of the scene. They are called only
+// for a new pose, because a scene without skins has no such tail. The lent buffers synchronize with earlier readers before
+// the pose and with all readers after it. Returns false if the last pose stays.
 template<RunsEffects View, class Skins, class Bends, std::invocable Tail, std::invocable All>
 bool pose(View& view, Skins& skins, bool posed, Tail&& tail, Bends& bends, bool bent, All&& all) {
     if (!posed && !bent)
@@ -45,10 +45,10 @@ bool pose(View& view, Skins& skins, bool posed, Tail&& tail, Bends& bends, bool 
     return true;
 }
 
-// What is in the air of a view and on its ground: the shade of its clouds, what keeps rain away, mist and puddles. The volume of
-// the air has begun for this view. Rain and snow come later, over the finished light, but `falling` knows where they reach.
-// `strike` is the bolt of this moment, and `motion` that of detail::PageFrame. What keeps rain away draws as a shadow page:
-// `above` gets the open marks with the constants of that page, and hands a view of the pages and a recorder to its last argument.
+// Writes the air and ground data of a view: cloud shadow, rain occlusion, mist and puddles. The air volume has begun for
+// this view. Rain and snow are drawn later, over the finished light, but `falling` stores their occlusion. `strike`: the
+// current lightning bolt. `motion`: see detail::PageFrame. The rain occlusion map is drawn like a shadow page: `above` gets
+// the open marks with the constants of that page, and calls its last argument with a view of the pages and a recorder.
 template<RunsEffects View, class Volume, class Falling, class Above>
 void air(View& view, const Shaders& shaders, Volume& volume, Falling* falling, const view::Air& now, visibility::Rounds& rounds,
          const detail::FlashHead& strike, glm::vec3 eye, glm::vec2 motion, Above&& above) {
@@ -59,7 +59,7 @@ void air(View& view, const Shaders& shaders, Volume& volume, Falling* falling, c
         volume.clouds(now.table, clouds.source);
     typename weather::Falling<typename View::Gpu>::Mapped roof;
     if (const auto* const shelter = work.shelter) {
-        rounds.leave(); // As for a page of shadows, nothing hides what is above.
+        rounds.leave(); // As for a shadow page, without occlusion culling.
         const auto draws = [&](const auto& marks, const auto& page) {
             above(marks, page, [&](auto& pages, auto& to) { casters(pages, to, shaders, shelter->draws, shelter->ranges); });
         };

@@ -5,7 +5,7 @@
   globalThis[name] ??= new WeakMap();
   const registry = globalThis[name];
   const device = module.preinitializedWebGPUDevice;
-  const limit = 512 * 1024 * 1024;
+  const limit = 512 * 1024 * 1024; // mapBudget in map-set.hpp.
   const sessions = new Map();
   let next = 0;
   let state;
@@ -72,7 +72,8 @@
       poison(e);
     }
   }
-  // For a generation that no frame showed. Once one had begun to publish it, the queue can still write its textures.
+  // For a generation that no frame has used. Once its publication has begun, the queue can still write its textures,
+  // so it is retired.
   function drop(ticket) {
     if (ticket?.checked) retire(ticket);
     else state.used -= ticket?.bytes ?? 0;
@@ -84,6 +85,7 @@
     available,
     init,
     valid,
+    room: () => limit - state.used,
     reserve(id, bytes) {
       const o = sessions.get(id);
       if (!valid(id) || o.scratch || o.scopes || !Number.isSafeInteger(bytes) || bytes < 0)
@@ -124,8 +126,8 @@
         return 0;
       }
     },
-    // `submitted` is false for a frame that was given up before the queue had it. Its maps wait for the next one.
-    // Only what the browser reports stops the maps of a device, never a frame of one of its pipelines.
+    // `submitted` is false for a frame that was abandoned before submission. Its maps are published with the next
+    // one. Only errors reported by the browser stop the maps of a device, never an abandoned frame.
     finish(id, submitted) {
       const o = sessions.get(id);
       const ticket = o.pending;

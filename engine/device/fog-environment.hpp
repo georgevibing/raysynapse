@@ -7,10 +7,11 @@
 #include <stdexcept>
 
 namespace engine::gpu::detail {
-// What a picture of the sky sends from all around, as the few numbers that air, drops and probes read. Black without one.
+// Low-order radiance of an environment map, read by air, particles and probes. Black without an
+// environment.
 struct DistantLight {
-    glm::vec3 mean{0};                // Its mean radiance, which fog, smoke and mist scatter.
-    std::array<glm::vec3, 4> lobes{}; // Its irradiance over pi, as a mean and one slope for each axis.
+    glm::vec3 mean{0};                // Mean radiance, scattered by fog, smoke and mist.
+    std::array<glm::vec3, 4> lobes{}; // Irradiance / pi as a mean and one linear coefficient per axis.
 };
 // The mean radiance of an environment over the whole sphere, from its irradiance tile. The mean
 // of irradiance / pi over all normals equals the mean radiance, so the fog scatters the sky as
@@ -43,7 +44,7 @@ inline glm::vec3 environmentMean(const materials::Environment& e) {
         }
     return weights > 0 ? glm::vec3(sum / weights) : glm::vec3(0);
 }
-// Irradiance over pi from the environment as a mean and one slope for each axis.
+// Irradiance / pi of the environment as a mean and one linear coefficient per axis.
 inline std::array<glm::vec3, 4> environmentLobes(const materials::Environment& e) {
     const auto s = materials::ibl::tileSize(e.width, e.height);
     if (e.rgba16f.size() < std::size_t(e.width) * e.height * 4)
@@ -56,7 +57,7 @@ inline std::array<glm::vec3, 4> environmentLobes(const materials::Environment& e
             glm::vec3 d(p.x, 1 - std::abs(p.x) - std::abs(p.y), p.y);
             if (d.y < 0)
                 d = {(1 - std::abs(p.y)) * (p.x < 0 ? -1.f : 1.f), d.y, (1 - std::abs(p.x)) * (p.y < 0 ? -1.f : 1.f)};
-            const float w = 1 / std::pow(glm::dot(d, d), 1.5f); // The octahedron's solid angle.
+            const float w = 1 / std::pow(glm::dot(d, d), 1.5f); // Proportional to the octahedral texel's solid angle.
             d = glm::normalize(d);
             const auto at = materials::ibl::channel(s, 10, x, y);
             const auto light = w * glm::vec3(glm::unpackHalf1x16(e.rgba16f[at]), glm::unpackHalf1x16(e.rgba16f[at + 1]),

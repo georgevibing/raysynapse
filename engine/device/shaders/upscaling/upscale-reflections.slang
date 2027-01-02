@@ -19,8 +19,8 @@ float4 reflectionSnapshot(float4 p:SV_Position):SV_Target0 {
 float2 reflectionResponse(float2 pixel,float4 motion,float depthFootprint) {
     if(!(motion.w>0.)) return 0.;
     int2 last=int2(bridge.renderSize)-1,here=int2(pixel);
-    // The trace moves its step pattern every frame, and nine neighbours hold all of it. Only light
-    // outside of their range has changed: the history averages the pattern itself.
+    // The trace changes its step pattern every frame, and nine neighbours contain all of it. Only light outside of
+    // their range counts as changed, because the history averages the pattern itself.
     float3 low=65504.,high=0.;
     [unroll] for(int j=-1;j<=1;j++) [unroll] for(int i=-1;i<=1;i++) {
         float3 light=reflectionLight(sceneColor.Load(int3(clamp(here+int2(i,j),int2(0),last),0)));
@@ -40,7 +40,7 @@ float2 reflectionResponse(float2 pixel,float4 motion,float depthFootprint) {
             if(old.a>0. && abs(old.a-motion.z)<=tolerance) { before+=old.rgb; support+=1.; }
         }
     }
-    // A receiver that was hidden or outside has no history either. FSR finds that by its depth.
+    // A receiver that was hidden or off screen has no history either. FSR rejects it by its depth.
     if(!(support>0.)) return 0.;
     before/=support;
     // Compare physical radiance at this frame's exposure so an exposure step

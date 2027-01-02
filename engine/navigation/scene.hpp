@@ -1,5 +1,5 @@
 #pragma once
-// Ground from what the game draws anyway: models and terrain.
+// Converts models and terrain that are drawn into ground.
 //
 //     map.add(engine::navigation::meshOf(house), {.at = {12, 0, 4}});
 //     map.add(engine::navigation::meshOf(hills)); // The render::Heights that Terrain draws, at its place.
@@ -54,7 +54,7 @@ template <class Stage, class Model>
 [[nodiscard]] Mesh meshOf(const Stage& stage, Model model) {
     Mesh out;
     if (!stage.faces(model, [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, std::uint32_t) { out.points.insert(out.points.end(), {a, b, c}); }) || out.points.empty())
-        throw std::invalid_argument("Navigation: The model is gone, is animated or has no triangles");
+        throw std::invalid_argument("Navigation: The model does not exist, is animated or has no triangles");
     return out;
 }
 // The ground that engine/stage/terrain.hpp draws, at Heights::origin and split along the same lines.

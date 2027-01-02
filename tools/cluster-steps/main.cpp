@@ -51,15 +51,15 @@ struct Picture {
             if (t && !args[RECORD_ARGS] && second) // Nothing to do.
                 break;
             auto& count = counters[BINS + second].n_0;
-            if (!count) // It has begun again.
+            if (!count) // The round restarted.
                 count = needs(error());
         }
         run(BINS_OF_ROUND);
     }
 };
 
-// The first round never gets by with its lists and takes all of them. That once gave the second round 1e28 times the
-// error, and the crowns of the next frames were large shards.
+// The first round exceeds its lists and takes all of them. Both rounds have to end at exactly the error that is sure to
+// fit.
 void apart() {
     const auto crowd = [](float) { return 20'000'000u; };
     const auto rest = [](float) { return 13'000u; };
@@ -69,7 +69,7 @@ void apart() {
     expect(picture.error() == sure.first, "the last try of the first round takes what is sure to fit");
     picture.round(true, RETRIES + 1, rest);
     expect(picture.error() == sure.second, "and that of the second round what fits what is left");
-    // With lists that are long enough no try goes further than it must.
+    // With sufficient lists no try increases the error more than necessary.
     Picture calm(1, sure);
     calm.round(false, RETRIES + 1, [](float error) { return unsigned(9e6f / error); });
     expect(calm.error() > 1.9f && calm.error() < 3 && !calm.counters[FULL].n_0, "a try that fits ends the round");
@@ -95,7 +95,8 @@ void uncovered() {
     expect(after(triangles + 1, 10) == 21 && after(1000, clusters + 1) == 21, "but not where either of them has less room");
 }
 
-// Where nothing is sure to fit the last try takes the simplest of everything, and says what the one before it took.
+// When nothing is guaranteed to fit, the last try takes the coarsest level of everything, and reports the demand of the
+// try before it.
 void last() {
     Picture picture(2, {LAST, LAST});
     picture.round(false, RETRIES + 1, [](float error) { return error < LAST ? 20'000'000u : 1000u; });
@@ -108,7 +109,7 @@ void last() {
     expect(coarser(counts, picture.room, 10) == 2 * tried, "and the next frame goes on from there");
 }
 
-// The state says when a piece is missing, whichever round lost it.
+// The state reports a missing piece in either round.
 void full() {
     Picture picture(2, {9, 21});
     picture.counters[FULL].n_0 = 2; // The groups of the first round had no room.

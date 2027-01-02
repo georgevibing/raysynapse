@@ -1,8 +1,8 @@
 // Read the pyramid that depth-pyramid.slang builds. Include after `frame`, which holds its mips and the screen,
 // and after `pyramid`.
 
-// The farthest depth in a rectangle of the picture, given in pixels. Reversed depth is stored as it is and any
-// other one negated, so what is larger is nearer. A rectangle outside the picture counts as far away.
+// The farthest depth in a rectangle of the picture, given in pixels. Reversed depth is stored unchanged and any other
+// one negated, so a larger value is nearer. A rectangle outside the picture counts as far away.
 float farthestIn(float2 lo,float2 hi) {
     if(any(hi<=0) || any(lo>=frame.screen.xy)) return -3e38;
     uint2 last=frame.mips[0].yz-1;

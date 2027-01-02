@@ -47,7 +47,7 @@ struct Offscreen::Impl {
         if (!session.accepts(session.domain()))
             throw std::logic_error("The device has been lost");
     }
-    // Nobody knows any more what the graphics card reads, so everything of the frame stays.
+    // The state of the GPU is unknown, so all resources of the frame are kept.
     void lose() noexcept {
         flight.quarantine();
         session.invalidate();
@@ -130,7 +130,7 @@ struct Offscreen::Impl {
 
     [[nodiscard]] bool poll(rhi::Ticket ticket, std::span<std::byte> to) {
         if (flight.state() != rhi::QueueState::submitted || ticket != flight.ticket())
-            throw std::logic_error("Nothing with this ticket is on its way");
+            throw std::logic_error("No pending work has this ticket");
         if (to.size() != pending->first.size())
             throw std::length_error("Supply tight RGBA8 rows for the picture");
         try {

@@ -1,5 +1,5 @@
-// The speakers of a Windows computer through WASAPI, which is part of Windows. Shared mode, so other programs
-// are heard too. The mix has the speakers that are set up in Windows: stereo, 5.1 or 7.1. Windows converts the rest.
+// WASAPI output in shared mode. The mix has the speaker layout that is set up in Windows: stereo, 5.1 or 7.1. Windows
+// converts any other.
 #include "output.hpp"
 
 #include <algorithm>
@@ -42,7 +42,7 @@ class Com { // Releases a COM object.
     explicit operator bool() const { return p; }
 };
 
-// Told by Windows, on a thread of its own, when speakers come, go or are chosen.
+// Device notifications. Windows calls them on a thread of its own.
 class Watcher final : public IMMNotificationClient {
     HANDLE changed;
 
@@ -56,7 +56,7 @@ class Watcher final : public IMMNotificationClient {
         *out = static_cast<IMMNotificationClient*>(this);
         return S_OK;
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return 1; } // Lives longer than its registration.
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; } // Outlives its registration, so it is not counted.
     ULONG STDMETHODCALLTYPE Release() override { return 1; }
     HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
         if (flow == eRender && role == eConsole)
@@ -101,14 +101,14 @@ std::string hex(HRESULT code) {
     return out;
 }
 
-// The speakers that are set up in Windows, or stereo.
+// The speaker layout that is set up in Windows, or stereo.
 unsigned speakersOf(IAudioClient* client) {
     WAVEFORMATEX* format = nullptr;
     unsigned channels = 2;
     if (SUCCEEDED(client->GetMixFormat(&format)) && format) {
         if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE && format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
             const auto mask = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format)->dwChannelMask;
-            if (format->nChannels == 6 && (mask == 0x3F || mask == 0x60F)) // With the pair at the back or at the side.
+            if (format->nChannels == 6 && (mask == 0x3F || mask == 0x60F)) // The surround pair at the back or at the side.
                 channels = 6;
             else if (format->nChannels == 8 && mask == 0x63F)
                 channels = 8;
@@ -118,7 +118,7 @@ unsigned speakersOf(IAudioClient* client) {
     return channels;
 }
 
-// Plays until the device changes or goes away, or the game ends. Returns why it could not start.
+// Plays until the device changes or is removed, or feed.quit is set. Returns the error when it could not start.
 std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, HANDLE due) {
     Com<IMMDevice> device;
     if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, device.out())))
@@ -161,13 +161,13 @@ std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, H
     if (SUCCEEDED(result))
         result = client->Start();
     if (FAILED(result))
-        return "Windows refused to open the speakers, code " + hex(result);
-    REFERENCE_TIME engine = 0; // In 100 ns, beyond the buffer.
+        return "Windows could not open the audio device, code " + hex(result);
+    REFERENCE_TIME engine = 0; // Latency beyond the buffer, in 100 ns.
     client->GetStreamLatency(&engine);
     feed.latency = float(size) / float(core::RATE) + float(engine) * 1e-7f;
     bool headphones = false;
     auto name = nameOf(device.get(), headphones);
-    // Windows can put headphones in the middle of virtual speakers. Then it has more than two, and that is enough.
+    // With spatial sound Windows reports headphones with more than two speakers and does the virtualization itself.
     feed.tell(Status::playing, {}, std::move(name), channels, headphones && channels == 2);
     const HANDLE waits[]{changed, due};
     std::uint32_t rounds = 0;
@@ -175,7 +175,7 @@ std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, H
         const DWORD woke = WaitForMultipleObjects(2, waits, FALSE, 500);
         if (woke == WAIT_OBJECT_0)
             return {};
-        if (woke == WAIT_TIMEOUT) { // Some drivers stop without a word.
+        if (woke == WAIT_TIMEOUT) { // Some drivers stop without an error.
             if (++stuck > 2)
                 break;
             continue;
@@ -183,36 +183,36 @@ std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, H
         stuck = 0;
         UINT32 waiting = 0;
         if (FAILED(client->GetCurrentPadding(&waiting)))
-            break; // Unplugged.
+            break; // The device was removed.
         if (!waiting)
             ++feed.gaps;
         if (waiting < size && FAILED(fill(size - waiting)))
             break;
     }
     client->Stop();
-    return rounds || feed.quit ? std::string() : "The speakers stopped as soon as they were opened";
+    return rounds || feed.quit ? std::string() : "The audio device stopped immediately after it was opened";
 }
 
-// Without a device the mix goes on, so that sounds end and music is where it should be when one appears.
+// Mixes in silence without a device, so that sounds end and music advances as usual.
 void withoutDevice(Feed& feed, HANDLE changed) {
     std::array<float, 1024> out;
     LARGE_INTEGER rate, start, now;
     QueryPerformanceFrequency(&rate);
     QueryPerformanceCounter(&start);
     feed.latency = 0;
-    for (std::uint64_t done = 0; !feed.quit && done < core::RATE * 2;) { // Then look for one again.
+    for (std::uint64_t done = 0; !feed.quit && done < core::RATE * 2;) { // Two seconds, then look for a device again.
         if (WaitForSingleObject(changed, 5) == WAIT_OBJECT_0)
             return;
         QueryPerformanceCounter(&now);
         const auto due = std::uint64_t(double(now.QuadPart - start.QuadPart) / double(rate.QuadPart) * core::RATE);
         if (due > done + core::RATE)
-            done = due - 512; // The computer slept.
+            done = due - 512; // The system was suspended.
         for (; done + 512 <= due; done += 512)
             feed.pull(out.data(), 512);
     }
 }
-// Asks Windows to run this thread before others, as it does for every player of sound. Without avrt.dll the
-// thread asks for its own priority, so a game does not need the file to start.
+// Raises the thread to the "Pro Audio" class of the multimedia scheduler. avrt.dll is loaded at run time. Without it
+// the thread sets its own priority.
 class Priority {
     HMODULE library = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     HANDLE task = nullptr;
@@ -255,7 +255,7 @@ void play(Feed& feed) {
         if (devices)
             devices->RegisterEndpointNotificationCallback(&watcher);
         while (!feed.quit) {
-            const auto why = devices ? onDevice(feed, devices.get(), changed, due) : "Windows has no sound service, code " + hex(made);
+            const auto why = devices ? onDevice(feed, devices.get(), changed, due) : "The Windows audio service is not available, code " + hex(made);
             if (!why.empty()) {
                 feed.tell(Status::silent, why);
                 withoutDevice(feed, changed);
@@ -264,7 +264,7 @@ void play(Feed& feed) {
         if (devices)
             devices->UnregisterEndpointNotificationCallback(&watcher);
     }
-    CloseHandle(due); // `changed` stays until the Mixer is gone, because wake() may still use it.
+    CloseHandle(due); // `changed` stays open until the Mixer is destroyed, because wake() may still use it.
     if (com)
         CoUninitialize();
 }

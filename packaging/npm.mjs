@@ -1,6 +1,6 @@
 // Test and publish the TypeScript package. See docs/releases.md.
 //   node packaging/npm.mjs check <file.tgz | raysynapse@version>   Install it in a new project, compile strictly and bundle.
-//                                                        --play   Also take a picture of a new game, where a browser is.
+//                                                        --play   Also take a screenshot of a new game. Needs a browser.
 //   node packaging/npm.mjs publish <file.tgz>                      Publish that file. .github/workflows/npm.yml runs this.
 import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -12,7 +12,7 @@ import {channel, names, npmTag} from "./names.mjs";
 import {untar} from "./release.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-// npm and its commands are scripts on Windows, so they run through the shell. No argument has outside text in it.
+// npm and its commands are scripts on Windows, so they run through the shell. No argument contains untrusted text.
 const npm = (command, cwd) => {
   const done = spawnSync("npm " + command, {cwd, shell: true, encoding: "utf8"});
   if (done.status !== 0) throw new Error(`npm ${command.split(" ")[0]} failed\n${done.stdout}${done.stderr}`);
@@ -20,7 +20,7 @@ const npm = (command, cwd) => {
 };
 const manifest = file => JSON.parse(untar(gunzipSync(readFileSync(file))).find(entry => entry.name === "package/package.json").data);
 
-// The versions a new project gets, and the last TypeScript whose own types do not know WebGPU.
+// A Vite version as in a new project, and the last TypeScript version without WebGPU types.
 const tools = {vite: "8.4.5", typescript: "5.9.3"};
 export function check(what, play = false) {
   const from = existsSync(what) ? "file:" + resolve(what).split("\\").join("/") : /^raysynapse@([\w.-]+)$/.exec(what)?.[1];
@@ -30,11 +30,12 @@ export function check(what, play = false) {
     writeFileSync(join(folder, "package.json"), JSON.stringify({name: "app", private: true, type: "module", dependencies: {raysynapse: from}, devDependencies: tools}));
     npm("install --prefer-online --no-audit --no-fund", folder);
     const library = join(folder, "node_modules/raysynapse"), {version, dependencies} = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
-    if (dependencies) throw new Error("The package brings others with it: " + Object.keys(dependencies));
+    if (dependencies) throw new Error("The package must not have dependencies. Found " + Object.keys(dependencies).join(", "));
     for (const file of ["README.md", "NOTICES.md", "LICENSE", "licenses/emscripten-license.txt", "licenses/draco3dgltf-license.txt", "licenses/sound-readers-license.txt", "licenses/speech-credits.txt", "licenses/navigation-license.txt", "licenses/physics-license.txt", "licenses/contact-shadows-license.txt"])
-      if (!existsSync(join(library, file))) throw new Error("The package has no " + file);
+      if (!existsSync(join(library, file))) throw new Error("The package does not contain " + file);
 
-    // A server renders pages without a browser. The import works there, and a browser without WebGPU downloads nothing.
+    // Server-side rendering: every import works without a browser, each create function fails with a RaySynapseError,
+    // and nothing is downloaded.
     writeFileSync(join(folder, "server.mjs"), `globalThis.fetch = () => { throw Error("It downloaded something"); };
       const {checkSupport, createRenderer} = await import("raysynapse");
       const support = await checkSupport();
@@ -65,31 +66,31 @@ export function check(what, play = false) {
     npm("exec -- vite build", folder);
     const built = readdirSync(join(folder, "dist/assets"));
     for (const part of [/^raysynapse-(?!sound|input|save|navigation|physics|animation|particles).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
-      if (!built.some(file => part.test(file))) throw new Error("Vite left out " + part);
+      if (!built.some(file => part.test(file))) throw new Error("The Vite build has no file that matches " + part);
 
-    // The commands for people and their agents, as a new project gets them. shot needs a graphics card: recipes.page.test.mjs plays it.
-    if (!npm("exec -- raysynapse docs glowing sign", folder).includes("emissive")) throw new Error("raysynapse docs has no answer");
+    // The command line tool in a new project. `shot` needs a GPU and is tested by recipes.page.test.mjs.
+    if (!npm("exec -- raysynapse docs glowing sign", folder).includes("emissive")) throw new Error("raysynapse docs found no guide with \"emissive\" for \"glowing sign\"");
     const game = join(folder, "game");
     npm("exec -- raysynapse new game", folder);
     const own = JSON.parse(readFileSync(join(game, "package.json"), "utf8"));
     own.dependencies.raysynapse = from;
     writeFileSync(join(game, "package.json"), JSON.stringify(own));
     npm("install --prefer-online --no-audit --no-fund", game);
-    // Surface shaders of the game, one with a mistake first. The compiler comes from PATH or from its release page.
+    // Surface shaders of the game, first with an error. slangc comes from PATH or from its release page.
     const shader = join(game, "src/dissolve.slang"), good = readFileSync(join(root, "examples/starter/template/shaders/dissolve.slang"), "utf8");
     writeFileSync(shader, good.replace("float amount = i.parameters.x;", "float amount = i.parameters.q;"));
     const wrong = spawnSync("npm exec -- raysynapse shaders", {cwd: game, shell: true, encoding: "utf8"});
-    if (wrong.status === 0 || !/dissolve\.slang:\d+:\d+: /.test(wrong.stderr)) throw new Error("raysynapse shaders did not name the line of a mistake\n" + wrong.stdout + wrong.stderr);
+    if (wrong.status === 0 || !/dissolve\.slang:\d+:\d+: /.test(wrong.stderr)) throw new Error("raysynapse shaders did not report the file and line of a shader error\n" + wrong.stdout + wrong.stderr);
     writeFileSync(shader, good);
     console.log(npm("exec -- raysynapse shaders", game));
     npm("run build", game);
-    if (!existsSync(join(game, "dist/shaders.json"))) throw new Error("A build of the game leaves out its shaders");
-    if (!readFileSync(join(game, "AGENTS.md"), "utf8").includes("raysynapse:start") || !existsSync(join(game, "node_modules/raysynapse/AGENTS.md"))) throw new Error("A new game does not lead agents to the notes");
+    if (!existsSync(join(game, "dist/shaders.json"))) throw new Error("The build of the new game has no dist/shaders.json");
+    if (!readFileSync(join(game, "AGENTS.md"), "utf8").includes("raysynapse:start") || !existsSync(join(game, "node_modules/raysynapse/AGENTS.md"))) throw new Error("A new game needs the RaySynapse section in AGENTS.md, and the package needs its own AGENTS.md");
     if (play) {
       const {stdout, stderr} = spawnSync("npm exec -- raysynapse shot start --timeout 120", {cwd: game, shell: true, encoding: "utf8"}), said = stdout + stderr;
       console.log(said);
-      // A machine without a graphics card has to say so.
-      if (!/^ok$/m.test(said) && !/WebGPU|graphics/.test(said)) throw new Error("raysynapse shot neither played the new game nor said why");
+      // Without a GPU, the output has to name that as the reason.
+      if (!/^ok$/m.test(said) && !/WebGPU|graphics/.test(said)) throw new Error("raysynapse shot neither captured the new game nor reported a missing GPU");
     }
     return version;
   } finally {
@@ -99,19 +100,19 @@ export function check(what, play = false) {
 
 async function publish(file) {
   const {name, version} = manifest(file), bytes = readFileSync(file);
-  if (name !== "raysynapse" || !channel(version) || basename(file) !== names(version).npm) throw new Error(`${file} is not ${names(version).npm}`);
+  if (name !== "raysynapse" || !channel(version) || basename(file) !== names(version).npm) throw new Error(`${file} is not a release package. Expected raysynapse in a file named ${names(version).npm}`);
   const sums = readFileSync(join(dirname(resolve(file)), names(version).sums), "utf8");
-  if (!sums.split("\n").includes(createHash("sha256").update(bytes).digest("hex") + "  " + basename(file))) throw new Error(names(version).sums + " of the release does not list this file");
+  if (!sums.split("\n").includes(createHash("sha256").update(bytes).digest("hex") + "  " + basename(file))) throw new Error(`${names(version).sums} does not list ${basename(file)} with its SHA-256`);
   const reply = await fetch("https://registry.npmjs.org/raysynapse");
   if (reply.status === 404) {
     console.log("::warning::raysynapse is not on npm yet. npm lets only a person publish the first version. Follow docs/releases.md#the-first-npm-release, then run this workflow again.");
     return false;
   }
-  if (!reply.ok) throw new Error("The npm registry answered " + reply.status);
+  if (!reply.ok) throw new Error("The npm registry returned HTTP " + reply.status);
   const known = await reply.json(), old = known.versions[version];
   if (old) {
-    if (old.dist.integrity !== "sha512-" + createHash("sha512").update(bytes).digest("base64")) throw new Error(`npm has another raysynapse ${version}. A published version never changes, so make a new one`);
-    console.log(`raysynapse ${version} is on npm already, with the same bytes.`);
+    if (old.dist.integrity !== "sha512-" + createHash("sha512").update(bytes).digest("base64")) throw new Error(`npm has raysynapse ${version} with different content. A published version cannot be changed. Release a new version`);
+    console.log(`raysynapse ${version} is already on npm with the same content.`);
     return true;
   }
   const tag = npmTag(version, known["dist-tags"].latest);
@@ -123,7 +124,7 @@ async function publish(file) {
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
   const [command, what, more] = process.argv.slice(2);
   try {
-    if (command === "check" && what) console.log(`ok raysynapse ${check(what, more === "--play")} installs, compiles strictly, bundles, starts a new game and explains a missing WebGPU`);
+    if (command === "check" && what) console.log(`ok raysynapse ${check(what, more === "--play")} installs, compiles in strict mode, bundles, creates a new game and reports missing WebGPU`);
     else if (command === "publish" && what) {
       const done = await publish(what);
       if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `done=${done}\n`, {flag: "a"});

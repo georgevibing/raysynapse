@@ -149,7 +149,7 @@ class Effect : public Sheet {
     void collide(Address at, unsigned triangles, float restitution, float friction) { world.setCollider(view<fx::Triangle>(at, triangles), {restitution, friction}); }
     void advance(double seconds) {
         events.clear();
-        // A page that was hidden comes back after minutes. A quarter of a second is enough to catch up on.
+        // A page that was hidden returns after minutes. Limit the time to catch up to a quarter of a second.
         behind = std::min(behind + seconds * fx::ticksPerSecond, 15.);
         for (; behind >= 1; --behind) {
             world.advance();

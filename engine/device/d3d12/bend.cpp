@@ -23,7 +23,7 @@ void BendPass::encode(List& list, ID3D12Resource& destination, UINT64 offset, co
                       bool reuseScratch) const {
     if (!shared)
         throw std::logic_error("Create a bend pass before it records");
-    // The list copies the constants, so one slot serves every range and every frame.
+    // Root constants are copied into the list, so one slot serves every range and frame.
     shared->pass.prepare(shared->gpu, 0, job, offset, destination.GetDesc().Width);
     EffectContext::Recorder recorder(list, shared->gpu);
     shared->pass.record(shared->gpu, recorder, {{&destination}, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_DEST}, reuseScratch);

@@ -14,7 +14,7 @@ const { PLAYWRIGHT_PATH, ENGINE_SOUND_PAGE, ENGINE_SOUND_BROWSERS = 'chromium', 
 const skip = !PLAYWRIGHT_PATH || !ENGINE_SOUND_PAGE ? 'Set PLAYWRIGHT_PATH and ENGINE_SOUND_PAGE' : false;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const options = {
-  // The rule that players meet: no sound before a click or a key.
+  // Autoplay policy: no sound before a click or a key.
   chromium: { channel: 'chromium', args: ['--autoplay-policy=document-user-activation-required'], ignoreDefaultArgs: ['--mute-audio'] },
   webkit: ENGINE_SOUND_WEBKIT ? { executablePath: ENGINE_SOUND_WEBKIT } : {},
 };
@@ -34,10 +34,12 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
   };
   // The last 0.6 seconds that left the mixer: its level and the largest bend between neighbours.
   // A smooth wave bends little. A gap or a click bends a lot.
-  const listen = () => page.evaluate(async () => {
+  // `call` names a function of the page and its argument. It runs in the middle of that time.
+  const listen = (call) => page.evaluate(async (call) => {
     const { context, node } = Module.engineSound[0];
     const ear = new AnalyserNode(context, { fftSize: 32768 });
     node.connect(ear);
+    if (call) setTimeout(() => Module[call[0]](call[1]), 600);
     await new Promise((wake) => setTimeout(wake, 1000));
     const heard = new Float32Array(32768);
     ear.getFloatTimeDomainData(heard);
@@ -48,7 +50,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
       bend = Math.max(bend, Math.abs(heard[i] - 2 * heard[i - 1] + heard[i - 2]));
     }
     return { level: Math.sqrt(sum / heard.length), bend, rate: context.sampleRate };
-  });
+  }, call);
   // The level of each channel that leaves the mixer.
   const levels = () => page.evaluate(async () => {
     const { context, node, channels } = Module.engineSound[0];
@@ -159,10 +161,10 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     await until('sound again', (s) => s.status === 'playing' && s.peak > .1);
     smoothHum(await listen(), 'after the rest');
   });
-  test('opening the output again keeps the loop and every file', async () => {
+  const reopen = async () => {
     const previous = await page.evaluate(() => {
       const session = Module.engineSound[0].session;
-      Module._replace(); Module._restart();
+      Module._restart();
       return session;
     });
     // The last frame can still report a playing loop while the new context
@@ -174,10 +176,37 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     // The test page must also have advanced its main loop on that context.
     const clock = await page.evaluate(() => Module.engineSound[0].context.currentTime);
     await page.waitForFunction((clock) => Module.engineSound[0].seen > clock, clock, { timeout: 10_000 });
-    await until('sound after a restart', (s) => s.status === 'playing' && s.heard === 1 && s.peak > .1);
+    await until('sound after a restart', (s) => s.status === 'playing' && s.heard === 1 && s.peak > .05);
+  };
+  test('opening the output again keeps the loop and every file', async () => {
+    await page.evaluate(() => Module._replace());
+    await reopen();
     assert.equal(await page.evaluate(() => Module._humming()), 1);
     smoothHum(await listen(), 'after the restart');
     await hearBeep();
+    await until('the end of the beep', (s) => s.playing === 1);
+  });
+  test('100 groups are held while a tone plays, and again after a restart', async () => {
+    // The tables of the mixer grow in the middle of the tone.
+    smoothHum(await listen(['_hold', 100]), 'while the mixer grows');
+    const held = async (label) => {
+      await until(label, (s) => s.status === 'playing' && s.heard === 1 && s.voices.some((voice) => voice.heard && voice.group === 'held 99'));
+      await new Promise((wake) => setTimeout(wake, 300));
+      // The group is held at a peak of .1. Without that the tone has .19 on each side.
+      for (const level of await levels()) assert(Math.abs(level / (.1 * Math.SQRT1_2) - 1) < .05, `${label}: level ${level}`);
+    };
+    await page.evaluate(() => { Module._hush(1); Module._last(100); });
+    await held('a tone in the last group');
+    await reopen();
+    await held('the same after a restart');
+    await page.evaluate(() => { Module._last(0); Module._hush(0); });
+    await until('the first tone alone', (s) => s.playing === 1 && s.heard === 1);
+    smoothHum(await listen(), 'after the held tone');
+  });
+  test('more streams than the sound module has memory for are refused on the page', async () => {
+    const { said, mixers } = await page.evaluate(() => ({ said: Module.ccall('refusal', 'string', ['number'], [9000]), mixers: Module.engineSound.length }));
+    assert.match(said, /^Config::streams is 9000\. .* 512 MB\. With 512 voices that is up to 4\d{3} streams$/);
+    assert.equal(mixers, 1, 'no second mixer was opened');
   });
   test('six speakers get six channels', async () => {
     // Test computers have two. The destination only says that it has more, and the mixer does the rest.

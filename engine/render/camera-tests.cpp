@@ -429,11 +429,11 @@ void checkFastCamera() {
     expect(restarts(drive, smooth, true), 0, "A flight while the clock of the game stands");
     const auto brake = [&](float t) {
         auto c = still;
-        c.eye.z = -60 * std::min(t, 1.f); // Hits a wall after a second.
+        c.eye.z = -60 * std::min(t, 1.f); // Stops abruptly after one second.
         return c;
     };
     expect(restarts(brake, smooth), 1, "A start at full speed restarts once, a sudden stop never");
-    // Physics at a fixed rate, drawn without interpolation. It judders, and it keeps its history.
+    // Fixed-rate physics without interpolation. The motion is uneven, but the history is kept.
     for (const float screen : {50.f, 144.f, 165.f, 240.f})
         for (const float rate : {30.f, 60.f}) {
             const auto stepped = [&](float t) {
@@ -448,7 +448,7 @@ void checkFastCamera() {
         }
     const auto roll = [&](float t) {
         auto c = still;
-        const float angle = 1.5f * std::sin(2 * t) + .02f * std::sin(47 * t); // A bank with a shake on top.
+        const float angle = 1.5f * std::sin(2 * t) + .02f * std::sin(47 * t); // Roll with a superimposed vibration.
         c.up = {std::sin(angle), std::cos(angle), 0};
         return c;
     };
@@ -512,7 +512,7 @@ void checkFastCamera() {
         return c;
     }, "Another lens");
 
-    // The game knows better than any guess.
+    // An explicit cut overrides the detection.
     Scene empty;
     Renderer<> renderer(empty);
     auto in = input(still);
@@ -521,7 +521,7 @@ void checkFastCamera() {
     check(renderer.prepare(in).view.reset, "A declared cut restarts a view that stands still");
     in.cut = false;
     check(!renderer.prepare(in).view.reset, "The frame after a declared cut goes on");
-    // A shot number says the same without a flag that a skipped frame could lose. The renderer stops guessing.
+    // A shot number also marks a cut and disables the automatic detection.
     in.shot = 7;
     check(renderer.prepare(in).view.reset, "The first shot number is a cut");
     in.camera.eye.x += 30;
@@ -533,7 +533,7 @@ void checkFastCamera() {
     check(!renderer.prepare(in).view.reset, "Giving up the numbers is no cut");
     in.camera.eye.x += 30;
     check(renderer.prepare(in).view.reset, "Without a number the renderer guesses again");
-    // A cut to a camera on a fast car costs one frame, not two.
+    // A cut to a fast camera resets one frame, not two.
     in.cut = true;
     in.camera.eye.x = 500;
     renderer.prepare(in);

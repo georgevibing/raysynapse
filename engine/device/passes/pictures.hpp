@@ -10,10 +10,9 @@
 
 namespace engine::gpu::passes {
 
-// Quality::hostPictures and Pipeline::paint: the pictures that the shaders of a host read. They are zero until the game paints.
-// Where the graphics card can take texels at once, paint sends them. Elsewhere it writes into a copy in memory and the next
-// frame loads what changed, so painting itself waits for nothing.
-// The adapters show the pictures to the draws of the scene with tables of their own.
+// Quality::hostPictures and Pipeline::paint: images for host shaders. They are zero until they are painted. If the API can
+// write texels through its queue, paint does so. Otherwise it writes to a CPU copy and the next frame uploads the changes,
+// so that painting does not block. The backends bind the images for the scene draws with separate tables.
 template<class Gpu>
 class Pictures {
   public:
@@ -31,7 +30,7 @@ class Pictures {
     }
     explicit operator bool() const { return !entries.empty(); }
 
-    // A part that `checkPaint` accepted, with its rows `stride` texels apart.
+    // A rectangle that `checkPaint` has accepted. `stride`: distance between rows in texels.
     void paint(Gpu& gpu, unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
         auto& entry = entries.at(picture);
         const std::size_t texel = detail::texelBytes(entry.shape.format);
@@ -44,7 +43,7 @@ class Pictures {
                 std::memcpy(entry.texels.data() + entry.first(where) + row * entry.pitch(), pixels.data() + std::size_t(row) * stride * texel, where.width * texel);
         }
     }
-    // Before the draws of a frame. One that never gets to the graphics card leaves its work for the next one.
+    // Call before the draws of a frame. An abandoned frame leaves its uploads for the next one.
     template<class Recorder>
     void record(Gpu& gpu, Recorder&& recorder) {
         for (const auto& entry : entries) {
@@ -62,7 +61,7 @@ class Pictures {
             entry.zeroed = true, entry.changed.clear();
     }
 
-    // A table always has all places. No shader reads the ones without a picture, so they show the first.
+    // All slots of a table have to be bound. Unused ones get the first image and are not read.
     [[nodiscard]] typename Gpu::Source source(const Gpu& gpu, unsigned place) const {
         return gpu.source(entries.at(place < entries.size() ? place : 0).image);
     }
@@ -79,7 +78,7 @@ class Pictures {
         [[nodiscard]] std::size_t first(const PictureRect& r) const { return r.y * pitch() + std::size_t(r.x) * detail::texelBytes(shape.format); }
     };
     std::vector<Entry> entries;
-    std::vector<rhi::Stroke> strokes; // Of the picture that a frame records.
+    std::vector<rhi::Stroke> strokes; // Uploads of the image being recorded.
 
     [[nodiscard]] static rhi::Area area(const PictureRect& r) { return {r.x, r.y, r.width, r.height}; }
 };

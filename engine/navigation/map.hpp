@@ -1,5 +1,5 @@
 #pragma once
-// Inside the module: the tiles of a map joined to each other, and what the search needs of them.
+// Internal: the tiles of a map, their connections, and the data of the search.
 #include "navigation.hpp"
 #include "sort.hpp"
 #include "tile.hpp"
@@ -29,17 +29,17 @@ inline float length(glm::vec3 a) { return std::sqrt(a.x * a.x + a.y * a.y + a.z 
 struct Side {
     glm::vec2 at{0};           // World, x and z.
     float y = 0, length = 0;   // `length`: to the next one.
-    std::uint32_t to = nobody; // The polygon there.
-    std::uint32_t vertex : 29 = 0; // From 1, the same for the same corner of all polygons and tiles.
-    std::uint32_t split : 1 = 0;   // Not everybody gets from each polygon at this corner to all others around it.
-    std::uint32_t corner : 2 = 0;  // Whether one can walk around it: 1 is the end of a wall, 2 of ground of another kind.
+    std::uint32_t to = nobody; // Polygon beyond that edge.
+    std::uint32_t vertex : 29 = 0; // From 1. Shared by all polygons and tiles that meet in this corner.
+    std::uint32_t split : 1 = 0;   // Not every agent can pass between all polygons around this corner.
+    std::uint32_t corner : 2 = 0;  // Whether a path can bend around it: 1 is the end of a wall, 2 of ground of another kind.
 };
 struct Poly {
-    std::uint32_t first = 0; // Of its sides.
-    std::uint32_t blind = 0; // The number of a dead end, or 0 if ways can lead through here.
+    std::uint32_t first = 0; // Index of its first side.
+    std::uint32_t blind = 0; // Number of its dead end, or 0 if paths can lead through it.
     std::uint16_t count = 0, door = 0; // The number of a door, or 0.
     std::uint8_t kind = 0;
-    bool links = false; // One begins or ends here.
+    bool links = false; // A link begins or ends here.
     bool leaps = false; // The same for jumps.
     std::uint32_t piece = 0; // In World::pieces.
     float bottom = 0, top = 0;
@@ -65,21 +65,32 @@ struct Slot {
     std::vector<std::uint32_t> made; // In World::leaps: the jumps that its tile has found.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> outs, ins; // A polygon of this tile, and a jump that begins or ends there. Sorted.
 };
-struct Leap { // A stretch from which one jumps, and the line where one lands, both in one polygon.
+struct Leap { // Take-off and landing segment of a jump, each within one polygon.
     std::uint32_t from = nobody, to = nobody;
     std::array<glm::vec3, 2> start{}, end{};
     float top = 0, seconds = 0; // Of the curve above the higher end, and for one in the middle.
 };
-struct Piece { // Ground that hangs together inside a tile, of one kind and one door.
+struct Piece { // Connected ground inside a tile, of one kind and one door.
     std::uint8_t kind = 0;
     std::uint32_t door = 0;
-    std::uint32_t island = 0;   // The same number: there is a way if every door is open and every kind is walked on. 0 is free.
-    std::uint32_t together = 0; // The same number: there is a way for everybody.
+    std::uint32_t island = 0;   // Pieces with the same number are connected if every door is open and every kind is allowed. 0 is free.
+    std::uint32_t together = 0; // Pieces with the same number are connected for every agent.
     std::uint32_t first = 0, count = 0; // Its neighbours in World::beside.
     std::uint32_t slot = 0;
 };
-// Every tile has its part of some long arrays. A change moves nobody else, and the holes are used again.
 std::string number(double value); // For messages.
+// Crowds and flocks move in steps of up to 0.1 s, in which avoidance and the resolution of overlaps are stable. A longer
+// update is split into equal steps, up to 10 of them.
+struct Steps {
+    int count = 1;
+    float seconds = 0; // Of each.
+};
+inline Steps stepsOf(float seconds) {
+    const float all = std::min(seconds, 1.f);
+    const int count = std::clamp(int(std::ceil(all / .1f - 1e-3f)), 1, 10);
+    return {count, all / float(count)};
+}
+// Allocates ranges of the long arrays that all tiles share. Other ranges never move, and freed ones are reused.
 struct Ranges {
     std::uint32_t unit = 1, end = 0;
     std::map<std::uint32_t, std::vector<std::uint32_t>> free; // By size.
@@ -109,8 +120,8 @@ struct MarkData {
     Mark mark;
     std::uint32_t number = 0, space = 0;
     char what = 0; // o, z or d.
-    std::uint64_t batch = 0; // The ground has it from this batch on, and
-    std::uint64_t turn = 0;  // all jumps from this turn of World::later on.
+    std::uint64_t batch = 0; // First batch in which the tiles contain it.
+    std::uint64_t turn = 0;  // Turn of World::later from which all jumps account for it.
     std::uint32_t keys = 0; // Of a door.
 };
 struct Anchor { // Where a link is on the ground of one body.
@@ -120,14 +131,14 @@ struct Anchor { // Where a link is on the ground of one body.
 };
 struct LinkData {
     LinkSettings set;
-    bool open = true, fresh = true; // `fresh`: nobody has looked for its ground yet.
+    bool open = true, fresh = true; // `fresh`: its ground has not been searched yet.
     std::vector<Anchor> anchors; // By body.
     [[nodiscard]] const Anchor& of(std::uint32_t body) const {
         static const Anchor none;
         return body < anchors.size() ? anchors[body] : none;
     }
-    std::uint32_t queue = 0; // How many of all crowds are held up in front of it.
-    // How long it takes, with those who go first.
+    std::uint32_t queue = 0; // Number of agents of all crowds that are held up in front of it.
+    // Expected duration, with the queue in front of it.
     [[nodiscard]] float seconds() const { return set.wait + set.seconds * (1 + float(queue > 1 ? queue - 1 : 0) / float(set.room)); }
 };
 struct End { // A way out of a polygon over a link.
@@ -156,7 +167,7 @@ struct Space {
     glm::vec3 at{0};
     glm::quat turn{1, 0, 0, 0};
 };
-struct Place { // Somewhere in a space.
+struct Place { // A position in a space.
     glm::vec3 at{0};
     std::uint32_t space = 0;
 };
@@ -173,7 +184,7 @@ class Crew {
     explicit Crew(unsigned threads);
     ~Crew();
     void add(std::function<void()> work);
-    bool help(); // Does one piece on this thread. False when none waits.
+    bool help(); // Runs one piece of work on the calling thread. False when none waits.
     [[nodiscard]] unsigned size() const { return unsigned(threads.size()); }
 
   private:
@@ -196,7 +207,7 @@ struct Batch { // Changes of one step. Their tiles appear together, in a step th
 
 struct Request {
     std::uint32_t number = 0;
-    Place from, to; // In a space, or in the world with whatever is there if that is `nobody`.
+    Place from, to; // In a space. With `nobody`, a position in the world on any space.
     Who who;
     Reach reach;
 };
@@ -208,33 +219,33 @@ struct Found { // The nearest ground.
     float cost = 0;
 };
 
-struct Search { // A way that is looked for, maybe over several steps.
+struct Search { // A search for a path, which can take several steps.
     Request request;
     Found from, to;
-    bool whole = false; // It can get there.
-    bool far = false;   // Not with what is loaded.
+    bool whole = false; // The goal can be reached.
+    bool far = false;   // Not over the ground that is loaded.
     Path out; // In the spaces of its corners.
     std::shared_ptr<Scratch> scratch;
-    unsigned again = 0; // How often the ground has changed under it.
+    unsigned again = 0; // How often a change of the ground has restarted it.
     std::vector<Space> spaces; // As they were when it began, if there are platforms.
 };
-struct Crowded { // Many ways to one place, looked for at once from there.
+struct Crowded { // Paths from many starts to one goal, searched at once from the goal.
     Search one; // Its `from` is the goal of all.
     struct Start {
         Request request;
-        Found from, to;             // `to` is its own place near to the goal of all, or nothing if that will do.
-        float cost = 1e30f;         // Of the best way so far, and
-        std::uint32_t node = nobody; // where that comes from.
-        bool found = false, done = false; // Nothing can be shorter, and: it has its answer.
+        Found from, to;             // `to` is its own goal near the common one, or empty if that is used.
+        float cost = 1e30f;         // Of the best path so far.
+        std::uint32_t node = nobody; // The node that this path comes from.
+        bool found = false, done = false; // `found`: no path can be shorter. `done`: it has been answered.
     };
     std::vector<Start> starts; // Sorted by polygon.
-    bool whole = true;         // They can get there.
-    std::vector<std::pair<float, std::uint32_t>> met; // A heap of ways that have arrived.
+    bool whole = true;         // The goal can be reached.
+    std::vector<std::pair<float, std::uint32_t>> met; // A heap of the paths that have arrived.
     std::vector<std::uint32_t> finished; // Starts that are found and have no answer yet.
     std::vector<std::uint32_t> blinds;   // Dead ends with a start in them, sorted.
-    std::array<std::uint64_t, 64> near{}; // One bit for some polygons each, to see quickly that nobody is in one.
-    glm::vec2 low{0}, high{0}; // Around all starts, or
-    bool boxed = false;        // not.
+    std::array<std::uint64_t, 64> near{}; // Hashed set of the polygons with a start, for a quick rejection.
+    glm::vec2 low{0}, high{0}; // Bounds of all starts.
+    bool boxed = false;        // Whether the bounds can be used.
     std::size_t left = 0;
     unsigned again = 0;
 };
@@ -250,16 +261,16 @@ struct Around { // Only ground near to a place, and only what can be reached fro
 };
 
 struct Overview; // See overview.hpp.
-struct Follower { // Something that is made of the same world, and changes with it. See air.hpp.
+struct Follower { // Updates together with the map. See air.hpp.
     virtual void follow(bool all) = 0; // In every update, and with `all` in finish().
 
   protected:
     ~Follower() = default;
 };
-struct Coming { // A tile that is streamed in, or that leaves when it has no bytes.
+struct Coming { // A tile that is streamed in, or removed if it has no bytes.
     Key key;
     std::shared_ptr<const std::vector<std::byte>> bytes;
-    std::size_t at = 0; // Its head.
+    std::size_t at = 0; // Offset of its header.
 };
 struct World {
     Settings settings;
@@ -268,25 +279,25 @@ struct World {
     std::uint32_t id = 0, numbers = 0, passed = 0, doors = 0, linkNumbers = 0, platforms = 0, lost = 0; // Handles that were given out, and platforms that are gone.
     std::vector<Space> spaces{{0, true, {}, {1, 0, 0, 0}}};
     bool newLinks = false;
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true); // Until it is gone, for crowds that outlive it.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true); // Expires with the world, for crowds that outlive it.
     std::map<std::uint32_t, GroundData> grounds;
     std::map<std::uint32_t, MarkData> marks;
     std::map<std::uint32_t, LinkData> links;
     std::vector<End> ends, arrivals; // Sorted by polygon. `arrivals` has the polygon where the way over the link ends.
-    std::map<Key, Source> sources; // Ordered, so that every platform goes through them the same way.
+    std::map<Key, Source> sources; // Ordered, so that the order of iteration is the same on every platform.
     std::vector<Key> dirty;
     struct Late {
         Key key;
         std::uint64_t turn = 0, step = 0;
     };
-    std::deque<Late> later; // Only their jumps can be others now. They come in turn, a few at a time, when no ground waits or after two seconds.
+    std::deque<Late> later; // Tiles whose jumps can have changed. A few are built at a time, when no ground waits or after two seconds.
     std::uint64_t lastTurn = 0, turnsDone = 0; // Of `later`: the last one that was given out, and all up to that one are done.
     std::vector<std::uint32_t> recent; // Grounds that are not in all jumps yet.
     std::deque<Batch> batches;
     std::vector<std::shared_ptr<const Overview>> overviews; // By body, or empty.
     std::set<Key> unloaded; // Tiles that had ground and are not loaded.
     std::deque<Coming> coming;
-    unsigned paused = 0; // Steps for which `coming` has made room for a long search.
+    unsigned paused = 0; // Steps in which `coming` was held back for a long search.
     std::uint64_t step = 0, batchNumber = 0, reached = 0; // `reached`: the last batch that is ground now.
     Crew crew;
 
@@ -305,7 +316,7 @@ struct World {
     std::vector<std::string> problems;
     struct Vertex {
         std::uint64_t key = 0;
-        std::uint32_t uses = 0, walls = 0; // `walls` begin here. With two of them ground only touches in this point.
+        std::uint32_t uses = 0, walls = 0; // `walls` is the number of wall edges that begin here. With two, parts of the ground only touch in this point.
     };
     std::vector<Vertex> corners{1}; // By number, from 1.
     std::vector<std::uint32_t> freeCorners;
@@ -323,9 +334,9 @@ struct World {
     std::uint64_t used = 1;    // One bit for each kind of ground that there is.
     std::vector<Follower*> followers;
     std::uint64_t edits = 0;   // Grows with every change of `grounds`, of `marks` and of doors.
-    std::array<std::uint32_t, 2 * crouch> tilesOf{}; // How many have it.
+    std::array<std::uint32_t, 2 * crouch> tilesOf{}; // Number of tiles with each kind.
     std::uint64_t changes = 0; // Grows with every change of the ground.
-    std::uint64_t opened = 0;  // Grows when there may be a better way than before.
+    std::uint64_t opened = 0;  // Grows when a better route can have appeared.
     std::uint64_t opens = 0;   // The batch that does it, or 0.
     std::uint64_t opensLater = 0, opensLast = 0; // The turn that does it for jumps, or 0, and the last one that will.
     unsigned searched = 0;
@@ -340,24 +351,31 @@ struct World {
     mutable std::uint64_t countedAt = ~0ull;
     mutable std::mutex scratchLock;
     mutable std::vector<std::shared_ptr<Scratch>> scratches;
+    mutable std::string stopped; // The first search since the last update that ended at its limit. Guarded by `scratchLock`, because path() can run on several threads.
+    std::size_t mostNodes = 0;   // Limit of one search, or 0 to derive it from the size of the map. Tests set it.
 
     explicit World(const Settings& given);
 
     static std::uint64_t placeKey(int x, int z) { return std::uint64_t(std::uint32_t(x)) << 32 | std::uint32_t(z); }
     [[nodiscard]] double tileSize() const { return recipe.side * double(recipe.cell); }
     [[nodiscard]] int tileAt(double at) const { return int(std::floor(at / tileSize())); }
+    // Greatest x and z of ground and marks, in metres from the origin. Farther away their tiles would get the keys of another
+    // body or platform. touch() adds a border of up to 14 tiles.
+    [[nodiscard]] double range() const { return std::min(1e6, (spaceApart / 2 - 16) * tileSize()); }
     [[nodiscard]] std::uint32_t slotAt(int x, int z) const {
         const auto at = places.find(placeKey(x, z));
         return at == places.end() ? nobody : at->second;
     }
     void problem(std::string text);
+    void report(); // Moves `stopped` to the problems.
 
     // ---- Building: map.cpp ----
     void touch(glm::vec2 low, glm::vec2 high, std::uint32_t space, const std::function<void(const Key&, Source&, bool)>& change); // `true` where it is too far away for the ground itself.
     void start(bool all); // A batch of everything that is dirty.
     void start(const std::vector<Key>& keys, std::uint64_t turn_);
-    [[nodiscard]] double costOf(const Key& key, const Source& source) const; // In steps.
-    void took(std::uint64_t turn_); // All jumps up to that turn are right now.
+    // In steps. `known` keeps the polygons of a place for the other bodies, so that the cost of all tiles takes linear time.
+    [[nodiscard]] double costOf(const Key& key, const Source& source, std::map<Key, std::size_t>& known) const;
+    void took(std::uint64_t turn_); // All jumps up to that turn are up to date.
     void advance(bool all);
     void publish(std::span<const Laid> tiles);
     void bring(std::span<const Laid> tiles); // From a file, or without polygons when they leave.
@@ -370,7 +388,7 @@ struct World {
     void turn(std::uint32_t slot);
     void leave(std::span<const Side> sides); // Their corners.
 
-    // ---- What hangs together: joined.cpp. Each looks only at what is near to a change ----
+    // ---- Connectivity: joined.cpp. Each function only visits what is near a change ----
     void anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& again, std::vector<std::uint32_t>& tied); // Finds the ground of links.
     void ground(glm::vec3 a, glm::vec3 b, std::uint32_t space, std::uint32_t body, std::vector<Part>& out) const; // Under a line.
     std::vector<std::uint32_t> jumpers(std::span<const Laid> tiles) const; // The slots whose jumps can touch these tiles.
@@ -436,7 +454,8 @@ struct World {
     void show(Path& path) const; // Its corners in the world.
 
     // ---- search.cpp ----
-    // Goes on until about `most` polygons are done. True when the way is there. It can only go on if nothing has changed.
+    // Continues until about `most` polygons are done. True when the search is finished. It can only
+    // continue if nothing has changed.
     bool search(Search& one, unsigned most) const { return spread<false>(one, nullptr, most); }
     template <bool many> bool spread(Search& one, Crowded* all, unsigned most) const;
     void trace(const Search& one, std::uint32_t last, const Found& to, bool back, Path& out) const;
@@ -445,14 +464,14 @@ struct World {
     void begin(Search& one) const;
     bool gather();            // Takes requests with one goal out of the queue, if there are enough of them.
     void begin(Crowded& all); // From the start, also when the ground has changed.
-    bool go(Crowded& all, unsigned most); // True when all have their way.
-    [[nodiscard]] std::optional<Path> answer(const Crowded& all, const Crowded::Start& start) const; // None if it is better looked for alone.
+    bool go(Crowded& all, unsigned most); // True when all have a path.
+    [[nodiscard]] std::optional<Path> answer(const Crowded& all, const Crowded::Start& start) const; // Empty if it needs a search of its own.
     void again(Request request); // Back to its place in the queue.
     // ---- overview.cpp: ground that is not loaded ----
     [[nodiscard]] const Overview* overviewOf(std::uint32_t body) const { return body < overviews.size() ? overviews[body].get() : nullptr; }
     [[nodiscard]] bool missing(const Key& tile) const;
     [[nodiscard]] bool missing(glm::vec3 point, float side, std::uint32_t body) const;
-    bool beyond(Search& one) const; // Whether the way goes on there. Then it ends at the last place before it.
+    bool beyond(Search& one) const; // Whether the route continues there. The path then ends in front of it.
     [[nodiscard]] Path path(const Place& from, const Place& to, const Who& who, const Reach& reach) const;
     std::uint32_t ask(const Place& from, const Place& to, const Who& who, const Reach& reach);
     std::optional<Path> take(std::uint32_t ticket);

@@ -24,6 +24,6 @@ int main() {
     Settings settings({.game = "Consumer", .memory = true});
     settings.set("volume", .5f);
     const bool good = back.at == glm::vec3(1, 2, 3) && back.bag == std::vector{4, 5} && settings.get("volume", 1.f) == .5f;
-    std::puts(good ? "The installed SDK saves" : "The installed SDK does not save");
+    std::puts(good ? "Saving with the installed SDK passed" : "Saving with the installed SDK failed");
     return good ? 0 : 1;
 }

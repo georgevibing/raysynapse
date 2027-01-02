@@ -173,7 +173,7 @@ void worlds(Path path, bool light) {
     device.edit(scene, {.vertices = vertices, .indices = indices}, path);
     require(device.holds(scene), "Rows that overlap are wrong");
 
-    // Nobody lists this one. The graphics card keeps its own, through a larger buffer too.
+    // This one is not listed. The GPU copy is preserved, also when the buffer grows.
     const auto known = scene.vertices[12];
     const auto knownLight = scene.baked[12];
     scene.vertices[12].position.z = -1;

@@ -107,8 +107,8 @@ template <class Emit>
 void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, Emit&& emit) {
     splitShaders(ids, scene, custom, -1, std::forward<Emit>(emit));
 }
-// Within a lobe run, tell glass from the rest, in order. What stands behind glass shows through it, so
-// glass never writes its depth first.
+// Within a lobe run, separate the transmissive draws from the others, in order. Surfaces behind glass
+// stay visible, so glass never writes its depth first.
 template <class Emit>
 void splitGlass(std::span<const unsigned> ids, const render::Scene& scene, Emit&& emit) {
     const auto glass = [&](unsigned id) { return scene.materials.at(scene.draws.at(id).material).lobes.transmission > 0; };
@@ -138,10 +138,10 @@ void splitCoverage(std::span<const unsigned> ids, const auto& masked, const Of& 
     emit(ids.subspan(first), active ? cut : solid);
 }
 
-// Whether drawing the depth of solid surfaces before their colour costs less than it saves: their
-// triangles go through twice, and in return no hidden pixel is shaded. The two were even at about
-// one triangle a pixel on an RTX 4090 with D3D12.
-// In the browser nothing tests depth before the program otherwise, so there it pays for longer.
+// Whether a depth prepass of the opaque surfaces costs less than it saves: it transforms their
+// triangles twice and avoids shading hidden pixels. Break-even was measured at about one triangle a
+// pixel with D3D12. It is higher in a browser, where the camera program has no early depth test
+// otherwise.
 inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Draw> draws, size_t width, size_t height,
                       float perPixel = .75f) {
     size_t triangles = 0;
@@ -150,15 +150,14 @@ inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Dra
     return float(triangles) < perPixel * float(width * height);
 }
 
-// The same choice for the reflection pass, whose short program costs less. On an RTX 4090 the depth first
-// gained 0.5 ms of 11 where many surfaces with several textures overlap at one triangle a pixel, and lost
-// up to 0.1 ms where they do not.
+// The same threshold for the reflection pass, whose shorter program makes the prepass pay at more
+// triangles a pixel.
 constexpr float SURFACE_PAYS = 2;
 
-// What the reflection pass draws of the opaque surfaces. `ahead` marks those with a program for depth
-// alone. Of these the ones that reflect nothing are `depth`, and the ones that can reflect are `behind`:
-// they shade behind their own depth or write it while they shade. The rest goes `whole`, also what
-// reflects nothing, because its program writes the depth that hides a mirror.
+// How the reflection pass draws the opaque surfaces. `ahead` marks those with a depth-only program. Of
+// these `depth` has the ones without reflections, and `behind` the ones that can reflect: they shade
+// behind their own depth or write it while they shade. `whole` has the rest, including surfaces without
+// reflections, because their program writes the depth that occludes a reflection.
 struct ReceiverDraws {
     std::vector<std::uint8_t> ahead; // By draw.
     std::vector<unsigned> whole, depth, behind;

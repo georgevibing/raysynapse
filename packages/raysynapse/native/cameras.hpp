@@ -1,6 +1,6 @@
 #pragma once
-// The cameras of the npm package: engine::camera behind the calls of src/cameras.ts. They run once a
-// frame, so cameras.cpp is built for size while bridge.cpp is built for speed.
+// The cameras of the npm package: engine::camera, called from src/cameras.ts. They run once a frame, so cameras.cpp is
+// optimised for size and bridge.cpp for speed.
 #include <engine/device/pipeline.hpp>
 #include <engine/render/camera-director.hpp>
 #include <engine/render/camera-shots.hpp>
@@ -17,12 +17,12 @@ namespace package {
 namespace camera = engine::camera;
 using Address = std::uintptr_t; // Into the module's heap.
 
-// What cameras.step gives back. src/cameras.ts reads this layout.
+// Result of stepCameras(). src/cameras.ts reads this layout.
 struct Shown {
     double shot;
     glm::vec3 eye, forward, up;
-    float fov, height, far; // far is how many metres away the subject is.
-    std::uint32_t touched;  // Focus or motion blur began or ended.
+    float fov, height, far; // far is the distance to the subject in metres.
+    std::uint32_t touched;  // 1 when focus or motion blur started or ended.
 };
 static_assert(offsetof(Shown, eye) == 8 && offsetof(Shown, far) == 52 && offsetof(Shown, touched) == 56);
 
@@ -33,7 +33,7 @@ class Cameras {
     unsigned makeOrbit();
     Address orbitAt(unsigned orbit);
     Address bodiesAt(unsigned count);
-    Address updateOrbit(unsigned orbit, double teleports, unsigned others, float x, float y, float z, float right, float up, float seconds);
+    Address updateOrbit(unsigned orbit, double teleports, unsigned others, float x, float y, float z, float radius, float right, float up, float seconds);
     unsigned makeFilm(unsigned shots);
     Address filmShot(unsigned film, unsigned shot, unsigned keys);
     Address filmKeys(unsigned film, unsigned shot);
@@ -68,7 +68,7 @@ class Cameras {
     std::string whyCamera() const;
 
   protected:
-    // Where one of its structs is, or 0 for another name.
+    // Address of a struct by name, or 0 when it is unknown.
     Address cameraRoot(const std::string& name);
 
   private:
@@ -81,9 +81,9 @@ class Cameras {
     engine::stage::Stage& stage;
     engine::gpu::Effects& effects;
     camera::Director director;
-    camera::State proposed; // Of the camera that is made or offered now.
+    camera::State proposed; // The camera that is being made or offered.
     camera::Offer how;
-    std::deque<camera::Orbit> orbits; // Deques, because a page keeps addresses into them.
+    std::deque<camera::Orbit> orbits; // Deques keep the addresses that a page stores.
     std::deque<Reel> reels;
     std::deque<camera::Rail> rails;
     std::deque<std::string> cameraNames;
@@ -91,7 +91,7 @@ class Cameras {
     std::vector<double> ignored;
     glm::vec3 spot{};
     Shown shown{};
-    engine::render::LensBlur sharp; // Focus and motion blur of the page.
+    engine::render::LensBlur sharp; // Settings of the page, restored after a lens with blur.
     bool blurred = false;
 };
 } // namespace package

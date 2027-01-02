@@ -33,7 +33,7 @@ inline physics::Settings rules() {
                           {.id = Of::glass, .name = "glass", .friction = .3f, .density = 2500},
                           {.id = Of::rubber, .name = "rubber", .friction = .8f, .bounce = .35f, .density = 400}},
             .layers = {{.id = On::ground, .name = "ground"},
-                       {.id = On::house, .name = "house"},                             // Stands, until somebody breaks it.
+                       {.id = On::house, .name = "house"},                             // Static until it breaks.
                        {.id = On::hero, .name = "hero", .ignores = {On::rubble}},      // Walks over small pieces.
                        {.id = On::driver, .name = "driver", .ignores = {On::car}},     // Sits in it.
                        {.id = On::dummy, .name = "dummy"},
@@ -130,7 +130,7 @@ inline mat4 between(vec3 a, vec3 b) { // Turns y along the way from a to b, with
     return glm::translate(mat4(1), (a + b) / 2.f) * glm::mat4_cast(turn);
 }
 
-// Numbers that are the same on every computer.
+// Deterministic pseudo-random numbers on every platform.
 struct Chance {
     std::uint32_t state;
     float operator()() {
@@ -177,7 +177,7 @@ struct Cell {
     std::vector<vec2> outline; // To the left.
     vec2 middle{0};
 };
-// A plate of this size with its middle at 0, cut into so many pieces: each has the ground that is nearest to its seed.
+// A plate of this size with its centre at 0, cut into Voronoi cells: each piece is the area nearest to its seed.
 inline std::vector<Cell> cut(vec2 size, unsigned columns, unsigned rows, std::uint32_t seed, float wild = .8f) {
     Chance chance{seed};
     std::vector<vec2> seeds;

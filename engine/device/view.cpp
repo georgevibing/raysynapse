@@ -186,7 +186,7 @@ void Pipeline::prepareSceneInputs(const ViewRequest& view, bool diffuse) {
         output.masks.clear();
         output.diffuseMasks = false;
     }
-    // A list that another view used meanwhile is no change for this one.
+    // A light list that another view set in between is not a change for this one.
     history.lightsChanged = history.lightsChanged && !(history.frames && history.selection == selection &&
                                                        std::ranges::equal(history.lights, sources));
     output.choices.resize(clusterStore ? active.source().draws.size() : 0);
@@ -211,7 +211,7 @@ void Pipeline::planHistory(ViewRequest& view, ViewPlan& plan, const render::Pers
     auto compared = history.light;
     if (adapting)
         compared.exposure = lighting.exposure;
-    // Neither is the way of the sun over an open sky. Only a jump is.
+    // Nor is the continuous motion of the sun in an open sky. Only a discontinuity is.
     const bool sameSky = lighting.direction == compared.direction && lighting.radiance == compared.radiance && lighting.ambient == compared.ambient;
     if (effects.openSky.enabled() && history.effects.openSky.enabled())
         detail::followSky(compared, lighting, view.given.ambient == history.ambient);
@@ -251,7 +251,7 @@ void Pipeline::planHistory(ViewRequest& view, ViewPlan& plan, const render::Pers
         camera.orthoHeight == lastCamera.orthoHeight && camera.nearClip == lastCamera.nearClip &&
         camera.farClip == lastCamera.farClip;
     plan.integrate = output.unchangedSurfaces && history.steady;
-    plan.smoke = volumePlan.version(); // A device without room can start the gas again while this view draws.
+    plan.smoke = volumePlan.version(); // A device without the memory can restart the simulation while this view draws.
     detail::cameraJitter(input, output.temporal, activeViews.temporalHistory, activeRaster.sceneSamples,
                          solidWidths && !stripWidths);
 }
@@ -275,8 +275,9 @@ std::optional<Pipeline::ViewPlan> Pipeline::prepareView(ViewRequest& view, Envir
     effects.openSky.tier = skyTiers.choose(slot, tier, bool(batch));
     plan.lighting = skyLighting(view.given, effects, view.input.camera.eye, target, tier, report.sky);
     checkShaders(view.active.source());
-    // The window keeps the store of bounce light. A view beside it reads the window's probes. A grid
-    // fits only one view, so without probes it draws the light that any pipeline has.
+    // The window owns the store of bounce light. A render target beside it reads the window's
+    // probes. A surface grid fits only one view, so without probes the target uses the lighting
+    // without DiffuseLight.
     if (target != UINT32_MAX && windowLight != DiffuseLight::off && effects.diffuseLight != DiffuseLight::off)
         effects.diffuseLight = windowLight == DiffuseLight::probes ? DiffuseLight::probes : DiffuseLight::off;
     plan.diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
@@ -285,8 +286,10 @@ std::optional<Pipeline::ViewPlan> Pipeline::prepareView(ViewRequest& view, Envir
     output.mirrorDraws.clear();
     plan.reflecting = activeViews.screenReflections && effects.reflections > 0 &&
                             effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
-    output.collectMirror = plan.reflecting && !planes.empty() &&
-                           effects.screenReflections.quality != ReflectionQuality::low && mirrorAvailable(target);
+    const bool mirrors = plan.reflecting && !planes.empty() && effects.screenReflections.quality != ReflectionQuality::low;
+    if (mirrors && !mirrorAvailable(target))
+        returnMirror(target);
+    output.collectMirror = mirrors && mirrorAvailable(target);
 
     // A provider can discard its own history on refusal. Rain still
     // measures motion from the last accepted camera, even in Off mode.
@@ -378,7 +381,7 @@ void Pipeline::preparePacket(const ViewRequest& view, const ViewPlan& plan, Envi
         if (output.store)
             prepareGeometryPages(output, lighting, effects, tiled);
     }
-#ifndef __EMSCRIPTEN__ // No browser can trace.
+#ifndef __EMSCRIPTEN__ // Ray tracing is not available in a browser.
     chooseRays(output, lighting, effects);
 #endif
     if (skinningSetup)
@@ -415,6 +418,9 @@ void Pipeline::acceptView(const ViewRequest& view, const ViewPlan& plan) {
                         technique == ReflectionTechnique::planar && filtered &&
                             packet.mirror.plane.maxRoughness > .25f};
     activeReflection.movingMirror = packet.mirror.moving;
+    if (plan.reflecting && !planes.empty() && effects.screenReflections.quality != ReflectionQuality::low && !mirrorAvailable(target))
+        activeReflection.missingMirrorBytes =
+            detail::mirrorBytes(view.size.x, view.size.y, activeRaster.sceneSamples, reconstruction);
     activeFocus = detail::focusTechnique(detail::defocuses(effects), focusReserved);
     activeDebug = packet.debug.stats;
     activeReflection.draws = unsigned(packet.receivers.size() + packet.panes.size());
@@ -430,7 +436,7 @@ void Pipeline::acceptView(const ViewRequest& view, const ViewPlan& plan) {
             activeTemporal.coverage = activeRaster.sceneSamples == 4 ? TemporalCoverage::samples
                                                                      : TemporalCoverage::estimated;
     }
-    // The first view after the stock resolve stood in starts a history of its own.
+    // The first view after a fallback to the stock resolve starts a new history.
     const bool rebuilt = activeTemporal.technique == TemporalTechnique::shared || activeTemporal.technique == TemporalTechnique::supersampled;
     const bool starts = !std::exchange(history.rebuilt, rebuilt) && rebuilt;
     history.age = detail::historyAge(history.age, activeTemporal.technique, packet.view.reset || starts);
@@ -456,7 +462,7 @@ void Pipeline::acceptView(const ViewRequest& view, const ViewPlan& plan) {
             diffuseView = target;
     } else if (diffuseView == target) {
         lastDiffuse.clear();
-        fieldUpdate = 0; // Light goes stale while the field is off.
+        fieldUpdate = 0; // Probe light becomes outdated while the field is off.
     }
 }
 
@@ -480,7 +486,7 @@ void Pipeline::countView(glm::uvec2 size, FrameStats::Totals& stats, render::Pro
 // A skipped surface and an exception both abandon the prepared packet.
 // The previous picture, including its public diagnostics, remains current.
 void Pipeline::discardView(const ViewRequest& view, FrameStats::Totals* stats) {
-    // The renderer starts again below, so the next view reads no image of an earlier one, whatever those hold by now.
+    // The renderer restarts below, so the next view reads no earlier image, regardless of their content.
     auto& history = view.history;
     history.finer = history.steady = history.accumulated = false;
     history.age = 0;
@@ -529,7 +535,7 @@ bool Pipeline::submitView(const ViewRequest& view, const ViewPlan& plan, Environ
     // Selection may have invalidated the stationary-surface prediction.
     output.accumulate = plan.integrate && output.unchangedSurfaces;
     output.resetDetail = output.accumulate != history.accumulated;
-    // A mirror shows the colour of the frame before, so its light comes one frame later.
+    // Reflections show the previous frame, so the light of a flash reaches them one frame later.
     const float struck = detail::flashMemory(history.effects.openSky, view.effects.openSky, glm::vec3(output.view.eyeTime));
     output.memory = std::min({detail::turningMemory(history.light.direction, plan.lighting.direction), struck, history.struck});
     if (view.bend)

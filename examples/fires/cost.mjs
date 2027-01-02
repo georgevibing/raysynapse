@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// GPU time of the scripted views of Fires. The views take turns, twice, so other programs on the card disturb all alike.
+// GPU time of the scripted views of Fires. The views take turns in two rounds, so that other load on the GPU affects
+// all of them alike.
 //   node cost.mjs <player folder> <view> [view ...]          Windows, D3D12. Build with -DFIRES_COST=ON
 //   node cost.mjs --web <player folder> <view> [view ...]    Chromium, WebGPU. The time from the first pass of a frame
 //                                                            to the end of the last. Needs Playwright (PLAYWRIGHT_PATH)

@@ -1,10 +1,9 @@
 #ifndef ROWS
 #define ROWS
-// An array in a block of constants that a program reads at an index it works out. Direct3D 12 gets such a block by its
-// address alone, so there the index is kept inside. Then a read that a compiler moves in front of the test around it finds
-// a row too. The browser does that for every array by itself. Laid out as `float4 row[N]`.
-// OPEN_ROWS leaves the guard out on Direct3D 12 too, to measure what it costs: configure with
-// -DENGINE_SKY_DEFINES=-DOPEN_ROWS=1.
+// An array in a constant buffer with a dynamic index. Direct3D 12 binds such a buffer by address only, without a bounds
+// check, so the index is clamped there. A read that a compiler moves in front of its guarding branch then stays in the
+// array. WebGPU clamps every array index by itself. Laid out as `float4 row[N]`.
+// OPEN_ROWS removes the clamp on Direct3D 12 to measure its cost: configure with -DENGINE_SKY_DEFINES=-DOPEN_ROWS=1.
 #if defined(WEB) || defined(OPEN_ROWS)
 typealias Rows<let N:int> = float4[N];
 #else

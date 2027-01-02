@@ -135,7 +135,7 @@ struct Inputs {
     float gain = 1, scale = 1, skyScale = 1;
 };
 
-// The light from around that air, fog and smoke scatter. `environment` is the mean of the picture or sky.
+// Ambient light scattered by air, fog and smoke. `environment`: mean radiance of the environment map or sky.
 [[nodiscard]] inline glm::vec3 around(glm::vec3 ambient, glm::vec3 environment, float scale) {
     return ambient + environment * scale;
 }

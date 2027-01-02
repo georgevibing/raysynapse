@@ -11,9 +11,8 @@
 #include <optional>
 
 namespace engine::gpu::vk {
-// The part of the reflections that draws with the programs of the scene. The front surfaces go into the ordinary scene
-// attachments, and a mirrored camera into its own. ../passes/reflection-trace.hpp follows the rays before the current
-// view is lit.
+// Parts of the reflections that use scene programs. Front surfaces draw into the regular scene attachments, and a
+// mirrored camera into its own. ../passes/reflection-trace.hpp traces the rays before the current view is shaded.
 class ReflectionPass {
   public:
     using Trace = passes::reflection::TracePass<EffectContext>;
@@ -35,8 +34,8 @@ class ReflectionPass {
         [[nodiscard]] const passes::reflection::History& before() const { return view.past; }
         [[nodiscard]] EffectContext::Source reflected(const EffectContext& gpu) const { return gpu.source(view.result); }
         [[nodiscard]] bool reusesHistory() const noexcept { return attempt.usable; }
-        // The mirrored view, for draws with this layout. A lower quality or an upscaler uses the upper left of the images
-        // alone, but all of them are cleared, because the smaller levels span the whole.
+        // The mirrored view, for draws with this layout. At reduced quality or with an upscaler it uses only the upper
+        // left part of the images. The clear covers them completely, because the smaller mips span the whole image.
         [[nodiscard]] ScenePlace mirror(const ReflectionPass& pass, VkPipelineLayout layout, unsigned flight, const detail::Mirror& plane) const {
             return {pass.scenePass, drawn->frame, drawn->a.extent, layout, pass.mirrorSets[flight], 2, pass.reversed ? 0.f : 1.f, {plane.size.x, plane.size.y}};
         }
@@ -44,7 +43,7 @@ class ReflectionPass {
         [[nodiscard]] Trace::Loans::Mirror lend(const EffectContext& gpu, const ReflectionPass& pass) const {
             return {{gpu.source(drawn->a)}, {gpu.source(drawn->b)}, gpu.source(pass.mirrorFrame[gpu.flight()]), {}};
         }
-        // After the trace. The next pass of the scene uses the images of the front surfaces and their depth again.
+        // Call after the trace. The next scene pass reuses the images and the depth of the front surfaces.
         static void rest(VkCommandBuffer);
         void submitted() noexcept { Trace::submitted(view, attempt); }
 
@@ -52,7 +51,7 @@ class ReflectionPass {
         Trace::View view;
         // Of a mirrored camera. It is clipped to the selected plane. Reduced tiers can use a smaller viewport.
         std::optional<LightSurfaces> drawn;
-        // Of the frame that is being recorded.
+        // For the frame being recorded.
         passes::reflection::Trace attempt;
     };
 

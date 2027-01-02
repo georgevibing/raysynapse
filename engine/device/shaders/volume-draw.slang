@@ -1,10 +1,10 @@
-// Drawing of live fire and smoke, one program for each define. A volume draws inside the part of the picture that
-// its box covers.
-//   LAYER     depth of the scene for each pixel of the layer: the near and the far surface in turns.
+// Drawing of simulated fire and smoke, one program for each define. A volume is drawn in the screen rectangle of its
+// box.
+//   LAYER     depth of the scene for each pixel of the layer, alternating between the near and the far surface.
 //   MARCH     light and transparency along each ray, cut at that depth.
-//   SCENE     a copy of the picture behind, for heat that bends it.
-//   JOIN      puts the layer over the scene. Each sample takes the layer pixel whose depth fits it.
-//   SPARK_VS, SPARK_PS   sparks and ash over it, each a streak as long as it flies in a moment.
+//   SCENE     a copy of the picture behind, for heat refraction.
+//   JOIN      composites the layer over the scene. Each sample uses the layer pixel with the closest depth.
+//   SPARK_VS, SPARK_PS   sparks and ash on top, each a streak as long as its path during the exposure.
 #include "types.slang"
 #include "constants.slang"
 #include "volume.slang"
@@ -58,7 +58,8 @@ float psLayer(float4 position:SV_Position):SV_Target0 {
 [[vk::binding(18,0)]] Texture3D<float4> lightIn : register(t13);
 [[vk::binding(19,0)]] Texture3D<float4> sideIn : register(t14);
 
-// Folds finer than the cells, bent by the tracer and the flow of the gas. Still gas keeps still.
+// Detail below the cell size, distorted by the tracer and the velocity of the gas. In gas at rest
+// only a slow drift above the base remains.
 float3 folds(float3 p,float t,float4 flow,float h,float loft) {
     float3 q=float3(31.*p.x+19.*p.z,21.*p.y-17.*t,33.*p.z-22.*p.x);
     q+=float3(.75,-.42,.51)*flow.w+flow.xyz*.47;
@@ -77,7 +78,7 @@ float3 folds(float3 p,float t,float4 flow,float h,float loft) {
 
 struct Layer {
     float4 light:SV_Target0; // Light and transparency.
-    float4 bend:SV_Target1;  // How far heat moves the picture behind, in pixels.
+    float4 bend:SV_Target1;  // Offset of the picture behind by heat, in pixels.
 };
 Layer psMarch(float4 position:SV_Position) {
     float2 pixel=position.xy*volume.right.w;
@@ -107,23 +108,23 @@ Layer psMarch(float4 position:SV_Position) {
     [loop] for(int i=0;i<420;++i) {
         if(travelled>=stop || sum.w<.004) break;
         float3 pos=eye+ray*travelled;
-        // Half the cells tell where there is gas at all. Cross the rest in long steps.
+        // The light volume has half the resolution and shows where there is gas. Empty space is crossed in long steps.
         float4 lit=lightIn.SampleLevel(linearClamp,pos/extent,0);
         if(lit.w<.0012) {
             travelled+=2.2*h;
             near=0.;
             continue;
         }
-        // A thin sheet of flame needs fine steps. Smoke does with fewer.
+        // Thin flame sheets need shorter steps than smoke.
         float ds=min(stop-travelled,h*volume.forward.w*lerp(.48,.15,near));
         pos+=ray*(ds*volume.time.w);
         float3 uvw=pos/extent;
         float4 flow=velocity.SampleLevel(linearClamp,uvw,0);
-        flow.w=max(flow.w,-1.); // Solids hold a mark there.
+        flow.w=max(flow.w,-1.); // Solids have a marker value there.
         float3 q=pos/h, place=pos+volume.anchor.xyz;
         float loft=smoothstep(foot+.12,foot+.6,pos.y);
         float3 offset=folds(place,t,flow,h,loft);
-        // Hold the sheet where it leaves its fuel. Smaller curls travel with the larger folds above.
+        // Small curls follow the larger folds and are attenuated at the fuel, where the flame sheet is attached.
         float3 s=place*float3(56.,26.,67.)+float3(flow.w,-19.*t,-flow.w);
         float3 curl=sin(s.yzx+sin(s.zxy+1.1*flow.xyz)+offset*.63);
         float3 wisps=sin(s.zxy*1.83+.38*curl.yzx-.5*offset);
@@ -136,16 +137,16 @@ Layer psMarch(float4 position:SV_Position) {
         float rich=smoothstep(.05,.4,v.x);
         v.yw*=lerp(.42,1.11,edgeHeat)*(1.-.64*rich);
         v.yw*=.7+.3*smoothstep(.01,.19,v.w+max(0.,flow.w)*.25);
-        // Smoke thins between its folds.
+        // Smoke is thinner between its folds.
         float suspended=saturate(v.z*4.);
         float erosion=smoothstep(.08,.92,.44+flow.w*.9+dot(flow.xyz,float3(.64,.13,-.53)));
         v.z*=lerp(.05,1.42,smoothstep(.015,.39,suspended))*(.21+1.23*erosion);
-        // Billows lean and cross each other. Level ones would stack up as rings where the flow is calm.
+        // The phases include both horizontal axes. Purely vertical waves would show as stacked rings in calm flow.
         float2 lean=float2(place.x+.6*place.z,place.z-.7*place.x);
         float roll=.62*sin(11.*place.y+13.*lean.x-7.*t+3.1*flow.w+1.36*offset.x)
                   +.55*sin(17.*place.y-15.*lean.y-9.*t-2.3*flow.w+2.2*sin(6.*lean.x+2.*t)-.71*offset.z);
         v.z*=lerp(.5,1.33,smoothstep(-.6,.7,roll+.32*flow.x));
-        // Fade towards the open sides, so the box never shows.
+        // Fade towards the open sides, which hides the faces of the box.
         float3 side=min(q,n-q)/(n*float3(.22,.3,.22));
         side.y=n.y-q.y<q.y ? side.y : 1.;
         v*=smoothstep(0.,1.,min(side.x,min(side.y,side.z)));
@@ -170,7 +171,7 @@ Layer psMarch(float4 position:SV_Position) {
         travelled+=ds;
     }
     [branch] if(volume.up.w>0.) {
-        // Hot air bends light towards the cold side. A few steps are enough for so smooth a field.
+        // Hot air bends light towards the cold side. The field is smooth, so a few steps suffice.
         float3 x=normalize(volume.right.xyz), y=normalize(volume.up.xyz);
         const int steps=10;
         float ds=(stop-start)/float(steps);
@@ -240,8 +241,8 @@ float4 psJoin(float4 position:SV_Position
         light=layerLight.Load(int3(p,0));
         if(volume.up.w>0.) bend=layerBend.Load(int3(p,0)).xy;
     } else {
-        // The layer pixels around this one. Those on the same surface as the sample blend. Where none is, the
-        // one that fits best stands alone. A full layer looks at the pixels beside it, for the other samples.
+        // Blend of the layer pixels around this one that are on the same surface as the sample. Without any, the one
+        // with the closest depth is used. A full-resolution layer reads the adjacent pixels for the other samples.
         float2 at=(float2(p)+.5)/across-.5;
         int2 base=int2(floor(at));
         float2 f=at-float2(base);
@@ -276,9 +277,9 @@ float4 psJoin(float4 position:SV_Position
     }
     float3 moved=0.;
     [branch] if(volume.up.w>0. && dot(bend,bend)>.0004) {
-        // Vulkan gives a program that runs per sample the place of the sample. The copy has one value per pixel.
+        // Vulkan passes the position of the sample to a program that runs per sample. The copy has one value per pixel.
         float2 to=float2(p)+.5+bend;
-        // Never pull something from in front of the fire into the picture behind it.
+        // The offset must not fetch a surface in front of the fire.
         if(axial(depthAt(clamp(int2(to),0,int2(volume.screen.xy)-1),0))>.9*here) {
             // A smaller camera can reuse the upper left of a larger scene copy. Clamp
             // to this camera's edge texels before normalizing by the texture extent.
@@ -298,7 +299,7 @@ float4 psJoin(float4 position:SV_Position
 struct Streak {
     float4 position:SV_Position;
     nointerpolation float4 line:TEXCOORD0;  // Both ends in scene pixels.
-    nointerpolation float4 light:TEXCOORD1; // Light, share of the picture behind that it covers.
+    nointerpolation float4 light:TEXCOORD1; // Light, and the share of the picture behind that it covers.
     nointerpolation float2 size:TEXCOORD2;  // Half width in pixels, axial metres.
 };
 #endif
@@ -338,7 +339,7 @@ Streak vsSpark(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
     float2 way=b.xy-a.xy;
     float across=length(way);
     way=across>1e-3 ? way/across : float2(1,0);
-    // Never thinner than a pixel, but with the light of what it is.
+    // At least a pixel wide. `share` is the area of the spark over that of the streak, so its light stays the same.
     float radius=s.style.y*.5*volume.screen.y/length(volume.up.xyz)/(volume.eye.w>0. ? 1. : a.z);
     float wide=max(radius,.62);
     float share=min(1.,3.14159*radius*radius/(3.14159*wide*wide+2.*wide*across));
@@ -368,7 +369,7 @@ float4 psSpark(Streak i):SV_Target0 {
     float2 way=i.line.zw-i.line.xy, from=i.position.xy-i.line.xy;
     float d=length(from-way*saturate(dot(from,way)/max(1e-4,dot(way,way))));
     float cover=saturate(i.size.x+.5-d);
-    // Some of the smoke is in front of it.
+    // Half of the smoke of the layer is taken to be in front of it.
     int2 tap=min(p/int(volume.right.w),int2(volume.screen.zw)-1);
     cover*=lerp(1.,layerLight.Load(int3(tap,0)).w,.5);
     float4 light=i.light;

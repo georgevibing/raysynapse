@@ -1,20 +1,20 @@
-// Outlines around chosen draws. The marked draws first go into a depth and stencil image of their own,
-// without the shift of temporal sampling and at the size of the output, through the programs of a shadow
-// page. The stencil holds the number of their outline. These passes then find what is hidden, measure
-// the distance to the shape and lay the colours over the finished picture. See docs/outlines.md.
+// Outlines around selected draws. The marked draws are first rendered into a depth and stencil image of their own,
+// without temporal jitter and at output size, with the programs of a shadow page. The stencil holds the index of their
+// outline. These passes then find the hidden parts, measure the distance to the shape and blend the colours over the
+// finished picture. See docs/outlines.md.
 // Scalar functions also run in the portable device tests.
 
-// From the middle of a pixel to the edge of the shape, in pixels. The nearest covered pixel lies dx and
-// dy away and the shape covers `cover` of it. Below zero the middle lies inside.
+// Distance from the centre of a pixel to the edge of the shape, in pixels. The nearest covered pixel lies dx and dy
+// away and the shape covers `cover` of it. Below zero the centre lies inside.
 float outlineEdge(float dx,float dy,float cover) {
     return sqrt(dx*dx+dy*dy)+.5f-cover;
 }
-// The share of a pixel that a line of this width covers. `own` is what the shape covers of the pixel.
+// Coverage of a pixel by a line of this width. `own` is the coverage by the shape.
 float outlineCover(float edge,float width,float own) {
     return clamp(width-edge+.5f,0.f,1.f)*(1.f-own);
 }
-// Whether a surface at `scene` metres hides one at `here`. Zero is open sky, or a pixel without one distance.
-// Half floats hold the scene to a two-thousandth.
+// Whether a surface at `scene` metres hides one at `here`. Zero is open sky, or a pixel without one distance. Half
+// floats hold the scene with a relative precision of about 1/2000.
 bool outlineHides(float scene,float here,float margin) {
     return scene>0.f && scene<here-margin-here*(1.f/512.f);
 }
@@ -73,8 +73,8 @@ float2 psFind(OutlineVarying i):SV_Target0 {
     }
     if(number==0u) return 0;
     float here=frame.depth.x>0 ? frame.depth.x/nearest : frame.depth.y+frame.depth.z*nearest;
-    // The scene keeps one distance for a pixel and these draws lie between them. Something hides the
-    // shape only where it stands in front all around the pixel.
+    // The scene keeps one distance for a pixel, and these draws can lie between its samples. The shape is hidden only
+    // where all pixels around it are in front.
     uint w,h;
     scene.GetDimensions(w,h);
     int2 at=p+int2(frame.place.xy);
@@ -115,7 +115,7 @@ float4 psSpread(OutlineVarying i):SV_Target0 {
 float4 lookOf(uint number,uint part) {
     return frame.looks[((number&7u)-1u)*4u+part+(number>>3u)];
 }
-// Straight alpha, over the picture as it is shown.
+// Straight alpha, over the picture in display encoding.
 float4 psShow(OutlineVarying i):SV_Target0 {
     int2 p=int2(i.position.xy)-int2(frame.place.xy);
     int reach=int(frame.other.x),last=int(frame.place.w)-1;

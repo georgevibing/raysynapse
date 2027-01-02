@@ -46,15 +46,16 @@ Up to four lamps get them, those that light the view most. A lamp fades out befo
 | `strength` | 1 | 1 is as dark as the shadow map, 0 is nothing |
 | `lamps` | 4 | How many lamps get them at most. 0 leaves them to the sun |
 | `thickness` | 0.005 | How thick a surface counts, as a share of its distance to the camera. More catches thin things and can add a dark rim beside close objects. At most 0.1 |
+| `length` | 0.06 | How long a shadow can get, as a share of the height of the view. At most 1 |
 
 ## Cost
 
-About 0.1 ms at 1920 × 1080 on an RTX 4090 for the sun, and 0.1 to 0.15 ms for one lamp that lights the whole view. Four such lamps take about 0.3 ms, and lamps far away less. It does not grow with the scene or with the number of casters. The shade takes 4 bytes for each pixel, and 4 more while lamps have a shadow map. A view that has no depth pass yet draws one first, so a scene that is heavy in triangles pays more. [Measured for the sun](progress.md#contact-shadows-from-the-sun) and [for lamps](progress.md#contact-shadows-from-lamps).
+About 0.1 ms at 1920 × 1080 on an RTX 4090 for the sun, and 0.1 to 0.15 ms for one lamp that lights the whole view. Four such lamps take about 0.3 ms, and lamps far away less. It does not grow with the scene or with the number of casters. It grows with `length`, and with more pixels twice: there are more of them, and each looks at more on its way. The shade takes 4 bytes for each pixel, and 4 more while lamps have a shadow map. A view that has no depth pass yet draws one first, so a scene that is heavy in triangles pays more. [Measured for the sun](progress.md#contact-shadows-from-the-sun) and [for lamps](progress.md#contact-shadows-from-lamps).
 
 ## Limits
 
 - **Only what the picture shows can cast.** Something outside the view or behind another object throws no contact shadow. The shadow map still draws its own.
-- **They reach 60 pixels.** Beyond that the shadow map takes over.
+- **They reach 6% of the height of the view,** at every resolution the same. Beyond that the shadow map takes over. However large you set `length`, a pixel looks at 256 others at most.
 - **Lamps need a shadow map.** One without it lights through everything, as before.
 - **The first 25 cm around a lamp cast nothing,** so its own shade or bracket does not darken the room. The shadow map still draws them.
 - **Hair and the far side of thin leaves** use the shadow map alone.
@@ -66,7 +67,7 @@ About 0.1 ms at 1920 × 1080 on an RTX 4090 for the sun, and 0.1 to 0.15 ms for 
 
 - **`Quality::contactShadows requires Quality::photometric`, or `requires raster`.** Set `q.photometric = true` and leave `Quality::tracing` at raster.
 - **`Effects::contactShadows requires Quality::contactShadows`.** Reserve them when you make the pipeline.
-- **`ContactShadows::strength`, `thickness` or `lamps` must be in a range.** Correct the field and draw again. The last good frame stays.
+- **`ContactShadows::strength`, `thickness`, `length` or `lamps` must be in a range.** Correct the field and draw again. The last good frame stays.
 - **A shader is missing.** Call `engine_stage_contact_shadows` for the target and build again.
 - **A lamp has none.** Read `pipeline.contactLamps()`. If it is 0, the lamp is not in the list of `setShadowPages`, or its light does not reach the view.
 - **Nothing changes.** Read `pipeline.contactShadows()`. If it is true, look at a small object in low sun from a few metres away. Large shadows look the same with and without them.

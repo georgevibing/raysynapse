@@ -2,7 +2,7 @@
 // By default normalDepth.w stores orthographic depth plus one. Zero always means empty.
 // Split depth uses .zw and moves normal.z to radianceMap.w, preserving one load per tap.
 #ifdef OPEN_AIR
-static float cloudLeft=1.; // What the clouds leave of the sun at the surface being drawn. See psScene.
+static float cloudLeft=1.; // Transmittance of the clouds for the sun at the surface being drawn. See psScene.
 #endif
 [[vk::binding(3,0)]] Texture2D<float4> normalDepth : register(t4);
 [[vk::binding(4,0)]] Texture2D<float4> radianceMap : register(t5);
@@ -57,13 +57,13 @@ float sunVisibility(float3 p,float3 n) {
 }
 
 #ifdef LOBES
-// Weights of four texels in a row round a point, the smooth B-spline.
+// Cubic B-spline weights of four adjacent texels.
 float4 hairWeights(float f) {
     float g=1-f;
     return float4(g*g*g,3*f*f*f-6*f*f+4,3*g*g*g-6*g*g+4,f*f*f)/6;
 }
-// Metres between a point and what the sun meets first on its way there, averaged over a few texels. Texels
-// beside the point count from its own plane. `none` where the map ends.
+// Metres between a point and the first occluder toward the sun, averaged over a few texels. Texels beside the point
+// count from its own plane. `none` where the map ends.
 float hairMap(float3 p,float3 n,float3 toLight,float none) {
     n*=dot(n,toLight)<0 ? -1. : 1.; // A card casts no shadow on its own back.
     const float4 f=frame.filterData;
@@ -107,7 +107,8 @@ float3 indirectLight(float3 p,float3 n) {
         if(source.w==0) continue;
         float4 flux=radianceMap.Load(int3(texel,0));
 #ifdef OPEN_AIR
-        // A white surface sends this much of the sun. What is above it glows by itself, and no cloud dims that.
+        // A white surface reflects at most this much of the sun. Light above it is emission, which clouds do not
+        // attenuate.
         flux.rgb-=min(flux.rgb,frame.radiance.rgb*(frame.reserved[1].x*.31830989))*(1.-cloudLeft);
 #endif
         float2 xy=((float2(texel)+.5)/f.x)*float2(2,-2)+float2(-1,1);

@@ -19,7 +19,7 @@ import {
 } from './import-report.mjs';
 import { extractCamera } from './glb-camera.mjs';
 // A byte copy of engine/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
-import { coatSection, gltfLobes, LOBE_EXTENSIONS, lobeSection, lobeTextures } from './lobes.mjs';
+import { coatSection, gltfLobes, gltfWetting, LOBE_EXTENSIONS, lobeSection, lobeTextures, wettingSection } from './lobes.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
@@ -1551,6 +1551,7 @@ function parseMaterial(json, matIndex, warn) {
     factors: [...base, ...emissive, roughness, metallic, normalScale, cutoff],
     blend,
     both,
+    wetting: gltfWetting(mat.extras, name),
     lobes,
     lobeBindings,
     opaque,
@@ -2417,8 +2418,8 @@ function serializeScene001({
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
   totalBytes += vertexCount * 64;
   totalBytes += indexCount * 4;
-  // The optional LOBE and COAT chunks of the extension table, as in engine/assets/pack.mjs.
-  const chunks = [lobeSection(materials), coatSection(materials)].filter(Boolean);
+  // The optional LOBE, COAT and WETS chunks of the extension table, as in engine/assets/pack.mjs.
+  const chunks = [lobeSection(materials), coatSection(materials), wettingSection(materials)].filter(Boolean);
   for (const chunk of chunks) totalBytes += 16 + chunk.bytes.byteLength;
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
@@ -2483,14 +2484,12 @@ function serializeScene001({
   writeU32(vertexCount);
   writeU32(indexCount);
 
-  // Nodes
   for (let i = 0; i < nodes.length; i++) {
     writeName(encodedNodeNames[i]);
     writeI32(nodes[i].parent);
     writeF32Array(nodes[i].local);
   }
 
-  // Draws
   for (const d of draws) {
     writeU32(d.node);
     writeU32(d.material);
@@ -2504,7 +2503,6 @@ function serializeScene001({
     writeF32(d.max[2]);
   }
 
-  // Materials
   for (let i = 0; i < materials.length; i++) {
     const m = materials[i];
     writeName(encodedMatNames[i]);
@@ -2516,13 +2514,10 @@ function serializeScene001({
     writeI32(m.both ? 1 : 0);
   }
 
-  // Vertices
   for (const chunk of verticesChunks) writeF32Array(chunk);
 
-  // Indices
   for (const chunk of indicesChunks) writeU32Array(chunk);
 
-  // Textures
   for (let i = 0; i < textures.length; i++) {
     const t = textures[i];
     writeName(encodedTexNames[i]);
@@ -2532,7 +2527,7 @@ function serializeScene001({
     writeU32(t.mips.length);
     for (const mip of t.mips) writeBytes(mip);
   }
-  // Extension table: the optional chunks of materials with lobes or a clear coat (lobes.mjs).
+  // Extension table: the optional chunks of materials with lobes, a clear coat or a statement about water (lobes.mjs).
   writeU32(chunks.length); // extensionCount
   for (const chunk of chunks) {
     for (let i = 0; i < 4; ++i) out[pos++] = chunk.tag.charCodeAt(i);
@@ -2753,7 +2748,7 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
     throw new Error('glTF scene contains no triangle geometry');
   }
 
-  // Plan and reserve ALL texture and pack bytes BEFORE decoding any pixels.
+  // Plan and reserve all texture and pack bytes BEFORE decoding any pixels.
   let plannedPackBytes = 32 + draws.length * 40 + vertexCount * 64 + indexCount * 4;
   for (let i = 0; i < outNodes.length; i++) {
     plannedPackBytes += 4 + encodeName(outNodes[i].name, `Node${i}`).byteLength + 4 + 64;
@@ -2881,6 +2876,7 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
       maps: [albedoId, normalId, ormId],
       blend: mat.blend,
       both: mat.both,
+      ...(mat.wetting ? { wetting: mat.wetting } : {}),
       ...(lobes ? { lobes } : {}),
     });
   }

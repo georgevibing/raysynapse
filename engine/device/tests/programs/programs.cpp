@@ -141,7 +141,7 @@ struct Play {
         } else if (name == "before") {
             begin({tint, bend});
             game->shader = 0;
-        } else if (name == "during") { // The files change under a game that runs.
+        } else if (name == "during") { // The files change while the application runs.
             std::vector<fs::path> files;
             for (const auto& entry : fs::directory_iterator(config.shaderDirectory))
                 if (entry.path().filename().string().contains("material-" + other + "-"))

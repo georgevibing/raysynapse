@@ -108,12 +108,12 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     effects.screenReflections.quality = gpu::ReflectionQuality::high;
     draw("cold");
     draw("warm");
-    effects.screenReflections.thickness = 0;
+    effects.screenReflections.maxThickness = 0;
     try {
         pipeline.draw(view, light, effects);
         throw std::runtime_error("Accepted zero reflection thickness");
     } catch (const std::invalid_argument&) {
-        effects.screenReflections.thickness = gpu::ScreenReflections{}.thickness;
+        effects.screenReflections.maxThickness = gpu::ScreenReflections{}.maxThickness;
     }
     capture("rejected");
     draw("retained");

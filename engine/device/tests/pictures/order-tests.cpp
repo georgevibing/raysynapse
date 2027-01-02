@@ -182,7 +182,7 @@ void depthRecovery(const Output& out) {
     gpu::Effects effects{.indirect = 0, .reflections = 0};
     std::optional<std::size_t> counted;
     const auto draw = [&](const char* step, bool enabled) {
-        effects.contactShadows = {.enabled = enabled, .thickness = .015f, .lamps = 0};
+        effects.contactShadows = {.enabled = enabled, .thickness = .015f, .length = .25f, .lamps = 0};
         const auto names = passes([&] { pipeline.draw(gpu::test::camera(out.config), light, effects, NoCasters{}); });
         require(pipeline.contactShadows() == enabled, "Unexpected contact shadows");
         // A device without timestamps gives no names. The trace of its commands still shows the attachment.
@@ -542,8 +542,8 @@ void resizeReload(const Output& out) {
         view.height = height;
         view.camera.aspect = float(width) / float(height);
     };
-    // What frames load goes through memory that the next one uses again. A graphics card that is late gets more of it, up to one
-    // piece for each frame on its way. All other memory is the same whenever somebody looks.
+    // Uploads of a frame reuse memory of earlier frames. If the GPU falls behind, up to one block per frame in flight is
+    // added. All other memory use is constant.
     struct Kept {
         std::uint64_t bytes = 0;
         unsigned transfers = 0;

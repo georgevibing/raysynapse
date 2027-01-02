@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// What a pipeline needs while the browser has not said whether it has the memory for a window of another size or view
-// profile, for shadow pages of another size or for other render targets, and after it said no.
+// Resources for a pending change of window size, view profile, shadow page size or render targets, used while the
+// allocation result is outstanding and after a failure.
 
 #include "../passes/visibility.hpp"
 #include "scene-pass.hpp"
@@ -18,13 +18,13 @@
 
 namespace engine::webgpu {
 
-// The answer about one set of allocations. It comes after the frame that asked.
+// Result of a group of allocations. It arrives asynchronously, after the requesting frame.
 class Grant {
   public:
     template<class Make>
     void ask(const wgpu::Device& gpu, Make make) {
         state = std::make_shared<State>();
-        // A view or a group of a refused image is a validation error of its own.
+        // Views and bind groups of a failed image cause validation errors of their own.
         gpu.PushErrorScope(wgpu::ErrorFilter::Validation);
         gpu.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
         try {
@@ -39,7 +39,7 @@ class Grant {
     [[nodiscard]] bool asked() const { return bool(state); }
     [[nodiscard]] bool pending() const { return state && state->left.load() > 0; }
     [[nodiscard]] bool refused() const { return state && state->refused.load(); }
-    // What was wrong when it was not the memory.
+    // Error text of a failure other than out of memory.
     [[nodiscard]] std::string fault() const { return refused() && !state->memory.load() ? state->message : std::string{}; }
 
   private:
@@ -48,14 +48,14 @@ class Grant {
         std::atomic_bool refused{}, memory{};
         std::string message;
     };
-    std::shared_ptr<State> state; // The answer may come after this is gone.
+    std::shared_ptr<State> state; // Shared with callbacks that can outlive this object.
 
     void close(const wgpu::Device& gpu) const {
         for (int i = 0; i < 2; ++i)
             gpu.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
                 [to = state](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView why) {
                     if (status != wgpu::PopErrorScopeStatus::Success)
-                        return; // The device is gone, and the next frame reports that.
+                        return; // The device was lost, which the next frame reports.
                     if (type != wgpu::ErrorType::NoError) {
                         if (type == wgpu::ErrorType::OutOfMemory)
                             to->memory = true;
@@ -68,9 +68,10 @@ class Grant {
     }
 };
 
-// Why the images in use stay. `what` was refused, for memory or for a `fault`. The log says each reason once.
+// Logs why the current images are kept: `what` could not be allocated, because of memory or a `fault`. Each reason is
+// logged once.
 inline void explain(std::string& reason, const std::string& fault, const std::string& what, const std::string& stays) {
-    auto text = (fault.empty() ? "The graphics card has too little free memory for " : "The images were refused for ") + what + ". " + stays;
+    auto text = (fault.empty() ? "The GPU has too little free memory for " : "The images were refused for ") + what + ". " + stays;
     if (!fault.empty())
         text += ". " + fault;
     if (text != reason)
@@ -80,17 +81,17 @@ inline void explain(std::string& reason, const std::string& fault, const std::st
 
 struct PageImages {
     unsigned side = 0;
-    Image depth, still;    // `still` holds the depth of what stands still, with Quality::movingShadows.
-    wgpu::TextureView all; // All layers of `depth`.
+    Image depth, still;    // `still` holds the depth of static casters, with Quality::movingShadows.
+    wgpu::TextureView all; // All array layers of `depth`.
     std::vector<wgpu::TextureView> layers;
     [[nodiscard]] std::uint64_t bytes() const { return std::uint64_t(side) * side * layers.size() * (still.texture ? 8 : 4); }
 };
 
-// Shadow pages of another size, which no frame uses yet.
+// Shadow pages of a new size, not yet used by a frame.
 struct NextPages {
     PageImages images;
     Grant grant;
-    std::string fault; // Of a refusal that was not about memory.
+    std::string fault; // Failure other than out of memory.
 };
 
 struct WindowShape {
@@ -99,40 +100,41 @@ struct WindowShape {
     bool operator==(const WindowShape&) const = default;
 };
 
-// Images that no frame uses yet.
+// Images not yet used by a frame.
 struct NextWindow {
     WindowShape shape;
-    bool sized = false; // All images of the window. Otherwise only what the view profile adds to those in use.
+    bool sized = false; // True for all window images. False for only the additions of the view profile.
     ViewImages window, spare;
-    std::vector<ViewImages> targets; // For another view profile: what it adds to each render target.
+    std::vector<ViewImages> targets; // Additions of the view profile per render target.
     Grant grant;
-    std::unique_ptr<UpscalePart> upscale; // For these images, where the window draws with one now.
+    std::unique_ptr<UpscalePart> upscale; // Upscaler state for these images, when the window uses one.
     bool askedUpscale = false;
-    std::string fault; // Of a refusal that was not about memory.
+    std::string fault; // Failure other than out of memory.
 };
 
-// A finer history of the window that no frame uses yet.
+// Higher-resolution window history, not yet used by a frame.
 struct NextHistory {
     TemporalBuffers buffers;
     Grant grant;
-    std::string fault; // Of a refusal that was not about memory.
+    std::string fault; // Failure other than out of memory.
 };
 
-// Render targets of another list that no frame uses yet.
+// Render targets of a new list, not yet used by a frame.
 struct NextTargets {
     DisplayTargets set;
-    wgpu::CommandBuffer clear; // Of their pictures. For the queue once they are granted.
-    gpu::ViewProfile views;    // They were made for this one.
+    wgpu::CommandBuffer clear; // Clears their images. Submitted once the allocation succeeds.
+    gpu::ViewProfile views;    // The profile they were created for.
     Grant grant;
-    std::string fault; // Of a refusal that was not about memory.
+    std::string fault; // Failure other than out of memory.
 };
 
-// Draws the scene of one size on a canvas of another. The HUD and the panels of the game then draw at the real size.
+// Renders the scene at one size and scales it to a canvas of another size. The HUD and panels are drawn at canvas
+// resolution.
 class ScaledPicture {
   public:
-    // Whether a view of this size can draw into it. It takes a quarter of the memory of the camera's images or less, but
-    // the browser can refuse that too. A canvas is empty after it changed its size, so a view draws before the answer. It
-    // has to submit that with excuse(), and apart from all that a later view builds on.
+    // Returns whether a view of this size can render into it. Needs at most a quarter of the memory of the camera
+    // images, and its allocation can also fail. A resized canvas is empty, so a view draws before the result arrives. Submit
+    // those commands with excuse(), and separately from everything that later views read.
     bool fit(const Device& gpu, wgpu::Extent3D size, wgpu::TextureFormat format) {
         const bool fits = image.texture && extent.width == size.width && extent.height == size.height && made == format;
         if (fits && !grant.refused())
@@ -158,7 +160,7 @@ class ScaledPicture {
     [[nodiscard]] bool pending() const { return grant.pending(); }
     [[nodiscard]] bool refused() const { return grant.refused(); }
     [[nodiscard]] std::string fault() const { return grant.fault(); }
-    // For SubmissionCheck::submit. It notes the loss, also when this has another image by then.
+    // Callback for SubmissionCheck::submit. Records the loss even if this object holds another image by then.
     [[nodiscard]] auto excuse() const {
         return [grant = grant, lost = lost] {
             const bool excused = grant.pending() || grant.refused();
@@ -167,13 +169,13 @@ class ScaledPicture {
             return excused;
         };
     }
-    // Whether the browser threw away pictures since the last call. The histories that they wrote are not there.
+    // Returns whether submissions failed since the last call. The histories that they should have written are not valid.
     [[nodiscard]] bool lostPictures() { return lost->exchange(false); }
     [[nodiscard]] const Image& picture() const { return image; }
     [[nodiscard]] std::uint64_t bytes() const {
         return image.texture && !refused() ? std::uint64_t(extent.width) * extent.height * (made == OUTPUT ? 4 : 8) : 0;
     }
-    // The next view asks for a refused one again, without the rest.
+    // Lets the next view request a refused image again without the waiting time.
     void retry(const Device& gpu) {
         if (refused())
             release(gpu);
@@ -200,7 +202,7 @@ class ScaledPicture {
     Image image;
     wgpu::Extent3D extent{};
     Grant grant;
-    std::shared_ptr<std::atomic_bool> lost = std::make_shared<std::atomic_bool>(); // The answer may come after this is gone.
+    std::shared_ptr<std::atomic_bool> lost = std::make_shared<std::atomic_bool>(); // Shared, because the result can arrive later.
     gpu::passes::visibility::MemoryWait wait;
     wgpu::RenderPipeline program;
     wgpu::TextureFormat made = wgpu::TextureFormat::Undefined;

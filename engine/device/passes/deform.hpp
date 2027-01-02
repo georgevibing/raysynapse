@@ -17,9 +17,9 @@ struct View {
     [[nodiscard]] bool owns(std::size_t count) const { return count && !share; }
 };
 
-// The pose which the views of one window frame share. Queue acceptance makes
-// it available. A window attempt that reaches the adapter ends the sharing
-// whatever becomes of it. A held or refused window starts another frame.
+// The pose that the views of one window frame share. It is available once the
+// queue has accepted it. A window attempt that reaches the adapter ends the
+// sharing, whatever its result. A held or refused window starts another frame.
 class Frame {
     std::uint64_t current = 0, tail = 0;
     bool posed = false, beside = false;
@@ -40,7 +40,7 @@ class Frame {
         posed = target;
         beside = beside || !target;
     }
-    // The window showed its targets without a view of its own.
+    // The window presented its targets without drawing a view of its own.
     void presented() noexcept { posed = beside = false; }
     [[nodiscard]] std::uint64_t staged() const noexcept { return tail; }
 };

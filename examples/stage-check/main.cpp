@@ -142,7 +142,7 @@ struct Check {
     // A new stage and a new device. With `filled` the stage holds the whole record before
     // the device is created, so the device uploads it at once and never grows.
     void renew(bool filled = false) {
-        pipeline.reset(); // One canvas, one owner.
+        pipeline.reset(); // A canvas has one owner at a time.
         models.clear();
         live.clear();
         stage = std::make_unique<stage::Stage>(stage::Budget{}, skinned ? stage::Skin::gpu : stage::Skin::cpu);

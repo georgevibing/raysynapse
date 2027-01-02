@@ -1,7 +1,7 @@
-// The light of lightning on whatever it falls. It comes from straight stretches of its channel: three in the cloud and
-// one from the cloud to the ground. `places`: their ends in kilometres, as gpu::detail::FlashPlaces in
-// engine/device/open-sky-bolt.hpp says. All results are for a flash of one unit, so that the picture can follow its light
-// in time: multiply them by FlashPlaces::color.
+// Illumination by lightning. The light comes from straight stretches of its channel: three in the cloud and one from
+// the cloud to the ground. `places`: their ends in kilometres, as gpu::detail::FlashPlaces in
+// engine/device/open-sky-bolt.hpp. All results are for a flash of one unit: multiply them by FlashPlaces::color, which
+// changes over time.
 #ifndef OPEN_SKY_FLASH
 #define OPEN_SKY_FLASH
 #include "rows.slang"
@@ -13,11 +13,11 @@ float flashStretch(float3 p,float3 a,float3 b,float wide,out float3 near) {
     near=a+v*clamp(along,0.,size);
     return (atan((size-along)/beside)+atan(along/beside))/(beside*size);
 }
-// The mean of that over the part from s0 to s1 of the ray p+s*d, for steps that are longer than the bright part around the
-// channel is wide. away: how close the ray comes to it there.
+// The mean of that over the part from s0 to s1 of the ray p+s*d, for steps that are longer than the bright part around
+// the channel. away: shortest distance of the ray to it there.
 float flashAlong(float3 p,float3 d,float s0,float s1,float3 a,float3 b,float wide,out float away) {
     float3 v=b-a, to=a-p; float size=max(1e-3,length(v)); v/=size;
-    // Written so that a ray along the channel is right too: a coarse limit there is a dark disc in the sky.
+    // Stays accurate for a ray along the channel, where a coarse lower bound gives a dark disc.
     float c=dot(d,v), slant=1.-c*c+1e-6, y=dot(to,v), off=dot(to,d)-c*y, closest=off/slant;
     float beside=sqrt(max(0.,dot(to,to)-y*y-off*off/slant)+wide); slant=sqrt(slant);
     float s=clamp(closest,s0,s1), along=dot(p+d*s-a,v), l=slant*(s0-closest)/beside, r=slant*(s1-closest)/beside;
@@ -25,7 +25,7 @@ float flashAlong(float3 p,float3 d,float s0,float s1,float3 a,float3 b,float wid
     float sum=sign(r)*log(abs(r)+sqrt(r*r+1.))-sign(l)*log(abs(l)+sqrt(l*l+1.));
     return (atan((size-along)/away)+atan(along/away))/size*sum/(slant*max(1e-4,s1-s0));
 }
-// Light that the four stretches bring to p, and the mean direction and distance from where it comes.
+// Light of the four stretches at p, and its mean direction and distance.
 struct FlashFall { float light; float3 to; float away; };
 FlashFall flashFall(float3 p,Rows<6> places,float wide) {
     FlashFall o; o.light=0.; o.to=0; o.away=1e3; float3 near; float most=0.;

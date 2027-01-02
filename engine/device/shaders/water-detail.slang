@@ -12,7 +12,7 @@ float2 waveRand(int2 p) {
     uint a=waveMix(waveKey(p));
     return float2(a&65535u,a>>16)*(1./65536.);
 }
-// Smooth value noise in [-1,1]. Integer lattice hashing keeps both APIs
+// Smooth value noise in [-1,1]. Integer lattice hashing keeps all APIs
 // stable even several kilometres from the eye.
 float waveNoise(float2 p) {
     int2 cell=int2(floor(p));

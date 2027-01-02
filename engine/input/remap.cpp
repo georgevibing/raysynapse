@@ -1,4 +1,4 @@
-// Players choose their own controls, and keep them.
+// Rebinding of controls, and serialization of the changes.
 #include "table.hpp"
 
 #include <array>
@@ -10,7 +10,7 @@ namespace engine::input {
 namespace {
 using detail::sourceOf;
 
-// Which binding a slot of a source means, or as many as there are.
+// Index of the binding for a slot of a source, or the number of bindings.
 std::size_t place(const Action& action, Source source, unsigned slot) {
     std::size_t i = 0;
     for (; i < action.bindings.size(); ++i)
@@ -22,7 +22,7 @@ bool uses(const Action& action, Control control) {
     return std::ranges::any_of(action.bindings, [&](const Binding& b) { return std::ranges::find(b.parts, control) != b.parts.end(); });
 }
 
-// Everything that a player can tune, with its name in saved controls and what makes sense.
+// All settings with their names in saved controls and their valid ranges.
 template <class S, class F> void each(S& s, F f) {
     for (auto* stick : {&s.leftStick, &s.rightStick}) {
         const std::string side = stick == &s.leftStick ? "leftStick." : "rightStick.";
@@ -35,6 +35,7 @@ template <class S, class F> void each(S& s, F f) {
     f("stickTurn.x", s.stickTurn.x, 0.f, 100.f), f("stickTurn.y", s.stickTurn.y, 0.f, 100.f), f("lookCurve", s.lookCurve, .1f, 10.f);
     f("invertLookX", s.invertLookX), f("invertLookY", s.invertLookY);
     f("hold", s.hold, 0.f, 10.f), f("tap", s.tap, 0.f, 10.f), f("doubleTap", s.doubleTap, 0.f, 10.f);
+    f("touchTap", s.touchTap, 0.f, 10.f), f("touchMove", s.touchMove, 0.f, 1000.f);
     f("repeatDelay", s.repeatDelay, 0.f, 10.f), f("repeatEvery", s.repeatEvery, .01f, 10.f);
     f("rumble", s.rumble, 0.f, 1.f);
 }
@@ -45,7 +46,7 @@ std::string_view trimmed(std::string_view text) {
     const auto first = text.find_first_not_of(" \t\r");
     return first == text.npos ? "" : text.substr(first, text.find_last_not_of(" \t\r") - first + 1);
 }
-// The part before a mark, which is taken off the text.
+// Returns the text before a separator and removes it from `text`.
 std::string_view until(std::string_view& text, char mark) {
     const auto end = std::min(text.find(mark), text.size());
     const auto part = text.substr(0, end);
@@ -58,7 +59,7 @@ constexpr std::string_view header = "controls ";
 std::size_t Actions::index(Id action, const char* question) const {
     if (action.value < table->byId.size() && table->byId[action.value] != detail::Table::none)
         return table->byId[action.value];
-    table->report(action, std::string(question) + "() was asked about action " + std::to_string(action.value) + ", which is not in the list");
+    table->report(action, std::string(question) + "() got action " + std::to_string(action.value) + ", which is not in the list of actions");
     return table->actions.size();
 }
 
@@ -69,7 +70,7 @@ void Actions::listen(Id action, Source source, unsigned slot, unsigned part, flo
     waiting.reset();
     if (index(action, "listen") == table->actions.size())
         return;
-    cancel({}); // What is held now neither goes on nor counts as the new one.
+    cancel({}); // Controls that are held now are cancelled and not captured.
     if (stepping)
         steps.cancel({});
     pending.clear();
@@ -80,7 +81,7 @@ float Actions::listening() const { return waiting ? std::max(float(waiting->unti
 std::optional<Change> Actions::heard() { return std::exchange(chosen, std::nullopt); }
 
 void Actions::hear(const Event& event) {
-    if (!waiting) // The rest of the frame that brought the new one.
+    if (!waiting) // The remaining events of the frame that captured the control.
         return;
     if (event.type == Event::Type::focusLost)
         return waiting.reset();
@@ -90,11 +91,11 @@ void Actions::hear(const Event& event) {
     auto to = event.control;
     if (table->settings.swapSticks && to.kind == Kind::pad && shape(to) == Shape::stick)
         to = to == Control(Pad::leftStick) ? Pad::rightStick : Pad::leftStick;
-    // Escape leaves, unless it is what the player is changing.
+    // Escape cancels, unless it is the control that is being replaced.
     if (to == Control(Key::escape) && event.value.x > 0 && !uses(action, Key::escape) &&
         !uses(table->defaults[std::size_t(&action - table->actions.data())], Key::escape))
         return waiting.reset();
-    // These belong to the system, or only their release is told.
+    // These keys are reserved by the system, or only their release is reported.
     for (const Control never : {Control(Key::leftMeta), Control(Key::rightMeta), Control(Key::printScreen), Control(Pad::guide)})
         if (to == never)
             return;
@@ -113,7 +114,7 @@ void Actions::hear(const Event& event) {
     if (kind == Shape::button && event.control != Control(Mouse::wheel) && !(event.value.x > 0))
         return;
     if (kind == Shape::trigger || kind == Shape::axis || kind == Shape::stick) {
-        // A pedal can rest at one end. What counts is how far it was moved.
+        // The rest position of an axis can be at one end, so the change from the first value is used.
         auto known = std::ranges::find_if(waiting->rest, [&](const Analog& a) { return a.device == event.device && a.control == to; });
         if (known == waiting->rest.end())
             known = waiting->rest.insert(known, {event.device, to, kind == Shape::axis ? event.value : glm::vec2(0)});
@@ -128,14 +129,14 @@ void Actions::hear(const Event& event) {
         const auto part = std::min(waiting->part, change.before.size() - 1);
         change.from = change.before.parts[part];
         change.after.parts[part] = to;
-        // Two directions of the same four keys change places.
+        // Swaps the keys when the new one is already another part of the same binding.
         for (unsigned p = 0; p < change.after.size(); ++p)
             if (p != part && change.after.parts[p] == to)
                 change.after.parts[p] = change.from;
     } else
         change.after = to;
     if (!detail::misfit(action, change.after).empty())
-        return; // A stick cannot jump. Wait for something that fits.
+        return; // Not suitable for this type of action. Continues to listen.
     for (const auto& other : table->actions)
         if (other.id != action.id && other.set == action.set && std::ranges::any_of(other.bindings, [&](const Binding& b) {
                 return b.with == change.after.with && std::ranges::find(b.parts, to) != b.parts.end();
@@ -147,7 +148,7 @@ void Actions::hear(const Event& event) {
 
 // ---- Changing ----
 
-// The places of bindings are others now, so nothing may go on that was held by its place.
+// The indices of the bindings changed, so all held controls are released.
 void Actions::rebuilt() {
     const auto next = std::make_shared<const detail::Sets>(table->actions, sets->on);
     pending.clear();
@@ -181,7 +182,7 @@ bool Actions::bind(const Change& change, bool share) {
         const auto old = std::ranges::find(action.bindings, change.before);
         if (old == action.bindings.end())
             return false;
-        // The same control twice in one action is one too many.
+        // Removes duplicates within the action.
         *old = {};
         std::erase(action.bindings, change.after);
         *std::ranges::find(action.bindings, Binding()) = change.after;
@@ -203,7 +204,7 @@ bool Actions::bind(const Change& change, bool share) {
                 else if (!change.from && binding.size() == 1 &&
                          std::ranges::count_if(other.bindings, [&](const Binding& b) { return sourceOf(b.parts[0]) == sourceOf(change.to); }) > 1)
                     other.bindings.erase(other.bindings.begin() + std::ptrdiff_t(i));
-                // Else both use it. An action without any control would be worse.
+                // Otherwise both keep the control, so that no action is left without a binding.
             }
         }
     rebuilt();
@@ -277,7 +278,7 @@ std::vector<std::string> Actions::load(std::string_view saved) {
             version = 0;
     }
     if (!version || saved.size() > 64 * 1024)
-        return {"These are no saved controls, so nothing changed"};
+        return {"The text is not a saved control set. The controls are unchanged"};
     auto list = table->defaults;
     auto settings = table->defaultSettings;
     std::vector<std::string> problems, foreign;
@@ -290,7 +291,7 @@ std::vector<std::string> Actions::load(std::string_view saved) {
         value = trimmed(value);
         const auto word = key.substr(0, key.find(' ')), what = trimmed(key.substr(word.size()));
         const auto on = value == "on" ? std::optional(true) : value == "off" ? std::optional(false) : std::nullopt;
-        const auto bad = [&] { problems.push_back("\"" + std::string(line.substr(0, 80)) + "\" makes no sense here, so what the game made stays"); };
+        const auto bad = [&] { problems.push_back("\"" + std::string(line.substr(0, 80)) + "\" is not valid here. The default is kept"); };
         bool known = false;
         if (word == "bind" || word == "toggle") {
             const auto action = std::ranges::find(list, what, &Action::name);
@@ -320,7 +321,7 @@ std::vector<std::string> Actions::load(std::string_view saved) {
                     error == std::errc() && end == value.data() + value.size() && std::isfinite(number) ? void(field = std::clamp(number, limits...)) : bad();
                 }
             });
-        // Another version of the game may know it. It is saved again.
+        // Possibly from another version of the application. It is kept and saved again.
         if (!known && foreign.size() < 256)
             foreign.emplace_back(line.substr(0, 1024));
     }

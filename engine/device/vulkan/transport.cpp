@@ -107,7 +107,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         try {
             passes->configureOutput(chosen);
         } catch (const DeviceLost&) {
-            throw; // Trying to restore a stopped device could mask the original failure.
+            throw; // Restoring the configuration of a lost device would hide the original error.
         } catch (...) {
             auto restore = request;
             restore.hdr = display.hdr ? Hdr::always : Hdr::off;
@@ -129,6 +129,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         : Card(cfg, options.rayShadows || options.tracing != Tracing::raster), scene(source), config(cfg),
           quality(options), thin(context, scene, quality) {
         config.vulkanSurface = nullptr;
+        context.anisotropy = (std::min)(context.anisotropy, float(quality.anisotropy));
         if (quality.upscale) {
             tier = vk::upscaleTier(context);
             compute = vk::upscaleLimits(context);
@@ -137,7 +138,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         const auto plan = passes::effects::plan(quality, {.limits = vk::largest(context),
                                                           .clusters = detail::geometryObstacle(quality, scene, config.shaderDirectory, traits),
                                                           .hiding = detail::cullingObstacle(quality, scene, config.shaderDirectory)});
-        // The passes plan again from this quality, without the limits and the obstacles. What they refuse is turned off here.
+        // The passes plan from this quality, without the device limits and obstacles. Disable here what they cannot use.
         clusterFallback = plan.noClusters ? plan.noClusters : "", cullingFallback = plan.noHiding ? plan.noHiding : "";
         quality.occlusionCulling = plan.hiding;
         moving = detail::movingShaders(config.shaderDirectory, quality, traits.layerVertices);
@@ -194,6 +195,10 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
         passes = std::make_unique<vk::TransportPasses>(context, effects, *this, config, quality, *geometry, thin, pages.get(),
                                                        trace.get());
+        context.spare = [this] {
+            const auto known = passes->card();
+            return known ? std::optional(known->spare()) : std::nullopt;
+        };
     }
 
     ~Impl() {
@@ -203,9 +208,9 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             std::fprintf(stderr, "%s\n", e.what());
         }
     }
-    // What pipeline-calls.hpp asks of every graphics API.
+    // Required by pipeline-calls.hpp.
     static constexpr std::uint64_t MORE_COPIES = vk::Context::maxFlights - 1;
-    // Every call can be the first to see that the device is lost. The watch keeps that and says it again.
+    // Any call can be the first to report a lost device. The watch stores the error and repeats it on later calls.
     decltype(auto) run(auto&& work) { return watch.run(work); }
     void requireUsable() const { watch.require(); }
     bool stopped() const noexcept { return watch.stopped(); }
@@ -224,7 +229,11 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
     const DeviceLimits& largest() const noexcept { return limits; }
     static ProgramState programs() { return {}; }
     static unsigned compiling() { return 0; }
-    const TextureStats& textureStats() const { return geometry->textures.stats; }
+    TextureStats textureStats() const {
+        auto stats = geometry->textures.stats;
+        stats.anisotropy = unsigned(context.anisotropy);
+        return stats;
+    }
     const auto& formats() const { return geometry->textures.formats; }
     const OutputState& outputState() const { return display; }
     bool traces() const { return bool(trace); }
@@ -239,7 +248,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
     auto& clusters() { return *picks; }
     auto* fieldToRead() { return field.get(); }
     void openFieldRead() {}
-    void ensureHud() {} // The passes make it with their first HUD.
+    void ensureHud() {} // The passes create it with their first HUD.
     bool configureViews(const ViewProfile& profile) {
         passes->configureViews(profile);
         return true;
@@ -396,7 +405,7 @@ void Pipeline::configureTargets(std::span<const RenderTarget> list) {
 std::uint64_t Pipeline::targetStorage(unsigned i) const noexcept {
     if (i >= targets.size())
         return 0;
-    return passes::temporal::targetBytes(targets[i], activeRaster.sceneSamples, false) + // Reflections are among the extra ones.
+    return passes::temporal::targetBytes(targets[i], activeRaster.sceneSamples, false) + // Reflections are part of extraTargetBytes.
            impl_->passes->extraTargetBytes(i) + impl_->passes->upscaleBytes(i + 1);
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
@@ -408,13 +417,16 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     }
 }
 bool Pipeline::prepareDetail(unsigned target) {
-    // The policy of an upscaling view has asked for the pair already, within its budgets.
+    // UpscalePolicy has already requested the pair within its budgets.
     if (upscaleInitial && photometric)
         return impl_->passes->hasDetail(target == UINT32_MAX ? 0 : target + 1);
     return impl_->run([&] { return impl_->passes->prepareDetail(target); });
 }
 bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
     return impl_->passes->mirrorAvailable(target);
+}
+void Pipeline::returnMirror(unsigned target) {
+    impl_->run([&] { impl_->passes->returnMirror(target); });
 }
 
 passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& light, const Effects& effects,
@@ -434,11 +446,11 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
             packet.hidden.refuse("The depth pyramid exceeds the Vulkan buffer limit");
     }
     auto* picks = packet.store && packet.picked.active() ? impl_->picks.get() : nullptr;
-    // Without photometric light no view has a policy, and none has a smaller scene to enlarge.
+    // Without photometric light a view has no policy and no reduced render size.
     const bool stockOnly = photometric && packet.upscalePrepared &&
                            (slot ? impl_->targetPolicies.at(slot - 1) : impl_->windowPolicy).stockOnly();
     const bool feeds = packet.feed;
-    // prepareUpscale has settled which views keep the stock resolve. Those have no smaller scene to enlarge.
+    // prepareUpscale has decided which views keep the stock resolve. Those render at full size.
     const auto route = passes::temporal::route(
         packet.upscale.active, packet.upscalePrepared, stockOnly, [] { return false; },
         [&] { return packet.upscale.render != packet.upscale.output; });
@@ -565,7 +577,7 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     });
 }
 bool Pipeline::geometryBegun() const {
-    return true; // Its buffers come together.
+    return true; // Its buffers are created together.
 }
 const char* Pipeline::cullingWaits(unsigned slot) {
     if (const auto* const wait = impl_->hideWaits.of(slot).next())
@@ -603,7 +615,7 @@ std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detai
     return impl_->run([&] { return impl_->geometry->terrain->place(impl_->effects, material, slot, pack); });
 }
 namespace {
-// An allocation that the driver refuses is an answer. Only a stopped device ends the frame.
+// A refused allocation is reported as an answer. Only a lost device ends the frame.
 template <class Change> passes::temporal::UpscaleHost::Answer answer(Change&& change) {
     using Answer = passes::temporal::UpscaleHost::Answer;
     try {
@@ -621,8 +633,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
     using Policy = passes::temporal::UpscalePolicy;
     impl_->watch.require();
     const unsigned slot = target == UINT32_MAX ? 0u : target + 1;
-    // Allocations of one view. UpscalePolicy decides. Every change here waits for the one submission first, so
-    // nothing is prepared in the background and no answer has to hold the view.
+    // Performs the allocations of one view for UpscalePolicy. Each change waits for the pending submission first, so
+    // there is no background preparation and no answer defers the view.
     struct Host final : passes::temporal::UpscaleHost {
         Pipeline& pipeline;
         vk::TransportPasses& passes;
@@ -646,7 +658,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                     .historyLimit = passes.detailLimit()};
         }
         bool refresh(bool) override { return false; }
-        // A view never gives up its stock pictures: every resolve pass draws into them.
+        // The stock images of a view are always allocated, because every resolve pass draws into them.
         Memory memory() override {
             std::uint64_t live = 0;
             for (unsigned i = 0; i <= pipeline.targets.size(); ++i)
@@ -654,16 +666,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             const auto part = passes.upscaleBytes(slot);
             return {.live = live, .own = passes.stockBytes(slot) + part, .released = part};
         }
-        // Less what other passes still allocate at their first use.
-        std::optional<std::uint64_t> headroom() override {
-            const auto free = pipeline.localMemoryHeadroom();
-            if (!free)
-                return free;
-            std::uint64_t pending = 0;
-            for (unsigned i = 0; i <= pipeline.targets.size(); ++i)
-                pending += passes.pendingViewBytes(i);
-            return *free - std::min(pending, *free);
-        }
+        std::optional<detail::GpuMemory> card() override { return passes.card(); }
         Answer attempt(upscaling::Choice& choice, const upscaling::PlanInput& input) override {
             return answer([&]() -> Answer {
                 const auto now = passes.prepareUpscale(slot, choice.render, choice.output, choice.formatTier, input.availableBytes, input.compositeSnapshot);

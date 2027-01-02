@@ -157,6 +157,7 @@ struct Check {
         bool measured = true;
         render::shade::Options options = Check::options();
         unsigned lamps = 0; // How many get contact shadows.
+        float length = gpu::ContactShadows{}.length;
         glm::vec3 sun{0};
         glm::vec3 sunDirection = glm::normalize(glm::vec3(.1f, 1, .1f));
         bool keep = false; // Draw with the lamps and the shadows that are set.
@@ -177,7 +178,7 @@ struct Check {
         light.direction = f.sunDirection;
         light.ambient = f.fill;
         gpu::Effects fx{.extent = 12, .indirect = 0, .feedback = 0, .reflections = f.setup == mirrored ? 1.f : 0.f, .samples = 1};
-        fx.contactShadows = {.enabled = f.lamps > 0, .lamps = f.lamps};
+        fx.contactShadows = {.enabled = f.lamps > 0, .length = f.length, .lamps = f.lamps};
         fx.ambientOcclusion.enabled = f.setup == occluded || f.setup == traced;
         if (panel) {
             fx.indirect = 1;
@@ -335,6 +336,11 @@ struct Check {
             shots.push_back({"contact-" + std::to_string(lamps), [this, low3, lamps] {
                 render({.setup = contacts, .fill = glm::vec3(0), .lights = low3, .lamps = lamps});
             }});
+        // A length that ends before the boxes, and one that takes more depth for each line than the usual one.
+        for (const float length : {.01f, .4f})
+            shots.push_back({length < .1f ? "contact-short" : "contact-long", [this, low3, length] {
+                render({.setup = contacts, .fill = glm::vec3(0), .lights = low3, .lamps = 3, .length = length});
+            }});
         // With the sun, which writes its shade beside theirs, and with four samples for each pixel.
         auto dark = low3;
         for (auto& light : dark)
@@ -356,6 +362,8 @@ struct Check {
             const float side = i == 2 ? -1.f : 1.f;
             const std::string floor = i == 0 ? "lobes" : i == 1 ? "stock floor" : "host shader";
             contact({lamp.x + .72f * side, 0, 1.6f}, false, "behind the box, " + floor);
+            reads.push_back({"contact-short", pixel({lamp.x + .78f * side, 0, 1.6f}, above()), 1, .02f, "a shadow longer than asked for, " + floor, "contact-0"});
+            reads.push_back({"contact-long", pixel({lamp.x + .72f * side, 0, 1.6f}, above()), .1f, 1, "behind the box with a long march, " + floor, "contact-0"});
             contact({lamp.x + .3f * side, 0, 1.6f}, true, "before the box, " + floor);
             contact({lamp.x + .3f * side, 0, 2.1f}, true, "beside the box, " + floor);
         }
@@ -398,8 +406,9 @@ struct Check {
         darkOne[0].intensity = glm::vec3(0);
         const glm::vec3 angledSun(3.f);
         const glm::vec3 angledDir = glm::normalize(glm::vec3(.8f, .35f, .3f));
+        constexpr float reach = 60.f / height; // The sun is low, so the floors read are up to 60 pixels from their boxes.
         shots.push_back({"contact-reversed-plain", [this, oneLamp, angledSun, angledDir] {
-            render({.setup = contacts, .fill = glm::vec3(0), .lights = oneLamp, .measured = false, .lamps = 1,
+            render({.setup = contacts, .fill = glm::vec3(0), .lights = oneLamp, .measured = false, .lamps = 1, .length = reach,
                     .sun = angledSun, .sunDirection = angledDir});
         }});
         shots.push_back({"contact-reversed-off", [this, oneLamp, angledSun, angledDir] {
@@ -414,15 +423,15 @@ struct Check {
             render({.setup = contacts, .fill = glm::vec3(0), .lights = oneLamp, .lamps = 0});
         }});
         shots.push_back({"contact-reversed-on-plain", [this, oneLamp, angledSun, angledDir] {
-            render({.setup = contacts, .fill = glm::vec3(0), .lights = oneLamp, .lamps = 1,
+            render({.setup = contacts, .fill = glm::vec3(0), .lights = oneLamp, .lamps = 1, .length = reach,
                     .sun = angledSun, .sunDirection = angledDir});
         }});
         shots.push_back({"contact-reversed", [this, oneLamp, angledSun, angledDir] {
-            render({.setup = contactsReversed, .fill = glm::vec3(0), .lights = oneLamp, .measured = false, .lamps = 1,
+            render({.setup = contactsReversed, .fill = glm::vec3(0), .lights = oneLamp, .measured = false, .lamps = 1, .length = reach,
                     .sun = angledSun, .sunDirection = angledDir});
         }});
         shots.push_back({"contact-reversed-on", [this, oneLamp, angledSun, angledDir] {
-            render({.setup = contactsReversed, .fill = glm::vec3(0), .lights = oneLamp, .lamps = 1,
+            render({.setup = contactsReversed, .fill = glm::vec3(0), .lights = oneLamp, .lamps = 1, .length = reach,
                     .sun = angledSun, .sunDirection = angledDir});
         }});
         // Ordinary and reversed D32F agree within 2 codes across the scene; allow up to 200 edge pixels (600 channels)

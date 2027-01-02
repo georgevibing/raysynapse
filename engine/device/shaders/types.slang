@@ -2,11 +2,11 @@
 #include "vulkan-half.slang"
 #endif
 
-// The nearest value that a 16-bit float holds, for one half of a finer number that two such texels store together.
-// The other half is value - halfPart(value). Expects at most 65504 on either side of 0.
+// The nearest 16-bit float to a value, one half of a value stored in two such texels. The other half is value -
+// halfPart(value). Expects at most 65504 on either side of 0.
 float3 halfPart(float3 value) {
 #ifdef ENGINE_EXPERIMENTAL_VULKAN
-    // A driver may take unpacking after packing for the value itself, and then the other half is 0. Round to the
+    // A driver may fold unpacking after packing into the value itself, which makes the other half 0. Round to the
     // spacing of 16-bit floats instead.
     float3 spacing=max(asfloat(asuint(abs(value))&0x7f800000u),1./16384.)/1024.;
     return round(value/spacing)*spacing;
@@ -25,22 +25,26 @@ struct Instance {
     Transform world, normal, previous;
     float4 base, emissive, surface, detail;
 };
-// DrawStyle::layers. The sign of this value says whether the draw reflects.
+// DrawStyle::layers. The sign of this value is DrawStyle::reflects.
 uint lightLayers(Instance a) { return uint(abs(a.emissive.w))&0xffffu; }
 // DrawStyle::cutaway, the bit above the layers.
 bool cutsAway(Instance a) { return (uint(abs(a.emissive.w))&65536u)!=0u; }
-// Scene::deform has the draw: a skinned body or something else that changes its shape. The bit above that.
+// The draw belongs to Scene::deform: a skinned body or another one that changes its shape. The bit above that.
 bool bends(Instance a) { return (uint(abs(a.emissive.w))&131072u)!=0u; }
 bool weathers(Instance a) { return (uint(abs(a.emissive.w))&262144u)==0u; }
-// `word` is zero or one more than the layers the sun leaves out. See gpu::detail::layerWord.
+// Material::wetting, the two bits above that: 0 automatic, 1 sealed, 2 porous, 3 foliage.
+uint wettingOf(Instance a) { return (uint(abs(a.emissive.w))>>19u)&3u; }
+// The same as shares of automatic, sealed, porous and foliage, so that parts of one surface blend by weight.
+float4 wettingShares(uint wetting) { return float4(uint4(wetting)==uint4(0u,1u,2u,3u)); }
+// `word` is zero or one more than the layers the sun excludes. See gpu::detail::layerWord.
 bool sunReaches(float word,Instance a) { return word<=1. || (lightLayers(a)&~(uint(word)-1u))!=0u; }
-#ifdef CLUSTERS // Read from buffers. The WGSL target takes every semantic for a vertex attribute.
+#ifdef CLUSTERS // Read from buffers. The WGSL target treats every semantic as a vertex attribute.
 struct Input {
     float3 position,normal;
     float2 uv;
     float4 tangent,color;
-    bool posed;    // It follows joints. Its colour is then its own, unlike that of a posed vertex.
-    float3 before; // Where they took it in the last frame.
+    bool posed;    // Skinned by joints, with a vertex colour of its own, which a posed vertex does not have.
+    float3 before; // Skinned position of the previous frame.
 };
 #else
 struct Input {

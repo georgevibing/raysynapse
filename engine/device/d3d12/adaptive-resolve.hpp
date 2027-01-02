@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// An experiment behind RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE. It looks again at the tiles of a resolved picture that need
-// it most and shows the picture with what it found. Another finish keeps the display of passes/display.hpp.
+// Experimental, enabled by RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE. Takes additional samples in the tiles of a resolved
+// picture with the highest error score and displays the result. Other finishes use passes/display.hpp.
 
 #include "../hud.hpp"
 #include "../output.hpp"
@@ -55,7 +55,7 @@ class AdaptiveResolve {
         const UINT64 count = tiles(width, height);
         return boundedRoot && count >= 50 && count <= 65535;
     }
-    // For the linear picture of a view, before its frame records anything. Another picture waits for the graphics card.
+    // Call with the linear picture of a view before its frame is recorded. A change of picture waits for the GPU.
     void prepare(Context& context, UINT slot, UINT width, UINT height, ID3D12Resource& linear) {
         if (pictures.at(slot).Get() == &linear)
             return;
@@ -69,7 +69,7 @@ class AdaptiveResolve {
         context.gpu->CreateShaderResourceView(&linear, nullptr, heap.cpu(slot));
         pictures[slot] = &linear;
     }
-    // Only while no submitted list can read them.
+    // Requires that no submitted list still reads them.
     void release(UINT slot) {
         tileLists.at(slot).Reset();
         pictures.at(slot).Reset();
@@ -113,7 +113,7 @@ class AdaptiveResolve {
             transition(list, *image, both, read);
         return true;
     }
-    // Instead of the display program, over the whole output target. The linear picture is readable.
+    // Replaces the display pass over the whole output target. The linear picture must be readable.
     void show(List& list, const detail::OutputFrame& frame, D3D12_CPU_DESCRIPTOR_HANDLE output) {
         const TimedPass pass(list, "Output");
         const UINT slot = frame.view.x;
@@ -142,7 +142,7 @@ class AdaptiveResolve {
     }
     ComPtr<ID3D12RootSignature> boundedRoot, displayRoot;
     Pipeline scoreTiles, selectTiles, sampleTiles, boundedDisplay;
-    std::array<Resource, SLOTS> tileLists{}, pictures{}; // The second ones are those of the display.
+    std::array<Resource, SLOTS> tileLists{}, pictures{}; // `pictures`: inputs of the display pass.
     Descriptors heap;
 };
 

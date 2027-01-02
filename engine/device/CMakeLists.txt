@@ -142,7 +142,7 @@ if(TARGET engine-pipeline-cache-proof)
     add_dependencies(engine-pipeline-cache-proof engine-forward-shaders engine-culling-shaders)
 endif()
 set(advanced "${CMAKE_CURRENT_SOURCE_DIR}/shaders/transport.slang")
-# The farthest depth of ever larger squares, for the two after it, and Quality::occlusionCulling.
+# Farthest-depth pyramid for cluster and occlusion culling, then the programs of Quality::occlusionCulling.
 set(pyramidSource "${CMAKE_CURRENT_SOURCE_DIR}/shaders/depth-pyramid.slang")
 engine_shader(pyramidFirst "${dir}" depth-pyramid "${pyramidSource}" depthPyramid compute -DFIRST=1)
 engine_shader(pyramidFour "${dir}" depth-pyramid4 "${pyramidSource}" depthPyramid compute -DFIRST=1 -DFOUR_SAMPLES=1)
@@ -159,7 +159,7 @@ foreach(program IN ITEMS Test Starts Draws)
 endforeach()
 add_custom_target(engine-occlusion-culling-shaders DEPENDS ${hiddenPrograms})
 set_property(TARGET engine-occlusion-culling-shaders PROPERTY FILES "${hiddenPrograms}")
-# Quality::virtualGeometry: what the graphics card runs to pick clusters, and the vertex programs that draw them.
+# Quality::virtualGeometry: cluster selection kernels and the vertex programs that draw the selected clusters.
 set(clusterSource "${CMAKE_CURRENT_SOURCE_DIR}/shaders/clusters.slang")
 set(clusterPrograms)
 function(cluster_program name entry)
@@ -232,7 +232,7 @@ endif()
 # needs a separate vertex program to control clip-space contraction.
 set(physical)
 set(diffuse "${CMAKE_CURRENT_SOURCE_DIR}/shaders/diffuse.slang")
-set(ENGINE_SHADER_IN_AIR TRUE) # Clouds of the open sky shade the sun where their rays end.
+set(ENGINE_SHADER_IN_AIR TRUE) # Open-sky clouds attenuate the sun at ray hits.
 engine_shader(seed "${dir}" diffuse-seed "${diffuse}" captureDiffuse compute)
 engine_shader(wide "${dir}" diffuse-wide "${diffuse}" captureDiffuse compute -DDIFFUSE_WIDE=1)
 engine_shader(field "${dir}" diffuse-field "${diffuse}" captureField compute -DDIFFUSE_FIELD=1)
@@ -245,7 +245,7 @@ engine_shader(snapshot "${dir}" diffuse-snapshot "${diffuse}" snapshotField comp
 engine_shader(step "${dir}" diffuse-step "${diffuse}" propagateDiffuse compute -DDIFFUSE_STEP=1)
 engine_shader(back "${dir}" diffuse-return "${diffuse}" propagateDiffuse compute)
 engine_shader(smooth "${dir}" diffuse-filter "${diffuse}" filterDiffuse compute)
-# Light points, for probe light and ambient occlusion. Both stage the programs that place them.
+# Light points for probe light and ambient occlusion. Both stage the programs that place them.
 set(points "${CMAKE_CURRENT_SOURCE_DIR}/shaders/light-points.slang")
 engine_shader(place "${dir}" point-place "${points}" pointPass compute -DPLACE=1)
 engine_shader(placeFour "${dir}" point-place4 "${points}" pointPass compute -DPLACE=1 -DFOUR_SAMPLES=1)
@@ -558,15 +558,16 @@ if(WIN32 AND NOT ENGINE_VULKAN)
 endif()
 add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
 set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
-# What a host surface shader reads of the solid scene behind it: the same copy and how far it lies. Staged by
-# engine_stage_material for a shader that calls behind or behindAlong.
+# The opaque scene as read by a host surface shader behind its surface: the scene colour copy and its distance.
+# Staged by engine_stage_material for a shader that calls behind or behindAlong.
 set(distance "${CMAKE_CURRENT_SOURCE_DIR}/shaders/behind-depth.slang")
 engine_shader(distancePS "${dir}" behind-depth-ps "${distance}" psBehind fragment)
 engine_shader(distanceMS "${dir}" behind-depth-ms-ps "${distance}" psBehind fragment -DMULTISAMPLED=1)
 set(behindPrograms "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}" "${distancePS}" "${distanceMS}")
 add_custom_target(engine-behind-shaders DEPENDS ${behindPrograms})
 set_property(TARGET engine-behind-shaders PROPERTY FILES "${behindPrograms}")
-# Scattering surfaces with their diffuse light apart, and its blur. Staged by engine_stage_scatter.
+# Surfaces with subsurface scattering, which write their diffuse light separately, and the blur. Staged by
+# engine_stage_scatter.
 set(scatter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scatter.slang")
 set(scatterOptions ${lobeOptions} -DSCATTER=1)
 set(scatterPrefix lobes-scatter-)
@@ -609,8 +610,8 @@ engine_shader(classifyResolved "${dir}" reflect-classify-4-history "${trace}" re
 set(reflectPrograms "${resetTrace}" "${classify}" "${classifyFour}" "${classifyResolved}"
                     "${reflectTrace}" "${reflectFour}" "${reflectFirst}" "${reflectReduce}"
                     "${resolveMirror}" "${resolveMirrorFour}" "${resolvedTrace}")
-# The camera program up to the surface it finds, which is all that a trace reads. The browser leaves
-# the rest out with a pipeline constant.
+# The camera program reduced to the surface evaluation that a trace reads. WebGPU omits the rest with a pipeline
+# constant.
 if(NOT groupedBindings)
     engine_shader(reflectSurface "${dir}" surface-ps "${advanced}" psScene fragment
                   -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DSURFACE_ONLY=1)
@@ -632,7 +633,7 @@ foreach(suffix IN ITEMS "" 4)
                   -DHORIZON=1 ${flags})
     engine_shader(filter "${dir}" ambient-occlusion-filter${suffix} "${occlusion}" filterPass compute
                   -DFILTER=1 ${flags})
-    set(ENGINE_SHADER_IN_AIR TRUE) # As for the probes.
+    set(ENGINE_SHADER_IN_AIR TRUE) # Same as for the probes.
     engine_shader(traced "${dir}" ambient-occlusion-traced${suffix} "${occlusion}" horizonPass compute
                   -DHORIZON=1 -DRELIGHT=1 ${flags})
     engine_shader(pointRays "${dir}" ambient-occlusion-point-rays${suffix} "${occlusion}" horizonPass compute
@@ -670,8 +671,8 @@ list(APPEND occlusions ${placePrograms} "${pointShade}" "${pointShadeFour}" "${p
 add_custom_target(engine-ambient-occlusion-shaders DEPENDS ${occlusions})
 add_dependencies(engine-ambient-occlusion-shaders engine-point-shaders)
 set_property(TARGET engine-ambient-occlusion-shaders PROPERTY FILES "${occlusions}")
-# Contact shadows. Staged only by engine_stage_contact_shadows. The camera programs read them from
-# the light buffer, so there is one set of those.
+# Contact shadows. Staged only by engine_stage_contact_shadows. The camera programs read them from the light buffer
+# and need no variants.
 set(contact "${CMAKE_CURRENT_SOURCE_DIR}/shaders/contact-shadows.slang")
 engine_shader(contactClear "${dir}" contact-clear "${contact}" contactPass compute -DCLEAR=1)
 engine_shader(contactClearFour "${dir}" contact-clear4 "${contact}" contactPass compute -DCLEAR=1 -DFOUR_SAMPLES=1)
@@ -714,8 +715,8 @@ set(fogPrograms "${fogInject}" "${fogPages}" "${fogTemporal}" "${fogIntegrate}" 
 add_custom_target(engine-fog-shaders DEPENDS ${fogPrograms})
 set_property(TARGET engine-fog-shaders PROPERTY FILES "${fogPrograms}")
 set_property(TARGET engine-fog-shaders PROPERTY ENGINE_FOLDER "${fogDir}")
-# Live fire and smoke: the gas, its light and its drawing. Staged only by engine_stage_volumes, from its own
-# folder like the fog.
+# Fire and smoke volumes: simulation, lighting and drawing. Staged only by engine_stage_volumes, from its own folder
+# like the fog.
 set(gasDir "${CMAKE_CURRENT_BINARY_DIR}/volume-shaders")
 set(gasPrograms)
 macro(engine_gas_shader name file entry stage)
@@ -733,7 +734,7 @@ engine_gas_shader(settle volume-light settleMain compute -DSETTLE=1)
 engine_gas_shader(follow volume-light followMain compute -DFOLLOW=1)
 engine_gas_shader(vs volume-draw vsVolume vertex -DVS=1)
 engine_gas_shader(spark-vs volume-draw vsSpark vertex -DSPARK_VS=1)
-set(ENGINE_SHADER_IN_AIR TRUE) # As for the fog.
+set(ENGINE_SHADER_IN_AIR TRUE) # Same as for the fog.
 engine_gas_shader(light volume-light lightMain compute -DLIGHT=1 -DPHOTOMETRIC=1)
 engine_gas_shader(light-pages volume-light lightMain compute -DLIGHT=1 -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1
                   -DPAGE_FILTER=2)
@@ -759,7 +760,7 @@ engine_shader(skyVS "${CMAKE_CURRENT_BINARY_DIR}/sky-shaders" sky-vs "${sky}" vs
 engine_shader(skyPS "${CMAKE_CURRENT_BINARY_DIR}/sky-shaders" sky-ps "${sky}" psSky fragment -DPHOTOMETRIC=1)
 add_custom_target(engine-sky-shaders DEPENDS "${skyVS}" "${skyPS}")
 set_property(TARGET engine-sky-shaders PROPERTY FILES "${skyVS}" "${skyPS}")
-# A sky from sun and air: its tables, its light, the air in front of surfaces and the picture. Staged only by
+# Physically based sky: lookup tables, sky lighting, aerial perspective and background. Staged only by
 # engine_stage_open_sky, from its own folder like the fog.
 set(openDir "${CMAKE_CURRENT_BINARY_DIR}/open-sky-shaders")
 set(openPrograms)
@@ -783,7 +784,7 @@ engine_open_shader(ps open-sky-picture psOpenSky fragment -DPHOTOMETRIC=1)
 engine_open_shader(galaxy open-sky-night csGalaxy compute -DGALAXY_PASS=1)
 engine_open_shader(stars-vs open-sky-stars vsOpenStars vertex -DPHOTOMETRIC=1)
 engine_open_shader(stars-ps open-sky-stars psOpenStars fragment -DPHOTOMETRIC=1)
-# Low clouds: their shapes, the light in them and what draws them. Then the high ones.
+# Low clouds: noise, lighting and drawing. Then the high clouds.
 engine_open_shader(cloud-noise open-sky-cloud-bodies csCloudNoise compute -DNOISE=1)
 engine_open_shader(cloud-noise-level open-sky-cloud-bodies csCloudNoiseLevel compute -DNOISE_LEVEL=1)
 engine_open_shader(cloud-near open-sky-cloud-bodies csCloudNear compute -DNEAR=1)
@@ -819,8 +820,8 @@ engine_open_shader(over-whole open-sky-over psCloudsWhole fragment -DPHOTOMETRIC
 engine_open_shader(over-plane open-sky-over psCloudsPlane fragment -DPHOTOMETRIC=1 -DPLANE=1)
 engine_open_shader(over-near open-sky-over psCloudsNear fragment -DPHOTOMETRIC=1 -DNEAR=1)
 engine_open_shader(over-near-many open-sky-over psCloudsNear fragment -DPHOTOMETRIC=1 -DNEAR=1 -DDEPTH_SAMPLES=4)
-# These hide the steps of 8 bits in an even sky, each where it writes the codes of the display. With temporal scaling the
-# resolve does not follow the history of an even sky either.
+# These dither smooth sky gradients where the 8-bit display codes are written. With temporal scaling the resolve also
+# rejects the history of a smooth sky.
 engine_open_shader(output-ps output psOutput fragment -DDISPLAY=1 -DOPEN_SKY=1)
 engine_open_shader(resolve-ps resolve psResolve fragment -DPHOTOMETRIC=1 -DOPEN_SKY=1)
 engine_open_shader(resolve4-ps resolve psResolve fragment -DPHOTOMETRIC=1 -DOPEN_SKY=1 -DFOUR_SAMPLES=1)
@@ -836,7 +837,7 @@ add_custom_target(engine-open-sky-shaders DEPENDS ${openPrograms})
 set_property(TARGET engine-open-sky-shaders PROPERTY FILES "${openPrograms}")
 set_property(TARGET engine-open-sky-shaders PROPERTY ENGINE_FOLDER "${openDir}")
 
-# Rain, snow and what keeps them away. Staged only by engine_stage_weather, from its own folder like the fog.
+# Rain, snow and their occlusion by shelter. Staged only by engine_stage_weather, from its own folder like the fog.
 set(weatherDir "${CMAKE_CURRENT_BINARY_DIR}/weather-shaders")
 set(weatherPrograms)
 macro(engine_weather_shader name entry stage)
@@ -844,7 +845,7 @@ macro(engine_weather_shader name entry stage)
     list(APPEND weatherPrograms "${weatherProgram}")
 endmacro()
 engine_weather_shader(shelter csShelter compute -DSHELTER_PACK=1)
-# Wet ground mirrors with a trace of its own. See weather-reflect.slang.
+# Reflections on wet ground use a separate trace. See weather-reflect.slang.
 engine_shader(weatherProgram "${weatherDir}" weather-reflect-trace "${trace}" reflectTraceCS compute -DWEATHER=1)
 list(APPEND weatherPrograms "${weatherProgram}")
 engine_shader(weatherProgram "${weatherDir}" weather-reflect-trace-4 "${trace}" reflectTraceCS compute -DWEATHER=1 -DMULTISAMPLED=1)
@@ -906,7 +907,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME engine-transcode-tests COMMAND engine-transcode-tests)
     if(WIN32 AND NOT ENGINE_VULKAN)
-        # Runs without a graphics card.
+        # Runs without a GPU.
         add_executable(engine-graphics-failure-tests d3d12/failure-tests.cpp)
         target_link_libraries(engine-graphics-failure-tests PRIVATE engine::device)
         add_test(NAME engine-graphics-failure-tests COMMAND engine-graphics-failure-tests)
@@ -918,7 +919,7 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/stage.cmake")
 if(BUILD_TESTING AND WIN32 AND NOT ENGINE_VULKAN)
-    # The host of the package check, built from source. Runs without a graphics card.
+    # Host program of the package check, built from source. Runs without a GPU.
     add_executable(engine-d3d12-bend-tests tests/installed/bend.cpp)
     target_link_libraries(engine-d3d12-bend-tests PRIVATE engine::device)
     engine_stage_bend(engine-d3d12-bend-tests)
@@ -945,7 +946,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     _engine_compare_program(compare tests/pictures/forward-tests.cpp)
     engine_stage_forward(engine-vulkan-compare)
     engine_stage_culling(engine-vulkan-compare)
-    # Kernels that a host dispatches itself. Only a host stages them, so the test compiles its own.
+    # Kernels dispatched by a host are staged only by the host, so the test compiles its own.
     add_executable(engine-vulkan-kernels EXCLUDE_FROM_ALL tests/kernels/main.cpp)
     target_link_libraries(engine-vulkan-kernels PRIVATE engine::device)
     set(kernelFiles)
@@ -971,7 +972,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     add_custom_target(engine-host-kernels DEPENDS ${kernelFiles})
     set_property(TARGET engine-host-kernels PROPERTY FILES "${kernelFiles}")
     engine_stage_shaders(engine-vulkan-kernels engine-host-kernels)
-    # The source builds for every API. A test for one of them names its folder.
+    # The source builds for every API. Tests for one API specify their folder.
     function(_engine_compare_pipeline name file)
         set(target engine-vulkan-${name})
         set(folder tests/pictures)
@@ -1134,8 +1135,8 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
         set_property(TARGET engine-particle-probe PROPERTY FILES "${partVS};${partPS}")
         engine_stage_shaders(engine-vulkan-particles engine-particle-probe)
     endif()
-    # The batch of particles alone. Only Vulkan stages its kernels for a game, so this program adds the
-    # Direct3D 12 ones itself.
+    # Particle batch test. The engine stages the batch kernels only for Vulkan, so this program adds the Direct3D 12
+    # ones itself.
     add_executable(engine-vulkan-sprites EXCLUDE_FROM_ALL tests/pictures/sprite-tests.cpp)
     target_link_libraries(engine-vulkan-sprites PRIVATE engine::device)
     set(sprites "${CMAKE_CURRENT_SOURCE_DIR}/tests/pictures/particle-test.slang")
@@ -1191,7 +1192,9 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_volumes(engine-vulkan-weather)
     engine_stage_open_sky(engine-vulkan-weather)
     engine_stage_weather(engine-vulkan-weather)
-    engine_stage_hud(engine-vulkan-weather) # Every render target needs it in a browser.
+    engine_stage_hud(engine-vulkan-weather) # Required in a browser by every render target.
+    engine_stage_terrain_layers(engine-vulkan-weather)
+    engine_stage_material(engine-vulkan-weather NAME wetting SOURCE tests/pictures/wetting-test.slang)
     _engine_compare_pipeline(open-sky open-sky)
     engine_stage_output(engine-vulkan-open-sky)
     engine_stage_lobes(engine-vulkan-open-sky)
@@ -1249,8 +1252,8 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
         engine_stage_hud(engine-vulkan-window)
     endif()
     if(WIN32)
-        # Refuses, delays or loses one native call at a time. The program defines the entry points of the API itself,
-        # so the library needs no hook for it.
+        # Rejects, delays or loses one native call at a time. The program defines the API entry points itself, so the
+        # library needs no test hook.
         if(ENGINE_VULKAN)
             set(calls vulkan)
         else()
@@ -1274,7 +1277,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR EMSCRIPTEN))
     set(tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/programs")
     add_executable(engine-program-tests EXCLUDE_FROM_ALL "${tests}/programs.cpp")
     target_link_libraries(engine-program-tests PRIVATE engine::device)
-    set(folder "${CMAKE_CURRENT_BINARY_DIR}/program-tests") # A page and its shaders need a folder of their own.
+    set(folder "${CMAKE_CURRENT_BINARY_DIR}/program-tests") # Each page and its shaders need a separate folder.
     set_target_properties(engine-program-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
     engine_stage_pipeline(engine-program-tests)
     engine_stage_shaders(engine-program-tests engine-photometric-shaders)
@@ -1289,7 +1292,8 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR EMSCRIPTEN))
     endif()
 endif()
 if(BUILD_TESTING AND NOT EMSCRIPTEN)
-    # Builds every test program above that needs a graphics card, with its shaders. So a machine without a card compiles them too.
+    # Builds every test program above that needs a GPU, including its shaders, so that they also compile on a machine
+    # without one.
     get_property(programs DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     set(hardware)
     foreach(program IN LISTS programs)

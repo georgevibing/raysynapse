@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -36,15 +37,14 @@ struct RenderTarget {
 };
 
 inline constexpr size_t maxTargets = 16;
-// Colour and depth together use 8 bytes per pixel, 256 MiB at this limit.
-inline constexpr uint64_t maxTargetPixels = uint64_t(1) << 25;
 
-// How one HUD rectangle, sprite or target is laid over the picture. The defaults cover, upright and whole.
+// How one HUD rectangle, sprite or target is composited. The defaults give a complete, axis-aligned quad, blended by its
+// alpha.
 struct HudStyle {
-    float add = 0;    // 0 covers what is behind, 1 adds light to it. Between them, fire with smoke in it.
-    float turn = 0;   // Radians clockwise about the middle of the box.
-    float sweep = 1;  // Part of a full circle that shows, clockwise from the top of the box. For a cooldown.
-    float corner = 0; // Radius of the corners in pixels. Half the shorter side makes a circle or a pill.
+    float add = 0;    // 0 covers the image by alpha, 1 adds light to it. Values between do both in part, for example for fire with smoke.
+    float turn = 0;   // Clockwise rotation about the centre of the rectangle, in radians.
+    float sweep = 1;  // Visible fraction of a full circle, clockwise from the top. Used for cooldown indicators.
+    float corner = 0; // Corner radius in pixels. Half the shorter side gives a circle or a capsule.
 };
 
 // GPU record. Pixel rectangles are x, y, width, height from the top left.
@@ -57,15 +57,16 @@ struct HudQuad {
     float sweep, corner;
     uint32_t reserved0, reserved1;
     static constexpr uint32_t textured = 1; // Multiply by the source texel.
-    static constexpr uint32_t encoded = 2;  // Of all quads with one source: re-encode an sRGB-decoded texel. See passes/hud.hpp.
+    static constexpr uint32_t encoded = 2;  // Set on all quads of one source: re-encode an sRGB-decoded texel. See
+                                            // passes/hud.hpp.
     static constexpr uint32_t opaque = 4;   // Ignore source alpha. Used for render targets.
     static constexpr uint32_t coverage = 8; // Use the red channel as alpha.
-    static constexpr uint32_t shaped = 16;  // Turned, swept or rounded. The shader smooths its edges and clips it.
+    static constexpr uint32_t shaped = 16;  // Rotated, swept or rounded. The shader antialiases its edges and clips it.
     static constexpr uint32_t none = UINT32_MAX;
     static constexpr uint32_t feed = 0x80000000u; // Source bit selecting a render target.
     static constexpr uint32_t glyphs = 0x7fffffffu; // The HUD's glyph sheet.
 };
-static_assert(maxTargets <= 32); // detail::Batch keeps one bit for each.
+static_assert(maxTargets <= 32); // detail::Batch keeps one bit per target.
 static_assert(sizeof(HudQuad) == 96 && offsetof(HudQuad, mode) == 48 && offsetof(HudQuad, bounds) == 64);
 
 struct DisplayStats {
@@ -92,8 +93,8 @@ class Hud {
         push(box, {0, 0, 1, 1}, color, 0, HudQuad::none, style);
         return *this;
     }
-    // Index into scene.textures. RGBA8 or sRGB8 sources only. A box smaller than its part of the
-    // texture reads the smaller levels, when the texture has them.
+    // Index into scene.textures. RGBA8 or sRGB8 sources only. Minified sprites sample the mip chain when the texture
+    // has one.
     Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1},
                 glm::vec4 color = glm::vec4(1), HudStyle style = {}) {
         if (texture >= HudQuad::glyphs)
@@ -151,7 +152,7 @@ class Hud {
             sheet = source;
         return *this;
     }
-    // Restrict later quads to a rectangle. The CPU trims rectangles and UVs, the shader shaped quads.
+    // Restrict later quads to a rectangle. Plain quads are trimmed on the CPU, shaped quads in the shader.
     Hud& clip(glm::vec4 box) {
         if (!finite(box) || box.z < 0 || box.w < 0)
             throw std::invalid_argument("Invalid HUD clip");
@@ -207,7 +208,7 @@ class Hud {
     // Far beyond any screen or atlas, yet sums and clip results stay finite in float.
     // Clip bounds need no limit: results lie inside the already bounded quad.
     static constexpr float coordLimit = 1e8f;
-    static constexpr float turnLimit = 1e4f; // About 1,600 turns. Past that a float loses the angle.
+    static constexpr float turnLimit = 1e4f; // Radians. Beyond it float precision is too low for the angle.
 
     template <class V> static bool finite(const V& v) {
         for (int i = 0; i < V::length(); ++i)
@@ -239,7 +240,7 @@ class Hud {
         glm::vec4 limits(-coordLimit, -coordLimit, coordLimit, coordLimit);
         const bool shaped = style.turn != 0 || style.sweep < 1 || style.corner > 0;
         if (shaped) {
-            // The whole shape goes to the shader, which knows where its middle and corners are.
+            // Shaped quads are passed whole, because the shader needs their centre and corners.
             mode |= HudQuad::shaped;
             if (clipped) {
                 const glm::vec2 middle(r.x + r.z / 2, r.y + r.w / 2);
@@ -288,21 +289,76 @@ inline uint8_t hudMode(render::Format format) {
     }
 }
 
+// Images and histories that a view can draw without may together use this much of the GPU memory that is free without them.
+// The rest stays available for streaming and for other programs.
+[[nodiscard]] constexpr uint64_t optionalShare(uint64_t free) { return free / 4 * 3; }
+
+// Temporal histories may together use this much of the memory budget. The small history of a view may always exceed it. At
+// 3840 x 2160 the finer history needs 633 MiB, which an 8 GB GPU needs for textures.
+[[nodiscard]] constexpr uint64_t historyShare(uint64_t budget) { return budget / 16; }
+
+// GPU memory of this process as the driver reports it, and what a change does to it. A new set of images is created while
+// the old one still exists.
+struct GpuMemory {
+    uint64_t budget = 0, used = 0; // `used` includes Config::reservedMiB.
+    uint64_t leaving = 0;          // The part of `used` that the change releases.
+    uint64_t promised = 0;         // Not in `used` yet: required images of the change, and parts that are created on first use.
+    uint64_t optional = 0;         // Optional parts that stay, whether used or promised.
+    uint64_t histories = 0;        // The temporal histories among them.
+
+    // For required images.
+    [[nodiscard]] constexpr uint64_t free() const {
+        const auto all = budget + leaving, gone = used + promised;
+        return gone < all ? all - gone : 0;
+    }
+    // For another optional part.
+    [[nodiscard]] constexpr uint64_t spare() const {
+        const auto share = optionalShare(free() + optional);
+        return optional < share ? share - optional : 0;
+    }
+    // For another temporal history that is larger than the small one. Part of spare().
+    [[nodiscard]] constexpr uint64_t finer() const {
+        const auto share = historyShare(budget);
+        return histories < share ? share - histories : 0;
+    }
+    // The change releases optional parts of this size. `pairs`: the temporal histories among them.
+    constexpr void drop(uint64_t bytes, uint64_t pairs = 0) {
+        leaving += bytes;
+        optional -= std::min(optional, bytes);
+        histories -= std::min(histories, pairs);
+    }
+};
+
+// Memory for the images of all render targets together where the driver does not report free memory, as in a browser.
+inline constexpr uint64_t targetBudget = uint64_t(768) << 20;
+
+// Call before any allocation. The reported number changes with other programs, so a set within targetBudget is always tried.
+// `held`: bytes of the temporal history and the mirror of the window, which stay allocated.
+inline void requireTargets(uint64_t bytes, std::optional<uint64_t> free, uint64_t held = 0) {
+    const auto room = std::max(free.value_or(0), targetBudget);
+    if (bytes <= room)
+        return;
+    const auto mebibytes = [](uint64_t size) { return std::to_string((size >> 20) + (size % (1 << 20) != 0)); };
+    auto text = "The render targets need " + mebibytes(bytes) + " MiB of GPU memory and " + std::to_string(room >> 20) +
+                " MiB are available. Reduce their size, count or samples. ";
+    if (held)
+        text += "The temporal history and the mirror of the window use " + mebibytes(held) +
+                " MiB: turn off ViewProfile::temporalScale or ViewProfile::screenReflections, or reduce Config::reservedMiB. ";
+    throw std::length_error(text + "The previous targets stay in use");
+}
+
 inline void validateTargets(std::span<const RenderTarget> targets, size_t materials, unsigned maxExtent) {
     if (targets.size() > maxTargets)
-        throw std::length_error("Too many render targets");
-    uint64_t pixels = 0;
+        throw std::length_error("Too many render targets: " + std::to_string(targets.size()) + ", at most " + std::to_string(maxTargets));
     for (size_t i = 0; i < targets.size(); ++i) {
         const auto& t = targets[i];
         if (!t.width || !t.height || t.width > maxExtent || t.height > maxExtent)
-            throw std::invalid_argument("Invalid render target extent");
+            throw std::invalid_argument("Render target " + std::to_string(i) + " is " + std::to_string(t.width) + " x " +
+                                        std::to_string(t.height) + " pixels. Each side must be 1 to " + std::to_string(maxExtent));
         // Comparisons with NaN are false, so this also rejects every non-finite channel.
         if (!glm::all(glm::greaterThanEqual(t.clearHint, glm::vec4(0))) ||
             !glm::all(glm::lessThanEqual(t.clearHint, glm::vec4(1))))
             throw std::invalid_argument("Invalid render target clear hint");
-        pixels += uint64_t(t.width) * t.height;
-        if (pixels > maxTargetPixels)
-            throw std::length_error("Render target memory exceeds the display budget");
         if (t.material == UINT32_MAX)
             continue;
         if (t.material >= materials)
@@ -325,7 +381,7 @@ inline void validateTargets(std::span<const RenderTarget> targets, size_t materi
 // The render targets drawn since the last window frame. The next window draw or present ends the batch.
 class Batch {
   public:
-    // A new set has no pictures.
+    // The images of a new target set are empty.
     void configure(size_t targets) noexcept {
         count = targets;
         used = pictures = waiting = late = blank = 0;
@@ -336,25 +392,26 @@ class Batch {
         waiting &= ~(1u << target);
     }
     [[nodiscard]] bool drawn(unsigned target) const noexcept { return (used >> target & 1u) != 0; }
-    // renderTo was called and drew nothing yet, because programs or memory of the view are still being prepared.
+    // renderTo was called but drew nothing, because programs or memory of the view are still being prepared.
     void wait(unsigned target) noexcept { waiting |= 1u << target; }
-    // renderTo was called for a target without images. While a browser has not said whether there is memory for them the
-    // window waits, also in a frame that leaves the target out. After a refusal the HUD shows it black.
+    // renderTo was called for a target whose images do not exist. While the allocation result is pending in a
+    // browser, the window is held, also in a frame that omits the target. After a failed allocation the HUD shows
+    // the target black.
     void missed(unsigned target, bool coming) noexcept { (coming ? late : blank) |= 1u << target; }
-    // The browser has said it. New images are black, and a frame that does not draw one of them again is no mistake.
+    // The allocation result arrived. New images are black, and a frame that does not redraw one of them is valid.
     void answered(bool images) noexcept {
         blank |= std::exchange(late, 0u);
         if (images)
             blank |= std::exchange(pictures, 0u);
     }
-    // True when the HUD shows a target whose first picture is on its way. The window then keeps its last picture. A
-    // target that nobody draws is a mistake of the caller, which require reports.
+    // True when the HUD shows a target whose first image is pending. The window then keeps its last image. A target
+    // that is never drawn is a caller error, reported by require().
     [[nodiscard]] bool holds(uint32_t shown) const noexcept {
         const uint32_t missing = shown & ~pictures, coming = waiting | late;
         return (missing & coming) != 0 && (missing & ~(coming | blank)) == 0;
     }
     explicit operator bool() const noexcept { return used != 0; }
-    // One bit for each target that a HUD shows.
+    // One bit per target referenced by the quads.
     [[nodiscard]] static uint32_t shown(std::span<const HudQuad> quads) noexcept {
         uint32_t bits = 0;
         for (const auto& quad : quads)
@@ -362,7 +419,7 @@ class Batch {
                 bits |= 1u << (quad.source & ~HudQuad::feed);
         return bits;
     }
-    // Call before the window draws. It throws while nothing is lost: the batch stays open.
+    // Call before drawing the window. When it throws, the batch stays open and nothing is lost.
     void require(uint32_t shown) const {
         for (unsigned id = 0; id < maxTargets; ++id)
             if (shown >> id & 1) {
@@ -372,23 +429,23 @@ class Batch {
                     emptyTarget(id);
             }
     }
-    // The targets that were drawn, one bit each. The others start their history again.
+    // Returns the targets drawn in this batch, one bit each. The history of all others has to be reset.
     uint32_t end() noexcept {
         waiting = 0;
         ++turn;
         return std::exchange(used, 0u);
     }
-    // A window view failed. The batch stays open for a retry, but a later view cannot tell
-    // that from the next tick of the game, so it must not borrow the pose of this one.
+    // A window view failed. The batch stays open for a retry. A later view cannot distinguish the retry from the
+    // next game tick, so it must not reuse the pose of this frame.
     void refused() noexcept { ++turn; }
     // Identifies the open window frame, also after a held window or an empty one.
     [[nodiscard]] uint64_t frame() const noexcept { return turn; }
 
   private:
     size_t count = 0;
-    uint32_t used = 0, pictures = 0; // Drawn in this batch, and at any time.
-    uint32_t waiting = 0;            // Asked for in this batch and not drawn yet.
-    uint32_t late = 0, blank = 0;    // Asked for without images, before and after the answer about them.
+    uint32_t used = 0, pictures = 0; // Drawn in this batch, and drawn at any time.
+    uint32_t waiting = 0;            // Requested in this batch and not drawn yet.
+    uint32_t late = 0, blank = 0;    // Requested without images: allocation pending, and allocation finished.
     uint64_t turn = 0;
 };
 
@@ -419,15 +476,15 @@ void checkHud(std::span<const HudQuad> quads, const Formats& textures, std::span
     });
 }
 
-// Which rows of a glyph sheet the graphics card still needs. Sheets only grow,
-// so rows copied earlier stay correct for frames in flight.
+// Tracks the rows of a glyph sheet that still have to be uploaded. Sheets only grow, so rows copied earlier stay
+// correct for frames in flight.
 class GlyphUploads {
   public:
     struct Rows {
         unsigned first = 0, count = 0;
         const uint8_t* pixels = nullptr; // Full rows of sheet->size bytes.
     };
-    // Another sheet comes with all its rows, since that of a host may not list what it wrote.
+    // A different sheet is uploaded completely, since a host-owned sheet may not list its changed rows.
     Rows take(const std::shared_ptr<const render::GlyphSheet>& sheet) {
         const auto size = sheet->size;
         if (sheet != current) {

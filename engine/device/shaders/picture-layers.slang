@@ -1,4 +1,4 @@
-// What a camera shows instead of its light. The numbers are those of PictureLayer in pipeline.hpp.
+// Diagnostic views of a camera in place of its light. The numbers are those of PictureLayer in pipeline.hpp.
 // Every function is free of derivatives, so a branch may call it.
 float3 layerCode(float3 light) { // Linear light as the display codes of sRGB.
     light=saturate(light);
@@ -14,7 +14,7 @@ uint layerScramble(uint key) {
     key=(key^(key>>16u))*0x45d9f3bu;
     return key^(key>>16u);
 }
-// Bright, clean colours of similar perceptual lightness (Oklch) for PictureLayer::clusters.
+// Saturated colours of similar perceptual lightness (Oklch) for PictureLayer::clusters.
 float3 clusterLayerColor(uint key) {
     uint h=layerScramble(key);
     float angle=float(h&0xffffu)*(6.2831853/65536.);
@@ -30,7 +30,7 @@ float3 clusterLayerColor(uint key) {
                          -.0041960863*l-.7034186147*m+1.7076147010*s);
     return layerCode(linear);
 }
-// The map of the sun that a place reads first. -1 without one.
+// Index of the sun map that a place reads first. -1 without one.
 int layerSunMap(float3 p) {
 #if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
     uint source=shadowTable[4];
@@ -55,7 +55,7 @@ int layerSunMap(float3 p) {
     return -1;
 }
 float3 pictureLayer(uint layer,Surface s,float3 glow,uint id,float3 face,bool front,float2 uv,float3 p,float3 v,float3 clusterRgb) {
-    float shape=.4+.6*abs(dot(s.n,v)); // Keeps the form readable under an even colour.
+    float shape=.4+.6*abs(dot(s.n,v)); // Shading that shows the form under a uniform colour.
     if(layer==9u) return layerCode(s.base.rgb);
     if(layer==10u) return float3(saturate(s.rough));
     if(layer==11u) return float3(saturate(s.metal));
@@ -85,7 +85,7 @@ float3 pictureLayer(uint layer,Surface s,float3 glow,uint id,float3 face,bool fr
     int map=layerSunMap(p); // 18
     return shape*(map<0 ? float3(.35) : layerHue(uint(map)));
 }
-// No number, endless or below zero. The bits decide, because a compiler may assume that numbers are finite.
+// NaN, infinite or negative. Tests the bits, because a compiler may assume that numbers are finite.
 bool faultyLight(float3 light) {
     return any((asuint(light)&0x7f800000u)==0x7f800000u) || any(light<-1e-3);
 }

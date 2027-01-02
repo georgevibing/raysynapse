@@ -85,23 +85,23 @@ If you are off, change `Config::volume`. `state().limited` should stay near 0. W
 ## Cost
 
 - **Processor.** The meter takes 0.007 ms of every 21 ms and always runs. A duck or a mix takes less. Muffling 64 sounds takes 0.05 ms.
-- **A held group, or one with `from`.** 0.01 to 0.02 ms of every 21 ms, and 0.1 ms with headphones. Other groups cost nothing.
-- **Memory.** 12 kB for the meter and 150 kB for the groups.
+- **A held group, or one with `from`.** 0.01 to 0.02 ms of every 21 ms, and 0.1 ms with headphones. Other groups cost next to nothing.
+- **Memory.** 12 kB for the meter and 150 kB for the groups. From the ninth group that is held or has a duck with `from`, each takes about 17 kB more.
 
 ## Limits
 
-- **Numbers.** 16 ducking rules, 16 saved mixes and 32 groups. 8 groups can be held or have a duck with `from`.
+- **Numbers.** There is no limit to groups, held groups, ducking rules and saved mixes. Each one takes a little time in every block. A group stays as long as the `Mixer`, so make one for a kind of sound and not for each object.
 - **Ducking.** It is on or off. Very quiet speech counts as silence, and `Duck::above` sets from where.
 - **Level.** A quiet file with loud peaks is only turned up until its peaks are at full level. A new level counts for sounds that start after it.
-- **The limiter.** It works on everything and cannot be turned off. It holds peaks at -1 dBFS.
+- **The limiter.** It holds the peaks of everything at -1 dBFS. `Config::ceiling` sets another level as a factor, and 0 turns the limiter off for an offline mix. Keep it on for speakers and headphones, because it protects them and the ears of the player.
 - **A held group.** It is heard 2 ms later than the rest. Its echo goes down with it.
 - **Other effects.** There is no equalizer or compressor for a group.
 
 ## When it fails
 
-- **`It would turn down "speech" too`.** The group to duck contains the one that is listened for. Duck `music`, not `all`.
-- **`There can be 8 groups that are held`.** Hold one group above several others. It counts for everything below it.
+- **`The rule would also lower "speech"`.** The group to duck contains the one that is listened for. Duck `music`, not `all`.
 - **`No mix of that name was saved`.** The message lists the names. Call `save` first.
+- **`Config::ceiling is ...`.** The `Mixer` throws `std::invalid_argument` for a value outside of 0 to 1. Write `sound::decibels(-3)` for -3 dBFS.
 - **Music does not go down.** Speech has to play in `groups::speech`, or in a group below it, and be louder than `Duck::above`.
 - **Music pumps up and down.** Raise `hold`, so that it stays down in longer pauses.
 - **The loudness reads -70.** Nothing was heard yet, or a volume is at 0.

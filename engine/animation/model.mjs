@@ -419,7 +419,7 @@ async function importGltf(input, output, options) {
         if (!clips.length) dropped.unshift('living');
         return { ...(await compileRig(await io.writeBinary(doc), output, compileOptions)), dropped, clips, animated: true, leftOut, materials };
       } catch (error) {
-        frozen = String(error.message || error).split('\n')[0]; // Show the model anyway and say why it stands still.
+        frozen = String(error.message || error).split('\n')[0]; // The model is kept as a still, and the report names the reason.
       }
   }
   const still = output + '.still.glb';

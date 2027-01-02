@@ -14,9 +14,10 @@
 
 namespace engine::gpu::detail {
 
-// What the materials of a scene bind for Quality::lobes where a program has room for six maps, as on Vulkan and in a browser.
-// Two maps of a material then share an image. That never resamples one, so a scene in which some pair cannot share draws all
-// of its lobes with other programs. Those have a place for each of the first six maps and none for the maps of a coat.
+// Map bindings of the materials of a scene for Quality::lobes where a program has six map slots, as on Vulkan and in a
+// browser. Two maps of a material then share an image, without resampling. When some pair cannot share, the whole scene
+// draws its lobes with other programs, which have a slot for each of the first six maps and none for the maps of a
+// coat.
 struct LobePlan {
     static constexpr std::size_t PLACES = 6;
     struct Pair {
@@ -31,7 +32,7 @@ struct LobePlan {
     };
     using Row = std::array<Place, PLACES>;
     bool packed = true;
-    bool coatsLimited = false; // Some coat draws evenly, because there is no room for its maps.
+    bool coatsLimited = false; // Some coat uses constant values, because there is no slot for its maps.
     std::vector<Pair> pairs;
     std::vector<Row> rows; // Of each material.
     Row plain{};           // Of one without lobes.
@@ -131,8 +132,9 @@ struct LobePlan {
     }
 };
 
-// The images of the pairs. `View` names the image of a map in the scene. A later image must not get the same name while this
-// is there: a browser holds the image with it, and Vulkan makes the next images before the old ones go.
+// The images of the pairs. `View` identifies the image of a map in the scene. An identifier must not be reused while
+// this exists: a browser keeps the image through it, and Vulkan creates the next images before it releases the old
+// ones.
 template<class View, class Image>
 class LobeImages {
   public:

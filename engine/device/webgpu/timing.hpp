@@ -12,8 +12,8 @@
 #include <vector>
 
 namespace engine::webgpu {
-// Times the passes of a frame while a render::Profiler records, and costs nothing else. The results
-// arrive some frames later and nothing waits for them. A browser rounds the clock, Chrome to 0.1 ms.
+// Times the passes of a frame while a render::Profiler records, without cost otherwise. Results arrive
+// several frames later without blocking. Browsers quantize timestamps, Chrome to 0.1 ms.
 class PassTimer {
   public:
     static constexpr unsigned SLOTS = 4, PASSES = gpu::detail::MarkerId::limit;
@@ -22,7 +22,7 @@ class PassTimer {
     PassTimer(const PassTimer&) = delete;
     PassTimer& operator=(const PassTimer&) = delete;
 
-    // The passes of one submission. Those that begin while it exists are timed.
+    // Timing of one submission. Passes that begin during its lifetime are timed.
     class Submission {
       public:
         explicit Submission(PassTimer& owner) : timer(owner) {
@@ -49,7 +49,7 @@ class PassTimer {
             encoder.ClearBuffer(timer.slot->staging, bytes, sizeof(std::uint32_t));
             sealed = true;
         }
-        // After the queue has the commands.
+        // Call after the commands were submitted.
         void sent() {
             if (sealed)
                 timer.sent();
@@ -77,7 +77,7 @@ class PassTimer {
         return &timer.writes;
     }
 
-    // The names of the newest submission, for the report of a lost device.
+    // Pass names of the newest submission, for the device loss report.
     [[nodiscard]] static const std::vector<const char*>& last() { return passes; }
 
   private:
@@ -105,14 +105,14 @@ class PassTimer {
             collect(ready, *profiler);
         if (!profiler->ticket())
             return;
-        // While all wait for their results, this frame goes without.
+        // When all slots wait for results, this frame is not timed.
         const auto free = std::ranges::find_if(slots, [](const Slot& s) { return s.state->load() == State::free; });
         if (free == slots.end())
             return;
         slot = &*free;
         slot->markers.reset(profiler->ticket());
     }
-    // One set for all, because some drivers have few of them.
+    // One shared query set, because some drivers support only a few.
     bool create() {
         const wgpu::QuerySetDescriptor set{.label = "Pass times", .type = wgpu::QueryType::Timestamp, .count = SLOTS * QUERIES};
         const wgpu::BufferDescriptor desc{.label = "Pass times", .usage = wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
@@ -129,7 +129,8 @@ class PassTimer {
         }
         return able;
     }
-    // In a submission of its own, because some drivers write the last times only when the first has ended.
+    // Resolved in a separate submission, because some drivers write the last timestamps only after the
+    // first one has completed.
     void sent() {
         if (!slot)
             return;
@@ -168,15 +169,15 @@ class PassTimer {
         from.markers.each([&](gpu::detail::MarkerId id) {
             const auto i = from.markers.first(id);
             const auto begin = std::int64_t(times[i]), end = std::int64_t(times[i + 1]);
-            if (!begin || end < begin) // Not written, or a clock that started again.
+            if (!begin || end < begin) // Not written, or the GPU clock was reset.
                 return;
             first = (std::min)(first, begin);
             spans.push_back({id.label, begin, end, 0, 0, render::ZoneKind::work});
         });
         if (spans.empty())
             return;
-        // WebGPU does not say how its clock relates to ours. Work never starts before it was sent, so
-        // the smallest distance ever seen is the best guess.
+        // WebGPU does not relate its timestamps to the CPU clock. Work never starts before its submission,
+        // so the smallest observed difference is used as the offset.
         const auto distance = first - from.sent;
         if (!known || distance < offset || distance - offset > 1'000'000'000)
             offset = distance, known = true;
@@ -196,7 +197,7 @@ class PassTimer {
     std::vector<render::ProfileSpan> spans;
 };
 
-// Every pass begins here, so that its time can be known. Its label is its name in the profiler.
+// Every pass is started here so that it can be timed. Its label is its name in the profiler.
 [[nodiscard]] inline wgpu::RenderPassEncoder beginPass(const wgpu::CommandEncoder& encoder, wgpu::RenderPassDescriptor desc) {
     desc.timestampWrites = PassTimer::next(desc.label);
     return encoder.BeginRenderPass(&desc);

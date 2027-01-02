@@ -125,7 +125,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) desc
       return [said({ hand: { use() {} } }), said([1, Symbol('x')]), said(new Map([['a', Promise.resolve()]])), said(ring).slice(0, 40), parts.names];
     }), ['option: player.hand.use is a function, which cannot be saved', 'option: player[1] is a symbol, which cannot be saved',
       'option: player.#map[0][1] is a Promise, which cannot be saved', 'option: player.self.self.self.self.self.', []]);
-    assert.match(await run(() => saves.save('Slot 1', { a: 1 }).then(({ status, message }) => status + message, (error) => error.message)), /small letters/);
+    assert.match(await run(() => saves.save('Slot 1', { a: 1 }).then(({ status, message }) => status + message, (error) => error.message)), /lowercase letters/);
   });
 
   test('list, remove, restore, autosaves, files and two tabs', async () => {

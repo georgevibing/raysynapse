@@ -175,7 +175,7 @@ class NativeBench final : public Bench {
         words->handle = words->memory = std::uint64_t(words->buffer.Get());
         return words;
     }
-    // A browser tells no allocation size. This is the size of the pixels.
+    // WebGPU does not report allocation sizes. This is the size of the pixels.
     std::uint64_t need(rhi::Extent extent) const override { return std::uint64_t(extent.width) * extent.height * 4; }
     std::shared_ptr<Block> block(std::uint64_t) override { throw Unsupported("WebGPU has no memory blocks"); }
     std::shared_ptr<Picture> picture(rhi::Extent, std::shared_ptr<Block>, std::uint64_t) override { throw Unsupported("WebGPU has no memory blocks"); }

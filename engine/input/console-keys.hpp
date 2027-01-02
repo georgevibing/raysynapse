@@ -4,8 +4,8 @@
 #include "input.hpp"
 
 namespace engine::input {
-// Gives the keyboard to the console while it is open, and opens and closes it with a key. Call it after
-// Devices::poll. True means that the console is open, so let the player's own controls rest.
+// Opens and closes the console with a key and forwards text input to it. Call it after Devices::poll. Returns true
+// while the console is open; the game should then ignore its own input.
 inline bool drive(render::ConsolePanel& panel, Devices& devices, Key toggle = Key::f1) {
     using To = render::ConsolePanel::Key;
     devices.use(toggle);

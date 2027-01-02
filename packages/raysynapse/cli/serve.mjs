@@ -75,7 +75,7 @@ export function locate(target = '.') {
   return { script, project, folder, page, query };
 }
 
-/** Give an address for what `locate` found. */
+/** Returns an address for the result of `locate`. */
 export async function serve({ url, script, project, folder, page, query }, { timeout = 30000 } = {}) {
   if (url) return { url, how: url, close: async () => {} };
   const served = script ? await vite(script, project, timeout) : await files(folder), inside = script ? relative(project, folder).replaceAll('\\', '/') : '';

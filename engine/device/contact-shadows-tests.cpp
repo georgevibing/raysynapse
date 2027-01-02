@@ -1,5 +1,5 @@
-// CPU checks for contact shadows: the lines that contact-shadows.slang walks cover every pixel, aim at
-// the light, and follow the way of a real ray through the depth of the picture.
+// CPU checks for contact shadows: the lines that contact-shadows.slang marches cover every pixel, point to the
+// light and follow the projection of a ray through the depth buffer.
 #include "contact-shadows.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -30,7 +30,8 @@ void view(const std::string& name, glm::mat4 projection, bool reverse, glm::vec4
     expect(f.layout.x == 11 && f.layout.y == width && f.layout.z == height && f.layout.w > 0 && f.layout.w <= 8, name + " has its layout");
     expect(f.depth.x == (reverse ? 0.f : 1.f), name + " knows an empty pixel");
 
-    // Every pixel has a line but the one that holds the light. Lines meet near the light, where some have two.
+    // Every pixel has a line except the one that contains the light. Lines meet near the light, where some
+    // pixels have two.
     std::vector<int> seen(width * height);
     const unsigned lines = contactLines(f);
     unsigned aim = 0, empty = 0;
@@ -51,7 +52,7 @@ void view(const std::string& name, glm::mat4 projection, bool reverse, glm::vec4
     expect(empty <= unsigned(inside), name + ": " + std::to_string(empty) + " pixels have no line");
     expect(lines < 2 * (width / 64 + 3) * (height / 64 + 3) * 64, name + ": " + std::to_string(lines) + " lines are too many");
 
-    // A real ray from a place toward the light passes the pixels and depths that the march expects.
+    // A ray from a position toward the light passes through the pixels and depths that the march expects.
     for (const glm::vec3 p : {glm::vec3(9, 1, 4), glm::vec3(10.5f, 2, 1), glm::vec3(2, 0, 25)}) {
         const auto project = [&](glm::dvec3 q) {
             const glm::dvec4 c = glm::dmat4(vp) * glm::dvec4(q, 1);
@@ -71,11 +72,27 @@ void view(const std::string& name, glm::mat4 projection, bool reverse, glm::vec4
         if (f.depth.w == 0)
             expect(std::abs(std::abs(deeper.z - a.z) - thick) < .02 * thick, name + " measures the thickness");
     }
-    if (f.depth.w > 0) { // Half a percent of what the picture shows from top to bottom.
+    if (f.depth.w > 0) { // Half a percent of the visible height.
         const glm::dvec4 a = glm::dmat4(vp) * glm::dvec4(9, 1, 4, 1);
         const glm::dvec3 forward = glm::normalize(glm::dvec3(glm::vec3(9, 1, 4) - eye));
         const glm::dvec4 b = glm::dmat4(vp) * glm::dvec4(glm::dvec3(9, 1, 4) + .005 * 12. * forward, 1);
         expect(std::abs(std::abs(b.z - a.z) - double(f.depth.w)) < .01 * f.depth.w, name + " measures the thickness");
+    }
+}
+
+// A march covers the same share of every view, and a group reads the depth of every pixel that it enters.
+void lengths() {
+    const auto steps = [](unsigned rows, float length = ContactShadows{}.length) { return contactSteps({.length = length}, rows); };
+    for (const unsigned rows : {540u, 720u, 1080u, 1440u, 2160u, 4096u})
+        expect(std::abs(float(steps(rows)) - ContactShadows{}.length * float(rows)) <= 2, "the length at " + std::to_string(rows) + " rows");
+    expect(steps(2160) == 2 * steps(1080) && steps(1080) == 2 * steps(540), "twice the rows take twice the pixels");
+    expect(steps(2160, 1) == contactLongest && steps(90) == 12 && steps(1, .001f) == 12, "a march has a longest and a shortest length");
+    for (const unsigned rows : {90u, 540u, 1080u, 1100u, 2160u, 8192u}) {
+        const auto f = contactFrame(glm::perspectiveRH_ZO(.9f, 1.f, .1f, 300.f), {}, rows, rows, false, 0, {0, 1, 0, 0}, {});
+        const unsigned last = contactLine - 1 + f.march.x;
+        expect(f.march.x == steps(rows) && f.march.x % 4 == 0 && last < f.march.y * contactLine && last >= (f.march.y - 1) * contactLine &&
+                   f.march.y * contactLine <= contactLine + contactLongest,
+               "the segments of a march at " + std::to_string(rows) + " rows");
     }
 }
 
@@ -105,7 +122,7 @@ float strengthOf(const ContactLamps& chosen, unsigned id) {
     return 0;
 }
 
-// Which lamps a view takes, and that none comes or goes at once.
+// Which lamps a view selects, and that their strengths change continuously.
 void choice(const glm::mat4& vp, glm::vec3 forward, glm::vec3 across) {
     Lamps l;
     expect(l.choose(vp).count == 0, "no lamp without a list");
@@ -152,7 +169,8 @@ void choice(const glm::mat4& vp, glm::vec3 forward, glm::vec3 across) {
         const double metres = std::min(.005f * distance, contactDeep), want = std::abs(depth(distance + float(metres)) - depth(distance));
         expect(std::abs(thick - want) < .02 * want, "a surface " + std::to_string(int(distance)) + " m away is as thick as it may be");
     }
-    // Lamps check a pixel by the depth beside its shade. One pass writes it, whichever lights are there.
+    // Lamps validate a pixel by the depth stored beside its shade. One pass writes it, whichever lights are
+    // active.
     for (const bool sun : {false, true})
         for (const bool any : {false, true}) {
             const auto plan = contactPlan(vp, eye, width, height, true, 0, {0, 1, 0}, sun, any ? chosen : ContactLamps{}, true, {});
@@ -160,7 +178,8 @@ void choice(const glm::mat4& vp, glm::vec3 forward, glm::vec3 across) {
                    "the first light says who writes the depth");
         }
 
-    // Six lamps of about the same light, with a camera that passes them. Every strength moves in small steps.
+    // Six lamps of similar brightness, with a camera that passes them. Every strength must change in small
+    // steps.
     Lamps row;
     for (int i = 0; i < 6; ++i)
         row.add(eye + (4.f + 2.5f * float(i)) * forward + (i % 2 ? 1.5f : -1.5f) * across, 20, 6);
@@ -176,7 +195,7 @@ void choice(const glm::mat4& vp, glm::vec3 forward, glm::vec3 across) {
         for (unsigned i = 0; i < 6; ++i) {
             const float s = strengthOf(now, i);
             taken[i] = taken[i] || s > 0;
-            // A lamp whose range the view has left lights nothing in it.
+            // A lamp contributes nothing when the view is outside its range.
             if (step && glm::dot(row.list[i].position - at, forward) > -5.5f)
                 jump = std::max(jump, std::abs(s - before[i]));
             before[i] = s;
@@ -219,10 +238,14 @@ int main() {
         } catch (const std::invalid_argument&) {
         }
     };
+    lengths();
     validateContact({});
     rejects({.strength = 1.5f}, "rejects a strength above 1");
     rejects({.thickness = 0}, "rejects no thickness");
     rejects({.thickness = std::nanf("")}, "rejects a thickness that is no number");
+    rejects({.length = 0}, "rejects no length");
+    rejects({.length = 1.5f}, "rejects a length above the height of the view");
+    rejects({.length = std::nanf("")}, "rejects a length that is no number");
     rejects({.lamps = 5}, "rejects more lamps than a pixel holds");
     if (!failures)
         std::puts("contact-shadows: ok");

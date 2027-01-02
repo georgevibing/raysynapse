@@ -135,8 +135,7 @@ void limits() {
         require(truncNamed, "Damaged RSE2 must prefix error with sourceName");
     }
 
-    // Fuzz RSE2 with exhaustive truncation at every offset 0..size-1, all 8 bits of every header byte,
-    // and deterministic payload bit flips (M6).
+    // Fuzz RSE2 with truncation at every offset, every bit of the header, and deterministic bit flips in the payload.
     for (size_t cut = 0; cut < bytes.size(); ++cut)
         rejects([&] { (void)decodeEnvironment(std::span(bytes).first(cut)); });
     const size_t headerEnd = 32 + kEnvironmentToolRevision.size();

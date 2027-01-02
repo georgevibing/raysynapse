@@ -121,16 +121,16 @@ struct Walk {
             (void)sounds.vary(name);
         for (const char* name : {"clap", "message"})
             (void)sounds.load(name);
-        sounds.limit("spark", {.copies = 24}); // The nearest ones are heard.
+        sounds.limit("spark", {.copies = 24}); // The nearest 24 are audible.
         sounds.level(sound::groups::music, -26);
         (void)sounds.duck(sound::groups::music, sound::groups::speech);
         (void)sounds.duck(sound::groups::effects, sound::groups::speech, {.volume = .6f});
-        (void)sounds.hold(sound::groups::effects, sound::decibels(-5)); // Claps and sparks do not press the music.
+        (void)sounds.hold(sound::groups::effects, sound::decibels(-5)); // Keeps claps and sparks from triggering the limiter for the music.
         sounds.rooms({{.at = {0, 2, -18}, .half = {7.6f, 2, 5.8f}, .blend = 2, .room = {.seconds = 2.6f, .volume = .5f, .treble = 4500, .size = 14}}});
         sounds.walls([](const vec3& from, const vec3& to) {
             if (freeWay(from, to) >= 1)
                 return sound::Barrier{};
-            // Out of the hall and into it there is the way through the door.
+            // The sound path between inside and outside goes through the door.
             const bool open = freeWay(from, door) >= 1 && freeWay(door, to) >= 1;
             return sound::Barrier{.direct = 1, .echo = .6f, .through = open ? std::optional(door) : std::nullopt};
         });
@@ -194,7 +194,7 @@ class SoundWalk final : public host::Game {
         const vec3 target = position + vec3(0, 1.3f, 0), eye = target + (vec3(0, 1.5f, 0) - facing(heading) * 5.f) * (reach / 5);
         return {eye, glm::normalize(target - eye), .95f, aspect, .1f, 160};
     }
-    // What to try where the player is.
+    // Hint for the current place.
     const char* hint() const {
         if (inside(position))
             return "Clap with Space and hear the hall answer. The radio stands at the back on the right.";
@@ -271,7 +271,7 @@ class SoundWalk final : public host::Game {
         out.stats = observed.stats, out.localLights = observed.localLights, out.cascades = observed.cascades;
     }
 
-    // To the hall, in, round and out to the sentry. The same every time, for a test.
+    // Into the hall, around it and out to the sentry. Deterministic, for a test.
     host::Input script(unsigned frame) override {
         const auto bit = [](host::Key key) { return 1u << unsigned(key); };
         host::Input input;
@@ -314,9 +314,9 @@ class SoundWalk final : public host::Game {
         (void)stage.move(drone, glm::rotate(glm::translate(mat4(1), flies), std::atan2(way.x, way.z), vec3(0, 1, 0)));
 
         if (input.pressed(host::Key::space))
-            (void)sounds.play("clap", {.at = position + vec3(0, 1, 0)}); // Hear the room answer.
+            (void)sounds.play("clap", {.at = position + vec3(0, 1, 0)}); // Triggers the echo of the room.
         if (input.pressed(host::Key::digit1))
-            (void)sounds.play("message", {.group = sound::groups::speech}); // The music makes room.
+            (void)sounds.play("message", {.group = sound::groups::speech}); // Speech lowers the music.
         if (input.pressed(host::Key::digit2))
             storm = 3;
         if (input.pressed(host::Key::digit3))
@@ -338,7 +338,7 @@ class SoundWalk final : public host::Game {
         const float room = 5 * std::max(freeWay(target, target + back * 1.08f) - .08f, .12f);
         reach = room < reach ? room : std::min(room, reach + 4 * seconds);
         if (flying)
-            sounds.listen(flight.camera(1)); // The ears fly along.
+            sounds.listen(flight.camera(1)); // The listener moves with the camera.
         else
             sounds.listen(camera(1), 0, position + vec3(0, 1, 0));
         sounds.update(seconds);

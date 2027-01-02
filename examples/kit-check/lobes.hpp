@@ -746,7 +746,7 @@ struct Check {
     // The globe over the checker, as the shader draws it: the refracted volume path projected
     // to the screen, moved at most maxScreenOffset of the shorter side, the unrefracted pixel
     // when that leaves the view, and the copy read bilinearly there. `bounded = false` is the
-    // negative control: the offset of fix round 0, clamped only to the view. `occlusion = false`
+    // negative control: the offset clamped only to the view. `occlusion = false`
     // is the other: a lookup that lands on the nearer post shows it.
     struct Globe {
         Image colour, mask;

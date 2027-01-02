@@ -19,7 +19,7 @@ struct Mesh {
     Memory vertices, indices;
     std::uint64_t layout;
 };
-// The numbers of the program and the table of a material tell whether they stay the same. `surface` is what a recorder binds.
+// The indices of the program and the table of a material identify them. `surface` is what a recorder binds.
 template<rhi::DrawRecorder To>
 struct Material {
     using Recorder = To;
@@ -71,7 +71,7 @@ inline void retire(Lease& lease, std::uint64_t completed) {
         throw std::logic_error("Forward resources are still in flight");
 }
 
-// The checks of one view, before anything is written for it. The loop over the scene in scene-draws.hpp then records its draws.
+// Validates one view before anything is written for it. scene-draws.hpp then records its draws.
 template<class Resolve>
 class Batch {
     using To = typename std::invoke_result_t<Resolve&, bool, unsigned>::Recorder;
@@ -151,7 +151,7 @@ class Batch {
         }
     }
 
-    // Inside of the pass of the view. The recorder leaves out what is bound already.
+    // Call inside the pass of the view. The recorder skips redundant bindings.
     template<class Snapshot>
     void record(To& to, Snapshot snapshot) {
         if (!lease || lease->state() != rhi::QueueState::recorded)
@@ -196,14 +196,13 @@ class Batch {
         return {Ref{{owner, slot, generation}}, object};
     }
 
-    // Every range of the list fits the mesh and every material has its program.
+    // Checks that every range of the list fits the mesh and that every material has its program.
     void check(std::span<const unsigned> ids, bool blended) {
         render::encodeInstances(mesh.draws, ids, mesh.runs, [&](unsigned, unsigned slot) { (void)surface(blended, slot); },
             [&](unsigned id, unsigned first, unsigned count, unsigned copies) { (void)graphics->indexed({first, count, id, copies}); });
     }
 
-    // Empty after a refusal, so the recorder leaves the draws out. The first call for a program notes it, and the later ones
-    // hold on to that.
+    // Empty after a refusal, so the recorder skips the draws. The first call for a program registers it with the lease.
     rhi::Surface<To> surface(bool blended, unsigned slot) {
         const auto native = material(blended, slot);
         const auto index = unsigned(blended) * 2 + unsigned(native.twoSided);

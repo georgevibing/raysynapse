@@ -285,7 +285,7 @@ void changes() {
     CHECK(air.line({2, 2, 8}, {14, 2, 8}).wall); // The block is still there.
     map.remove(Obstacle{block.number, map.id()}), map.finish();
     CHECK(!air.line({2, 2, 8}, {14, 2, 8}).wall && air.stats().bytes < 100000);
-    // Zones and platforms are nothing in the air.
+    // Zones and platforms have no effect on a volume.
     map.mark(box({9, 9, 9}), {{8, 5, 8}}, 3);
     const auto ship = map.platform({{8, 5, 8}});
     map.add({level.points, level.indices}, {}, 1, ship), map.block(box({9, 9, 9}), {}, true, ship);
@@ -327,7 +327,7 @@ void edits() { // Many changes while the game runs end in what a new volume has.
             map.update();
             for (auto& ticket : tickets)
                 if (const auto route = volume.take(ticket)) {
-                    CHECK(volume.fresh(*route) || route->is == Is::none); // It is right on the day that it comes.
+                    CHECK(volume.fresh(*route) || route->is == Is::none); // The route is valid in the step in which it is given out.
                     ++answered, sum(float(step)), ticket = {};
                     for (const auto corner : route->corners)
                         sum(corner);
@@ -392,7 +392,7 @@ void files() {
         empty.update();
     CHECK(streamed.path(*start, {15, 9, 15}).is == Is::notLoaded && streamed.stats().cubes < built.stats().cubes);
     // Damaged ones, and those that are for something else.
-    CHECK(loaded.load({}).why == "These bytes are no volume" && loaded.load(map.bake()).why == "These bytes are no volume");
+    CHECK(loaded.load({}).why.find("Volume::bake()") != std::string::npos && loaded.load(map.bake()).why.find("Volume::bake()") != std::string::npos);
     auto large = settings;
     large.radius = .5f;
     CHECK(Volume(map, large).load(bytes).why.find("baked for a radius of 0.4 m") != std::string::npos);
@@ -429,7 +429,7 @@ void rooms() { // Water with a surface, and a tunnel between two lakes.
 void wrongUse() {
     Map map({.threads = 0});
     const auto why = [&](VolumeSettings s) { return refused([&] { Volume volume(map, s); }); };
-    CHECK(why({.radius = 0, .rooms = hall}).find("VolumeSettings::radius is 0") != std::string::npos);
+    CHECK(why({.radius = 0, .rooms = hall}).find("VolumeSettings::radius is 0 m. It must be more than 0 and at most 1000 m") != std::string::npos && why({.radius = 2000, .rooms = hall}).find("is 2e+03 m") != std::string::npos);
     CHECK(why({}).find("VolumeSettings::rooms is empty") != std::string::npos);
     CHECK(why({.rooms = {{{0, 0, 0}, {0, 1, 1}}}}).find("high corner") != std::string::npos);
     CHECK(why({.rooms = hall, .cell = .001f}).find("VolumeSettings::cell is 0.001 m") != std::string::npos);
@@ -790,7 +790,7 @@ void waiting() { // Whoever has no way goes when there is one, and nobody stands
         flock.go(bird, goal), play(map, flock, 900);
         CHECK(flock.state(bird).doing == Doing::arrived);
     }
-    // Two hundred at once in a town, and all of them hunt somebody who runs: each gets a new goal in every step.
+    // Two hundred at once in a town follow a target that moves: each gets a new goal in every step.
     const auto level = test::town(3, 1);
     Map map({.threads = 0});
     map.add({level.points, level.indices});
@@ -971,7 +971,7 @@ void walls() { // What is behind one is not there, and nobody gets through.
         play(open, one, 1), still += length(one.state(flyer).velocity) < .5f ? tick : 0;
     CHECK(one.state(flyer).doing == Doing::arrived && still < .5f);
 }
-void extremes() { // Sizes and numbers that nobody should give.
+void extremes() { // Invalid sizes and numbers.
     Map map({.threads = 0});
     CHECK(refused([&] { Volume(map, {.radius = 1, .rooms = {{{0, 0, 0}, {9, 9, 9}}}, .cell = std::numeric_limits<float>::infinity()}); }).find("cell") != std::string::npos);
     CHECK(refused([&] { Volume(map, {.radius = 1e-8f, .rooms = {{{0, 0, 0}, {9, 9, 9}}}, .cell = 1e-9f}); }).find("cubes") != std::string::npos);
@@ -979,7 +979,7 @@ void extremes() { // Sizes and numbers that nobody should give.
     test::box(level, {}, {4.99f, 0, 0}, {5.01f, 10, 10}), map.add({level.points, level.indices});
     Volume dust(map, {.radius = 2e-4f, .rooms = {{{0, 0, 0}, {10, 10, 10}}}, .cell = .25f});
     map.finish();
-    CHECK(!dust.reaches({1, 5, 5}, {9, 5, 5})); // Almost a point, and it gets through no wall either.
+    CHECK(!dust.reaches({1, 5, 5}, {9, 5, 5})); // Almost a point, which passes through no wall either.
     CHECK(dust.nearest({1, 5, 5}, 1e30f) && dust.path({1, 5, 5}, {9, 5, 5}).length > 3);
     // Water of a world of blocks, with thousands of rooms: only those that are near cost something.
     std::vector<Room> blocks;
@@ -992,11 +992,50 @@ void extremes() { // Sizes and numbers that nobody should give.
     CHECK(water.path({1.5f, 3, 1.5f}, {38, 3, 38}).corners.size() == 2 && !water.nearest({5.5f, .5f, 6.5f}, .01f));
 }
 
+void longSteps() { // One long update gives the same as several short ones.
+    Map map({.threads = 0});
+    Volume air(map, {.radius = .4f, .rooms = {{{0, 0, 0}, {60, 12, 16}}}});
+    map.finish();
+    Flock one(air), many(air);
+    for (auto* flock : {&one, &many})
+        for (int i = 0; i < 12; ++i)
+            flock->go(flock->add({.at = {2, 2 + float(i / 4) * 2, 2 + float(i % 4) * 2}, .speed = 5}), {55, 2 + float(i / 4) * 2, 8 - float(i % 4) * 2});
+    const auto same = [&] { return std::ranges::equal(one.flyers(), many.flyers(), [](const Flyer& a, const Flyer& b) { return a.at == b.at && a.velocity == b.velocity && a.doing == b.doing; }); };
+    for (int i = 0; i < 6; ++i) {
+        map.update(), one.update(.5f);
+        for (int k = 0; k < 5; ++k)
+            many.update(.1f);
+        CHECK(same());
+    }
+    CHECK(one.flyers()[0].at.x > 10);
+    map.update(), one.update(100); // Only the first second counts.
+    for (int k = 0; k < 10; ++k)
+        many.update(.1f);
+    CHECK(same());
+}
+void pieces() { // Free space beyond the 250 pieces of a cube is reported.
+    detail::Dense dense{};
+    for (std::size_t i = 0; i < 256; ++i) // Single cells on one side of the cube, none beside another.
+        dense.blocks[i * 16] = 1;
+    dense.blocks[8 + 16 * 8 + 256 * 8] = ~std::uint64_t(0);
+    const auto cells_ = detail::pack(dense);
+    CHECK(cells_->pieces == 1 && cells_->lost == 256);
+    dense.blocks[16 * 255] = dense.blocks[16 * 254] = dense.blocks[16 * 253] = dense.blocks[16 * 252] = dense.blocks[16 * 251] = dense.blocks[16 * 250] = dense.blocks[16 * 249] = 0;
+    CHECK(detail::pack(dense)->pieces == 250 && !detail::pack(dense)->lost);
+    Map map({.threads = 0});
+    Volume volume(map, {.radius = .5f, .rooms = hall});
+    map.finish();
+    CHECK(map.problems().empty());
+    const std::array all{std::pair(0u, std::array{cells_, cells_})};
+    VolumeAccess::of(volume).put(all);
+    CHECK(map.problems().size() == 1 && map.problems()[0].find("256 separate pieces") != std::string::npos);
+}
+
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"cells", cells}, {"ways", ways}, {"lengths", lengths}, {"gaps", gaps}, {"changes", changes}, {"edits", edits}, {"files", files}, {"rooms", rooms}, {"wrong-use", wrongUse}, {"meeting", meeting}, {"tunnel", tunnel}, {"together", together}, {"orders", orders}, {"surprises", surprises}, {"saves", saves}, {"drawing", drawing}, {"waiting", waiting}, {"unloading", unloading}, {"resting", resting}, {"walls", walls}, {"extremes", extremes}};
+constexpr Part parts[]{{"cells", cells}, {"ways", ways}, {"lengths", lengths}, {"gaps", gaps}, {"changes", changes}, {"edits", edits}, {"files", files}, {"rooms", rooms}, {"wrong-use", wrongUse}, {"meeting", meeting}, {"tunnel", tunnel}, {"together", together}, {"orders", orders}, {"surprises", surprises}, {"saves", saves}, {"drawing", drawing}, {"waiting", waiting}, {"unloading", unloading}, {"resting", resting}, {"walls", walls}, {"extremes", extremes}, {"long-steps", longSteps}, {"pieces", pieces}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

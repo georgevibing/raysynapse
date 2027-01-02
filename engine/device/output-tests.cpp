@@ -242,7 +242,7 @@ void tracking() {
         expect(track.historyScale(0, .4f) == 1, "switching on HDR in manual keeps the history scale at 1");
     }
     {
-        // A slot given to another view starts again.
+        // A slot that is assigned to another view restarts.
         detail::OutputTrack track(3);
         const auto old = track.views[2].generation;
         for (int n = 0; n < 40; ++n)
@@ -283,7 +283,7 @@ void sharpening() {
     const auto chance = [&] { return float((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.f; };
     float lowest = 1, highest = 0, least = 1;
     for (int i = 0; i < 200000; ++i) {
-        // Values crowd toward black and white, where a filter would leave the range first.
+        // Values are concentrated near black and white, where a filter would leave the range first.
         const auto value = [&] { const float v = chance(); return i % 3 ? v : v < .5f ? 2 * v * v * v * v : 1 - 2 * (1 - v) * (1 - v) * (1 - v) * (1 - v); };
         const std::array around{value(), value(), value(), value()};
         const float middle = value(), out = sharpenPlus(middle, around, 1);

@@ -25,12 +25,12 @@ struct ParticleBatch::State {
     Context& context;
     EffectContext gpu;
     passes::particles::Batch<EffectContext> batch;
-    std::shared_ptr<const Buffer> velocity; // Of the last run.
+    std::shared_ptr<const Buffer> velocity; // Output of the last run.
 
     State(Context& ctx, const std::filesystem::path& directory, const passes::particles::Pool& pool)
         : context(ctx), gpu(ctx, directory), batch(gpu, pool, [&](const rhi::KernelDesc& desc) { return gpu.kernel(desc); }) {}
 
-    // Refuses a device before anything is made for it.
+    // Checks the device limits before any allocation.
     static const passes::particles::Pool& fits(const Context& ctx, const passes::particles::Pool& pool) {
         const auto& limits = ctx.properties.limits;
         const unsigned stores = pool.contacts ? 6 : 4;
@@ -43,7 +43,7 @@ struct ParticleBatch::State {
         return pool;
     }
 
-    // How many cells the programs can read there.
+    // Number of cells that the shaders can read.
     [[nodiscard]] VkDeviceSize readable(const ParticleFlow& flow) const {
         if (!flow.buffer || !flow.buffer->storageOn(context))
             throw std::invalid_argument("Particle flow requires a storage buffer on this device");
@@ -51,7 +51,7 @@ struct ParticleBatch::State {
         return (std::min)(flow.buffer->size, VkDeviceSize(context.properties.limits.maxStorageBufferRange)) / sizeof(particle::Vec4);
     }
 
-    // Every list is a submission of its own, after all that the context got before.
+    // Every list is a separate submission, ordered after all earlier work of the context.
     void send(auto&& record) {
         const auto cmd = context.begin();
         gpu.begin(0);

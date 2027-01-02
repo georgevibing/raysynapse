@@ -1,5 +1,5 @@
-// CPU checks for ray-traced shadows: far from the origin a ray still starts above the ground that the picture shows.
-// The matrix of a view is rounded, and ray-shadows.slang gets the place of a pixel from it.
+// CPU checks for ray-traced shadows: far from the origin a ray must still start above the rendered ground. The
+// matrix of a view is rounded, and ray-shadows.slang reconstructs the position of a pixel from it.
 #include "ray-shadows.hpp"
 #include "../render/camera.hpp"
 #include <algorithm>
@@ -62,13 +62,14 @@ double lowest(glm::vec3 eye, float pitch, unsigned width, unsigned height, unsig
 } // namespace
 
 int main() {
-    // Up to 1,048 m the lift is the millimetre of simpler meshes. Beyond it grows with the rounding.
+    // Up to 1,048 m the lift is the millimetre of geometric error of a detail level. Beyond, it
+    // grows with the rounding.
     expect(rayStray({0, 0, 0}) == .001f && rayStray({600, 20, 800}) == .001f, "the lift stays a millimetre near the origin");
     expect(std::abs(rayStray({0, 0, 32768}) - .03125f) < 1e-6f, "the lift is 3 cm at 32 km");
 
-    // Views over level ground that kit-check-open-sky drew. The first seven had dark ground before the repair, and the
-    // last two never had. All are more than 1,048 m out. Nearer in this calculation is no judge: it also finds rays
-    // below the ground in high views whose pictures were right, so none of those stands here.
+    // Views over level ground at more than 1,048 m from the origin. The first seven are sensitive to rounding and the
+    // last two are not. Closer views are excluded: there this calculation also reports rays below the ground for high
+    // cameras whose images are correct.
     struct View {
         const char* name;
         glm::vec3 eye;

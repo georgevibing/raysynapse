@@ -1,4 +1,4 @@
-// What examples/kit-check/laptop.mjs promises somebody who runs it on their computer. No build, browser or graphics card.
+// Checks the output of examples/kit-check/laptop.mjs. No build, browser or graphics card.
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {lampTimes} from "../examples/kit-check/lamps.js";

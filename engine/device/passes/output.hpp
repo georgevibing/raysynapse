@@ -132,8 +132,8 @@ class Composition {
         bool foreground, rain, focus, linear, kept = false;
         bool operator==(const Stages&) const = default;
 
-        // Every stage between the resolve and the display step changes the linear picture, so a new one counts here by itself.
-        // The thin foreground also draws over a picture that the resolve has mapped.
+        // Every stage between the resolve and the display step changes the linear image, so a new stage is included here
+        // automatically. The thin foreground also draws over an image that the resolve has mapped.
         [[nodiscard]] constexpr bool needsLinear() const {
             auto rest = *this;
             rest.foreground = rest.linear = rest.kept = false;
@@ -195,8 +195,8 @@ struct Mapping {
     [[nodiscard]] bool linear(bool available, bool revisit = false) const {
         return available && (revisit || rain || automatic || hdr || pyramid || defocused || sharpen);
     }
-    // The finish only changes each pixel of the resolved picture by itself, at the gain that the game set, and shows it on
-    // an ordinary display. Another program can then do the same work.
+    // Whether the finish is a per-pixel operation at the gain of the host, on an SDR display. Another program can then do
+    // the same work.
     [[nodiscard]] bool plain() const;
 
     // The state slot is relative to the bound buffer (zero with a per-view slice).

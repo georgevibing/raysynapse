@@ -40,7 +40,7 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Finish", "anisotropy", "Anisotropy");
     add("Finish", "rotation", "Brush angle (rad)", -3.141593f, 3.141593f, .001f);
     add("Finish", "normalScale", "Normal strength", 0, 8);
-    // render::MaterialLobes. Drawn with gpu::Quality::lobes. The brush above is the stock one.
+    // Fields of render::MaterialLobes, drawn with gpu::Quality::lobes. The anisotropy above does not need it.
     add("Glass, cloth and tint", "transmission", "Transmission");
     add("Glass, cloth and tint", "ior", "Index of refraction", 1, 5);
     add("Glass, cloth and tint", "thickness", "Thickness (mesh units, 0 thin)", 0, 1000);
@@ -56,7 +56,7 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Glass, cloth and tint", "specularColour", "Specular red", 0, 1, .001f, 0);
     add("Glass, cloth and tint", "specularColour", "Specular green", 0, 1, .001f, 1);
     add("Glass, cloth and tint", "specularColour", "Specular blue", 0, 1, .001f, 2);
-    // Thickness, above, lets light through from behind.
+    // `thickness` above adds transmission from behind.
     add("Skin and wax", "scatter", "Light below the surface");
     add("Skin and wax", "scatterDistance", "Red spreads (m)", .000001f, .05f, .0001f, 0);
     add("Skin and wax", "scatterDistance", "Green spreads (m)", .000001f, .05f, .0001f, 1);

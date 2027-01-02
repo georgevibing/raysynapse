@@ -12,11 +12,11 @@ globalThis.found = {
   size: round(size), low: round(box.min), high: round(box.max), animated: model.animated, joints: [...model.joints], notes: [...model.notes],
   clips: model.clips.map(({ name, seconds }) => ({ name, seconds: Number(seconds.toFixed(2)) })),
   materials: model.materials.map((name) => { const { base, roughness, metallic } = model.material(name); return { name, base: round([...base].slice(0, 3)), roughness: Number(roughness.toFixed(2)), metallic: Number(metallic.toFixed(2)) }; }),
-  origin: Math.abs(box.min[1]) < tall * 0.03 ? 'at its feet, so y 0 stands on the ground' : Math.abs(middle[1]) < tall * 0.05 ? `in its middle, so y ${(-box.min[1]).toFixed(2)} stands on the ground` : `${Math.abs(box.min[1]).toFixed(2)} m ${box.min[1] < 0 ? 'above its lowest point' : 'below it'}, so y ${(-box.min[1]).toFixed(2)} stands on the ground`,
-  hint: most > 60 ? 'Very large. A file in centimetres needs scale 0.01' : most < 0.03 ? 'Very small. Check its unit, or give it a scale' : '',
+  origin: Math.abs(box.min[1]) < tall * 0.03 ? 'at its base. Place it at y 0 to stand it on the ground' : Math.abs(middle[1]) < tall * 0.05 ? `at its centre. Place it at y ${(-box.min[1]).toFixed(2)} to stand it on the ground` : `${Math.abs(box.min[1]).toFixed(2)} m ${box.min[1] < 0 ? 'above' : 'below'} its lowest point. Place it at y ${(-box.min[1]).toFixed(2)} to stand it on the ground`,
+  hint: most > 60 ? 'The model is larger than 60 m. If the file is in centimetres, use scale 0.01' : most < 0.03 ? 'The model is smaller than 0.03 m. Check the unit of the file, or set a scale' : '',
 };
-// In a row on the ground: the front, the left side, the back and a person. The gaps follow the size.
-const gap = wide * 1.35 + 0.02 * most, shown = most > 0.15; // Beside a small thing a person only takes the room.
+// A row on the ground: the front, left side and back of the model, then a person of 1.8 m for scale.
+const gap = wide * 1.35 + 0.02 * most, shown = most > 0.15; // Without the person, a small model fills the picture.
 const ground = renderer.createShape('box', { size: [most * 60 + 60, 0.02, most * 60 + 60], material: { base: [0.32, 0.32, 0.33, 1], roughness: 0.9 } });
 renderer.spawn(ground, { position: [0, -0.01, 0] });
 [0, -Math.PI / 2, Math.PI].forEach((turn, i) => {

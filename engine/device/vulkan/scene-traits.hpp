@@ -3,9 +3,10 @@
 
 #include "../passes/scene-programs.hpp"
 
-// What Vulkan has of the programs in passes/scene-programs.hpp. It names nothing of the API, so a test lists the same ones.
+// Program traits of Vulkan for passes/scene-programs.hpp. Independent of the API, so that tests can list the same
+// programs.
 namespace engine::gpu::vk {
-// `independentBlend`: the device blends each target in its own way.
+// `independentBlend`: the device supports a separate blend state per target.
 [[nodiscard]] constexpr passes::programs::Traits sceneTraits(bool independentBlend) {
     return {.packs = true, .points = passes::programs::Points::parts, .setsDepth = true, .holes = true, .lobedEmitters = true, .splitBlend = !independentBlend};
 }

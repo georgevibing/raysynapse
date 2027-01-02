@@ -20,7 +20,10 @@ struct CameraOnly : render::ScenePolicy {
 
 enum class Shade { ambient, sun, lamp };
 
-void check(const gpu::Config& config, const fs::path& output, unsigned samples, Shade shade) {
+// A contact shadow covers the same part of the picture in a `large` view, which has twice the width and height.
+void check(gpu::Config config, const fs::path& output, unsigned samples, Shade shade, bool large = false) {
+    if (large)
+        config.width *= 2, config.height *= 2;
     const bool contact = shade != Shade::ambient, lit = shade == Shade::lamp;
     auto scene = gpu::test::receiverAndBlocker();
     auto& block = scene.nodes[1].local;
@@ -54,7 +57,7 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples, 
         pipeline.setShadowPages({.lights = {0}, .divisions = 1});
     }
     const std::string base = lit ? "contact-lamp" : contact ? "contact" : "ambient";
-    const std::string profile = samples == 1 ? base : base + "4";
+    const std::string profile = base + (samples == 1 ? "" : "4") + (large ? "-large" : "");
     std::printf("%s on %s\n", profile.c_str(), pipeline.adapter().c_str());
     const auto view = gpu::test::camera(config);
     const gpu::Lighting light{.ambient = glm::vec3(contact ? .08f : 1.f),
@@ -63,9 +66,9 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples, 
     // Without shadow pages only a browser would choose light points here. Compare one technique.
     gpu::Effects effects{
         .indirect = 0, .reflections = 0, .shadows = contact, .lightPoints = gpu::LightPoints::everyPixel};
-    const auto draw = [&](bool enabled, const char* name) {
+    const auto draw = [&](bool enabled, const char* name, float length = .25f) {
         if (contact)
-            effects.contactShadows = {.enabled = enabled, .thickness = .015f, .lamps = lit ? 1u : 0u};
+            effects.contactShadows = {.enabled = enabled, .thickness = .015f, .length = length, .lamps = lit ? 1u : 0u};
         else
             effects.ambientOcclusion = {
                 .enabled = enabled, .radius = .6f, .quality = gpu::OcclusionQuality::high};
@@ -81,6 +84,11 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples, 
     draw(false, "off");
     draw(true, "on");
     draw(false, "reset");
+    // The card is about a tenth of the height of the view away from the shadow that it casts.
+    if (shade == Shade::sun && samples == 1) {
+        draw(true, "reach", .14f);
+        draw(true, "short", .05f);
+    }
 }
 } // namespace
 
@@ -89,6 +97,7 @@ int main(int argc, char** argv) try {
     for (const auto shade : {Shade::ambient, Shade::sun})
         for (const auto samples : {1u, 4u})
             check(config, argv[2], samples, shade);
+    check(config, argv[2], 1, Shade::sun, true);
     check(config, argv[2], 1, Shade::lamp);
     return 0;
 } catch (const std::exception& error) {

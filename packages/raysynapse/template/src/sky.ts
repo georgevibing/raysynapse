@@ -28,7 +28,7 @@ export function paintSky({ sky, sun, light, clouds = 0 }: Look, width = 1024): S
       if (clouds > 0 && up > 0.01) {
         const far = 0.16 / (up + 0.12), u = dx * far, v = dz * far, bend = read(wisps, u * 0.7, v * 0.7) * 0.08, shape = read(heaps, u + bend, v - bend), edge = 0.86 - clouds * 0.62;
         const cover = step(edge, edge + 0.2, shape + (read(wisps, u * 3, v * 3) - 0.5) * 0.16) * step(0.01, 0.14, up);
-        // Thin parts let the sun through, and the side away from it is grey.
+        // Thin parts transmit the sun, and the side away from it is grey.
         const behind = step(edge, edge + 0.3, read(heaps, u + bend + to[0] * 0.012, v - bend + to[2] * 0.012)), lit = (1 - behind * 0.6) * (0.55 + 0.45 * near ** 3), base = mix(sky.horizon, sky.top, 0.35);
         const cloud: Three = [0, 1, 2].map((k) => base[k]! * (0.75 - behind * 0.2) + light[k]! * 0.17 * lit * (1 - clouds * 0.4)) as unknown as Three;
         colour = mix(colour, cloud, cover * 0.95);

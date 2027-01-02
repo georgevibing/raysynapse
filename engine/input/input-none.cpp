@@ -1,4 +1,4 @@
-// A computer without a layer of its own. The game posts its events.
+// Platforms without a backend. The application posts events itself.
 #include "backend.hpp"
 
 namespace engine::input::detail {

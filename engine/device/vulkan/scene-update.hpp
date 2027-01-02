@@ -13,12 +13,12 @@ class SceneUpdate {
     const passes::scene_data::Update update;
     detail::SkinUpload nextSkin;
     Buffer uploads, flushStaging, nextInstances;
-    passes::scene_data::Each<Buffer> next;         // Larger ones, for the streams that grow.
-    passes::scene_data::Each<VkDeviceSize> prefix; // What moves over into them.
-    passes::scene_data::Each<std::vector<VkBufferCopy>> packed; // The rows that wait in `uploads`.
+    passes::scene_data::Each<Buffer> next;         // Replacements for the streams that grow.
+    passes::scene_data::Each<VkDeviceSize> prefix; // Bytes to copy from the old buffers.
+    passes::scene_data::Each<std::vector<VkBufferCopy>> packed; // Regions staged in `uploads`.
     std::optional<TextureSet> nextTextures;
     render::FallbackMaps fallback;
-    std::vector<render::MaterialMaps> nextMaps; // None when every material binds what it did.
+    std::vector<render::MaterialMaps> nextMaps; // Empty if no material binding changed.
     std::vector<unsigned> dirtyMaterials;
     Geometry::Bindings nextOriginal;
     std::shared_ptr<LobeMaps> nextLobes;

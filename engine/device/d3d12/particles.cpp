@@ -33,7 +33,7 @@ struct ParticleBatch::State {
         }
     }
 
-    // Every list is a submission of its own.
+    // Every list is a separate submission.
     UINT64 send(auto&& record) {
         auto& frame = frames[next];
         context.wait(frame.fence);
@@ -45,7 +45,7 @@ struct ParticleBatch::State {
             EffectContext::Recorder recorder(*frame.list.Get(), gpu);
             record(recorder);
         } catch (...) {
-            frame.list->Close(); // An open one cannot start again.
+            frame.list->Close(); // An open list cannot be reset.
             throw;
         }
         frame.fence = context.submit(*frame.list.Get());
@@ -54,7 +54,7 @@ struct ParticleBatch::State {
         return frame.fence;
     }
 
-    // How many cells the programs can read there.
+    // Number of cells that the shaders can read.
     [[nodiscard]] UINT64 readable(const ParticleFlow& flow) const {
         if (!flow.buffer)
             throw std::invalid_argument("Particle flow requires a buffer");

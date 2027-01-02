@@ -97,6 +97,8 @@ b.mesh(kite, ink, glm::translate(glm::mat4(1), {-1.5f,0,0}));
 
 Supply tightly packed mips in descending size, one or more levels. The alpha of the ORM map scales the material's emission, so a glow can follow a pattern. Write 255 there for an even glow. A material without an ORM map glows evenly. See [asset preparation](../engine/assets/README.md) for image import.
 
+An anisotropic filter of 16 samples keeps maps sharp on surfaces that recede from the camera. Lower `q.anisotropy` if texture reads slow a weak device down. `pipeline.textureStats().anisotropy` is the value in use, because a device can allow fewer.
+
 ### Glass, cloth and brushed metal
 
 Glass, velvet, brushed metal and car paint are fields of the same material. A model brings them along. See [glass, cloth and car paint](surfaces.md).
@@ -125,6 +127,8 @@ engine::render::validateThinFeatures(scene);
 ### Material map replacements
 
 **Live map overrides are off** because the starter needs scene edits and the renderer refuses overrides on that path. There is no tier entry in `raster.hpp`. Enable `ENGINE_MATERIAL_MAPS` at build time and set `q.materialMaps = true;` in `prepared`. Use `pipeline.setMaterialMaps(maps);` with your own fixed scene. There is no Effects field. Keep `engine_stage_photometric(game)`, use [one profile](choose.md#one-profile-without-material-hooks) and omit render targets and lobes. Use ordinary imports for a game that edits its scene.
+
+A new set has to fit the [free GPU memory](memory.md#keep-memory-for-your-own-work) beside the old one. When it does not, `setMaterialMaps` throws with both sizes and the old maps stay.
 
 ### Repeat an imported assembly
 
@@ -164,7 +168,7 @@ Each copy has its own nodes and draws. Geometry, widths, baked light, materials 
 |---|---|
 | Nodes, draws, registered geometries | 65,536 each |
 | Materials | 16,384 |
-| Textures | 4,096, each up to 16,384 per axis and 512 MiB. Your device may have lower limits. BC7 needs base dimensions divisible by four and device support |
+| Textures | 4,096, each up to 16,384 per axis. Your device may have lower limits. BC7 needs base dimensions divisible by four and device support |
 | Vertices, stored indices | 16 million, 96 million |
 | Positions and UVs | finite, up to 10¹² in absolute value |
 

@@ -234,7 +234,7 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
 #ifdef REFLECT
         reflected*=reflectedVisibility;
 #ifdef LOBES
-        // The hit was traced for the coat, or for a base about as glossy that faces the same way.
+        // The hit was traced for the coat, or for a base with a similar roughness and direction.
         if(own && (s.lobe.coatMirror || coatRough<1.33*rough))
             reflected=lerp(reflected,reflectSpecular.rgb,
                            reflectSpecular.a*(s.lobe.coatMirror ? 1. : smoothstep(.99,.999,dot(n,s.n))));

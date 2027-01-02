@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Material lobes on a layered terrain in one pipeline and one pass (S6 final merge round). The
+// Material lobes on a layered terrain in one pipeline and one pass. The
 // terrain program binds its layers in bind group 2 (WebGPU) and the MAPS table (D3D12), where
 // the lobed program reads the scene-colour copy; both must hold the right one at each draw.
 // Four row spheres (stock, sheen, anisotropy, specular) stand on a layered terrain, with a thick

@@ -11,22 +11,22 @@ namespace raster {
 // Set true to reserve both profiles at startup and switch with Enter.
 inline constexpr bool switchQuality = false;
 inline constexpr engine::gpu::RasterProfile performance{1, 512}, fine{4, 2048};
-// Light that bounces off the scene, and less sky under cover, at Medium and High. It takes about 85 MB of
-// graphics memory at Medium. To save that and part of the download, set false here and remove
-// engine_stage_diffuse_grid from CMakeLists.txt. switchQuality turns it off too.
-// Read rendering.bounceLight after a scene draw. See docs/indirect-light.md.
+// Bounce light, and less sky light in covered places, at Medium and High. Takes about 85 MB of graphics memory at Medium.
+// To save that and part of the download, set false here and remove engine_stage_diffuse_grid from
+// CMakeLists.txt. switchQuality turns it off too. Read rendering.bounceLight after a scene draw. See
+// docs/indirect-light.md.
 inline constexpr bool bounceLight = true;
 inline bool bounces() { return bounceLight && !switchQuality && host::preset != host::Preset::low; }
 
-// What each host::Preset asks of the renderer: low, medium, high. Tune them for your game.
-// host::preset is the one in use.
-// The host also limits pixel count. See host/web/support.js and host/resolution.hpp.
+// Renderer settings of each host::Preset: low, medium, high. Tune them for the game. host::preset is the active
+// one. The host also limits the pixel count. See host/web/support.js and host/resolution.hpp.
 struct Level {
     unsigned shadowMap; // Pixels along a side. Levels with cascades read their pages instead.
-    float bloom;        // Glow around bright things. Zero skips the pass.
-    bool autoExposure;  // Meter the view and adapt like an eye. Off uses Lighting::exposure.
-    // Compensation for new content: run once at 0, then use
-    // pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). See docs/exposure.md.
+    float bloom;        // Strength of bloom from 0 to 1, as Finish::bloom of the pyramid filter. Zero skips the pass.
+    // Metered exposure with temporal adaptation. Off uses Lighting::exposure. Compensation for new content: run
+    // once at 0, then use pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). See
+    // docs/exposure.md.
+    bool autoExposure;
     // Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades
     // keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes, and
     // a level without cascades keeps the pages at 128 to give the memory back.
@@ -40,31 +40,31 @@ struct Level {
     // it, set fogTile to 16 for Medium or 8 for High.
     unsigned fogTile = 0;
     float fogExtinction = 0;
-    // Reflections on glossy surfaces, such as the robot's shell. They draw when a material in the
-    // scene is under the roughness cutoff of .5 and cost nothing otherwise. False turns them off.
-    // The yard's Paving has roughness .92: lower it to .3 for a wet floor.
-    // Read rendering.reflectionTechnique after a scene draw. See docs/reflections.md for limits.
+    // Reflections on glossy surfaces. They draw when a material in the scene is under the roughness cutoff of
+    // .5 and cost nothing otherwise. False turns them off. The Paving material of the yard has roughness .92:
+    // lower it to .3 for a wet floor. Read rendering.reflectionTechnique after a scene draw. See
+    // docs/reflections.md for limits.
     bool reflections = false;
-    // Darkens sky and bounce light in creases and under feet. Off by default to keep the frame
-    // short on small machines. To try it, end a level with {.enabled = true} (Medium) or {.enabled = true,
-    // .quality = engine::gpu::OcclusionQuality::high} (High). Off skips the pass and its
-    // buffers. Add engine_stage_ambient_occlusion(game) and OCCLUSION to each
-    // engine_stage_material in CMakeLists.txt. See docs/ambient-occlusion.md.
+    // Ambient occlusion of sky and bounce light. Off by default to limit the frame time on small machines. To
+    // enable it, end a level with {.enabled = true} (Medium) or {.enabled = true, .quality =
+    // engine::gpu::OcclusionQuality::high} (High). Off skips the pass and its buffers. Add
+    // engine_stage_ambient_occlusion(game) and OCCLUSION to each engine_stage_material in CMakeLists.txt. See
+    // docs/ambient-occlusion.md.
     engine::gpu::AmbientOcclusion occlusion{};
-    // How frames build up detail. native draws every pixel and keeps thin lines steady. percent67
-    // and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve.
-    // The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where
-    // that fits. Only the chosen level's history is in memory. See docs/lighting-motion.md.
+    // Temporal resolution. native renders every pixel and keeps thin lines stable. percent67 and percent50
+    // render a smaller scene and reconstruct the full image. off is the plain resolve. The history per view
+    // takes 16 bytes a pixel for output, and 80 for automatic where that fits. Only the history of the active
+    // level is in memory. See docs/lighting-motion.md.
     engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off;
     engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic;
-    // Fine shadows of the sun where things touch: feet, stones, folds. The shadow map is too coarse for them.
-    // Read rendering.contactShadows after a scene draw. See docs/contact-shadows.md.
+    // Screen-space contact shadows of the sun, for detail below the resolution of the shadow map. Read
+    // rendering.contactShadows after a scene draw. See docs/contact-shadows.md.
     bool contactShadows = false;
-    // Metres around the camera with sun shadows of what stands still, from two coarse maps beyond the
-    // cascades. They take two more pages. Zero ends them at `sunDistance`. See docs/sun-shadows.md.
+    // Static objects cast sun shadows up to this distance from the camera, in metres. Two coarse maps beyond the
+    // cascades hold them and take two more pages. Zero ends them at `sunDistance`. See docs/sun-shadows.md.
     float sunReach = 0;
-    // Shadows from rays, with the exact shape of what throws them. A card that cannot trace, and every browser,
-    // draws the maps and contact shadows above. Read rendering.rayShadows. See docs/ray-traced-shadows.md.
+    // Ray-traced shadows from the exact geometry. Adapters without ray tracing, and every browser, draw the
+    // shadow maps and contact shadows above. Read rendering.rayShadows. See docs/ray-traced-shadows.md.
     bool rayShadows = false;
 };
 using Scale = engine::gpu::TemporalScale;
@@ -74,8 +74,8 @@ using History = engine::gpu::TemporalHistory;
 // metres that sun shadows reach, and shadows from rays.
 inline constexpr Level levels[]{
     {512, 0, false, 0, 128},
-    {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320},
-    {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}};
+    {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320},
+    {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -84,7 +84,7 @@ inline unsigned sunPoolMiB() {
     return host::preset == host::Preset::high && cascades() ? engine::render::shadows::SUN_POOL_MIB : 0;
 }
 
-// The one sun map serves the levels without cascades.
+// Resolution of the single sun map for levels without cascades.
 inline unsigned sunMap() {
     unsigned side = 0;
     for (const auto& entry : levels)
@@ -99,7 +99,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 #ifdef GAME_UPSCALING
     q.upscale = engine::gpu::Upscale{}; // Prepared, off; the player's menu chooses the mode.
 #endif
-    q.focusBlur = true;  // Takes nothing until a camera has a lens.stop. See docs/game-optics.md.
+    q.focusBlur = true;  // No cost until a camera sets lens.stop. See docs/game-optics.md.
     q.temporalScale = level().detail;
     q.temporalHistory = level().history;
     q.bloomPyramid = level().bloom > 0;
@@ -113,7 +113,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.rayShadows = level().rayShadows;
     q.fogTile = level().fogTile;
 #ifdef GAME_NO_VIRTUAL_GEOMETRY
-    q.virtualGeometry = 0; // Turned off in CMakeLists.txt. The renderer's default draws detailed models from clusters.
+    q.virtualGeometry = 0; // Disabled in CMakeLists.txt. By default the renderer draws detailed models from clusters.
 #endif
     return q;
 }
@@ -124,8 +124,8 @@ inline bool wantsLobes(const engine::render::Scene& scene) {
     return !switchQuality &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
 }
-// True when light spreads below a surface of the scene, as in skin. Medium and High blur that light in the
-// picture and Low softens the edge of the shadow instead. See docs/skin.md.
+// True when a material in the scene has subsurface scattering, such as skin. Medium and High blur the scattered
+// light in screen space; Low softens the shadow edge instead. See docs/skin.md.
 inline bool wantsScatter(const engine::render::Scene& scene) {
     return wantsLobes(scene) &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.scatter > 0; });
@@ -137,9 +137,9 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky, c
     q.scatterBlur = wantsScatter(scene) && host::preset != host::Preset::low;
     return q;
 }
-// True when a model saved while the game runs brings the first lobed material or the first skin. The game then
-// starts the renderer again, as for a saved shader, so the lobes draw. Removing them later keeps
-// the scene copy until the next restart. For a pipeline made with prepared(), which holds every level.
+// True when a model saved while the game runs brings the first lobed or scattering material. The renderer is
+// then recreated, as for a saved shader, so that the lobes draw. Removing them later keeps the scene copy until
+// the next restart. For a pipeline made with prepared(), which holds every level.
 inline bool needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
     return (!pipeline.hasLobes() && wantsLobes(scene)) || (!pipeline.hasScatterBlur() && wantsScatter(scene));
 }
@@ -155,7 +155,7 @@ inline bool wantsReflections(const engine::render::Scene& scene) {
                return !m.unlit && (m.orm >= 0 || m.roughness < cutoff || coated);
            });
 }
-// Like needsLobes, for a material that a save has made glossy.
+// Like needsLobes, for a material that a save made glossy.
 inline bool needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
     return !pipeline.hasScreenReflections() && wantsReflections(scene);
 }
@@ -209,20 +209,19 @@ inline engine::gpu::Effects effects() {
     fx.ambientOcclusion = level().occlusion;
     fx.contactShadows.enabled = level().contactShadows;
     fx.rayShadows.enabled = level().rayShadows;
-    fx.scatterBlur = host::preset != host::Preset::low; // Low softens the edge of a shadow on skin instead.
+    fx.scatterBlur = host::preset != host::Preset::low; // Low softens the shadow edge on skin instead.
     return fx;
 }
-// Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
-// motion filter) compares the older Finish::coverageBloom on the local filter, with guarded history.
-// The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise
-// by under 2 codes (docs/finish.md#bloom-pyramid). The local filter keeps the level's strength.
-inline constexpr float pyramidBloom = .06f;
+// Bloom of every frame. The pyramid filter is stable for small moving highlights. Key 4 (the motion filter)
+// compares the older Finish::coverageBloom on the local filter, with guarded history. The pyramid spreads part
+// of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes
+// (docs/finish.md#bloom-pyramid). The local filter needs 2.5 times the strength for a similar glow.
+inline constexpr float localBloom = 2.5f;
 inline void bloom(engine::gpu::Effects& effects, bool motionFilter) {
     effects.finish.coverageBloom = effects.guardHistory = motionFilter;
-    if (level().bloom > 0 && !motionFilter) {
+    effects.finish.bloom = motionFilter ? std::min(1.f, level().bloom * localBloom) : level().bloom;
+    if (level().bloom > 0 && !motionFilter)
         effects.finish.bloomFilter = engine::gpu::BloomFilter::pyramid;
-        effects.finish.bloom = pyramidBloom;
-    }
 }
 inline engine::gpu::Lighting lighting(const host::World& world) {
     engine::gpu::Lighting light;
@@ -238,8 +237,8 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
     fx.center = player;
     fx.extent = 12;
     fx.bias = .01f;
-    // The sun's width in the shadow pages is penumbra over the side of the one sun map, whichever
-    // size that map has. Keep the width the last level's map gives.
+    // The width of the sun in the shadow pages is the penumbra over the resolution of the single sun map.
+    // Normalise to the map of the highest level so that every level has the same width.
     if (cascades())
         fx.penumbra *= float(pipeline.rasterProfile().shadowResolution) / float(levels[2].shadowMap);
     fx.indirect = fx.bounceRadius = 0;
@@ -251,7 +250,7 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
     fx.environmentScale = .6f;
     fx.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = level().bloom};
     bloom(fx, motionFilter);
-    // Mean metering at EV100 1.57 vs the authored -0.26 calls for +1.8 EV.
+    // +1.8 EV compensation brings mean metering (EV100 1.57) to the authored exposure (EV100 -0.26).
     fx.exposure = output.exposure(level().autoExposure, 1.8f);
     output.apply(pipeline);
     return fx;
@@ -280,7 +279,7 @@ struct Controls {
         } catch (const std::exception& error) {
             problem = error.what();
             host::preset = active;
-            select(pipeline); // Undo a change that stopped halfway. The old level keeps drawing.
+            select(pipeline); // Roll back a partial change. The previous level keeps drawing.
         }
     }
     void update(const host::Input& input, float seconds, engine::gpu::Pipeline& pipeline) {

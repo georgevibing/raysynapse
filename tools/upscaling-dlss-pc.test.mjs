@@ -159,7 +159,7 @@ test('runPreflight checks every prerequisite up front and reports each missing i
   assert.deepEqual(parseNvidiaDriverVersion('566.36'), { text: '566.36', tuple: [566, 36] });
   assert.deepEqual(parseNvidiaDriverVersion('32.0.15.6094'), { text: '560.94', tuple: [560, 94] });
 
-  // Missing everything at once reports EVERY missing requirement in one pass.
+  // Missing everything at once reports every missing requirement in one pass.
   const emptyRoot = join(work, 'fresh-checkout');
   mkdirSync(emptyRoot, { recursive: true });
   const badSdk = makeFakeSdk(join(work, 'old-sdk'), { slVersion: '2.1.0.0', dlssVersion: '2.5.0.0' });
@@ -548,7 +548,7 @@ function buildSyntheticPassingInput() {
     memorySoak,
     resolutionTimings: {
       '1440p': makeTiming('1440p', 2560, 1440, 420 * 1024 * 1024),
-      // 4K DXGI CurrentUsage legitimately exceeds 1 GiB without failing!
+      // 4K DXGI CurrentUsage legitimately exceeds 1 GiB without failing.
       '4k': makeTiming('4k', 3840, 2160, 1500 * 1024 * 1024),
     },
     outDir: 'out/dlss-pc/run-test',

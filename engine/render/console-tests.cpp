@@ -8,8 +8,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -116,16 +118,16 @@ void settings() {
 
     bool good = true;
     for (const auto& [line, answer] : std::vector<std::pair<std::string, std::string>>{
-             {"fog.densty 1", "Nothing is called \"fog.densty\". Did you mean \"fog.density\"?"},
-             {"qqqqqqq", "Nothing is called \"qqqqqqq\""},
-             {"fog.density thick", "\"thick\" is no number that fits"},
-             {"fog.density nan", "\"nan\" is no number that fits"},
+             {"fog.densty 1", "There is no setting or command \"fog.densty\". Did you mean \"fog.density\"?"},
+             {"qqqqqqq", "There is no setting or command \"qqqqqqq\""},
+             {"fog.density thick", "\"thick\" is not a valid number"},
+             {"fog.density nan", "\"nan\" is not a valid number"},
              {"fog.density 2", "2 is outside 0 to 1"},
              {"fog.density 1 2", "fog.density takes one value"},
-             {"crates 1.5", "\"1.5\" is no whole number that fits"},
+             {"crates 1.5", "\"1.5\" is not a valid whole number"},
              {"grass maybe", "Use on or off, not \"maybe\""},
-             {"weather snow", "\"snow\" is none of clear, rain"},
-             {"toggle crates", "\"crates\" is no switch"},
+             {"weather snow", "\"snow\" is not valid. Use one of: clear, rain"},
+             {"toggle crates", "\"crates\" is not an on/off setting"},
              {"spawn", "Say what"}}) {
         same(console.run(line, &good), answer);
         require(!good, "it says that this did not work");
@@ -199,7 +201,7 @@ void panel() {
     panel.press(Key::down);
     panel.type("sun.height 7\xC3\xA9\b\n");
     require(height == 7, "a letter of two bytes goes as one");
-    // Any key in any order and any picture is safe.
+    // Arbitrary key sequences and output sizes are safe.
     unsigned dice = 7;
     for (int i = 0; i < 20000; ++i) {
         dice = dice * 1664525 + 1013904223;
@@ -227,7 +229,9 @@ void time() {
     require(std::abs(time.seconds() - (.6 + 2. / 60)) < 1e-6, "all of it together");
     time.step(5), time.pause(false);
     require(std::abs(time.advance(.5f) - .1f) < 1e-6f, "it goes on, without the steps that were left");
-    for (const float bad : {-1.f, 101.f, NAN})
+    time.speed(1e6f); // Any finite scale is valid.
+    require(time.advance(.5f) == 5e5f && std::isfinite(time.advance(std::numeric_limits<float>::max())), "a large scale");
+    for (const float bad : {-1.f, INFINITY, NAN})
         try {
             time.speed(bad);
             require(false, "a speed that makes no sense must be refused");
@@ -236,14 +240,14 @@ void time() {
     Console console;
     addCommands(console, time);
     same(console.run("speed 2"), "speed is 2");
-    same(console.run("speed fast"), "speed needs a number from 0 to 100, not fast");
-    same(console.run("speed 2x"), "speed needs a number from 0 to 100, not 2x");
+    same(console.run("speed fast"), "speed needs a finite number from 0, not fast");
+    same(console.run("speed 2x"), "speed needs a finite number from 0, not 2x");
     same(console.run("step 3"), "3 frames");
     require(time.paused(), "step pauses");
-    same(console.run("step -1"), "step needs a whole number, not -1");
-    same(console.run("step 0"), "step needs a whole number, not 0");
-    same(console.run("pause"), "The game goes on");
-    same(console.run("pause"), "The game stands still. step moves it by one frame");
+    same(console.run("step -1"), "step needs a whole number from 1, not -1");
+    same(console.run("step 0"), "step needs a whole number from 1, not 0");
+    same(console.run("pause"), "The game is running");
+    same(console.run("pause"), "The game is paused. step advances it by one frame");
 }
 
 void history() {
@@ -288,7 +292,7 @@ void history() {
     const auto table = past.csv();
     require(table.starts_with("seconds,\"height\",\"rare\",notes\n") && table.find(",100,100,\"Jump 100\"\n") != std::string::npos && table.find(",101,,\n") != std::string::npos, "as a table");
 
-    // Every kind of shape comes back as it was.
+    // Every kind of shape is restored exactly.
     DebugHistory exact;
     DebugDraw all;
     all.sphere({1, 2, 3}, .7f, {.fill = .3f}).box({0, 0, 0}, {1, 2, 3}, glm::mat4(1), {.color = {1, 0, 0, .5f}, .width = 3, .depth = DebugDepth::always});
@@ -307,7 +311,28 @@ void history() {
         next += next < wanted.size() && record == wanted[next];
     require(wanted.size() > 200 && next == wanted.size(), "each shape is as it was");
 
-    // Many shapes that all change fill the memory, and all of it comes back.
+    // Channels beyond 256 and long notes are kept whole.
+    DebugHistory many;
+    DebugDraw rich;
+    for (int i = 0; i < 300; ++i)
+        (void)rich.channel("channel " + std::to_string(i));
+    rich.line({1, 2, 3}, {2, 3, 3}, {.channel = rich.channel("channel 299")});
+    std::vector<DebugRecord> single, with, without;
+    (void)rich.build(camera, 360, single);
+    const auto report = std::string(300, 'x') + " end";
+    many.note(report);
+    (void)many.show(rich, 1, {640, 360});
+    rich.clear();
+    (void)many.show(rich, 2, {640, 360});
+    many.look(-1);
+    auto& old = many.show(rich, 2, {640, 360});
+    (void)old.build(camera, 360, with);
+    require(old.show(old.channel("channel 299"), false), "the channel is known");
+    (void)old.build(camera, 360, without);
+    require(single.size() == 1 && std::ranges::count(with, single[0]) == 1 && std::ranges::count(without, single[0]) == 0, "a shape keeps its channel");
+    require(many.text().ends_with("\n" + report) && many.csv().find(report) != std::string::npos, "a long note is complete");
+
+    // Many shapes that all change exhaust the memory limit. The remaining frames are restored exactly.
     DebugHistory full(1000, 1 << 20);
     for (int i = 0; i < 60; ++i) {
         draws.frame(.1f);
@@ -321,8 +346,9 @@ void history() {
     for (int i = 1; i < 59; ++i) {
         full.look(-1);
         const auto words = full.text();
-        const auto at = words.find("shapes are from ");
-        gaps.push_back(at == std::string::npos ? 0 : std::strtod(words.c_str() + at + 16, nullptr));
+        constexpr std::string_view before = "Shapes from ";
+        const auto at = words.find(before);
+        gaps.push_back(at == std::string::npos ? 0 : std::strtod(words.c_str() + at + before.size(), nullptr));
     }
     require(std::ranges::count(gaps, 0.) > 25 && *std::max_element(gaps.begin(), gaps.begin() + 8) == 0 && *std::ranges::max_element(gaps) <= 6, "the newest have all, and no gap is long");
     full.now();
@@ -336,8 +362,9 @@ void history() {
     addCommands(console, full, time);
     require(console.run("back 10").starts_with("10.00 s ago") && time.paused(), "back pauses");
     require(console.run("forward 4").starts_with("6.00 s ago"), "forward");
-    same(console.run("back up"), "This needs a number of frames, not up");
-    same(console.run("now"), "The game goes on");
+    same(console.run("back up"), "back needs a whole number of frames from 1, not up");
+    same(console.run("forward 0"), "forward needs a whole number of frames from 1, not 0");
+    same(console.run("now"), "The game is running");
     require(!time.paused() && !full.looking(), "it goes on");
 }
 } // namespace

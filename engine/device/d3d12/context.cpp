@@ -18,7 +18,7 @@
 
 namespace engine::gpu::d3d12 {
 
-// Objects end on any thread, and some after the context.
+// Resources are released on any thread and can outlive the context.
 struct FollowedMemory {
     std::mutex mutex;
     render::detail::MemoryBook book;
@@ -31,11 +31,11 @@ struct Reason {
     const char *name, *meaning;
 };
 constexpr Reason REASONS[]{
-    {DXGI_ERROR_DEVICE_HUNG, "DXGI_ERROR_DEVICE_HUNG", "one piece of work took longer than Windows allows, or used memory that it must not"},
-    {DXGI_ERROR_DEVICE_REMOVED, "DXGI_ERROR_DEVICE_REMOVED", "it was taken away, by a new driver, by Windows or by the computer"},
-    {DXGI_ERROR_DEVICE_RESET, "DXGI_ERROR_DEVICE_RESET", "a wrong command made it start again"},
-    {DXGI_ERROR_DRIVER_INTERNAL_ERROR, "DXGI_ERROR_DRIVER_INTERNAL_ERROR", "its driver failed. A newer one may help"},
-    {DXGI_ERROR_INVALID_CALL, "DXGI_ERROR_INVALID_CALL", "it got a call that is not allowed. Start with Config::debug to see which"},
+    {DXGI_ERROR_DEVICE_HUNG, "DXGI_ERROR_DEVICE_HUNG", "a GPU command took longer than Windows allows, or accessed memory outside its resources"},
+    {DXGI_ERROR_DEVICE_REMOVED, "DXGI_ERROR_DEVICE_REMOVED", "Windows removed it, for example after a driver update or a hardware change"},
+    {DXGI_ERROR_DEVICE_RESET, "DXGI_ERROR_DEVICE_RESET", "an invalid GPU command caused a reset"},
+    {DXGI_ERROR_DRIVER_INTERNAL_ERROR, "DXGI_ERROR_DRIVER_INTERNAL_ERROR", "the driver failed. A newer driver may help"},
+    {DXGI_ERROR_INVALID_CALL, "DXGI_ERROR_INVALID_CALL", "the application made an invalid call. Set Config::debug to find it"},
 };
 bool stopped(HRESULT result) {
     return result == DXGI_ERROR_DEVICE_HUNG || result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET ||
@@ -48,7 +48,7 @@ std::string utf8(const wchar_t* text) {
         out.pop_back();
     return out;
 }
-// Those that exist now, so that a failed call can ask them for the reason.
+// Live contexts, so that a failed call can look up the reason for a device loss.
 struct Living {
     std::mutex mutex;
     std::vector<const Context*> all;
@@ -91,7 +91,7 @@ void PassMarks::create(ID3D12Device5& device) {
         !(writes.WriteBufferImmediateSupportFlags & D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT) ||
         FAILED(device.CheckFeatureSupport(D3D12_FEATURE_EXISTING_HEAPS, &heaps, sizeof(heaps))) || !heaps.Supported)
         return;
-    // A heap has whole steps of 64 kB.
+    // Heap sizes are multiples of 64 KiB.
     constexpr UINT64 STEP = 65536, BYTES = (UINT64(SLOTS) * PASSES * 2 * sizeof(UINT) + STEP - 1) / STEP * STEP;
     memory.reset(VirtualAlloc(nullptr, SIZE_T(BYTES), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     const auto desc = bufferDesc(BYTES, D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER);
@@ -130,7 +130,7 @@ void PassMarks::end(List& list, UINT pass) {
 void PassMarks::tell(gpu::LostDevice& about) const {
     if (!ready())
         return;
-    // The oldest submission with a pass that has not ended.
+    // The oldest submission with an unfinished pass.
     const auto read = [&](UINT place) {
         UINT value = 0;
         std::memcpy(&value, static_cast<const std::byte*>(memory.get()) + place * sizeof(UINT), sizeof(value));
@@ -160,9 +160,9 @@ std::optional<gpu::LostDevice> Context::lost() const {
     gpu::LostDevice about{.adapter = name};
     const auto* const known = std::ranges::find(REASONS, result, &Reason::code);
     about.reason = known != std::end(REASONS) ? known->name : std::format("0x{:08X}", static_cast<unsigned>(result));
-    about.meaning = known != std::end(REASONS) ? known->meaning : "it gave no reason that is known";
+    about.meaning = known != std::end(REASONS) ? known->meaning : "the reported code is unknown";
     marks.tell(about);
-    // Which memory a shader used wrongly. Recorded with Config::debug.
+    // The page fault record of DRED. Enabled with Config::debug.
     ComPtr<ID3D12DeviceRemovedExtendedData> data;
     D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
     if (SUCCEEDED(gpu.As(&data)) && SUCCEEDED(data->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA) {
@@ -171,7 +171,7 @@ std::optional<gpu::LostDevice> Context::lost() const {
                 about.memory.push_back((node->ObjectNameW ? utf8(node->ObjectNameW) : node->ObjectNameA ? node->ObjectNameA : "without a name") + std::string(when));
         };
         collect(fault.pHeadExistingAllocationNode, "");
-        collect(fault.pHeadRecentFreedAllocationNode, " (no longer there)");
+        collect(fault.pHeadRecentFreedAllocationNode, " (released)");
         if (about.memory.empty())
             about.memory.push_back("nothing");
         about.memory.push_back(std::format("0x{:X}", fault.PageFaultVA));
@@ -203,7 +203,7 @@ void Descriptors::create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, 
     size = count;
 }
 
-// Command lists and mapped memory of Context::ahead. An item serves again once `serial` has finished.
+// Command lists and upload memory of Context::ahead. An item is reused once `serial` has completed.
 struct Context::Ahead {
     static constexpr UINT64 PAGE = 256ull << 10, MOST = 1ull << 20, KEPT = 4ull << 20;
     static constexpr unsigned CHANGES = 64;
@@ -220,10 +220,10 @@ struct Context::Ahead {
     std::optional<Batch> open;
     std::vector<Batch> batches;
     std::vector<Page> pages;
-    UINT64 bytes = 0;     // Of the changes that wait.
+    UINT64 bytes = 0;     // Of the pending changes.
     unsigned changes = 0;
 
-    // Keep a few pages. A large change gives its memory back as soon as it can.
+    // Keeps a few pages for reuse. Oversized pages are released as soon as they are free.
     void trim(UINT64 finished) {
         UINT64 held = 0;
         std::erase_if(pages, [&](const Page& page) {
@@ -276,14 +276,14 @@ Context::Context(const Choice& choice) {
         if (title.empty())
             throw std::runtime_error("Invalid DXGI adapter name");
         const HRESULT made = D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&gpu));
-        // Windows gives a program one device for each card. The next card would not be the one that the game had.
+        // D3D12 has one device per adapter in a process. Do not fall through to another adapter after a device loss.
         if (made == DXGI_ERROR_DEVICE_REMOVED || made == DXGI_ERROR_DEVICE_HUNG || made == DXGI_ERROR_DEVICE_RESET)
             throw std::runtime_error(std::format("{} has stopped, and this program still holds its lost device (0x{:08X}). Destroy every Pipeline of the lost device first",
                                                  title, static_cast<unsigned>(made)));
         if (FAILED(made)) {
-            // A busy card can refuse. Another one is slower and draws a slightly different picture.
+            // Device creation can fail temporarily. The fallback adapter can differ in speed and in its image.
             render::writeLog(render::LogLevel::warning, "gpu",
-                             std::format("{} did not start Direct3D 12 (0x{:08X}). Looking for another graphics card.", title, static_cast<unsigned>(made)));
+                             std::format("{} could not create a Direct3D 12 device (0x{:08X}). Trying the next adapter.", title, static_cast<unsigned>(made)));
             continue;
         }
         D3D12_FEATURE_DATA_SHADER_MODEL shaders{D3D_SHADER_MODEL_6_5};
@@ -296,14 +296,18 @@ Context::Context(const Choice& choice) {
         raytracing =
             SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
             options.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
-        D3D12_FEATURE_DATA_D3D12_OPTIONS7 newer{}; // Windows that knows them knows the flag.
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 newer{}; // The query succeeds only where D3D12_HEAP_FLAG_CREATE_NOT_ZEROED exists.
         notZeroed = SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &newer, sizeof(newer)));
+        largestBuffer = std::clamp(UINT64(double(desc.DedicatedVideoMemory) * D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_B_TERM),
+                                   UINT64(D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM) << 20,
+                                   UINT64(D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM) << 20);
+        reserved = UINT64(choice.reservedMiB) << 20;
         adapter = std::move(candidate);
         name = title;
         break;
     }
     if (!adapter)
-        throw std::runtime_error(choice.software ? "The software adapter of this Windows has no Shader Model 6.5"
+        throw std::runtime_error(choice.software ? "The Windows software adapter does not support Shader Model 6.5. Use a newer version of Windows"
                                                  : "A hardware Direct3D 12 adapter with Shader Model 6.5 is required");
     if (validate) {
         check(gpu.As(&info), "Query D3D12 validation messages");
@@ -322,8 +326,7 @@ Context::Context(const Choice& choice) {
               canTear;
     D3D12_COMMAND_QUEUE_DESC desc{};
     desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    // The processor translates a program where it is drawn first, which takes minutes for the largest ones. Windows would
-    // take the device away meanwhile. A graphics card keeps the limit: it guards the desktop.
+    // WARP compiles a shader at its first draw, which can exceed the GPU timeout. Hardware adapters keep the timeout.
     software = choice.software;
     if (software)
         desc.Flags = D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT;
@@ -346,7 +349,7 @@ Context::~Context() {
     }
     try {
         if (FAILED(gpu->GetDeviceRemovedReason()))
-            (void)messages(); // There is nothing to wait for, and the game has heard why.
+            (void)messages(); // The fence of a removed device is unusable, and the loss has already been reported.
         else
             wait(submitted), diagnostics();
         for (const auto& [text, times] : heard)
@@ -356,8 +359,8 @@ Context::~Context() {
         render::writeLog(render::LogLevel::error, "gpu", e.what());
     }
     stopVendors();
-    // A queue ends its work before it goes. The software adapter still has some after its device was removed, so the queue
-    // goes before what its commands use: the marks, and the copies of scene edits.
+    // Releasing the queue waits for its work, which WARP continues after a device removal. Release it before the
+    // resources that its commands use: the marks and the copies of scene edits.
     queue.Reset();
 }
 
@@ -386,7 +389,7 @@ UINT64 Context::submit(List& list) {
 
 UINT64 Context::send(List* list) {
     if (!queue)
-        wait(0); // It went with its device, and this says so.
+        wait(0); // The queue was released after a device loss. This throws the reason.
     std::array<ID3D12CommandList*, 2> lists{};
     UINT count = 0;
     const bool waiting = copies && copies->open;
@@ -402,7 +405,7 @@ UINT64 Context::send(List* list) {
     ++submitted;
     if (waiting) {
         copies->open->serial = submitted;
-        copies->batches.push_back(std::move(*copies->open)); // ahead() has made room.
+        copies->batches.push_back(std::move(*copies->open)); // ahead() reserved the capacity.
         copies->open.reset();
     }
     if (copies) {
@@ -418,7 +421,7 @@ List& Context::ahead() {
     auto& held = *copies;
     if (held.open)
         return *held.open->list.Get();
-    wait(0); // Only asks whether the graphics card still works.
+    wait(0); // Checks the device without waiting.
     held.batches.reserve(held.batches.size() + 1);
     Ahead::Batch next;
     const auto done = std::ranges::find_if(held.batches, [&](const auto& batch) { return finished(batch.serial); });
@@ -473,7 +476,7 @@ UINT64 Context::flush() {
 }
 
 void Context::forget() noexcept {
-    // The refused change has destroyed some of what its commands name, so the list cannot be closed any more.
+    // The failed change released resources that the list references, so the list cannot be closed.
     if (copies)
         copies->open.reset();
 }
@@ -490,7 +493,7 @@ void Context::wait(UINT64 serial) {
         (void)messages();
         if (auto about = lost())
             throw gpu::DeviceLost(std::move(*about));
-        throw std::runtime_error("The graphics card stopped without a reason");
+        throw std::runtime_error("The graphics device was lost, and the driver gave no reason");
     }
 }
 
@@ -503,7 +506,7 @@ void Context::end() {
     try {
         drain();
     } catch (const gpu::DeviceLost&) {
-        if (!vendorOwner) // Its own end needs the queue.
+        if (!vendorOwner) // The vendor session still needs the queue.
             queue.Reset();
         throw;
     }
@@ -528,7 +531,7 @@ std::string Context::messages() {
         auto text = std::format("D3D12 [{}] {}", static_cast<unsigned>(msg->ID), msg->pDescription);
         if (bad && error.empty())
             error = text;
-        // Many come in every frame. The first one is told, and the count at the end.
+        // Messages can repeat every frame. Log the first one and report the count at the end.
         if (const auto known = heard.find(text); known != heard.end()) {
             ++known->second;
             continue;
@@ -552,11 +555,18 @@ UINT64 Context::allocated() const {
                : 0;
 }
 
+std::optional<Context::LocalMemory> Context::localMemory() const noexcept {
+    DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
+    if (FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage)) || !usage.Budget)
+        return std::nullopt;
+    return LocalMemory{usage.Budget, usage.CurrentUsage + reserved};
+}
+
 Resource Context::create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
                          std::wstring_view label, const D3D12_CLEAR_VALUE* clear, NewMemory holds) const {
     auto result = tryCreate(desc, state, heap, label, clear, holds);
     if (!result)
-        throw NoMemory("The graphics card has no memory left for: " + utf8(std::wstring(label).c_str()));
+        throw NoMemory("The GPU has no memory left for: " + utf8(std::wstring(label).c_str()));
     return result;
 }
 
@@ -588,10 +598,10 @@ Resource Context::tryCreate(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STAT
     return result;
 }
 
-// ---- What lies in memory ----
+// ---- Memory report ----
 
 namespace {
-// An object keeps this as private data and lets it go when it ends itself.
+// Private data whose release marks the destruction of its object.
 class Leaving final : public IUnknown {
   public:
     Leaving(std::shared_ptr<FollowedMemory> owner, std::size_t place, UINT64 bytes) : owner(std::move(owner)), place(place), bytes(bytes) {}
@@ -641,7 +651,7 @@ void Context::follow(ID3D12Object& object, std::string label, render::MemoryKind
         followed->book.remove(place, bytes);
         throw;
     }
-    (void)object.SetPrivateDataInterface(LEAVING, leaving.Get()); // When it fails, the entry leaves at once.
+    (void)object.SetPrivateDataInterface(LEAVING, leaving.Get()); // On failure the entry is removed immediately.
 }
 render::MemoryReport Context::memory() const {
     render::MemoryReport report;

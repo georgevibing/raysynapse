@@ -17,11 +17,11 @@ export function fileName(title) {
   return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('').slice(0, 48) || 'Game';
 }
 
-// The Windows program a build wrote into its player folder. A project made before the
-// program was called playtest.exe still builds game.exe.
+// The Windows program in a player folder. Projects made with an older starter build game.exe
+// instead of playtest.exe.
 export const builtProgram = (player) => ['playtest.exe', 'game.exe'].map((name) => join(player, name)).find((file) => existsSync(file)) ?? join(player, 'playtest.exe');
-// Windows starts its Game Bar for a program with this name. On the test computer the window
-// then stopped for up to 12 seconds right after it opened, in about every second start.
+// Windows starts the Game Bar for a program with this name, which can block the window for
+// several seconds after it opens.
 export const knownToWindows = (name) => name.toLowerCase() === 'game';
 
 // Names of the DLLs a 64-bit Windows program loads at startup.
@@ -95,7 +95,7 @@ function replace(folder, file, top, fill) {
       renameSync(folder, pending); // The archive is open in another program. Keep folder and archive a pair.
       throw error;
     }
-    moved = false; // Both outputs installed. The old generated folder can go.
+    moved = false; // Both outputs are in place, so the old folder can be deleted.
   } catch (error) {
     if (moved) {
       try {
@@ -111,8 +111,8 @@ function replace(folder, file, top, fill) {
   }
 }
 
-// What RaySynapse builds into every game, and where each licence is on this computer.
-// build is the folder the player was built in.
+// The code that RaySynapse builds into a game, and where each licence is on this computer.
+// at.build is the folder the player was built in.
 const PARTS = [
   { name: 'RaySynapse renderer', terms: 'MIT', file: 'RaySynapse.txt', from: (at) => join(at.renderer, 'LICENSE'), see: 'https://github.com/georgevibing/raysynapse/blob/main/LICENSE' },
   { name: 'GLM', terms: 'MIT', file: 'GLM.txt', from: (at) => join(at.fetched('glm'), 'copying.txt'), see: 'https://github.com/g-truc/glm/blob/master/copying.txt' },
@@ -120,7 +120,7 @@ const PARTS = [
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt',
     absent: (at) => /^ENGINE_BUILD_TEXT:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache), from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
-  // Only a build with the shaper fetches these two.
+  // Fetched only by a build with text shaping.
   { name: 'HarfBuzz', terms: 'Old MIT', file: 'HarfBuzz.txt', absent: (at) => !existsSync(at.fetched('harfbuzz')), from: (at) => join(at.fetched('harfbuzz'), 'COPYING'),
     see: 'https://github.com/harfbuzz/harfbuzz/blob/main/COPYING' },
   { name: 'SheenBidi', terms: 'Apache-2.0', file: 'SheenBidi.txt', absent: (at) => !existsSync(at.fetched('sheenbidi')), from: (at) => join(at.fetched('sheenbidi'), 'LICENSE'),
@@ -136,7 +136,7 @@ const PARTS = [
   // Its changed sources are part of the navigation module.
   { name: 'Recast Navigation, changed', terms: 'Zlib', file: 'Recast.txt', absent: (at) => !['engine/navigation', 'renderer/navigation'].some((folder) => existsSync(join(at.build, folder))),
     from: (at) => join(at.renderer, 'engine/navigation/recast/License.txt'), see: 'https://github.com/recastnavigation/recastnavigation/blob/main/License.txt' },
-  // The two sound readers end with their licences. A build without the sound module has neither.
+  // The sources of both decoders end with their licences. A build without the sound module has neither.
   ...[['stb_vorbis', 'MIT or public domain', 'stb_vorbis.c', /This software is available under 2 licenses/, 'https://github.com/nothings/stb/blob/master/LICENSE'],
     ['dr_mp3', 'MIT-0 or public domain', 'dr_mp3.h', /This software is available as a choice of the following licenses/, 'https://github.com/mackron/dr_libs/blob/master/LICENSE']]
     .map(([name, terms, source, cut, see]) => ({ name, terms, file: `${name}.txt`, cut, see,
@@ -146,10 +146,10 @@ const PARTS = [
     absent: (at) => !['engine/sound', 'renderer/sound'].some((folder) => existsSync(join(at.build, folder))),
     from: (at) => join(at.renderer, 'engine/sound/third-party/LICENSE.txt'), cut: /headphones\.inc, made from the SADIE II database/,
     see: 'https://www.york.ac.uk/sadie-project/database.html' },
-  { name: 'Recordings that the reader of mouth shapes learned from', terms: 'CC BY 4.0 and CC0 1.0', file: 'speech.txt',
+  { name: 'Speech recordings used to train the mouth shape reader', terms: 'CC BY 4.0 and CC0 1.0', file: 'speech.txt',
     absent: (at) => !['engine/sound', 'renderer/sound'].some((folder) => existsSync(join(at.build, folder))),
     from: (at) => join(at.renderer, 'engine/sound/third-party/speech.txt'), see: 'https://github.com/georgevibing/raysynapse/blob/main/NOTICES.md#speech' },
-  // The transcoder is optional. A build that says it is off has no Basis Universal code in it.
+  // The transcoder is optional. With ENGINE_BASIS_TRANSCODER off the build has no Basis Universal code.
   { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
     absent: (at) => /^ENGINE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache),
     from: (at) => [join(at.build, 'engine/device/basis-v1_50_0_2/LICENSE'), join(at.build, 'renderer/device/basis-v1_50_0_2/LICENSE')].find((file) => existsSync(file)),
@@ -172,7 +172,7 @@ const PARTS = [
       return [port, ...readdirSync(port, { withFileTypes: true }).filter((item) => item.isDirectory()).map((item) => join(port, item.name))]
         .flatMap((folder) => [join(folder, 'webgpu_cpp/LICENSE'), join(folder, 'LICENSE')]).find((file) => existsSync(file));
     },
-    // Some releases split Dawn's notice from Emscripten's bindings.
+    // Some releases of the port have separate licence files for Dawn and for the bindings of Emscripten.
     companion: (file) => basename(dirname(file)) === 'webgpu_cpp' ? resolve(dirname(file), '../webgpu/src/LICENSE') : null,
     see: 'https://dawn.googlesource.com/dawn/+/refs/heads/main/LICENSE' },
 ];
@@ -216,7 +216,7 @@ export function writeNotices(folder, { project, title, web, renderer = resolve(i
     lines.push(`${part.name}. ${part.terms}. ${text ? part.file : `Its text was not found on this computer. Copy it from ${part.see}`}`);
   }
   if (!web) lines.push('Microsoft C++ runtime, linked into the program. Covered by the licence of the Visual Studio that built it.');
-  // The fonts are the project's. Whatever licence text sits beside them goes along.
+  // Fonts belong to the project. Licence texts in the same folder are copied with them.
   const fonts = join(project, 'fonts');
   const texts = existsSync(fonts) ? readdirSync(fonts).filter((name) => /\.(?:txt|md)$|^(?:LICEN[CS]E|COPYING|OFL)/i.test(name)).sort() : [];
   for (const name of texts) {
@@ -232,8 +232,8 @@ export function writeNotices(folder, { project, title, web, renderer = resolve(i
   return missing;
 }
 
-// Every file a page names beside itself: scripts and links in the HTML, and the modules and
-// downloads of its scripts. One missing file is a page that never starts.
+// The files that a page loads from its own folder: scripts and links in the HTML, and the modules
+// and downloads of its scripts. The game does not start if one of them is missing.
 function named(player, files) {
   const found = new Map([['index.html', ''], ['game.js', ''], ['game.wasm', '']]);
   // A link to another page or to a download is not something the page loads.
@@ -273,16 +273,16 @@ function checkPackTranscoderParity(project, web) {
   }
 }
 
-// The optional portable shader payload is fetched beside the browser player,
-// outside game.data. Share this exact copy rule with the documentation site.
+// The optional portable shader payload is stored beside the browser player,
+// outside game.data. The documentation site uses the same function.
 export function copyUpscalingShaders(player, folder, { required = false } = {}) {
   const source = join(player, 'upscaling'), destination = join(folder, 'upscaling');
   const cache = join(dirname(player), 'CMakeCache.txt');
   const settings = existsSync(cache) ? readFileSync(cache, 'utf8') : '';
   const scripts = readdirSync(player, { withFileTypes: true }).filter((entry) => entry.isFile() && /\.m?js$/.test(entry.name))
     .map((entry) => readFileSync(join(player, entry.name), 'utf8'));
-  // An ON -> OFF rebuild can leave the old optional folder. The compiled loader
-  // still wins if the cache was changed without completing that rebuild.
+  // A rebuild with the option turned off can leave the old folder behind. If the cache was
+  // changed but the rebuild did not finish, the compiled loader still needs the files.
   required ||= (existsSync(source) && !/^GAME_UPSCALING:BOOL=(?:OFF|0|FALSE|NO)$/im.test(settings)) || /^GAME_UPSCALING:BOOL=(?:ON|1|TRUE|YES)$/im.test(settings) ||
     scripts.some((text) => text.includes('upscaling/shaders.json'));
   if (!required) {
@@ -291,10 +291,10 @@ export function copyUpscalingShaders(player, folder, { required = false } = {}) 
   }
   const fail = (file, message) => { throw coded(Error(`${file}: ${message}. Rebuild the optional upscaling programs before packaging. The last package was kept.`),
     'RS-PACKAGE-MISSING', { stage: 'package', file }); };
-  if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) fail(source, 'expected the portable shader folder without a link');
+  if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) fail(source, 'expected a folder with the portable shaders, not a file or a link');
   for (const name of ['shaders.json', 'NOTICE.txt']) {
     const file = join(source, name), info = lstatSync(file, { throwIfNoEntry: false });
-    if (!info?.isFile()) fail(file, 'expected a regular file without a link');
+    if (!info?.isFile()) fail(file, 'expected a regular file, not a folder or a link');
     if (info.size > 32 * 1024 * 1024) fail(file, 'portable shader payload exceeds 32 MiB');
   }
   const shaderFile = join(source, 'shaders.json'), notice = readFileSync(join(source, 'NOTICE.txt'), 'utf8');
@@ -365,7 +365,7 @@ export function packageWeb(project, title) {
   checkDestination(join(dist, 'web'));
   const files = readdirSync(player, { withFileTypes: true }).filter((item) => item.isFile() && !/\.dll$/i.test(item.name) && !isUpscaleRuntimePath(item.name)).map((item) => item.name);
   if (!files.includes('index.html')) throw coded(Error(`${join(player, 'index.html')} is missing. Build the browser player first.`), 'RS-PACKAGE-MISSING', { stage: 'package', file: join(player, 'index.html') });
-  // A package without one of these uploads fine and then shows a page that never starts.
+  // A package without one of these files can be uploaded, but its game never starts.
   for (const [needed, by] of named(player, files))
     if (!files.includes(needed))
       throw coded(Error(`${join(player, needed)} is missing${by ? `, and ${by} loads it` : ''}. The game cannot start without it.\n` +
@@ -380,7 +380,7 @@ export function packageWeb(project, title) {
   replace(join(dist, 'web'), file, '', (folder) => { // index.html at the top of the archive, as itch.io expects.
     for (const file of files) cpSync(join(player, file), join(folder, file));
     copyUpscalingShaders(player, folder);
-    // The detail that streams. Everything else in content/ is in game.data.
+    // Detail that is streamed while the game runs. Everything else in content/ is in game.data.
     const models = join(player, 'content/models');
     for (const file of existsSync(models) ? readdirSync(models).filter((name) => name.endsWith('.pages')) : [])
       cpSync(join(models, file), join(folder, 'content/models', file));
@@ -392,7 +392,7 @@ export function packageWeb(project, title) {
 export const describe = (result) => `${megabytes(result.bytes)} in ${result.folder}\n  Archive ${result.archive}` +
   (result.unlisted?.length ? `\n  No licence text on this computer for ${result.unlisted.join(', ')}. licenses/NOTICES.txt says where to copy each from.` : '');
 
-// Answer a request for a file or for one part of it. A game reads the detail of a model that streams in parts.
+// Answers a request for a file or for a byte range of it. Streamed model detail is read in ranges.
 export function sendPart(file, request, reply, headers) {
   const { size } = statSync(file), [, first, end] = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '') ?? [];
   const start = Number(first ?? 0), last = Math.min(size - 1, end ? Number(end) : size - 1), part = first !== undefined && start <= last;
@@ -402,8 +402,8 @@ export function sendPart(file, request, reply, headers) {
   createReadStream(file, part ? { start, end: last } : {}).on('error', () => reply.destroy()).pipe(reply);
 }
 
-// Serve a folder under /<prefix>/ the way a plain static host does. Only the three types a
-// browser insists on are named. Everything else is sent as bytes.
+// Serves a folder under /<prefix>/ as a static host does. Only the three types that browsers
+// require are declared. Everything else is sent as application/octet-stream.
 export function serveFolder(folder, prefix, port) {
   const root = resolve(folder), base = `/${prefix}/`;
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm' };

@@ -5,12 +5,13 @@
 
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 
 namespace {
 using namespace engine::sound;
 Mixer* sounds;
-Voice hum;
+Voice hum, deep;
 
 std::vector<std::byte> wav(std::uint32_t frames, double hertz) {
     std::vector<std::byte> out(44 + frames * 2);
@@ -47,6 +48,29 @@ EMSCRIPTEN_KEEPALIVE void restart() { sounds->restart(); }
 EMSCRIPTEN_KEEPALIVE void place(float right, float front) { sounds->move(hum, {right, 0, -front}); }
 EMSCRIPTEN_KEEPALIVE void headphones(int on) { sounds->headphones(on ? Headphones::on : Headphones::automatic); }
 EMSCRIPTEN_KEEPALIVE int humming() { return sounds->playing(hum); }
+// More held groups than the mixer has room for at first, so its tables grow on the audio thread.
+EMSCRIPTEN_KEEPALIVE void hold(int count) {
+    for (int i = 0; i < count; ++i)
+        sounds->hold(sounds->group("held " + std::to_string(i)), .1f);
+}
+// The same tone in the last of these groups.
+EMSCRIPTEN_KEEPALIVE void last(int count) {
+    if (count)
+        deep = sounds->play("hum", {.loop = true, .group = sounds->group("held " + std::to_string(count - 1))});
+    else
+        sounds->stop(deep);
+}
+// What a mixer with so many streams says, or nothing when it starts.
+EMSCRIPTEN_KEEPALIVE const char* refusal(int streams) {
+    static std::string text;
+    text.clear();
+    try {
+        const Mixer mixer(Config{.streams = std::uint32_t(streams)});
+    } catch (const std::invalid_argument& error) {
+        text = error.what();
+    }
+    return text.c_str();
+}
 EMSCRIPTEN_KEEPALIVE void freeze() { emscripten_pause_main_loop(); }
 EMSCRIPTEN_KEEPALIVE void go() { emscripten_resume_main_loop(); }
 }

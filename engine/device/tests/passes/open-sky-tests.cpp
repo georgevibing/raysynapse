@@ -132,7 +132,7 @@ struct Player {
         const auto recorder = frame(view);
         return gpu.fills - fills == std::ptrdiff_t(recorder.work.size()) - count(recorder, "zero");
     }
-    // The list never runs. Nobody tells the sky when only the next plan finds out.
+    // The list is never submitted, and only the next plan detects that.
     void lose(bool told = true) {
         gpu.idle();
         gpu.abandon();

@@ -37,8 +37,8 @@ void revealLayer(render::ViewInput& input, Effects& effects) {
         return;
     finish.sharpen = finish.bloom = finish.defocus = finish.shutter = 0;
     if (finish.debug < Finish::shadedNormals)
-        return; // These look at the finished light.
-    // Averages over frames and over a footprint would mix values that belong to different surfaces.
+        return; // These layers show the finished light.
+    // Temporal accumulation and footprint filters would average values of different surfaces.
     effects.filterNormals = false;
     effects.jointFiltering = false;
     if (PictureLayer(finish.debug) != PictureLayer::light && input.sampling == render::Sampling::temporal)

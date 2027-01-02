@@ -33,7 +33,7 @@ namespace engine::render {
     return padding;
 }
 
-// Looks that DrawStyle::outline can choose from.
+// Number of outline styles that DrawStyle::outline can select.
 constexpr std::uint32_t OUTLINES = 7;
 
 struct DrawStyle {
@@ -47,32 +47,32 @@ struct DrawStyle {
     // Restrict only the direct ShadowView queues. A clipped background can
     // receive projected shadows while remaining a caster in local pages and rays.
     bool castsShadowMap = true;
-    // Whether the surface shows reflections of the picture with Effects::reflections. A draw that never
-    // needs them, such as rough ground with a host shader, costs less without. It keeps the light of
-    // its surroundings, hides what is behind it and still shows in the reflections of others.
+    // Whether the surface receives screen-space reflections with Effects::reflections. Disable it for rough
+    // surfaces with a host shader to reduce cost. Environment reflections, occlusion and its appearance in other
+    // reflections are not affected.
     bool reflects = true;
-    // Whether the surface takes part in gpu::Effects::diffuseLight. Without it the draw receives that light like
-    // any other, and neither stops, returns nor gives it. For what is small and many: a bolt, a sheet of paper, a
-    // cable. It leaves its place among gpu::Quality::diffuseDraws to something that counts, and casts no traced
-    // contact shadow. Its other shadows and its glow stay.
+    // Whether the surface participates in gpu::Effects::diffuseLight. If disabled, the draw still receives the
+    // indirect light but does not occlude, reflect or emit it, and casts no traced contact shadow. Other shadows
+    // and its emission are not affected. Useful for many small objects, because participating draws are limited by
+    // gpu::Quality::diffuseDraws.
     bool bounces = true;
-    // The light layers this draw is in, one bit each, 16 in all. A lamp or the sun lights it only where
-    // its own layers share a bit. A hero in layers 1 and 2 takes the light of the world and that of a
-    // lamp for layer 2, which leaves the floor alone. See lights::Light::layers.
+    // Light layers as a bit mask, 16 layers. A lamp or the sun affects the draw only if their masks share a bit. A
+    // character in layers 1 and 2 receives the scene lights and an additional lamp of layer 2 that does not affect
+    // the rest of the scene. See lights::Light::layers.
     std::uint32_t layers = 1;
-    // Draws a line around this draw, also where something hides it: 1 to 7 picks an entry of
-    // gpu::Effects::outlines, zero leaves it alone. Draws of one number share one line.
+    // Outline that is also visible through occluders. 1 to 7 selects an entry of gpu::Effects::outlines, zero
+    // disables it. Draws with the same value share one outline.
     std::uint32_t outline = 0;
-    // Opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above a hero. Its
-    // shadow and its reflection stay whole.
+    // Cut open where it occludes one of gpu::Effects::cutaways, for example a roof above a character. Shadows and
+    // reflections are not affected.
     bool cutaway = false;
-    // Rain wets it and snow lies on it where gpu::Effects::weather says so and nothing keeps them off. Clear it for
-    // what the weather never reaches, such as somebody indoors, and for water. See docs/rain-and-snow.md.
+    // Whether gpu::Effects::weather makes the surface wet or covers it with snow. Disable it for interiors and
+    // water. See docs/rain-and-snow.md.
     bool weathers = true;
-    // This draw moves, turns or changes its shape while the rest of the place stands still. With
-    // Quality::movingShadows its shadow is drawn again without the place around it. Skinned draws and
-    // those whose shader moves their vertices count as moving without it. Leave it set while the draw
-    // rests: each change of it draws the shadows around it again in full.
+    // Marks a draw that moves or deforms in an otherwise static scene. With Quality::movingShadows its shadow is
+    // updated without redrawing the static casters. Skinned draws and draws with a vertex-animating shader are
+    // detected automatically. Keep it set while the object rests, because each change invalidates the cached
+    // shadows around it.
     bool moves = false;
     // Effective blend. Starts as Material::blend. Setting it routes an opaque
     // material through the transparent queue. A derived packet's classify
@@ -85,35 +85,34 @@ struct DrawStyle {
     float cutoffScale = 1;
     // Starts as Material::parameters. Read only by a host shader.
     glm::vec4 parameters{0};
-    // Draw these triangles of the scene in place of the draw's own, such as a simpler version. They must
-    // stay inside its bounds. Zero indexCount keeps its own, and so do wireframes and bounce light. Rays do too, but
-    // for an animated draw they follow `levels`.
+    // Alternative triangle range of the scene, for example a simplified version. Must stay within the bounds of
+    // the draw. Zero indexCount uses the range of the draw. Wireframe, bounce light and rays keep the original
+    // range. Rays of an animated draw use `levels`.
     std::uint32_t firstIndex = 0, indexCount = 0;
-    // Simpler versions of the draw's own triangles, finest first, over the same vertices as the draw. Each shadow
-    // page draws the simplest one whose error is at most levelError of its own texels, whatever the camera draws.
-    // For an animated draw, traced shadows take the simplest one that is off by at most levelError pixels where the
-    // body stands and where its shadow falls. Only its vertices are posed for them. levelShift is added to each
-    // firstIndex. The list has to live until the frame is drawn.
+    // Simplified versions of the draw in order of decreasing detail, with the same vertices. Each shadow page uses
+    // the simplest version with an error of at most levelError shadow texels, independent of the camera view.
+    // Ray-traced shadows of an animated draw use the simplest version with a projected error of at most levelError
+    // pixels on the caster and in its shadow. levelShift is added to each firstIndex. The list must stay valid
+    // until the frame is drawn.
     std::span<const MeshLevel> levels{};
     std::uint32_t levelShift = 0;
     float levelError = 0;
-    // The mesh in Scene::clusters that a Pipeline with Quality::virtualGeometry draws in place of these
-    // triangles, and the largest error it may show in pixels. Shadow pages use levelError, or a texel.
-    // Without that setting, or where it cannot draw them, the triangles above draw.
+    // Mesh in Scene::clusters that replaces these triangles with Quality::virtualGeometry, and its maximum error
+    // in pixels. Shadow pages use levelError, or one texel. The triangles above are the fallback.
     std::uint32_t clusters = clusters::NONE;
     float clusterError = 1;
-    // For a mesh there that follows joints: a matrix for each, which takes the mesh as it was made to where the joint has
-    // it in this frame. They have to be those that posed the triangles above, and live until the frame is drawn. A
-    // Pipeline remembers them to know how the body moved. Without them the triangles draw.
+    // For a skinned cluster mesh: skinning matrices from the bind pose to the current pose. They must match the
+    // pose of the triangles above and stay valid until the frame is drawn. The pipeline keeps the previous ones
+    // for motion vectors. Without them the triangles are drawn.
     std::span<const glm::mat4> joints{};
-    // Why a draw has no clusters although its model has some, for example that shape keys move it. For
+    // Reason why the draw does not use the clusters of its model, for example shape keys. Reported in
     // gpu::GeometryState::reason.
     const char* unclustered = nullptr;
-    // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
-    // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
-    // see the sky. A material with active lobes keeps its vertices' values alone.
+    // Baked light at the position of this instance or moving object, with Quality::bakedLight. Sky and lamp
+    // visibility multiply the vertex values, and the bounce is added to theirs in proportion to the sky
+    // visibility. Materials with active lobes use the vertex values only.
     BakedLight baked{};
-    // Which side that light comes from. Zero lights every side alike. bakeSides() works out both.
+    // Dominant direction of the baked light. Zero is uniform. bakeSides() computes both.
     BakedLean bakedLean{};
 };
 
@@ -146,19 +145,23 @@ struct ScenePolicy {
 };
 
 namespace detail {
-// What the programs read beside a draw's emission. The size holds its light layers and a value below
-// zero keeps out reflections of the picture. No layer at all is a half, so that the sign survives. The bit
-// above the layers marks DrawStyle::cutaway, the next one a draw that changes its shape, such as a skinned body, and
-// the third one a draw that rain and snow leave alone.
+// Packs per-draw flags next to the emission. The magnitude holds the light layers, and a negative sign disables
+// screen-space reflections. An empty layer mask is stored as 0.5 to preserve the sign. The three bits above the
+// layers mark cutaway draws, deforming draws and draws that ignore weather. The next two hold Material::wetting. The
+// magnitude must stay below 2^23, where a float still holds the 0.5.
 [[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects, bool cutaway = false, bool bends = false,
-                                      bool weathers = true) {
+                                      bool weathers = true, Wetting wetting = Wetting::automatic) {
     const float size = (layers ? float(layers) : .5f) + (cutaway ? float(lights::LAYERS + 1) : 0.f) +
-                       (bends ? 2 * float(lights::LAYERS + 1) : 0.f) + (weathers ? 0.f : 4 * float(lights::LAYERS + 1));
+                       (bends ? 2 * float(lights::LAYERS + 1) : 0.f) + (weathers ? 0.f : 4 * float(lights::LAYERS + 1)) +
+                       8 * float(lights::LAYERS + 1) * float(std::uint32_t(wetting) & 3);
     return reflects ? size : -size;
 }
 [[nodiscard]] inline bool packedCutaway(float word) { return std::uint32_t(std::abs(word)) & (lights::LAYERS + 1); }
 [[nodiscard]] inline bool packedBends(float word) { return std::uint32_t(std::abs(word)) & (2 * (lights::LAYERS + 1)); }
 [[nodiscard]] inline bool packedWeathers(float word) { return !(std::uint32_t(std::abs(word)) & (4 * (lights::LAYERS + 1))); }
+[[nodiscard]] inline Wetting packedWetting(float word) {
+    return Wetting(std::uint32_t(std::abs(word)) / (8 * (lights::LAYERS + 1)) & 3);
+}
 
 inline void validate(const ViewInput& input) {
     if (!input.width || !input.height || !input.period || !(input.jitterScale > 0 && input.jitterScale <= 1) ||
@@ -166,13 +169,13 @@ inline void validate(const ViewInput& input) {
         throw std::invalid_argument("Invalid render view");
 }
 
-// How a view moved from one frame to the next.
+// Change of a view between two frames.
 struct ViewStep {
     glm::vec3 travel{0};
-    glm::quat turn{1, 0, 0, 0}; // The whole rotation, a roll included.
-    float zoom = 0;             // fovY in radians, or the share of a parallel height.
+    glm::quat turn{1, 0, 0, 0}; // Rotation including roll.
+    float zoom = 0;             // fovY in radians, or the relative change of an orthographic height.
     float seconds = 0;
-    bool open = false; // The host declared a cut. It knows the pace of what follows, the renderer does not.
+    bool open = false; // The host declared a cut, so the speed of the following frame is unknown.
 };
 
 [[nodiscard]] inline glm::quat orientation(const Perspective& c) {
@@ -188,7 +191,7 @@ struct ViewStep {
     return {c.eye - prev.eye, orientation(c) * glm::conjugate(orientation(prev)), zoom, in.time - last.time};
 }
 
-// Repeating the last step, over the time that passed or once more, comes close enough to this one.
+// Whether this step matches the last one, scaled by the elapsed time or unscaled.
 [[nodiscard]] inline bool explains(const ViewStep& last, const ViewStep& now, const CutPolicy& cuts) {
     const float ratio =
         now.seconds > 0 && last.seconds > 0 ? std::min(now.seconds / last.seconds, 16.f) : 1.f;
@@ -204,16 +207,15 @@ struct ViewStep {
     return travel <= cuts.translation && zoom <= cuts.verticalFov && cosine >= cuts.directionCosine;
 }
 
-// The last step and the different one before it. A car goes on after the camera beside it changed. A game
-// that moves 60 times a second stands and steps by turns on a faster screen. Neither is a second jump.
+// The last step and the distinct one before it. Handles alternating steps, for example a fixed 60 Hz simulation on
+// a faster display, and a resumed motion after a cut.
 struct ViewPace {
-    static constexpr unsigned memory = 8; // Frames until only the last pace counts.
+    static constexpr unsigned memory = 8; // Frames until the older step is discarded.
     ViewStep last{}, other{};
     unsigned held = 0;
 };
 
-// A jump is movement that the frames before do not explain. A view may always rest.
-// So neither speed nor a slow frame is one.
+// A cut is a movement that recent frames do not explain. Standing still, high speed and long frames are not cuts.
 [[nodiscard]] inline bool jumped(ViewPace& pace, const ViewStep& now, const CutPolicy& cuts) {
     if (pace.last.open) {
         pace = {now, now};
@@ -325,7 +327,7 @@ class Renderer {
     // The high bit (excludedBit) marks a draw excluded on the previous frame.
     static constexpr std::uint8_t excludedBit = 0x80;
     std::vector<std::uint8_t> hosted;
-    std::vector<glm::uvec2> chosen; // First index and count of the triangles last drawn, zero for the draw's own.
+    std::vector<glm::uvec2> chosen; // First index and count last drawn. Zero for the range of the draw.
     // Per-frame cache of material-only values, keyed by `materialStamp` so live
     // material edits are always observed on the next prepare().
     struct MaterialPrep {
@@ -407,7 +409,7 @@ class Renderer {
         if (!checked)
             checkTopology(scene, visible.size());
     }
-    // The draw shows another mesh from the next frame. It starts without motion.
+    // The draw uses another mesh from the next frame. Its motion history is reset.
     void restart(unsigned id) {
         if (id >= depths.size())
             throw std::out_of_range("Draw");
@@ -520,8 +522,8 @@ class Renderer {
                     prep.detail.y = m.lobes.anisotropy * std::sin(m.lobes.anisotropyRotation);
                 }
                 if (m.lobes.hair > 0) {
-                    // The way across strands that run along v. Their map turns it in the shader. Without
-                    // Quality::lobes it is the brush of a highlight that runs round the head.
+                    // Tangent across hair strands that run along v. The shader applies the anisotropy map. Without
+                    // Quality::lobes this gives an anisotropic highlight across the strands.
                     prep.detail.x = .75f * std::cos(m.lobes.hairRotation);
                     prep.detail.y = -.75f * std::sin(m.lobes.hairRotation);
                 }
@@ -569,7 +571,8 @@ class Renderer {
             style.padding = displacementPadding(m, world);
             policy.configure(id, m, style);
             if constexpr (requires { packet.keepsLobes(m); }) {
-                // The shadow program of a host shader knows no lobes, so clear glass is left out here.
+                // A host shadow shader has no access to the lobes, so surfaces that cast no shadow because of their
+                // transmission are excluded here.
                 if (packet.keepsLobes(m) && lobes::shadowStrength(m.lobes.transmission, m.metallic) == 0)
                     style.castsShadow = false;
             }
@@ -601,10 +604,10 @@ class Renderer {
             if (style.outline > OUTLINES)
                 throw std::invalid_argument("DrawStyle::outline of " + m.name + " must be 0 to 7");
             const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects, style.cutaway,
-                                                                                  id >= scene.deform.firstDraw, style.weathers));
+                                                                                  id >= scene.deform.firstDraw, style.weathers, m.wetting));
             auto surface = prep.surface;
             surface.w *= style.cutoffScale;
-            // Below zero no sample is cut. It tells the reflection passes that the surface blends.
+            // A negative value disables the alpha test and marks a blended surface for the reflection passes.
             if (style.blend && surface.w <= 0)
                 surface.w = -1;
             std::uint8_t state = 0;
@@ -620,7 +623,7 @@ class Renderer {
             inst.emissive = emission;
             inst.surface = surface;
             inst.detail = style.detail;
-            // Normals are directions, so the stock programs never read this column.
+            // Normals are directions, so the stock programs do not read this column.
             hosted[id] = state | (m.shader >= 0 ? 1 : lobed ? 2 : 0);
             if (m.shader >= 0) {
                 inst.inverseTranspose[3] = style.parameters;
@@ -632,7 +635,8 @@ class Renderer {
                 lobes::store(prep.packed, inst.inverseTranspose);
             }
             if (!lobed) {
-                // The three words lobes use otherwise. The corner tells the stock programs which.
+                // The three words that lobes use otherwise. The last element tells the stock programs which layout
+                // applies.
                 for (int i = 0; i < 3; ++i)
                     inst.inverseTranspose[i][3] = baked[i];
                 if (m.shader < 0)

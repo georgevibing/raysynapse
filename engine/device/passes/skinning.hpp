@@ -29,27 +29,27 @@ inline constexpr std::array<rhi::Slot, 5> skinSlots{{
 struct SkinCall {
     render::SkinProfile profile;
     std::uint32_t rest, weights; // The rows of its first vertex.
-    std::uint32_t shift;         // From the joints that the weights name to those of the actor.
-    std::uint32_t groups;        // The program does not read it.
+    std::uint32_t shift;         // Offset from the joint indices of the weights to the joints of the actor.
+    std::uint32_t groups;        // Not read by the program.
 };
 static_assert(sizeof(SkinCall) == 32);
 
 struct SkinOptions {
-    bool direct = false;   // Poses go straight into the vertices of the scene.
-    bool retained = false; // Every vertex takes its last position from the last result, not from the old joints.
-    bool alone = false;    // The plain programs can do that too, and there are no others.
-    bool expanded = false; // Repeated actors get rows of their own: fewer dispatches for more memory.
-    std::uint64_t binding = UINT64_MAX; // What a program can see of a buffer, in bytes.
-    std::uint64_t groups = UINT16_MAX;  // Of one dispatch.
+    bool direct = false;   // Writes poses directly into the vertex buffer of the scene.
+    bool retained = false; // Takes every previous position from the last result instead of skinning with the previous joints.
+    bool alone = false;    // The standard programs support `retained`. There are no separate ones.
+    bool expanded = false; // Repeated actors get rows of their own: fewer dispatches, more memory.
+    std::uint64_t binding = UINT64_MAX; // Largest buffer range that a program can bind, in bytes.
+    std::uint64_t groups = UINT16_MAX;  // Largest number of groups in one dispatch.
 };
 
-// Poses the deformation tail of a scene, for Quality::skinning. A large fixed cast goes to the graphics card when this is
-// created, and any other with its first pose. Later frames send the joints and what changed. A tail that outgrows its buffers
-// gets some twice as long, and the content moves along. Program: shaders/skin.slang.
+// Skins the deformation tail of a scene, for Quality::skinning. A large fixed cast is uploaded on creation, any other with
+// its first pose. Later frames upload the joints and what changed. A tail that outgrows its buffers gets buffers of twice
+// the size, and the content is copied. Program: shaders/skin.slang.
 template<rhi::EffectDevice Gpu>
 class Skins {
   public:
-    // More vertices than this load before the first frame.
+    // Scenes with more vertices than this upload them before the first frame.
     static constexpr std::size_t MANY = (32u << 20) / (sizeof(render::Vertex) + sizeof(render::SkinInfluence));
 
     void create(Gpu& gpu, const render::Skinning& skinning, const render::Scene& scene, unsigned views, const SkinOptions& how) {
@@ -65,7 +65,7 @@ class Skins {
         const auto program = [&](const std::string& file) {
             return gpu.kernel({.file = file.c_str(), .entry = "skinVertices", .label = LABEL, .slots = skinSlots});
         };
-        // The second program rounds a pose differently, so bodies that keep their shape stay with the first.
+        // The second program rounds a pose differently, so actors with a fixed shape keep using the first.
         posed = program(options.alone ? name : name + "-posed");
         if (!options.alone && !options.retained)
             plain = program(name);
@@ -83,7 +83,7 @@ class Skins {
     [[nodiscard]] bool active() const { return setup; }
     [[nodiscard]] bool direct() const { return setup && options.direct; }
 
-    // Before an edit of the scene, which fails here if the device cannot pose the tail any more. Then edited() after it.
+    // Call before an edit of the scene, and edited() after it. Throws if the device cannot skin the new tail.
     void follows(const render::Scene& scene) const {
         if (!setup)
             return;
@@ -94,7 +94,7 @@ class Skins {
         history.invalidate();
         forget(); // The vertices may be in another buffer.
     }
-    // What rest vertices, weights and results take once the next frame has made room for them.
+    // Bytes of rest vertices, weights and results, including what the next frame will allocate.
     [[nodiscard]] std::uint64_t reserved() const {
         if (!setup)
             return 0;
@@ -102,27 +102,27 @@ class Skins {
         return (restRows(*setup, count) + (options.direct ? 0 : count)) * VERTEX + weightRows(*setup, count) * setup->weightStride();
     }
 
-    // Checks a frame before anything records, and forgets the pose of one that was given up. Nothing to pose while the setup
-    // holds no vertices.
+    // Checks a frame before recording, and drops the pose of an abandoned one. Empty while the setup has no vertices.
     [[nodiscard]] render::SkinProfile profile(bool packedMotion, unsigned firstPackedDraw) {
         now = {};
         return setup && setup->vertices() ? setup->profile(packedMotion, firstPackedDraw) : render::SkinProfile{};
     }
     struct Work {
         render::SkinProfile job;
-        const render::SkinNeed& need; // What the frame reads of the tail. The other vertices keep an old pose.
+        const render::SkinNeed& need; // The part of the tail that the frame reads. The other vertices keep an older pose.
         bool reset, target;           // See View.
         std::uint64_t room;           // Bytes from the tail to the end of the vertex buffer.
     };
-    struct Directly { // GCC takes no lambda with an `auto` parameter as the default below.
+    struct Directly { // GCC rejects a generic lambda as the default argument below.
         void operator()(auto&& work) const { work(); }
     };
-    // For the view that owns the pose, before record(). `tail` is the vertex buffer from the tail on. False when the last pose
-    // still stands. An adapter can watch `make`, which runs what makes longer buffers and binds them.
+    // Call for the view that owns the pose, before record(). `tail` is the vertex buffer from the tail on. Returns false
+    // when the last pose is still valid. `make` runs the function that creates and binds longer buffers, so a backend can
+    // observe it.
     template<class Make = Directly>
     [[nodiscard]] bool prepare(Gpu& gpu, unsigned view, const Work& work, const typename Gpu::Lent& tail, Make make = {}) {
         now = {}, pending.reset();
-        leave(gpu); // The frame that would have copied it was given up.
+        leave(gpu); // The frame that would have copied it was abandoned.
         if (!setup || work.job.count * VERTEX > work.room)
             throw std::invalid_argument("Invalid skinning frame");
         const auto count = setup->vertices();
@@ -152,7 +152,7 @@ class Skins {
     // Whether a frame has a pose to record or to submit.
     [[nodiscard]] bool posing() const { return now.ready; }
 
-    // Orders neither the draws nor the copies around the pose in `tail`. That is for its owner.
+    // Adds no barriers for the draws and copies around the pose in `tail`. The owner of the buffer does.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const typename Gpu::Lent& tail) {
         if (!now.ready || std::exchange(now.recorded, true))
             throw std::logic_error("Stale or unordered skinning recording");
@@ -182,7 +182,7 @@ class Skins {
         recorder.give(loan);
         recorder.end();
     }
-    // After the frame of the view that owns the pose was sent, also without a new one.
+    // Call after the frame of the view that owns the pose was submitted, also without a new pose.
     void committed() {
         history.committed();
         if (now.recorded)
@@ -194,17 +194,17 @@ class Skins {
     using Piece = rhi::Piece<Gpu>;
     static constexpr const char *LABEL = "Skinning", *REST = "Skin rest vertices", *WEIGHTS = "Skin influences";
     static constexpr std::uint64_t VERTEX = sizeof(render::Vertex);
-    static constexpr std::size_t STEP = 256;  // Between the constants of two dispatches.
-    static constexpr unsigned TABLES = 64;    // That are made together.
+    static constexpr std::size_t STEP = 256;  // Bytes between the constants of two dispatches.
+    static constexpr unsigned TABLES = 64;    // Tables created at once.
     struct Store {
-        typename Gpu::Buffer rest, weights, result; // The last one is empty with `direct`.
+        typename Gpu::Buffer rest, weights, result; // `result` is empty with `direct`.
     };
-    // Each view has its own frames in flight.
+    // Each view counts its own frames in flight.
     struct Eye {
         typename Gpu::Buffer joints;
-        std::uint64_t rows = 0; // Its bytes.
+        std::uint64_t rows = 0; // Size of `joints` in bytes.
         std::optional<typename Gpu::Block> constants;
-        std::size_t calls = 0; // The dispatches that these are enough for.
+        std::size_t calls = 0; // Number of dispatches that the constants and tables have room for.
         std::vector<rhi::LiveTables<Gpu>> tables;
     };
     struct Version {
@@ -213,8 +213,8 @@ class Skins {
     };
     struct Now {
         unsigned view = 0;
-        std::size_t kept = 0; // Rows that move into a longer buffer.
-        bool weights = false; // Change as well.
+        std::size_t kept = 0; // Rows to copy into a longer buffer.
+        bool weights = false; // Weights changed too.
         bool ready = false, recorded = false;
     };
 
@@ -244,7 +244,7 @@ class Skins {
         return next;
     }
 
-    // One dispatch for each run, or for each actor in it that reads the rows of another one.
+    // One dispatch per run, or per actor in it that reads the rows of another actor.
     void split(const render::SkinProfile& job) {
         calls.clear();
         const bool shared = !options.expanded && setup->sharedWeights(), sharedRest = !options.expanded && setup->restRows() < job.count;
@@ -259,7 +259,7 @@ class Skins {
                 part(plan.runs[i], plan.runs[i].first, 0);
         }
     }
-    // The vertices whose rows changed after those that the buffers hold. A frame that was abandoned changed none of them.
+    // Finds the vertices whose rows differ from those in the buffers. An abandoned frame changes none of them.
     void find() {
         const auto count = std::uint32_t(setup->vertices());
         changed.clear();
@@ -276,18 +276,18 @@ class Skins {
             changed.assign(1, {0, count});
         else if (submitted->count < count) // No actor may own these yet.
             add(std::uint32_t(submitted->count), count);
-        render::SkinNeed::join(changed); // Later edits go over earlier ones.
+        render::SkinNeed::join(changed); // Later edits replace earlier ones.
     }
     void grow(Gpu& gpu, Eye& eye, std::size_t count, std::uint64_t rows) {
         if (count > capacity) {
             const auto more = room(count);
             auto next = store(gpu, *setup, more);
             now.kept = whole || !submitted ? 0 : std::min(submitted->count, count);
-            forget(); // No table may keep the memory of the old ones.
+            forget(); // No table may keep the old buffers alive.
             if (std::exchange(capacity, more))
                 leaving = std::move(held);
             held = std::move(next), holds = false;
-            submitted.reset(); // If this frame is abandoned, all rows go there once more.
+            submitted.reset(); // If this frame is abandoned, all rows are uploaded again.
         }
         if (rows > eye.rows) {
             const auto more = render::detail::skinCapacity(std::size_t(rows), std::size_t(eye.rows), setup->editable(), 0,
@@ -298,7 +298,8 @@ class Skins {
             eye.joints = std::move(next);
         }
         if (calls.size() > eye.calls) {
-            // As many as the first tables take. A body has another number of runs in most frames in which its detail changes.
+            // At least as many as one set of tables has. The number of runs changes whenever an actor changes its level of
+            // detail.
             const auto more = std::bit_ceil(std::max<std::size_t>(calls.size(), TABLES));
             while (eye.tables.size() * TABLES < more) {
                 rhi::LiveTables<Gpu> next;
@@ -340,7 +341,7 @@ class Skins {
             bound.push_back(eye.tables[i / TABLES].bind(gpu, 0, unsigned(i % TABLES), posed, {}, sources));
         }
     }
-    // The tables bind their buffers again. Until then they hold on to nothing.
+    // Forgets all bindings. The tables bind their buffers again before the next use.
     void forget() { std::ranges::for_each(eyes, [](Eye& eye) { forget(eye); }); }
     static void forget(Eye& eye) {
         for (auto& tables : eye.tables)
@@ -351,11 +352,11 @@ class Skins {
         if (!changed.empty() || now.kept)
             send(gpu, *setup, held, changed, now.weights, [&](typename Gpu::Buffer& to, std::span<const Piece> pieces, const char*) { recorder.load(gpu, to, pieces); });
     }
-    // Gives `put` what goes into each of the two buffers: the rows that move along, then those of the runs.
+    // Calls `put` for each of the two buffers, with the rows to copy first and then those of the runs.
     void send(Gpu& gpu, const render::Skinning& of, Store& to, std::span<const render::SkinRun> runs, bool influences, auto&& put) {
         const auto stream = [&](typename Gpu::Buffer Store::* one, const char* label, std::uint64_t stride, std::uint64_t rows, std::span<const std::byte> bytes,
                                 const auto& write) {
-            // Only a fixed cast shares rows, and then all of them go there at once.
+            // Only a fixed cast shares rows, and all of them are uploaded at once.
             const render::SkinRun all{0, std::uint32_t(rows)};
             pieces.clear();
             std::optional<typename Gpu::Source> before;
@@ -386,21 +387,21 @@ class Skins {
     const render::Skinning* setup = nullptr;
     SkinOptions options;
     render::SkinHistory history;
-    render::SkinHistory::Plan plan; // Up to the next one.
-    typename Gpu::Kernel posed;     // It can read the last position from the last result.
+    render::SkinHistory::Plan plan; // Valid until the next one.
+    typename Gpu::Kernel posed;     // Can read the previous position from the last result.
     std::optional<typename Gpu::Kernel> plain;
     Store held;
-    std::optional<Store> leaving; // Up to the copy into longer ones.
-    std::size_t capacity = 0; // Vertices that the buffers have room for.
-    bool holds = false;       // The result is that of the last frame with a new pose.
-    std::optional<Version> submitted, pending; // What the buffers have, and with this frame.
+    std::optional<Store> leaving; // Kept until its content is copied into longer buffers.
+    std::size_t capacity = 0; // In vertices.
+    bool holds = false;       // The result belongs to the last frame with a new pose.
+    std::optional<Version> submitted, pending; // Content of the buffers, and their content after this frame.
     std::vector<Eye> eyes;
     Now now;
-    bool whole = false; // Nobody knows what changed.
+    bool whole = false; // The changes are unknown, so everything is uploaded.
     std::vector<render::SkinRun> changed;
     std::vector<Piece> pieces;
     std::vector<SkinCall> calls;
-    std::vector<unsigned> bound; // Their tables.
+    std::vector<unsigned> bound; // The table of each dispatch.
     std::vector<std::byte> constants;
     std::vector<rhi::CopyRegion> regions;
 };

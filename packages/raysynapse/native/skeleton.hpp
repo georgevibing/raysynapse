@@ -1,6 +1,6 @@
 #pragma once
-// The joints and clips of a model without its mesh, as bytes. The renderer writes them and the physics module reads them
-// for a ragdoll, because each has its own memory.
+// Serialises the joints, limbs and clips of a model without its mesh. Each module has its own memory, so the renderer
+// writes the bytes and the physics and animation modules read them.
 
 #include <engine/animation/animation.hpp>
 #include <engine/animation/limbs.hpp>
@@ -60,7 +60,7 @@ inline std::optional<Skeleton> readSkeleton(std::span<const std::byte> bytes) {
     detail::fields(in, all);
     if (!in.good() || !in.done())
         return {};
-    // A rig always has a mesh. One corner on the first joint stands for it.
+    // A valid rig has a mesh. One vertex bound to the first joint takes its place.
     all.rig.bindings.push_back({});
     all.rig.vertices.push_back({});
     all.rig.influences.push_back({.bindings = {}, .weights = {1}});

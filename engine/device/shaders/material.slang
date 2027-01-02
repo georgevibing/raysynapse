@@ -12,6 +12,11 @@ struct MaterialInput {
     float4 color;      // Vertex colour.
     float4 parameters; // DrawStyle::parameters. Pass time here. Cached shadows follow changes.
 };
+// MaterialSurface::wetting, one for each value of render::Wetting.
+static const float4 WETTING_AUTOMATIC=float4(1,0,0,0);
+static const float4 WETTING_SEALED=float4(0,1,0,0);
+static const float4 WETTING_POROUS=float4(0,0,1,0);
+static const float4 WETTING_FOLIAGE=float4(0,0,0,1);
 struct MaterialSurface {
     float3 color;    // Linear base colour, after texture, vertex and material factors.
     float alpha;     // Discarded below the material cutoff. Coverage for blended materials.
@@ -21,6 +26,8 @@ struct MaterialSurface {
     float occlusion; // [0, 1]. Scales indirect light only.
     float3 emissive; // Linear radiance.
     float3 baked;    // Scales the bounce of Scene::baked and DrawStyle::baked. Starts at 1. Dim it with the lamps.
+    float4 wetting;  // How it takes water: one of the constants above or a mix by weight. Starts at Material::wetting.
+    float height;    // Height within the material, [0, 1]. Water and thin snow fill the low parts first. Starts at .5.
 };
 // Quality::hostPictures, painted with Pipeline::paint. Read them in materialSurface or materialColor,
 // for example hostPicture0.Sample(wrap, uv). wrap repeats a picture past its edges. A .r8 picture has red alone.
@@ -31,8 +38,8 @@ struct MaterialSurface {
 #include <host-material.slang>
 
 #ifdef LOBES
-// The parameters of the shader lie where a stock material has its lobes. The lobes of such a material stand in the
-// light words, seven of them from the place that the first lane names. See detail::appendLobes.
+// The parameters of the shader use the words that hold the lobes of a stock material. The lobes of such a material are
+// in the light words, seven of them from the place that the first lane names. See detail::appendLobes.
 static float4 hostParameters;
 void hostLobes(inout Instance a) {
     hostParameters=a.normal.w;
@@ -65,6 +72,8 @@ MaterialSurface hostView(Surface s,Instance a) {
     m.roughness=s.rough; m.metallic=s.metal; m.occlusion=s.ao;
     m.emissive=a.emissive.rgb;
     m.baked=1.;
+    m.wetting=s.wetting;
+    m.height=s.height;
     return m;
 }
 void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,float4 tangent,float2 uv,float4 color,bool front) {
@@ -84,12 +93,14 @@ void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,
     s.metal=saturate(m.metallic);
     s.ao=saturate(m.occlusion);
 #ifdef LOBES
-    // What readSurface does with the roughness of a stock surface.
+    // The same treatment of the roughness as in readSurface.
     lobeBrush(s.rough,s.brush,s.lobe,a.detail);
     s.lobe.coatMirror=s.lobe.coatRough>=0 && a.detail.z>0 && s.lobe.coatRough<.75*s.rough;
 #endif
 #ifdef BAKED_LIGHT
     s.baked=max(m.baked,0.);
 #endif
+    s.wetting=saturate(m.wetting);
+    s.height=saturate(m.height);
     a.emissive.rgb=max(m.emissive,0.);
 }

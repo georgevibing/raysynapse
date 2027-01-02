@@ -260,6 +260,41 @@ void weights() {
     graph.weights(0, 1, {-4, -6}, outside);
     check(outside[0] == 1, "2D clamps to a corner");
 }
+// Blend spaces of any size. The animator sizes its weights from the largest one, also after a bind.
+void largeSpaces() {
+    auto rig = walker();
+    g::Description d;
+    d.parameters = {{"x"}, {"y"}};
+    g::State line{"line", "", {}, "x"}, field{"field", "", {}, "x", "y"};
+    for (int i = 0; i < 100; ++i)
+        line.samples.push_back({i % 2 ? "walk" : "idle", {float(i), 0}});
+    std::mt19937 random(11);
+    std::uniform_real_distribution<float> spread(0, 100);
+    for (int i = 0; i < 100; ++i)
+        field.samples.push_back({"jog", {spread(random), spread(random)}});
+    d.layers = {{"base", {line, field}, {{"line", "field", {}, .2f, .5f}, {"field", "line", {}, .2f, .5f}}}};
+    Graph graph(rig, d);
+    std::vector<float> w(100);
+    graph.weights(0, 0, {70.5f, 0}, w);
+    check(std::abs(w[70] - .5f) < 1e-5f && std::abs(w[71] - .5f) < 1e-5f, "the samples on both sides of a position share it");
+    g::Description small;
+    small.parameters = d.parameters;
+    small.layers = {{"base", {{"line", "walk"}}}};
+    Graph clip(rig, small);
+    Animator animator(graph), bound(clip);
+    bound.bind(graph, .1f);
+    const auto before = allocations.load();
+    for (int frame = 0; frame < 600; ++frame)
+        for (auto* one : {&animator, &bound}) {
+            one->set(0, 50 + 60 * std::sin(frame * .02f));
+            one->set(1, 50 + 60 * std::cos(frame * .03f));
+            check(one->update(1.0 / 60), "advance");
+        }
+    const auto made = allocations.load() - before;
+    check(made == 0, "a large blend space allocates nothing per update");
+    for (const auto& joint : bound.locals())
+        check(std::isfinite(joint.rotation.w) && std::isfinite(joint.translation.y), "the pose stays finite");
+}
 
 // 2. Transitions, including an interruption.
 void transitions() {
@@ -960,8 +995,10 @@ void spaceEvents() {
     check(stepped, "a minute in one update");
     check(after == made, "a huge step does not allocate");
     check(b.events().size() == 15, "it fires five loops of markers: " + std::to_string(b.events().size()));
+    check(b.droppedEvents() == 285, "and counts the other 95: " + std::to_string(b.droppedEvents()));
     for (std::size_t i = 1; i < b.events().size(); ++i)
         check(b.events()[i - 1].at <= b.events()[i].at, "in order");
+    check(b.update(1.0 / 60) && b.droppedEvents() == 0, "the count is of one update");
 }
 
 // Player integration: drive, advance holds, play returns to clips.
@@ -1129,6 +1166,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         weights();
+        largeSpaces();
         transitions();
         phaseSync();
         events();

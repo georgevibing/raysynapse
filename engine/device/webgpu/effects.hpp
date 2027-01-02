@@ -17,7 +17,7 @@
 namespace engine::webgpu {
 
 [[nodiscard]] inline wgpu::Sampler sampler(const wgpu::Device& device, gpu::rhi::Edge edge, gpu::rhi::Filter filter, bool repeats = false,
-                                           bool across = false) {
+                                           bool across = false, unsigned anisotropy = 16) {
     const bool nearest = filter == gpu::rhi::Filter::nearest;
     const auto blend = nearest ? wgpu::FilterMode::Nearest : wgpu::FilterMode::Linear;
     const auto address = repeats                             ? wgpu::AddressMode::Repeat
@@ -30,29 +30,31 @@ namespace engine::webgpu {
                                        .magFilter = blend,
                                        .minFilter = blend,
                                        .mipmapFilter = nearest ? wgpu::MipmapFilterMode::Nearest : wgpu::MipmapFilterMode::Linear,
-                                       .maxAnisotropy = std::uint16_t(filter == gpu::rhi::Filter::anisotropic ? 8 : 1)};
+                                       .maxAnisotropy = std::uint16_t(filter == gpu::rhi::Filter::anisotropic ? anisotropy : 1)};
     return device.CreateSampler(&desc);
 }
 
-// Effects that are written once, in a browser. The browser orders the work and keeps what submitted work reads.
+// WebGPU implementation of the effect context used by the shared effects. WebGPU orders submitted work and keeps the
+// resources it uses alive.
 class EffectContext {
-    static constexpr unsigned STRIDE = 256; // The largest offset alignment that a device may ask for.
+    static constexpr unsigned STRIDE = 256; // Largest minUniformBufferOffsetAlignment a device can require.
 
   public:
-    // The browser orders writes and submissions. Views still take turns between two sets of constants, because a write to
-    // one that the last frame reads would hold the next frame back.
+    // Queue writes and submissions are ordered by WebGPU. Two sets of constants are still alternated, because writing
+    // a buffer used by the previous frame would stall the next one.
     static constexpr unsigned flights = 2;
     using Modules = std::function<wgpu::ShaderModule(const char* file)>;
-    // With `later` the program compiles in the background, otherwise when it first draws. It says itself whether it is `behind`.
+    // `later` compiles the program in the background, otherwise it is compiled when first drawn. Program::behind
+    // controls its priority.
     using Screens = std::function<Prepared(const Program&, bool later)>;
     struct Kernel {
-        // The browser fills it later, and may do so after the kernel is gone.
+        // Filled asynchronously, possibly after the kernel was destroyed.
         struct Program {
             wgpu::ComputePipeline made;
-            wgpu::RenderPipeline draws; // Of one that draws in the scene.
+            wgpu::RenderPipeline draws; // For a kernel that draws in the scene.
             std::string fault;
 
-            // The browser calls what this returns when it has compiled one of them, or says why not.
+            // Returns the callback for asynchronous pipeline creation, which stores the pipeline or its error.
             template<class Pipeline>
             [[nodiscard]] static auto arrives(std::shared_ptr<Program> to, const char* label, Pipeline Program::* place) {
                 return [to = std::move(to), name = std::string(label), place](wgpu::CreatePipelineAsyncStatus, Pipeline done, wgpu::StringView why) {
@@ -64,19 +66,19 @@ class EffectContext {
         };
         wgpu::BindGroupLayout bindings;
         std::shared_ptr<Program> program;
-        Prepared drawn; // Instead of that one.
+        Prepared drawn; // Used instead of `program` by full-screen passes.
         bool later = false;
-        std::vector<wgpu::Sampler> samplers; // Of the slots that are one, in their order.
+        std::vector<wgpu::Sampler> samplers; // For the sampler slots, in slot order.
         std::vector<gpu::rhi::Slot> slots;
         unsigned constantBytes = 0;
     };
-    // Both free their memory at once and not when the browser collects them.
+    // Image and Buffer release their GPU memory in the destructor instead of waiting for garbage collection.
     struct Image {
         wgpu::Texture texture;
         wgpu::TextureView view;
-        std::array<wgpu::TextureView, 2> planes; // Of a depth and stencil image.
-        std::vector<wgpu::TextureView> levels;   // Of an image with several, and of a cube.
-        float alpha = 0;                         // What draws find there first.
+        std::array<wgpu::TextureView, 2> planes; // Depth and stencil views.
+        std::vector<wgpu::TextureView> levels;   // Per level, for images with several levels and for cubes.
+        float alpha = 0;                         // Initial alpha of a cleared target.
         Image() = default;
         Image(Image&& other) noexcept { swap(other); }
         Image& operator=(Image&& other) noexcept {
@@ -97,14 +99,14 @@ class EffectContext {
             std::swap(alpha, other.alpha);
         }
     };
-    // A copy on its way to the processor. It may arrive after its buffer is gone.
+    // Pending readback. Shared, because the callback can run after the buffer was destroyed.
     struct Return {
         enum { free, recorded, sent, here } state = free;
         wgpu::Buffer buffer;
     };
     struct Buffer {
         wgpu::Buffer buffer;
-        std::shared_ptr<Return> back; // Where the processor reads.
+        std::shared_ptr<Return> back; // Readback state of a CPU-readable buffer.
         Buffer() = default;
         explicit Buffer(wgpu::Buffer made) : buffer(std::move(made)) {}
         Buffer(Buffer&& other) noexcept { std::swap(buffer, other.buffer), std::swap(back, other.back); }
@@ -120,13 +122,13 @@ class EffectContext {
     };
     struct Request {
         Buffer buffer;
-        std::shared_ptr<gpu::rhi::Fit> answer; // It may come after this is gone.
+        std::shared_ptr<gpu::rhi::Fit> answer; // Shared with the callback, which can outlive this object.
         [[nodiscard]] gpu::rhi::Fit state() const { return *answer; }
     };
     struct Set {
         std::vector<Image> images;
         std::vector<Buffer> buffers;
-        std::vector<std::pair<const char*, std::shared_ptr<gpu::rhi::Fit>>> answers; // Likewise, for each of them.
+        std::vector<std::pair<const char*, std::shared_ptr<gpu::rhi::Fit>>> answers; // One result per resource, likewise shared.
         [[nodiscard]] gpu::rhi::Fit state() const {
             auto all = gpu::rhi::Fit::yes;
             for (const auto& [label, fit] : answers)
@@ -141,15 +143,15 @@ class EffectContext {
     struct Block {
         struct Turn {
             Buffer buffer;
-            std::vector<std::byte> sent; // What it holds, unless the graphics card wrote a part.
+            std::vector<std::byte> sent; // Last uploaded contents, without regions written by the GPU.
         };
         std::array<Turn, flights> turns;
-        unsigned last = 0; // The turn of the last write.
+        unsigned last = 0; // Index of the last written buffer.
     };
     struct Source {
         wgpu::TextureView view;
         wgpu::Buffer buffer;
-        std::uint64_t offset = 0, bytes = wgpu::kWholeSize; // Of the buffer.
+        std::uint64_t offset = 0, bytes = wgpu::kWholeSize; // Range within the buffer.
         bool operator==(const Source& other) const {
             return view.Get() == other.view.Get() && buffer.Get() == other.buffer.Get() && offset == other.offset && bytes == other.bytes;
         }
@@ -159,19 +161,19 @@ class EffectContext {
     };
     struct Target {
         wgpu::TextureView view;
-        bool keeps = true; // What is there.
+        bool keeps = true; // Load the existing contents.
         wgpu::TextureView second{};
-        wgpu::Color background{}; // Of one that does not keep it.
+        wgpu::Color background{}; // Clear value when `keeps` is false.
     };
     struct Marks {
         wgpu::RenderPassEncoder pass;
         void number(unsigned stencil) const { pass.SetStencilReference(stencil); }
     };
-    // What the programs of the scene are made for.
+    // Pass layout for which scene programs are created.
     struct SceneLayout {
         wgpu::BindGroupLayout bindings;
         unsigned samples = 1;
-        bool reversed = false; // Its depth.
+        bool reversed = false;
     };
     struct Backdrop {
         wgpu::BindGroup beside;
@@ -180,15 +182,15 @@ class EffectContext {
     class Tables {
         friend class EffectContext;
         Buffer constants;
-        std::vector<std::byte> sent; // The constants that the buffer holds.
-        std::vector<bool> known;     // Whether it holds any.
+        std::vector<std::byte> sent; // Uploaded constants of all tables.
+        std::vector<bool> known;     // Per table: constants were uploaded.
         std::vector<wgpu::BindGroup> groups;
     };
-    // The open pass of the scene, with its first group bound. Later draws bind their own maps again.
+    // The open scene pass with group 0 bound. Later draws rebind their material maps.
     struct Scene {
         const wgpu::RenderPassEncoder& pass;
 
-        // The program takes the direction of depth from the first vertex.
+        // The backdrop's first vertex selects the far-plane depth.
         void draw(const Backdrop& backdrop, bool reversed) const {
             pass.SetPipeline(backdrop.program);
             if (backdrop.beside)
@@ -208,9 +210,9 @@ class EffectContext {
         void patch(const Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
             encoder.CopyBufferToBuffer(from.source.buffer, offset, block.turns[block.last].buffer.buffer, at, bytes);
         }
-        void zero(const Image&) {} // A browser clears what it makes.
+        void zero(const Image&) {} // WebGPU zero-initializes new resources.
         void zero(const Buffer&) {}
-        // The queue writes before this encoder runs.
+        // Queue writes are executed before this encoder's commands.
         void load(EffectContext& gpu, const Buffer& to, std::span<const gpu::rhi::Piece<EffectContext>> pieces) {
             gpu::rhi::queued(pieces, [&](const auto& piece, bool late) {
                 if (piece.from)
@@ -228,7 +230,7 @@ class EffectContext {
             });
         }
         void load(EffectContext& gpu, const Image& to, std::span<const gpu::rhi::Stroke> strokes) { gpu.load(to, strokes); }
-        // A copy ends the pass, and the next dispatch opens another.
+        // Ends the compute pass. The next dispatch opens a new one.
         void copy(const Image& from, const Image& to, const gpu::rhi::Copy& box) {
             end();
             const wgpu::TexelCopyTextureInfo in{.texture = from.texture, .origin = {box.from.x, box.from.y, box.from.z}},
@@ -265,8 +267,8 @@ class EffectContext {
                 to.back->state = Return::recorded;
         }
         void begin(const char* name) { label = name; }
-        void part(const char*) {} // A browser does not say how far a lost device came.
-        // Dispatches see the writes of those before them.
+        void part(const char*) {} // WebGPU does not report the progress of a lost device.
+        // WebGPU synchronizes dispatches within a pass.
         void order(std::span<const gpu::rhi::Change<EffectContext>>) {}
         void borrow(std::span<const Lent* const>) {}
         void again(const Lent&) {}
@@ -347,23 +349,23 @@ class EffectContext {
         }
         const wgpu::CommandEncoder& encoder;
         const char* label = nullptr;
-        wgpu::ComputePassEncoder pass; // From the first dispatch to the next draw.
+        wgpu::ComputePassEncoder pass; // Open from the first dispatch to the next draw.
         wgpu::RenderPassEncoder drawing;
         WGPUComputePipeline program = nullptr;
         WGPURenderPipeline shown = nullptr;
-        gpu::rhi::Area inside{}; // What the scissors leave in it.
+        gpu::rhi::Area inside{}; // Scissor rectangle.
     };
 
     EffectContext(const Device& owner, Modules source, Screens drawn)
-        : device(owner), turns(owner.programQueue()), modules(std::move(source)), screens(std::move(drawn)) {}
+        : device(owner), anisotropy(owner.anisotropy), turns(owner.programQueue()), modules(std::move(source)), screens(std::move(drawn)) {}
     void begin(unsigned turn) {
         current = turn;
         retired.clear(), recording = false;
-        returning([](const auto& back) { back->state = Return::free; }); // Its frame was abandoned.
+        returning([](const auto& back) { back->state = Return::free; }); // The frame was abandoned.
     }
-    // When the encoder of the frame opens.
+    // Call when the frame's encoder is created.
     void open() { recording = true; }
-    // After the frame was sent.
+    // Call after the frame was submitted.
     void submitted() {
         retired.clear(), recording = false;
         returning([](const auto& back) {
@@ -381,11 +383,12 @@ class EffectContext {
         const wgpu::ComputePipelineDescriptor program{.label = desc.label, .layout = shape,
                                                       .compute = {.module = modules(desc.file), .entryPoint = desc.entry}};
         made.program = std::make_shared<Kernel::Program>();
-        if (!desc.later) { // The browser compiles apart in any case.
+        if (!desc.later) { // Compilation is asynchronous in the browser process in either case.
             made.program->made = device.CreateComputePipeline(&program);
             return std::move(made);
         }
-        // The scene holds the queue until its first picture has its programs. A job must not hold the queue that has it.
+        // The scene occupies the queue until the programs of its first image are ready. The job holds only a weak
+        // reference to the queue that owns it.
         auto start = [device = device, shape, code = program.compute.module, entry = std::string(desc.entry), label = std::string(desc.label),
                       arrives = Kernel::Program::arrives(made.program, desc.label, &Kernel::Program::made),
                       queue = std::weak_ptr<ProgramQueue>(desc.behind ? turns : nullptr)] {
@@ -423,12 +426,12 @@ class EffectContext {
         if (desc.blend == layer || desc.blend == light)
             first.writes = Red | Green | Blue;
         std::vector targets{first};
-        if (two) // Only `through` and a program without a blend write it whole.
+        if (two) // Only `through` and programs without blending write all channels of the second target.
             targets.push_back({native(desc.second), desc.blend == through ? std::optional(mixes::sum) : std::nullopt,
                                desc.blend == none || desc.blend == through ? All : desc.blend == light ? Red | Green | Blue : None});
         Program program{shape, vs, ps, std::move(targets), desc.vertexEntry, desc.pixelEntry, std::nullopt};
         program.strip = desc.strip, program.behind = desc.behind;
-        program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
+        program.samples = desc.samples; // The render target selects its load operation, so `clears` and `keeps` are not used here.
         made.drawn = screens(program, desc.later);
         made.later = desc.later;
         return std::move(made);
@@ -482,8 +485,8 @@ class EffectContext {
                 const auto rows = gpu::rhi::rows(wanted.format, wanted.size, level);
                 const auto bytes = std::size_t(rows.all());
                 if (bytes > rest.size())
-                    throw std::invalid_argument("A picture needs all its texels");
-                // Whole blocks, also where a level is smaller than one.
+                    throw std::invalid_argument("An image has fewer bytes than its size and format require");
+                // Copy extents cover whole blocks, also for levels smaller than one block.
                 const auto width = unsigned(rows.bytes / gpu::rhi::texelBytes(wanted.format)) * edge;
                 const wgpu::Extent3D size{width, rows.count * edge, 1};
                 const wgpu::TexelCopyTextureInfo out{.texture = made.texture, .mipLevel = level, .origin = {0, 0, layer}};
@@ -536,7 +539,7 @@ class EffectContext {
                                     ShaderStage::Vertex | ShaderStage::Fragment, scene.bindings);
         std::array<ColorTargetState, 2> colors{};
         colors[0].format = colors[1].format = HDR;
-        // Light on top. What is there counts whole or by the alpha of the program.
+        // Additive light. The destination is kept or scaled by the source alpha.
         const BlendState blend{.color = {.srcFactor = BlendFactor::One, .dstFactor = desc.blend == Blend::add ? BlendFactor::One : BlendFactor::SrcAlpha},
                                .alpha = {.srcFactor = BlendFactor::Zero, .dstFactor = BlendFactor::One}};
         if (desc.blend != Blend::none) {
@@ -592,11 +595,11 @@ class EffectContext {
             made.answers.emplace_back(desc.label, asks([&] { made.buffers.push_back(buffer(desc)); }));
         return made;
     }
-    // The queue writes ahead of the next submission, so frames in flight can share the bytes.
+    // Queue writes take effect before the next submission, so frames in flight can share the buffer.
     void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
         device.GetQueue().WriteBuffer(buffer.buffer, at, bytes.data(), bytes.size());
     }
-    // Also without a frame. The queue orders these writes by itself.
+    // Also valid outside a frame, because queue writes are ordered.
     void load(const Image& to, std::span<const gpu::rhi::Stroke> strokes) {
         for (const auto& stroke : strokes) {
             const auto& [left, top, width, height] = stroke.where;
@@ -619,7 +622,8 @@ class EffectContext {
         buffer.back->state = Return::free;
         return read == wgpu::Status::Success;
     }
-    // The browser itself lets submitted work finish, but takes no work with something in it that is gone.
+    // Submitted work may use destroyed resources, but a submission must not reference them, so they are kept until
+    // the recorded frame is submitted.
     void retire(Buffer&& old) { retire(Retired{.buffer = std::move(old)}); }
     void retire(Image&& old) { retire(Retired{.image = std::move(old)}); }
     void retire(Block&& old) {
@@ -704,7 +708,7 @@ class EffectContext {
         const wgpu::BindGroupDescriptor desc{.layout = kernel.bindings, .entryCount = entries.size(), .entries = entries.data()};
         tables.groups[index] = device.CreateBindGroup(&desc);
     }
-    // Each write is a call out of the module, so equal constants are not sent again.
+    // Each write is a call from WebAssembly to JavaScript, so unchanged constants are skipped.
     void constants(Tables& tables, unsigned index, std::span<const std::byte> bytes) {
         if (index >= tables.groups.size() || bytes.size() > STRIDE || (!bytes.empty() && tables.known.empty()))
             throw std::invalid_argument("A binding table does not match its constants");
@@ -719,7 +723,7 @@ class EffectContext {
     }
     void idle() {}
 
-    // What a layout says about a slot. `filter` is that of the program.
+    // Bind group layout entry of a slot. `filter` is the filter of the program.
     [[nodiscard]] static wgpu::BindGroupLayoutEntry entry(const gpu::rhi::Slot& slot, wgpu::ShaderStage stage,
                                                           gpu::rhi::Filter filter = gpu::rhi::Filter::linear) {
         using namespace wgpu;
@@ -746,7 +750,7 @@ class EffectContext {
     }
 
   private:
-    // What a function writes goes through 1 MB of memory at a time.
+    // Data generated by a callback is uploaded in portions of 1 MB.
     static void portions(const gpu::rhi::Piece<EffectContext>& piece, auto&& each) {
         if (!piece.pack.call)
             return each(piece, piece.length());
@@ -768,7 +772,7 @@ class EffectContext {
         if (recording)
             retired.push_back(std::move(old));
     }
-    // The copies that this frame recorded.
+    // Visits the readbacks recorded in this frame.
     void returning(auto&& visit) {
         std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
         for (const auto& back : returns)
@@ -776,7 +780,7 @@ class EffectContext {
                 visit(back);
     }
     std::vector<std::shared_ptr<Return>> returns;
-    // With `scene` the bindings are the second group, after that of the scene.
+    // With `scene` the bindings become group 1, after the group of the scene.
     [[nodiscard]] std::pair<Kernel, wgpu::PipelineLayout> layout(const auto& desc, wgpu::ShaderStage stage,
                                                                  const wgpu::BindGroupLayout& scene = {}) const {
         using namespace wgpu;
@@ -792,7 +796,7 @@ class EffectContext {
                                               .compare = CompareFunction::GreaterEqual};
                 made.samplers.push_back(device.CreateSampler(&depth));
             } else if (slot.access == gpu::rhi::BindingAccess::sampler)
-                made.samplers.push_back(webgpu::sampler(device, desc.edge, filter, slot.repeats, slot.across));
+                made.samplers.push_back(webgpu::sampler(device, desc.edge, filter, slot.repeats, slot.across, anisotropy));
             entries.push_back(entry(slot, stage, filter));
         }
         const BindGroupLayoutDescriptor shape{.label = desc.label, .entryCount = entries.size(), .entries = entries.data()};
@@ -802,8 +806,8 @@ class EffectContext {
         auto pipeline = device.CreatePipelineLayout(&whole);
         return {std::move(made), std::move(pipeline)};
     }
-    // Whether there is memory for what this makes. The answer comes later, also from a lost device, so nobody waits for ever.
-    // Each view of an image that the browser refused is a validation error of its own, which must not reach the game.
+    // Checks whether the allocations of `make` succeed. The result arrives asynchronously, also for a lost device.
+    // The validation scope catches the errors that views of a failed image cause.
     [[nodiscard]] std::shared_ptr<gpu::rhi::Fit> asks(auto make) const {
         struct Reply {
             gpu::rhi::Fit fit = gpu::rhi::Fit::later;
@@ -814,15 +818,15 @@ class EffectContext {
                     wrong = true, text = std::string_view(why).substr(0, 500);
                 if (!std::exchange(half, true))
                     return;
-                if (wrong && !refused) // A mistake, and nothing that the browser has no memory for.
-                    emscripten_log(EM_LOG_CONSOLE | EM_LOG_WARN, "The browser did not make an image or a buffer: %s", text.c_str());
+                if (wrong && !refused) // A validation error without an out-of-memory error.
+                    emscripten_log(EM_LOG_CONSOLE | EM_LOG_WARN, "The browser could not create an image or a buffer: %s", text.c_str());
                 fit = refused || wrong ? gpu::rhi::Fit::no : gpu::rhi::Fit::yes;
             }
 
           private:
             std::string text;
         };
-        // It ends when `make` throws as well. Otherwise it would keep every later error of these kinds to itself.
+        // The scopes are popped even when `make` throws. Otherwise they would capture all later errors.
         struct Scope {
             const wgpu::Device& device;
             std::shared_ptr<Reply> reply = std::make_shared<Reply>();
@@ -852,7 +856,7 @@ class EffectContext {
     }
     [[nodiscard]] static wgpu::TextureFormat native(gpu::rhi::Format format) {
         switch (format) {
-        case gpu::rhi::Format::rg16fStored: // Programs store no two halves in every browser.
+        case gpu::rhi::Format::rg16fStored: // rg16float storage textures are not supported by every browser.
         case gpu::rhi::Format::rgba16f: return HDR;
         case gpu::rhi::Format::rg16f: return VELOCITY;
         case gpu::rhi::Format::rgb9e5: return wgpu::TextureFormat::RGB9E5Ufloat;
@@ -880,12 +884,13 @@ class EffectContext {
         throw std::invalid_argument("Unknown image format of an effect");
     }
     wgpu::Device device;
-    std::shared_ptr<ProgramQueue> turns; // Of programs that compile behind others.
+    unsigned anisotropy;
+    std::shared_ptr<ProgramQueue> turns; // Queue for programs with a lower compile priority.
     Modules modules;
     Screens screens;
     unsigned current = 0;
-    std::vector<Retired> retired; // By the frame that is being recorded.
-    bool recording = true;        // The first frame may have begun before this was made.
+    std::vector<Retired> retired; // Released after the frame being recorded.
+    bool recording = true;        // The first frame may have begun before construction.
 };
 
 } // namespace engine::webgpu

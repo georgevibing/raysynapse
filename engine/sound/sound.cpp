@@ -7,8 +7,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <random>
+#include <stdexcept>
 #include <system_error>
 #include <unordered_map>
 #include <utility>
@@ -26,15 +28,23 @@ float clean(float value, float low, float high, float otherwise) {
     return std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
 }
 constexpr float LOUDEST = 16, LONGEST = 3600;
-const std::string TOO_MANY = "There can be " + std::to_string(core::LANES) + " groups that are held or have a duck with `from`";
-constexpr std::uint32_t FADING = 32; // Copies that were stopped to make room and still fade out.
-constexpr float SOUND = 343;      // Metres a second in air.
-constexpr float TREBLE = 24000;   // Nothing is cut.
-float octaves(float hertz) { // As the mixer counts tones.
+constexpr float SOUND = 343;      // Speed of sound in air, in metres a second.
+constexpr float TREBLE = 24000;   // Hertz. The low-pass filter is off.
+float octaves(float hertz) { // Cutoff in octaves above 1 Hz, as the mixer takes it.
     return std::log2(clean(hertz, 60, TREBLE, TREBLE));
 }
 bool finite(const glm::vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+Config checked(Config c) {
+    constexpr auto most = UINT32_MAX - core::FADING; // Voices have 32-bit indices.
+    if (!c.voices || c.voices > most)
+        throw std::invalid_argument("Config::voices is " + std::to_string(c.voices) + ". It must be from 1 to " + std::to_string(most));
+    if (!c.streams || c.streams > core::MOST_STREAMS)
+        throw std::invalid_argument("Config::streams is " + std::to_string(c.streams) + ". It must be from 1 to " + std::to_string(core::MOST_STREAMS));
+    if (!(c.ceiling >= 0 && c.ceiling <= 1))
+        throw std::invalid_argument("Config::ceiling is " + std::to_string(c.ceiling) + ". It must be from 0 to 1, for example decibels(-1). 0 turns the limiter off");
+    return c;
 }
 glm::vec3 unit(const glm::vec3& v, const glm::vec3& otherwise) {
     const float length = glm::length(v);
@@ -49,7 +59,7 @@ std::string lower(std::string text) {
 bool readable(const std::string& extension) {
     return extension == ".wav" || extension == ".ogg" || extension == ".mp3";
 }
-// Letters to change to turn one name into the other, for "Did you mean".
+// Edit distance between two names, for "Did you mean".
 std::size_t edits(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
     for (std::size_t j = 0; j <= b.size(); ++j)
@@ -88,9 +98,15 @@ std::string number(double value) {
 } // namespace
 
 std::string readFile(const std::filesystem::path& path, std::vector<std::byte>& out) {
-    render::detail::InputFile in(path);
-    out.resize(std::size_t(in.size()));
-    return in && in.read(out.data(), out.size()) ? std::string() : "Cannot read " + path.generic_string();
+    try {
+        render::detail::InputFile in(path);
+        if (!in)
+            return "Cannot read " + path.generic_string() + ": " + in.error().message();
+        out.resize(std::size_t(in.size()));
+        return in.read(out.data(), out.size()) ? std::string() : "Cannot read the whole file " + path.generic_string();
+    } catch (const std::exception& e) { // Out of memory, or a path with characters that the code page of Windows lacks.
+        return std::string("The file could not be read: ") + e.what();
+    }
 }
 float Curve::at(float value, float otherwise) const {
     if (points.empty() || !std::isfinite(value))
@@ -108,7 +124,7 @@ float decibels(float value) {
 }
 
 namespace curves {
-float natural(float metres, float close, float reach) { // Falls as in nature, then a little more to be gone at `reach`.
+float natural(float metres, float close, float reach) { // Inverse distance law, shifted to 0 at `reach`.
     return metres <= close ? 1 : metres >= reach ? 0 : (close / metres - close / reach) / (1 - close / reach);
 }
 float linear(float metres, float close, float reach) {
@@ -126,7 +142,7 @@ struct Mixer::Impl {
     };
     struct File {
         std::uint32_t version = 0; // Of the handle.
-        std::uint32_t samples = 0; // Of the samples: grows when they are replaced.
+        std::uint32_t samples = 0; // Of the samples: incremented when they are replaced.
         bool used = false;
         std::string name;
         std::filesystem::path path;
@@ -141,44 +157,44 @@ struct Mixer::Impl {
         std::uint32_t nextSlot = UINT32_MAX, nextSamples = 0; // Of a new version that is still being read.
         Rule rule{};
         std::vector<Sound> members; // A name for several files. It has no samples of its own.
-        bool chosen = false;        // The game named them with vary(), so files with numbers change nothing.
-        std::array<std::uint32_t, 2> recent{UINT32_MAX, UINT32_MAX}; // Those that were heard last.
+        bool chosen = false;        // The caller set the members with vary(), so numbered files are not added.
+        std::array<std::uint32_t, 2> recent{UINT32_MAX, UINT32_MAX}; // Members that were chosen last.
         std::optional<Vary> vary;
         std::filesystem::file_time_type saved{}; // The version that was read.
         std::uintmax_t size = 0;
-        double ended = -1; // When a copy played to its end last.
+        double ended = -1; // When a copy last played to its end.
     };
-    struct Away { // A copy that did not start, or stopped for another one.
+    struct Away { // A copy that did not start or was replaced.
         std::uint32_t file = 0, version = 0;
         const char* why = "";
         double when = 0;
     };
-    // Everything needed to start a copy again where it is now, for a browser that opens its sound late.
+    // Everything needed to start a copy again at its current position, for a browser that opens its output late.
     struct Copy {
         std::uint32_t version = 0;
         bool used = false, leaving = false;
         std::uint32_t file = 0, slot = 0, samples = 0;
-        std::uint32_t name = 0; // The file, or the name it was chosen for.
-        std::uint64_t order = 0; // Grows with each start.
+        std::uint32_t name = 0; // The file, or the name that it was chosen for.
+        std::uint64_t order = 0; // Start order, for Limit::Stop::oldest.
         core::Start start;
-        float volume = 1, pitch = 1, treble = TREBLE; // As the game asked. start has what drive() and vary() make of them.
-        float louder = 1, higher = 1;                 // By vary().
-        std::shared_ptr<const Driven> driven;         // Which one of its loops this is, and the others.
+        float volume = 1, pitch = 1, treble = TREBLE; // As set by the caller. start holds the values after drive() and vary().
+        float louder = 1, higher = 1;                 // Factors of vary().
+        std::shared_ptr<const Driven> driven;         // All loops of drive(). `loop` is the index of this one.
         std::uint32_t loop = 0;
         float value = 0;
         std::vector<Voice> others;
-        double age = 0;   // Seconds of the file played, without a mixer to ask.
+        double age = 0;   // Seconds of the file played, while no mixer runs.
         double began = 0; // The clock at play().
         float waited = 0; // Seconds it waited for its file.
         bool placed = false;
         bool watched = false; // The mixer reports where it is, for mouth().
         glm::vec3 at{0}, facing{0, 0, -1}, last{0}, velocity{0}; // Metres, and metres a second.
         Space space;
-        core::Place heard; // As it was sent last.
-        double asked = -1; // When walls() answered last.
-        float direct = 0, echo = 0, further = 0;                      // Blocked now. Metres of the way around.
-        glm::vec3 aside{0};                                           // From its place to where it is heard.
-        float directTo = 0, echoTo = 0, furtherTo = 0;                // As the last answer said.
+        core::Place heard; // As last sent to the mixer.
+        double asked = -1; // Time of the last answer of walls().
+        float direct = 0, echo = 0, further = 0;                      // Current occlusion, and extra path length in metres.
+        glm::vec3 aside{0};                                           // From its position to its apparent one.
+        float directTo = 0, echoTo = 0, furtherTo = 0;                // Targets from the last answer.
         glm::vec3 asideTo{0};
     };
     struct Bus {
@@ -187,7 +203,8 @@ struct Mixer::Impl {
         float volume = 1;
         bool held = false;
         float treble = core::WIDE, level = 0;
-        float cap = 1; // Its peaks stay below. 1: no matter how high.
+        float cap = 1; // Peak ceiling. 1 is off.
+        bool lane = false; // It has had a cap or a duck with `from`, for which it needs a mix bus of its own.
         Priority priority = Priority::automatic;
         Rule rule{};
     };
@@ -208,8 +225,8 @@ struct Mixer::Impl {
         std::uint64_t bytes = 0;
         std::uint32_t frames = 0;
         bool used = false, ready = false, leaving = false;
-        bool speech = false, heard = false; // Its mouth shapes are wanted, and were asked for.
-        std::vector<std::uint8_t> mouth{};  // Those that were found so far, 15 bytes a step.
+        bool speech = false, heard = false; // Its mouth shapes are wanted, and have been requested.
+        std::vector<std::uint8_t> mouth{};  // Found so far, 15 bytes for each step.
     };
 
     std::uint64_t owner = nextOwner();
@@ -217,7 +234,8 @@ struct Mixer::Impl {
     core::Limits limits;
     std::shared_ptr<Backend> backend;
     std::filesystem::path folder;
-    std::map<std::string, std::vector<std::string>, std::less<>> families; // step: step1, step2 and step3.
+    // A stem and its numbered files: step for step1, step2 and step3.
+    std::map<std::string, std::vector<std::string>, std::less<>> families;
     std::minstd_rand chance;
     std::array<Away, 16> refused{}; // The last ones.
     std::uint32_t refusals = 0;
@@ -228,46 +246,46 @@ struct Mixer::Impl {
     std::vector<Copy> copies;
     std::vector<std::uint32_t> spare; // Copies that can start, last first.
     std::vector<Bus> buses;
-    std::array<core::Duck, core::DUCKS> ducks{};
+    std::vector<core::Duck> ducks; // A volume of 1 marks a free one.
     std::vector<Mix> mixes;
-    std::vector<std::uint32_t> words, drops; // Drops reach a mixer that waits too.
+    core::Grow size; // Of the tables in the mixer.
+    std::vector<std::uint32_t> words, drops; // drops are sent to a paused mixer too.
     std::vector<Loaded> loaded;
     std::vector<Spoken> spoken;
     std::vector<core::Event> events;
-    core::Snapshot snapshot;
+    core::Report snapshot;
     OutputState output; // The device report for this frame, shared by the HUD and state readers.
     std::vector<Problem> problems;
     std::uint64_t bytes = 0;
-    std::uint32_t session = 0; // Of the mixer that was told everything.
+    std::uint32_t session = 0; // Session of the mixer that has the full state.
     Listener ears;
     glm::vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, -1}; // Of the listener.
     glm::vec3 earsLast{0}, earsVelocity{0};
     std::uint64_t shot = 0;
     bool listened = false, headphones = false;
     std::uint64_t order = 0;
-    double clock = 0; // Seconds of the game.
+    double clock = 0; // Time of the game, in seconds.
     std::uint32_t skipped = 0, replaced = 0;
-    std::vector<std::uint32_t> leaving; // Copies that make room for the next one.
-    std::optional<Piece> tune, coming; // The music that plays, and what comes after it.
+    std::vector<std::uint32_t> leaving; // Copies that are replaced by the next one.
+    std::optional<Piece> tune, coming; // The music that plays, and the piece that follows it.
     Change how;
     std::uint32_t tunes = 0;
     std::vector<Zone> zones;
     Room outside{.volume = 0};
-    core::Room echo; // Of the room, as it was sent last.
+    core::Room echo; // Room reverb as last sent.
     Walls walls;
     Muffle muffle;
-    std::vector<std::uint32_t> waiting; // Copies to ask about.
-    float unheard = 0; // Seconds that sounds had a place and nobody listened.
+    std::vector<std::uint32_t> waiting; // Copies with a pending query of walls().
+    float unheard = 0; // Seconds with positioned sounds but no listener.
 
-    explicit Impl(Config c) : config(std::move(c)) {
-        config.voices = std::clamp(config.voices, 1u, 4096u);
+    explicit Impl(Config c) : config(checked(std::move(c))) {
         chance.seed(config.seed);
-        limits.voices = config.voices + FADING;
+        limits.voices = config.voices, limits.streams = config.streams;
         backend = config.output ? config.output : speakers(limits);
         output = backend->state();
-        copies.resize(limits.voices);
+        copies.resize(std::size_t(config.voices) + core::FADING);
         slots.resize(limits.sounds);
-        for (auto i = limits.voices; i-- > 0;)
+        for (auto i = std::uint32_t(copies.size()); i-- > 0;)
             spare.push_back(i);
         for (const char* name : {"all", "music", "effects", "speech", "menus"})
             buses.push_back({name});
@@ -297,7 +315,7 @@ struct Mixer::Impl {
         std::error_code error;
         std::filesystem::recursive_directory_iterator it(folder, std::filesystem::directory_options::skip_permission_denied, error), end;
         if (error) {
-            complain(folder.generic_string(), "There is no such folder. Sounds are played from it by name");
+            complain(folder.generic_string(), "The folder of the sounds does not exist or cannot be read. Check the path that the Mixer was given");
             return;
         }
         for (; it != end; it.increment(error)) {
@@ -317,11 +335,11 @@ struct Mixer::Impl {
             else
                 entry->second.clear();
         }
-        for (const auto& f : files) // What came from memory is not in the folder.
+        for (const auto& f : files) // Files loaded from memory are not in the folder.
             if (f.used && f.path.empty() && f.members.empty())
                 (void)enlist(f.name);
     }
-    // step2 is one of the sounds that "step" stands for. Returns that name, or nothing.
+    // Adds a numbered file to its stem: step2 to "step". Returns the stem, or nothing.
     std::string enlist(const std::string& name) {
         auto stem = name;
         while (!stem.empty() && stem.back() >= '0' && stem.back() <= '9')
@@ -337,7 +355,7 @@ struct Mixer::Impl {
             members.insert(at, name);
         return stem;
     }
-    // Take the family again, when it was played before and has changed.
+    // Update the members of a name that was played before, when its files changed.
     void regather(const std::string& stem) {
         const auto it = names.find(stem);
         const auto family = families.find(stem);
@@ -345,17 +363,24 @@ struct Mixer::Impl {
             (void)gather(stem, family->second);
     }
 
-    // Whether one more group can be mixed by itself first, for hold() or for a duck of high tones.
-    [[nodiscard]] bool lane(std::uint32_t group) const {
-        const auto has = [&](std::uint32_t g) { return buses[g].cap < 1 || std::ranges::any_of(ducks, [&](const auto& d) { return d.volume != 1 && d.group == g && d.from > 0; }); };
-        std::uint32_t used = 0;
-        for (std::uint32_t g = 0; g < buses.size(); ++g)
-            used += has(g);
-        return has(group) || used < core::LANES;
+    // Asks for larger tables before the first command that needs them. Each size doubles, so this stays rare.
+    void fit() {
+        const auto before = size;
+        const auto enlarge = [](std::uint32_t& have, std::size_t need) {
+            while (have < need)
+                have *= 2;
+        };
+        enlarge(size.groups, buses.size()), enlarge(size.rules, ducks.size()), enlarge(size.mixes, mixes.size());
+        enlarge(size.lanes, std::size_t(std::ranges::count(buses, true, &Bus::lane)));
+        if (size != before)
+            core::put(words, Op::grow, backend->prepare(size));
     }
 
-    // What the mixer has to know before anything else: groups, then samples it was given earlier play on.
+    // State that a new mixer needs first: the groups, then the samples that it may already play.
     void introduce() {
+        if (size != core::Grow{})
+            core::put(words, Op::grow, backend->prepare(size));
+        core::put(words, Op::ceiling, core::Ceiling{config.ceiling});
         core::put(words, Op::ears, core::Ears{headphones, std::max(config.heard, 1u)});
         for (std::uint32_t g = 0; g < buses.size(); ++g) {
             core::put(words, Op::group, core::Group{g, buses[g].parent, buses[g].volume, 0});
@@ -367,7 +392,7 @@ struct Mixer::Impl {
                 core::put(words, Op::cap, core::Cap{g, buses[g].cap});
         }
         for (const auto& d : ducks)
-            if (d.volume != 1) // The others are free.
+            if (d.volume != 1)
                 core::put(words, Op::duck, d);
         echo = here(), echo.glide = 0;
         core::put(words, Op::room, echo);
@@ -394,7 +419,7 @@ struct Mixer::Impl {
             listenTo(index);
     }
 
-    // The echo at the ears.
+    // The reverb at the listener.
     core::Room here() const {
         const auto as = [](const Room& r) { return core::Room{r.seconds, r.volume, r.treble, r.size, 0}; };
         auto now = as(outside);
@@ -408,7 +433,7 @@ struct Mixer::Impl {
             if (part <= 0)
                 continue;
             const float volume = now.volume + (z.room.volume - now.volume) * part;
-            // A room that is silent has no say in how the echo sounds.
+            // A silent room does not change the character of the reverb.
             const float share = volume > 0 ? std::clamp(part * z.room.volume / volume, 0.f, 1.f) : part;
             const auto blend = [&](float a, float b) { return a * std::pow(b / a, share); };
             now = {blend(now.seconds, z.room.seconds), volume, blend(now.treble, z.room.treble), blend(now.size, z.room.size), 0};
@@ -424,7 +449,7 @@ struct Mixer::Impl {
         c.directTo = clean(b.direct, 0, 1, 0), c.echoTo = clean(b.echo, 0, 1, 0), c.furtherTo = 0, c.asideTo = glm::vec3(0);
         if (b.through && finite(*b.through)) {
             c.asideTo = *b.through - c.at;
-            c.furtherTo = glm::length(c.asideTo); // Then from the door to the ears, as for any place.
+            c.furtherTo = glm::length(c.asideTo); // From the apparent position to the listener.
         }
         if (first)
             c.direct = c.directTo, c.echo = c.echoTo, c.further = c.furtherTo, c.aside = c.asideTo;
@@ -443,7 +468,7 @@ struct Mixer::Impl {
             const auto go = [&](auto& a, const auto& b) { a += (b - a) * part; };
             go(c.direct, c.directTo), go(c.echo, c.echoTo), go(c.further, c.furtherTo), go(c.aside, c.asideTo);
         }
-        // Those that waited longest come first.
+        // The longest wait comes first.
         const auto count = std::min<std::size_t>(waiting.size(), muffle.most);
         std::partial_sort(waiting.begin(), waiting.begin() + std::ptrdiff_t(count), waiting.end(),
                           [&](auto a, auto b) { return copies[a].asked != copies[b].asked ? copies[a].asked < copies[b].asked : a < b; });
@@ -451,7 +476,7 @@ struct Mixer::Impl {
             ask(waiting[i]);
     }
 
-    // What the listener hears of a voice with a place.
+    // Direction and attenuation of a copy with a position.
     core::Place hear(std::uint32_t index) const {
         const auto& c = copies[index];
         const auto& s = c.space;
@@ -462,9 +487,9 @@ struct Mixer::Impl {
         const float metres = glm::length(away) + c.further;
         p.volume = clean(s.curve(metres, s.close, s.reach), 0, LOUDEST, 0);
         p.treble = TREBLE;
-        if (const float air = s.air * metres; air > 1) // 3 dB less at 4 kHz after 100 m, at 8 kHz after 30 m.
+        if (const float air = s.air * metres; air > 1) // Air absorption: 3 dB at 4 kHz after 100 m and at 8 kHz after 30 m.
             p.treble = std::min(p.treble, 63400 * std::pow(air, -.6f));
-        if (echo.volume > 0) // An echo fills the room, so it falls more slowly than the sound itself.
+        if (echo.volume > 0) // The reverberant field falls more slowly with distance than the direct sound.
             p.echo = std::sqrt(p.volume) * s.echo * (1 - c.echo);
         if (c.direct > 0) {
             p.volume *= 1 + (muffle.volume - 1) * c.direct;
@@ -479,9 +504,11 @@ struct Mixer::Impl {
         }
         if (s.doppler > 0) {
             const float source = glm::dot(c.velocity, toListener) * s.doppler, listener = glm::dot(earsVelocity, toListener) * s.doppler;
-            p.pitch = std::clamp((SOUND - listener) / std::max(SOUND - source, SOUND / 4), .5f, 2.f);
+            // Near the speed of sound the pitch grows without end, so it stops at what the mixer can resample.
+            constexpr float most = core::FASTEST;
+            p.pitch = std::clamp((SOUND - listener) / std::max(SOUND - source, SOUND / most), 1 / most, most);
         }
-        // The channels of a stereo file sit at the two sides of the source, as the listener sees it.
+        // The channels of a stereo file are placed at both sides of the source, as seen by the listener.
         const auto offset = at - ears.position;
         const auto side = unit(glm::cross(offset, up), right) * s.size;
         for (int channel = 0; channel < 2; ++channel) {
@@ -492,11 +519,12 @@ struct Mixer::Impl {
         }
         return p;
     }
-    // Once a frame: where everything is now.
+    // Update all positions, once a frame.
     void place(float seconds) {
         const auto follow = [&](const glm::vec3& at, glm::vec3& last, glm::vec3& velocity) {
             if (seconds > 0)
-                if (const auto now = (at - last) / seconds; glm::length(now) < SOUND) // Faster is a jump.
+                // A faster move is a jump and gives no Doppler shift.
+                if (const auto now = (at - last) / seconds; glm::length(now) < SOUND)
                     velocity += (now - velocity) * (1 - std::exp(seconds / -.05f));
             last = at;
         };
@@ -531,8 +559,8 @@ struct Mixer::Impl {
             c.heard = now;
         }
         if (any && !listened && (unheard += seconds) > 1) {
-            listened = true; // Say it once.
-            complain("listen()", "Sounds have a place, but nobody listens. Call listen(camera) every frame. Until then they are heard from the middle of the world");
+            listened = true; // Report it once.
+            complain("listen()", "Sounds have a position, but no listener is set. Call listen(camera) every frame. Until then they are heard from the origin of the world");
         }
     }
     void chooseEars() {
@@ -556,7 +584,7 @@ struct Mixer::Impl {
         }
     }
 
-    // How loud a copy is for the listener, as far as the game knows.
+    // Estimated level of a copy at the listener.
     float loud(const Copy& c) const {
         const auto& f = files[c.file];
         float volume = c.start.volume * std::pow(10.f, (f.stage == Info::Stage::ready ? f.loudness : -20) / 20) * (c.placed ? c.heard.volume : 1);
@@ -564,15 +592,15 @@ struct Mixer::Impl {
         for (auto g = c.start.group;; g = buses[g].parent) {
             volume *= buses[g].volume;
             if (const float to = buses[g].level; to != 0 && !std::exchange(levelled, true)) // As in Core::attach.
-                volume *= std::min(std::pow(10.f, (to - f.loudness) / 20), std::max(1.f, core::Limiter::CEILING / std::max(f.peak, 1e-3f)));
+                volume *= std::min(std::pow(10.f, (to - f.loudness) / 20), std::max(1.f, (config.ceiling > 0 ? config.ceiling : 1) / std::max(f.peak, 1e-3f)));
             if (!g)
                 return volume;
         }
     }
     static bool less(std::pair<std::uint32_t, float> a, std::pair<std::uint32_t, float> b) { return a.first != b.first ? a.first < b.first : a.second < b.second; }
-    // Makes room for a copy that is ready to start. False: it has to stay away.
+    // Applies the limits to a copy that is ready to start. False: it must not start.
     void turnAway(std::uint32_t file, const char* why) { refused[refusals++ % refused.size()] = {file, files[file].version, why, clock}; }
-    static constexpr const char* TOO_MANY = "As many copies as its limit allows play already";
+    static constexpr const char* TOO_MANY = "Its limit of copies was reached";
     bool admit(Copy& c) {
         const char* why = "";
         if (decide(c, why))
@@ -623,20 +651,20 @@ struct Mixer::Impl {
             };
             if (!room(buses[g].rule, inside)) {
                 if (why == TOO_MANY)
-                    why = "As many sounds as the limit of its group allows play already";
+                    why = "The limit of its group was reached";
                 return false;
             }
             if (!g)
                 break;
         }
-        if (leaving.empty() && spare.size() < FADING) { // Every copy may be in use.
+        if (leaving.empty() && spare.size() < core::FADING) { // The free voices are used up.
             Rule all{Limit{.copies = config.voices}, -1e9};
             const auto before = leaving.size();
             const bool fits = room(all, [](const Copy&) { return true; });
             if (!fits || leaving.size() > before)
-                complain(files[c.file].name, "All " + std::to_string(config.voices) + " voices are in use, so the least important one stopped or did not start. A loop that starts every frame is the usual cause. If you need more, raise Config::voices");
+                complain(files[c.file].name, "All " + std::to_string(config.voices) + " voices are in use, so the least important sound stopped or did not start. Check for a loop that starts in every frame, or raise Config::voices");
             if (!fits)
-                return why = "All voices are in use", false;
+                return why = "All voices were in use", false;
         }
         files[c.file].rule.last = files[c.name].rule.last = clock;
         for (auto g = c.start.group;; g = buses[g].parent) {
@@ -645,7 +673,7 @@ struct Mixer::Impl {
                 break;
         }
         for (const auto i : leaving)
-            ++replaced, turnAway(copies[i].name, "It stopped to make room for another sound"), letGo(i, .008f);
+            ++replaced, turnAway(copies[i].name, "It was replaced by a newer sound"), letGo(i, .008f);
         return true;
     }
 
@@ -653,7 +681,7 @@ struct Mixer::Impl {
     Voice start(Sound sound, const Play& options, std::uint32_t tuneOf, const std::shared_ptr<const Driven>& driven = {}, std::uint32_t loop = 0, float value = 0) {
         const auto* f = find(sound);
         if (!f) {
-            complain("", "play() got a sound that was unloaded or belongs to another Mixer");
+            complain("", "play() was called with a sound that was unloaded or belongs to another Mixer");
             return {};
         }
         const auto name = sound.slot;
@@ -661,16 +689,16 @@ struct Mixer::Impl {
             sound = choose(files[name]);
             f = find(sound);
             if (!f)
-                return {}; // None of them could be read, which was reported.
+                return {}; // None of its files could be read, which was reported.
         }
         if (f->stage == Info::Stage::failed)
             return {}; // Its problem was reported when it was read.
         if (options.at && !(finite(*options.at) && finite(options.facing))) {
-            complain(f->name, "play() got a place that is not a number");
+            complain(f->name, "Play::at or Play::facing is not finite. The sound was skipped");
             return {};
         }
-        if (spare.empty()) // Too many were replaced in this very moment.
-            return turnAway(name, "All voices are in use"), ++skipped, Voice{};
+        if (spare.empty()) // All spare voices are still fading out.
+            return turnAway(name, "All voices were in use"), ++skipped, Voice{};
         const auto index = spare.back();
         spare.pop_back();
         auto& c = copies[index];
@@ -679,7 +707,7 @@ struct Mixer::Impl {
         c.file = sound.slot, c.name = name, c.slot = f->slot, c.samples = f->samples, c.order = ++order;
         c.volume = clean(options.volume, 0, LOUDEST, 1), c.pitch = clean(options.pitch, 1.f / 16, 8, 1), c.treble = options.treble;
         c.louder = c.higher = 1;
-        if (const auto& vary = files[name].vary; vary && !tuneOf) // Layers of music have to stay in step.
+        if (const auto& vary = files[name].vary; vary && !tuneOf) // Layers of music must stay in sync.
             c.higher = 1 + (draw() * 2 - 1) * vary->pitch, c.louder = 1 - draw() * vary->volume;
         c.driven = driven, c.loop = loop, c.value = value;
         c.others.clear();
@@ -697,7 +725,7 @@ struct Mixer::Impl {
                    .pan = clean(options.pan, -1, 1, 0),
                    .fade = clean(options.fade, 0, LONGEST, 0),
                    .delay = clean(options.delay, 0, LONGEST, 0),
-                   .from = clean(options.from, 0, LONGEST, 0),
+                   .from = clean(options.from, 0, std::numeric_limits<float>::max(), 0),
                    .priority = std::uint32_t(priority),
                    .tune = tuneOf,
                    .when = std::uint32_t(std::min(options.when, When::end))};
@@ -722,13 +750,13 @@ struct Mixer::Impl {
             c.used = false, spare.push_back(index), ++skipped;
             return {};
         }
-        if (name != sound.slot) // A copy that was turned away was not heard, so its file can come next.
+        if (name != sound.slot) // A copy that was turned away does not count as the last choice.
             files[name].recent = {sound.slot, files[name].recent[0]};
         begin(index);
         return {index, c.version, owner};
     }
 
-    // The music that was asked for starts when every layer is loaded, all layers in the same sample.
+    // Starts the requested music when every layer is loaded, all layers at the same sample.
     void playMusic(bool live) {
         if (coming && !coming->started) {
             auto& c = *coming;
@@ -736,7 +764,7 @@ struct Mixer::Impl {
             if (std::ranges::any_of(c.files, loading))
                 return;
             const auto good = [&](const Sound& f) { const auto* file = find(f); return file && file->stage == Info::Stage::ready; };
-            if (c.tune && std::ranges::none_of(c.files, good)) { // Its problem was reported. What plays goes on.
+            if (c.tune && std::ranges::none_of(c.files, good)) { // Reported already. The current piece plays on.
                 coming.reset();
                 return;
             }
@@ -753,7 +781,8 @@ struct Mixer::Impl {
         }
         if (tune && std::ranges::none_of(tune->voices, [&](Voice v) { return find(v) != nullptr; })) { // Played to its end.
             auto again = std::exchange(tune, std::nullopt);
-            if (again->about.loop && !coming && std::ranges::any_of(again->voices, [](Voice v) { return bool(v); })) // It went while the game changed its mind.
+            // Its voices ended while another change was pending.
+            if (again->about.loop && !coming && std::ranges::any_of(again->voices, [](Voice v) { return bool(v); }))
                 ask(again->about, {When::now, how.fade});
         }
     }
@@ -775,12 +804,12 @@ struct Mixer::Impl {
         };
         if (coming ? same(coming) : same(tune))
             return;
-        if (coming && coming->started) // It has not begun, or only just. The mixer knows and lets it go.
+        if (coming && coming->started) // Not begun, or just begun. The mixer ends it with the next change.
             for (const auto v : coming->voices)
                 if (auto* c = find(v))
                     c->leaving = true;
         how = {change.when, clean(change.fade, 0, LONGEST, 1), change.along};
-        if (coming && same(tune)) { // Back to what still plays.
+        if (coming && same(tune)) { // The current piece was requested again.
             coming.reset();
             core::put(words, Op::change, changeTo(*tune, {When::now, how.fade}));
             return;
@@ -796,14 +825,14 @@ struct Mixer::Impl {
         if (!piece.layers.empty()) {
             if (std::ranges::none_of(p.files, [](const Sound& f) { return f.owner != 0; })) {
                 coming.reset();
-                return; // Said by named().
+                return; // Reported by named().
             }
             p.tune = ++tunes ? tunes : ++tunes;
         }
         coming = std::move(p);
     }
 
-    // A place for samples in the mixer, or UINT32_MAX when all are taken.
+    // A free sample slot in the mixer, or UINT32_MAX.
     std::uint32_t takeSlot() {
         for (std::uint32_t i = 0; i < slots.size(); ++i)
             if (!slots[i].used) {
@@ -847,7 +876,7 @@ struct Mixer::Impl {
             return complain(f.name, f.problem);
         }
         const auto version = slots[slot].version;
-        if (f.stage == Info::Stage::ready) { // The old samples play until the new ones are known to be good.
+        if (f.stage == Info::Stage::ready) { // The old samples stay until the new ones are valid.
             if (f.nextSlot != UINT32_MAX)
                 leaveSlot(f.nextSlot, true);
             f.nextSlot = slot, f.nextSamples = version;
@@ -856,12 +885,12 @@ struct Mixer::Impl {
                 leaveSlot(f.slot, true);
             f.slot = slot, f.samples = version, f.stage = Info::Stage::loading;
         }
-        source.whole = clean(config.stream, 0, 1e9f, 20);
+        source.whole = clean(config.stream, 0, 1e9f, 20), source.most = config.memory;
         backend->load(slot, version, std::move(source));
-        collect(); // A mixer without a thread has read it already.
+        collect(); // The offline mixer has read it already.
     }
 
-    // The loaded file for a name, reading it if this is the first time. Null after a complaint.
+    // The loaded file of a name. Reads it on first use. Null after a reported problem.
     std::string missing(const std::string& name) const {
         std::string message = folder.empty() ? "No sound of that name was loaded" : "There is no such file in " + folder.generic_string();
         std::string_view closest;
@@ -916,7 +945,7 @@ struct Mixer::Impl {
         return text;
     }
     float strength(const Copy& c) const { return std::max(20 * std::log10(std::max(loud(c), 1e-6f)), -120.f); }
-    // The first reason that keeps a copy silent. Empty: the mixer plays it.
+    // The first reason why a copy is silent. Empty: it is audible.
     std::string silence(std::uint32_t index) const {
         const auto& c = copies[index];
         if (output.status != Status::playing && output.status != Status::offline)
@@ -932,13 +961,13 @@ struct Mixer::Impl {
                 break;
         }
         if (c.start.delay > 0)
-            return "It waits " + about(c.start.delay, " s, as Play::delay says");
+            return "It starts in " + about(c.start.delay, " s, because of Play::delay");
         if (c.start.tune && coming && c.start.tune == coming->tune)
-            return "It waits for its place in the music";
-        if (index / 32 < std::size(snapshot.mixed) && snapshot.mixed[index / 32] >> (index % 32) & 1)
+            return "It waits for the change of music, see Change::when";
+        if (index / 32 < snapshot.mixed.size() && snapshot.mixed[index / 32] >> (index % 32) & 1)
             return {};
         if (c.start.when)
-            return "It waits for the beat";
+            return "It waits for its start in the music, see Play::when";
         if (c.volume <= 0)
             return "Its volume is 0";
         if (c.start.volume <= 0)
@@ -954,13 +983,13 @@ struct Mixer::Impl {
             if (c.space.curve(metres, c.space.close, c.space.reach) <= .001f)
                 return "It is " + about(metres, " m away and reaches ") + about(c.space.reach, " m");
             if (c.direct > .5f)
-                return "Something stands between it and the listener";
+                return "An obstacle between it and the listener occludes it";
         }
-        if (clock - c.began < .1) // The mixer tells what it plays a moment later.
+        if (clock - c.began < .1) // The mixer reports with a delay.
             return "It has just started";
         if (snapshot.heard < config.heard)
             return "It is too quiet to be heard, at " + about(strength(c), " dB");
-        return "Louder or more important sounds use all " + std::to_string(config.heard) + " places. Raise its priority or Config::heard";
+        return "Louder or more important sounds use all " + std::to_string(config.heard) + " voices that are mixed. Raise its priority or Config::heard";
     }
     // One name for several files.
     Sound gather(const std::string& name, const std::vector<std::string>& from) {
@@ -974,7 +1003,7 @@ struct Mixer::Impl {
                     members.insert(members.end(), inner.begin(), inner.end());
             }
         if (members.empty())
-            return {}; // Said by named().
+            return {}; // Reported by named().
         std::uint32_t index = 0;
         if (const auto it = names.find(name); it != names.end())
             index = it->second;
@@ -992,8 +1021,8 @@ struct Mixer::Impl {
         files[index].recent = {UINT32_MAX, UINT32_MAX};
         return {index, files[index].version, owner};
     }
-    float draw() { return float(chance() % 10001) / 10000; } // From 0 to 1, the same on every platform.
-    // The file that plays this time. One that is ready comes before one that still loads.
+    float draw() { return float(chance() % 10001) / 10000; } // Random value from 0 to 1, the same on every platform.
+    // Chooses the file of this play. A loaded one is preferred to one that still loads.
     Sound choose(File& f) {
         std::vector<std::uint32_t> can, late;
         for (std::uint32_t i = 0; i < f.members.size(); ++i)
@@ -1001,12 +1030,12 @@ struct Mixer::Impl {
                 (member->stage == Info::Stage::ready ? can : late).push_back(i);
         if (can.empty())
             can = std::move(late);
-        // Of two or three files the last one waits, and of more the last two. Three would come in a fixed order.
+        // Excludes the last choice, and the last two from four members on. With three that would fix the order.
         for (std::size_t i = 0, most = can.size() > 3 ? 2 : 1; i < most && can.size() > 1; ++i)
             std::erase_if(can, [&](auto k) { return f.members[k].slot == f.recent[i]; });
         return can.empty() ? Sound{} : f.members[can[chance() % can.size()]];
     }
-    // What the mixer gets, from what the game asked for, vary() and the value of drive().
+    // Combines the values of the caller, of vary() and of the curves of drive().
     static void settle(Copy& c) {
         const auto* loop = c.driven ? &(*c.driven)[c.loop] : nullptr;
         const auto at = [&](const Curve Loop::* curve, float otherwise) { return loop ? (loop->*curve).at(c.value, otherwise) : otherwise; };
@@ -1017,7 +1046,7 @@ struct Mixer::Impl {
     void glide(Op op, std::uint32_t index, float to, float seconds) {
         core::put(words, op, core::Glide{index, copies[index].version, to, clean(seconds, 0, LONGEST, 0)});
     }
-    // Does something with a voice and all that belongs to it.
+    // Applies f to a voice and to all loops that belong to it.
     template <class F>
     bool each(Voice v, F&& f) {
         auto* c = find(v);
@@ -1047,14 +1076,14 @@ struct Mixer::Impl {
         for (const auto o : std::exchange(c.others, {}))
             if (const auto* other = find(o); other && !other->leaving)
                 letGo(o.slot, .02f);
-        // The last copy of samples that were replaced lets them go.
+        // The last copy of replaced samples releases them.
         auto& s = slots[c.slot];
         if (s.used && s.leaving && s.version == c.samples &&
             std::ranges::none_of(copies, [&](const Copy& o) { return o.used && o.slot == c.slot && o.samples == c.samples; }))
             core::put(drops, Op::drop, core::Drop{c.slot, s.version});
     }
 
-    // Find the mouth shapes of a copy, now or when its file is there, and have its place reported.
+    // Requests the mouth shapes of a copy, now or when its file is loaded, and the report of its position.
     void listenTo(std::uint32_t index) {
         auto& c = copies[index];
         auto& s = slots[c.slot];
@@ -1073,7 +1102,7 @@ struct Mixer::Impl {
     void collect() {
         spoken.clear();
         backend->spoken(spoken);
-        for (const auto& part : spoken) // They come in order, and after the news that the file is ready.
+        for (const auto& part : spoken) // Parts arrive in order, after the report that the file is ready.
             if (part.sound < slots.size() && slots[part.sound].version == part.version && slots[part.sound].mouth.size() == std::size_t(part.first) * Mouth::SHAPES)
                 slots[part.sound].mouth.insert(slots[part.sound].mouth.end(), part.shapes.begin(), part.shapes.end());
         loaded.clear();
@@ -1085,14 +1114,14 @@ struct Mixer::Impl {
             auto& s = slots[l.sound];
             const bool full = l.problem.empty() && bytes + l.bytes > config.memory;
             if (full)
-                l.problem = "There is no room for its " + std::to_string((l.bytes + 524288) >> 20) + " MB. The loaded sounds may take " +
-                            std::to_string(config.memory >> 20) + " MB together. Unload some or raise Config::memory";
+                l.problem = "Its " + std::to_string((l.bytes + 524288) >> 20) + " MB and the " + std::to_string((bytes + 524288) >> 20) + " MB of the loaded sounds exceed the " +
+                            std::to_string((config.memory + 524288) >> 20) + " MB of Config::memory. Unload sounds or raise it";
             const auto file = std::ranges::find_if(files, [&](const File& f) {
                 return f.used && ((f.slot == l.sound && f.samples == l.version) || (f.nextSlot == l.sound && f.nextSamples == l.version));
             });
             const bool next = file != files.end() && file->nextSlot == l.sound;
             if (!l.problem.empty()) {
-                if (full) // The mixer has it. Its place is free again when it is gone from there.
+                if (full) // The mixer holds the samples. The slot is free again after their Dropped event.
                     s.leaving = true, core::put(drops, Op::drop, core::Drop{l.sound, l.version});
                 else
                     s.used = false;
@@ -1103,7 +1132,7 @@ struct Mixer::Impl {
                             end(i);
                     }
                 if (file != files.end()) {
-                    complain(file->name, next ? l.problem + ". The version before it plays on" : l.problem);
+                    complain(file->name, next ? l.problem + ". The previous version keeps playing" : l.problem);
                     if (next)
                         file->nextSlot = UINT32_MAX;
                     else
@@ -1115,7 +1144,7 @@ struct Mixer::Impl {
             if (s.speech && !std::exchange(s.heard, true))
                 backend->hear(l.sound, l.version);
             bytes += l.bytes;
-            if (s.leaving) // Unloaded while it was read.
+            if (s.leaving) // Unloaded while it was being read.
                 core::put(drops, Op::drop, core::Drop{l.sound, s.version});
             if (next) {
                 const auto old = file->slot;
@@ -1129,7 +1158,7 @@ struct Mixer::Impl {
             }
         }
         if (snapshot.crowded)
-            complain("", "More than " + std::to_string(core::STREAMS) + " long files are heard at once, so some are silent. Shorten files that play often, or raise Config::stream to keep them in memory");
+            complain("", "More than " + std::to_string(config.streams) + " streamed files play at once, so some are silent. Raise Config::streams, or raise Config::stream to keep files in memory");
         for (const auto& e : events) {
             if (e.what == core::What::dropped) {
                 if (e.voice < slots.size() && slots[e.voice].used && slots[e.voice].version == e.version) {
@@ -1146,8 +1175,8 @@ struct Mixer::Impl {
         }
     }
 
-    // Time passes here too, for a browser that opens its sound later or loses it for a while. Without a mixer
-    // that runs, a short sound ends here.
+    // Advances the time of every copy, for a browser that opens its output later or loses it for a while. Without a
+    // running mixer a one-shot sound ends here.
     void pass(float seconds, bool live) {
         for (std::uint32_t i = 0; i < copies.size(); ++i) {
             auto& c = copies[i];
@@ -1161,19 +1190,19 @@ struct Mixer::Impl {
             const auto& s = slots[c.slot];
             if (c.start.held || held(c.start.group))
                 continue;
-            if (c.start.tune && (!live || (coming && c.start.tune == coming->tune))) // Music that nobody hears waits.
+            if (c.start.tune && (!live || (coming && c.start.tune == coming->tune))) // Music waits while nothing plays it.
                 continue;
             float left = seconds;
             const float waited = std::min(c.start.delay, left);
             c.start.delay -= waited, left -= waited;
             if (!s.ready) {
                 if (!live && !c.start.loop && (c.waited += left) > .5f)
-                    end(i); // As the mixer does with a sound that comes too late.
+                    end(i); // The mixer also drops a one-shot sound that starts late.
                 continue;
             }
             if (left <= 0)
                 continue;
-            c.age += double(left) * double(c.start.pitch) * (c.placed ? double(c.heard.pitch) : 1.);
+            c.age += double(left) * std::min(double(c.start.pitch) * (c.placed ? double(c.heard.pitch) : 1.), double(core::FASTEST));
             const double length = double(s.frames) / core::RATE;
             if (!live && !c.start.loop && double(c.start.from) + c.age >= length)
                 end(i);
@@ -1182,7 +1211,7 @@ struct Mixer::Impl {
 
     void flush() {
         if (!backend->live())
-            words.clear(); // introduce() and begin() say it all when a mixer runs.
+            words.clear(); // introduce() and begin() send the full state when a mixer runs.
         else if (!words.empty())
             backend->send(words);
         if (!drops.empty() && words.empty())
@@ -1229,7 +1258,7 @@ bool Mixer::unload(Sound sound) {
         m.leaveSlot(f->slot, true);
     f->used = false;
     std::erase_if(m.names, [&](const auto& entry) { return entry.second == sound.slot; });
-    if (f->path.empty()) // Files in the folder can be read again.
+    if (f->path.empty()) // Only files of the folder can be read again.
         for (auto& [stem, members] : m.families)
             if (std::erase(members, f->name) && !members.empty())
                 m.regather(stem);
@@ -1247,7 +1276,7 @@ std::uint32_t Mixer::reload() {
         auto& f = m.files[i];
         std::error_code gone;
         if (!f.used || f.path.empty() || !std::filesystem::is_regular_file(f.path, gone))
-            continue; // What was deleted stays as it is until the game starts again.
+            continue; // A deleted file keeps its samples.
         const auto saved = f.saved;
         const auto size = f.size;
         Impl::stamp(f);
@@ -1268,7 +1297,7 @@ Info Mixer::info(Sound sound) const {
         gone.stage = Info::Stage::failed, gone.problem = "This sound was unloaded";
         return gone;
     }
-    if (!f->members.empty()) { // The first one speaks for all, but not of its state.
+    if (!f->members.empty()) { // The first member gives the values, except the state.
         Info all = info(f->members[0]);
         all.name = f->name, all.stage = Info::Stage::failed, all.bytes = 0;
         for (const auto member : f->members)
@@ -1328,7 +1357,7 @@ bool Mixer::vary(std::string_view text, const Vary& how) {
     auto& m = *impl;
     const auto name = lower(std::string(text));
     if (const auto it = m.names.find(name); !how.files.empty() && (m.listed.contains(name) || (it != m.names.end() && m.files[it->second].members.empty()))) {
-        m.complain(text, "vary() got a list of files for the name of a file. Give the list a name of its own");
+        m.complain(text, "vary() was given a list of files under the name of an existing file. Use another name for the list");
         return false;
     }
     const auto sound = how.files.empty() ? m.named(name) : m.gather(name, how.files);
@@ -1350,11 +1379,11 @@ Voice Mixer::drive(const Driven& sound, float value, const Play& options) {
     };
     for (const auto& loop : sound)
         if (!line(loop.volume) || !line(loop.pitch) || !line(loop.treble)) {
-            m.complain(loop.file, "drive() got a curve that is not in rising order or has a point that is not a number");
+            m.complain(loop.file, "A curve of drive() has points that are not finite or not in rising order");
             return {};
         }
     if (sound.empty() || !std::isfinite(value)) {
-        m.complain("", sound.empty() ? "drive() got no loops" : "drive() got a value that is not a number");
+        m.complain("", sound.empty() ? "drive() was given no loops" : "The value given to drive() is not finite");
         return {};
     }
     const auto driven = std::make_shared<const Driven>(sound);
@@ -1480,22 +1509,19 @@ std::array<float, 15> Mixer::lips(Voice voice) {
         m.listenTo(voice.slot), m.flush();
     if (s.mouth.empty() || c->start.held || m.held(c->start.group) || c->start.delay > 0)
         return shut;
-    // Where the speakers are in the file. Without a mixer that runs, for example before the first click on a page,
-    // the time that passed since play().
-    constexpr double AHEAD = .05; // A mouth moves before it is heard, and Face takes a moment to follow.
+    // Playback position in the file as it is heard now. Without a running mixer, for example before the first click on
+    // a page, the time since play().
+    constexpr double AHEAD = .05; // Lead of the mouth over the sound, in seconds. Includes the smoothing of Face.
     double at = double(c->start.from) + c->age;
     if (m.session) {
-        const auto w = std::ranges::find_if(m.snapshot.watched, [&](const auto& o) { return o.voice == voice.slot && o.version == voice.version; });
-        if (w == std::end(m.snapshot.watched)) { // It has just started, or others took its place and one of them has ended.
-            if (std::ranges::any_of(m.snapshot.watched, [](const auto& o) { return o.voice == UINT32_MAX; }))
-                m.listenTo(voice.slot);
+        const auto w = std::ranges::lower_bound(m.snapshot.watched, voice.slot, {}, &core::Watched::voice);
+        if (w == m.snapshot.watched.end() || w->voice != voice.slot || w->version != voice.version) // It has just started.
             return shut;
-        }
         if (m.snapshot.resting)
             return shut;
         at = double(w->frame) / core::RATE - double(m.output.latency) * double(c->start.pitch);
     }
-    at = (at + AHEAD) / double(Mouth::STEP); // The first shape is that of time 0.
+    at = (at + AHEAD) / double(Mouth::STEP); // The first step is at time 0.
     const auto steps = s.mouth.size() / Mouth::SHAPES;
     if (at >= double(steps) || at < 0)
         return shut;
@@ -1557,17 +1583,15 @@ bool Mixer::duck(Group group, Group under, const Duck& how) {
     const auto about = [&] { return "duck(" + m.buses[group.index].name + ", " + m.buses[under.index].name + ")"; };
     for (auto g = under.index;; g = m.buses[g].parent) {
         if (g == group.index)
-            return m.complain(about(), "It would turn down \"" + m.buses[under.index].name + "\" too, because that is a part of \"" + m.buses[g].name + "\""), false;
+            return m.complain(about(), "The rule would also lower \"" + m.buses[under.index].name + "\", which belongs to \"" + m.buses[g].name + "\". Lower a group that does not contain it"), false;
         if (!g)
             break;
     }
     auto it = std::ranges::find_if(m.ducks, [&](const auto& d) { return d.volume != 1 && d.group == group.index && d.under == under.index; });
     if (it == m.ducks.end())
-        it = std::ranges::find_if(m.ducks, [](const auto& d) { return d.volume == 1; });
+        it = std::ranges::find(m.ducks, 1.f, &core::Duck::volume);
     if (it == m.ducks.end())
-        return m.complain(about(), "There can be " + std::to_string(m.ducks.size()) + " rules"), false;
-    if (how.from > 0 && how.volume != 1 && !m.lane(group.index))
-        return m.complain(about(), TOO_MANY), false;
+        it = m.ducks.insert(it, core::Duck{});
     *it = {.duck = std::uint32_t(it - m.ducks.begin()),
            .group = group.index,
            .under = under.index,
@@ -1577,6 +1601,8 @@ bool Mixer::duck(Group group, Group under, const Duck& how) {
            .hold = clean(how.hold, 0, LONGEST, .4f),
            .release = clean(how.release, 0, LONGEST, .8f),
            .from = clean(how.from, 0, 16000, 0)};
+    m.buses[group.index].lane |= it->from > 0 && it->volume != 1;
+    m.fit();
     core::put(m.words, Op::duck, *it);
     m.flush();
     return true;
@@ -1587,10 +1613,10 @@ bool Mixer::hold(Group group, float level) {
         return false;
     auto& bus = m.buses[group.index];
     if (!(level > 0 && level <= 1))
-        return m.complain("hold(" + bus.name + ")", "A level lies between 0 and 1, for example decibels(-6). 1 ends it"), false;
-    if (level < 1 && !m.lane(group.index))
-        return m.complain("hold(" + bus.name + ")", TOO_MANY), false;
+        return m.complain("hold(" + bus.name + ")", "The level must be above 0 and at most 1, for example decibels(-6). 1 removes it"), false;
     if (level != std::exchange(bus.cap, level)) {
+        bus.lane = true;
+        m.fit();
         core::put(m.words, Op::cap, core::Cap{group.index, level});
         m.flush();
     }
@@ -1599,13 +1625,10 @@ bool Mixer::hold(Group group, float level) {
 bool Mixer::save(std::string_view name, std::span<const Part> parts) {
     auto& m = *impl;
     auto it = std::ranges::find(m.mixes, name, &Impl::Mix::name);
-    if (it == m.mixes.end()) {
-        if (m.mixes.size() >= core::MIXES)
-            return m.complain(name, "There can be " + std::to_string(core::MIXES) + " saved mixes"), false;
-        it = m.mixes.insert(it, {std::string(name), {}, 0});
-    }
+    if (it == m.mixes.end())
+        it = m.mixes.insert(it, {std::string(name), {}, 0}), m.fit();
     const auto index = std::uint32_t(it - m.mixes.begin());
-    for (auto& p : it->parts) // What the old one did and the new one leaves alone.
+    for (auto& p : it->parts) // Clear the parts of the previous version.
         core::put(m.words, Op::part, core::Part{index, p.group});
     it->parts.clear();
     for (const auto& p : parts) {
@@ -1624,7 +1647,7 @@ bool Mixer::blend(std::string_view name, float amount, float seconds) {
         std::string known;
         for (const auto& mix : m.mixes)
             known += (known.empty() ? "" : ", ") + mix.name;
-        return m.complain(name, known.empty() ? "No mix was saved. Call save() first" : "No mix of that name was saved. There is " + known), false;
+        return m.complain(name, known.empty() ? "No mix was saved. Call save() first" : "No mix of that name was saved. Saved mixes: " + known), false;
     }
     it->amount = clean(amount, 0, 1, 0);
     core::put(m.words, Op::blend, core::Blend{std::uint32_t(it - m.mixes.begin()), it->amount, clean(seconds, 0, LONGEST, 0)});
@@ -1655,7 +1678,7 @@ bool Mixer::move(Voice voice, const glm::vec3& at) {
     return finite(at) && impl->each(voice, [&](std::uint32_t i) {
         auto& c = impl->copies[i];
         if (!std::exchange(c.placed, true))
-            c.last = at, c.heard.volume = -1; // Its first place has to be sent.
+            c.last = at, c.heard.volume = -1; // Forces its first position to be sent.
         c.at = at;
     });
 }
@@ -1665,13 +1688,13 @@ bool Mixer::move(Voice voice, const glm::vec3& at, const glm::vec3& facing) {
 void Mixer::listen(const Listener& listener) {
     auto& m = *impl;
     if (!finite(listener.position) || !finite(listener.forward) || !finite(listener.up) || (listener.body && !finite(*listener.body)))
-        return m.complain("listen()", "It got a position or a direction that is not a number. The last good one stays");
+        return m.complain("listen()", "The position or a direction of the listener is not finite. The previous listener is kept");
     m.forward = unit(listener.forward, {0, 0, -1});
     m.right = unit(glm::cross(m.forward, listener.up), unit(glm::cross(m.forward, m.up), m.right));
     m.up = glm::cross(m.right, m.forward);
     m.ears = listener;
     if (!std::exchange(m.listened, true))
-        m.shot = ~listener.shot; // Nothing glides to the first place.
+        m.shot = ~listener.shot; // No smoothing to the first position.
 }
 void Mixer::listen(const render::Perspective& camera, std::uint64_t shot, std::optional<glm::vec3> body) {
     listen({camera.eye, camera.forward, camera.up, body, shot});
@@ -1685,7 +1708,7 @@ void Mixer::rooms(std::span<const Zone> zones, const Room& outside) {
     m.zones.clear();
     for (auto z : zones) {
         if (!finite(z.at) || !finite(z.half) || !std::isfinite(z.turn)) {
-            m.complain("rooms()", "A zone has a place or a size that is not a number. It was left out");
+            m.complain("rooms()", "The position or size of a zone is not finite. The zone was ignored");
             continue;
         }
         z.half = glm::abs(z.half), z.blend = clean(z.blend, 1e-3f, 1e6f, 2), z.room = fit(z.room);
@@ -1707,12 +1730,9 @@ Group Mixer::group(std::string_view name, Group parent) {
     const auto it = std::ranges::find(m.buses, name, &Impl::Bus::name);
     if (it != m.buses.end())
         return {std::uint32_t(it - m.buses.begin())};
-    if (m.buses.size() >= m.limits.groups) {
-        m.complain(name, "There can be " + std::to_string(m.limits.groups) + " groups. This one plays with the effects");
-        return groups::effects;
-    }
     const auto index = std::uint32_t(m.buses.size());
     m.buses.push_back({std::string(name), parent.index < index ? parent.index : 0});
+    m.fit();
     core::put(m.words, Op::group, core::Group{index, m.buses.back().parent, 1, 0});
     m.flush();
     return {index};
@@ -1724,10 +1744,10 @@ void Mixer::restart() {
 void Mixer::update(float seconds) {
     auto& m = *impl;
     m.collect();
-    // The device can open or disappear between two reads, even during one draw.
+    // The device can change between two reads, so one report is used for the whole frame.
     m.output = m.backend->state();
     const auto live = m.backend->live();
-    if (live && live != m.session) { // A browser opened its sound, or opened it again.
+    if (live && live != m.session) { // A browser opened its output, or opened it again.
         m.words.clear();
         core::put(m.words, Op::reset, core::Reset{});
         m.introduce();
@@ -1866,7 +1886,7 @@ std::string Mixer::json() const {
     quote(out, s.musicNext);
     out += ",\"musicTime\":" + number(s.musicTime) + ",\"beat\":" + number(s.beat) + ",\"voices\":[";
     const auto all = voices();
-    for (std::size_t i = 0; i < std::min<std::size_t>(all.size(), 24); ++i) { // The rest are the quietest.
+    for (std::size_t i = 0; i < std::min<std::size_t>(all.size(), 24); ++i) { // The quietest ones are left out.
         const auto& v = all[i];
         out += i ? ",{\"sound\":" : "{\"sound\":";
         quote(out, v.file);
@@ -1882,7 +1902,7 @@ std::string Mixer::json() const {
     }
     out += "],\"away\":[";
     bool first = true;
-    for (std::uint32_t k = 1; k <= std::min<std::size_t>(impl->refusals, impl->refused.size()); ++k) { // The last one first.
+    for (std::uint32_t k = 1; k <= std::min<std::size_t>(impl->refusals, impl->refused.size()); ++k) { // Newest first.
         const auto& a = impl->refused[(impl->refusals - k) % impl->refused.size()];
         if (!impl->files[a.file].used || impl->files[a.file].version != a.version)
             continue;

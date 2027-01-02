@@ -28,7 +28,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `double time`
 - `std::string_view name`
 
-### `engine::animation::ExpressionPart` — A look of the face: shape keys by name, and how far each of them goes.
+### `engine::animation::ExpressionPart` — A facial expression: shape keys by name, with their weights.
 - `std::string shape`
 - `float weight = 1`
 
@@ -36,28 +36,28 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::string name` — Such as "happy".
 - `std::vector<ExpressionPart> shapes`
 - `float blink = 1`
-- `float gaze = 1` — What is left of the blinks, the gaze and the speech while it shows fully: 1 is all, 0 is nothing.
+- `float gaze = 1` — Share of blinks, gaze and speech that remains at full weight: 1 leaves them as they are, 0 suppresses them.
 - `float speech = 1`
 
-### `engine::animation::GazeRange` — How far an eye turns for a target so many radians to the side.
+### `engine::animation::GazeRange` — Turn of an eye for the angle to its target, in radians.
 - `float most = glm::radians(35.f)`; `float turn = glm::radians(35.f)`
 
-### `engine::animation::FaceNotes` — What a model file says about its face.
+### `engine::animation::FaceNotes` — Data about the face from a model file.
 - `std::vector<Expression> expressions`
 - `std::vector<std::pair<std::string, uint32_t>> joints` — Joints by their usual names, such as "head", "leftEye" or "hips", where the file names them.
 - `std::array<GazeRange, 4> gaze{}` — Toward the nose, away from it, up and down.
 - `bool ranged = false` — The file set `gaze`.
 
-### `engine::animation::SwingJoint` — How a joint swings behind the one above it.
+### `engine::animation::SwingJoint` — Parameters of a joint in a swinging chain.
 - `uint32_t bone = 0`
-- `float stiffness = .6f` — Pull back to its own pose, in times its weight. 0 hangs freely, 5 hardly moves.
-- `float drag = .12f` — The share of its swing that it loses in a 60th of a second, 0 to 1.
-- `float gravity = 1` — 1 is as on earth.
-- `float radius = .015f` — Metres that it keeps from the bodies.
-- `float limit = glm::pi<float>()` — The most it bends away from its own pose, in radians.
-- `glm::vec3 down{0, -1, 0}` — Where gravity pulls it, in the world.
+- `float stiffness = .6f` — Pull back to its pose, in multiples of its weight. 0 hangs freely, 5 hardly moves.
+- `float drag = .12f` — Fraction of its velocity that it loses in 1/60 s, 0 to 1. See SwingChain::anchored.
+- `float gravity = 1` — Multiple of 9.81 m/s^2.
+- `float radius = .015f` — Distance that it keeps from the bodies, in metres.
+- `float limit = glm::pi<float>()` — Maximum angle to its pose, in radians.
+- `glm::vec3 down{0, -1, 0}` — Direction of gravity, in world space.
 
-### `engine::animation::SwingBody` — A capsule on a joint that nothing swings into.
+### `engine::animation::SwingBody` — Collision capsule on a joint.
 - `uint32_t bone = 0`
 - `glm::vec3 a{0}` — In the space of the joint.
 - `glm::vec3 b{0}`
@@ -65,11 +65,11 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 
 ### `engine::animation::SwingChain`
 - `std::string name`
-- `std::vector<SwingJoint> joints` — From the root to the tip. Each stands below the one before it.
+- `std::vector<SwingJoint> joints` — From the root to the tip. Each is a descendant of the one before it.
 - `std::vector<uint32_t> bodies` — Of SwingSetup::bodies.
 - `glm::vec3 tip{0}` — The end of the last joint, in its space. 0: that joint does not turn and only marks the end.
-- `bool shaped = true` — Upright and at rest it keeps the shape it was modelled in. False: gravity bends it from there.
-- `bool anchored = true` — Drag slows it down next to the body. False: next to the world.
+- `bool shaped = true` — Upright and at rest it keeps the modelled shape. False: gravity bends it from there.
+- `bool anchored = true` — Drag acts on the velocity relative to the body. False: relative to the world.
 
 ### `engine::animation::SwingSetup`
 - `std::vector<SwingBody> bodies`
@@ -109,7 +109,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `bool retimeMorph(std::string_view name, double seconds)` — Resample matching tracks across meshes, preserving the original per-mesh curves.
 - `bool aim(int bone, glm::vec3 localForward, glm::vec3 target, float maxRadians, float weight = 1)`
 - `bool reach(int upper, int middle, int end, glm::vec3 target, glm::vec3 pole, float weight = 1)` — A valid but unreachable target extends/folds the chain without stretching.
-- `template <class Edit> bool amend(Edit&& edit)` — Change the pose yourself: edit(std::span<Transform> locals, std::span<float> weights). It lasts until the next sample, like the calls above.
+- `template <class Edit> bool amend(Edit&& edit)` — Edit the pose in place: edit(std::span<Transform> locals, std::span<float> weights). It lasts until the next sample, like the calls above.
 - `std::span<const Transform> locals() const`
 - `std::span<const glm::mat4> joints() const`
 - `std::span<const float> weights() const`
@@ -118,12 +118,12 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `glm::vec3 minimum() const`
 - `glm::vec3 maximum() const`
 
-### `engine::animation::Finish` — The last touch to a pose, after its clip or graph and before it is drawn: a face, swinging hair or something of your own.
+### `engine::animation::Finish` — Changes a pose after its clip or graph and before it is drawn, for example a face or swinging hair.
   - **`struct Frame`**
-  - `glm::mat4 at{1}` — Where the character stands in the world.
+  - `glm::mat4 at{1}` — World matrix of the character.
   - `float seconds = 0` — Since the last call.
-  - `bool jumped = false` — It was moved to another place or not shown for a while: carry no motion over.
-  - `float pixels = std::numeric_limits<float>::infinity()` — That a metre covers there at most, to leave out what nobody sees.
+  - `bool jumped = false` — It was moved to another place or not shown for a while: reset all motion.
+  - `float pixels = std::numeric_limits<float>::infinity()` — Maximum pixels per metre at the character, to skip detail that is too small to see.
 - `Finish() = default`
 - `virtual void apply(Player& player, const Frame& frame) = 0`
 
@@ -241,6 +241,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `std::span<const float> weights() const`
 - `RootMotion rootMotion() const`
 - `std::span<const Event> events() const`
+- `std::uint64_t droppedEvents() const` — Markers that the last update() passed and left out of events(), because it reports at most five passes over a loop.
 - `int state(int layer) const`
 - `double phase(int layer) const` — Normalized, in [0, 1).
 - `bool transitioning(int layer) const`

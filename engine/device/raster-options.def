@@ -7,6 +7,7 @@ RS_OPTION(Quality, computeBend, q.computeBend, "Supply the bend field and packed
 RS_OPTION(Quality, sceneSamples, q.sceneSamples == 4, "One or four samples")
 RS_OPTION(Quality, photometric, q.photometric, "Required for this table")
 RS_OPTION(Quality, reversedDepth, q.reversedDepth, "Perspective depth")
+RS_OPTION(Quality, anisotropy, q.anisotropy > 1, "1 to 16. The device can allow fewer")
 RS_OPTION(Quality, shadowPages, q.shadowPages != 0, "Select pages explicitly or fit sun cascades")
 RS_OPTION(Quality, pageSize, q.shadowPages != 0, "Pixels per page")
 RS_OPTION(Quality, movingShadows, q.movingShadows, "Keep still depth apart in shadow pages")

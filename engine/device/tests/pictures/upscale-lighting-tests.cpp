@@ -121,7 +121,7 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     light.radiance = glm::vec3(4);
     effects.shadows = true;
     draw("sun");
-    effects.contactShadows = {.enabled = true, .thickness = .015f, .lamps = 0};
+    effects.contactShadows = {.enabled = true, .thickness = .015f, .length = .25f, .lamps = 0};
     draw("contact");
     effects.ambientOcclusion.enabled = true;
     draw("combined", {.occlusion = true});

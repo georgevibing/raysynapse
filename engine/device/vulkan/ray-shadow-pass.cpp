@@ -132,7 +132,7 @@ struct RayShadowPass::State {
     passes::rays::Shadows batch{};
     std::filesystem::path directory;
     std::unique_ptr<Masks> masks;
-    passes::visibility::MemoryWait memory; // For the trees, the masks and the samples.
+    passes::visibility::MemoryWait memory; // Retry delay after a failed allocation of structures, masks or samples.
     std::string_view obstacle;
     bool checked{}, holes{};
 
@@ -176,6 +176,9 @@ RayShadowPass::~RayShadowPass() = default;
 
 bool RayShadowPass::ready() const noexcept {
     return state && !state->memory.rests();
+}
+std::uint64_t RayShadowPass::bytes() const noexcept {
+    return state ? state->scene.bytes() : 0;
 }
 
 VkDeviceSize RayShadowPass::prepare(const Geometry& geometry, std::span<const render::Instance> instances,
@@ -287,7 +290,7 @@ void RayShadowPass::submitted() noexcept {
         return;
     if (std::exchange(prepared, false))
         state->scene.submitted();
-    last.triangles = state->scene.triangles(), last.bytes = state->scene.bytes(); // The trees stay while the maps draw.
+    last.triangles = state->scene.triangles(), last.bytes = state->scene.bytes(); // The structures are kept while shadow maps are drawn.
 }
 
 void RayShadowPass::posed() {

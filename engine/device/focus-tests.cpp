@@ -20,7 +20,7 @@ int main() {
     using namespace engine;
     using namespace engine::gpu;
 
-    // Every pixel of an odd picture belongs to a texel of each level and to a tile.
+    // Every pixel of an image with odd size belongs to a texel of each level and to a tile.
     for (const glm::uvec2 view : {glm::uvec2(1, 1), glm::uvec2(16, 16), glm::uvec2(961, 541), glm::uvec2(1920, 1080), glm::uvec2(8192, 16)}) {
         const auto s = detail::focusSizes(view.x, view.y);
         expect(s.layer * 2u == view + view % 2u, "A layer covers the whole picture");
@@ -44,7 +44,7 @@ int main() {
     expect(near(detail::focusFrame(64, 64, 1, 0, 128).lens.w, 2), "Without a blur nothing reaches further than the filtering");
     expect(detail::focusFrame(64, 64, 1, 128, 128).lens.w <= 10, "The widest blur stays inside the search of the shader");
 
-    // A lens of the game camera ends as the same radius here.
+    // The lens of the game camera gives the same radius here.
     auto camera = camera::look({0, 0, 3}, {0, 0, 0}, {.focal = 50, .stop = 2});
     const auto blur = camera.blur(1080, 16.f / 9, 1.f / 60);
     const auto lens = detail::focusFrame(1920, 1080, blur.focusDistance, blur.defocus, blur.maxBlurPixels);

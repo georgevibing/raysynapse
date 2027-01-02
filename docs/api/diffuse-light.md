@@ -5,18 +5,18 @@ Target: `engine::device` · `#include <engine/device/pipeline.hpp>`
 Headers: `engine/device/light-points.hpp`, `engine/device/ambient-occlusion.hpp`
 
 ## Free Functions, Enums and Constants
-- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced, probes }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
+- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced, probes }` — Scene-derived diffuse lighting, independent of the legacy full ray camera. automatic stays on the shared path. enhanced opts into experimental inline queries. probes lights the scene and its characters from a world-space probe field around the camera, including sky visibility, traced in compute.
 - `enum class engine::gpu::ProbeTracing { software, preferHardware }` — The probe field and its update schedule are shared.
 - `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced, probes, hardwareProbes }`
-- `enum class engine::gpu::LightPoints { automatic, everyPixel }` — Where a view works out light that changes slowly over a surface: DiffuseLight::probes and Effects::ambientOcclusion.
-- `enum class engine::gpu::OcclusionQuality { low, medium, high, traced }` — Directions and steps on each side: low 4 x 9, medium 6 x 10, high 8 x 20 per light point, or low 2 x 4, medium 3 x 6, high 4 x 10 per pixel where a view has no light points. It needs DiffuseLight::probes.
+- `enum class engine::gpu::LightPoints { automatic, everyPixel }` — Where a view evaluates low-frequency lighting: DiffuseLight::probes and Effects::ambientOcclusion.
+- `enum class engine::gpu::OcclusionQuality { low, medium, high, traced }` — Directions and steps on each side: low 4 x 9, medium 6 x 10, high 8 x 20 per light point, or low 2 x 4, medium 3 x 6, high 4 x 10 per pixel where a view has no light points. It needs DiffuseLight::probes and falls back to high without them.
 
-### `engine::gpu::LightPointState` — What the last view read at light points. False for a term that is off or was read at every pixel.
+### `engine::gpu::LightPointState` — What the last view read at light points. False for a term that is off or was read at every pixel, and for probes while the program that reads light points is still compiling.
 - `bool probes = false`; `bool occlusion = false`
 - `bool panel = false` — The traced pass sampled the rectangular emitter separately from the other bounce light.
 
 ### `engine::gpu::AmbientOcclusion` — Darkens ambient, environment, probe and bounce light where nearby geometry hides the sky.
 - `bool enabled = false`
-- `float radius = .5f` — Metres in the world. Geometry further than this does not occlude. (0, 16].
-- `float strength = 1` — 1 applies the whole term, 0 none. [0, 1].
+- `float radius = .5f` — World-space radius in metres. Geometry beyond it does not occlude. (0, 16].
+- `float strength = 1` — 1 applies the full term, 0 none. [0, 1].
 - `OcclusionQuality quality = OcclusionQuality::medium`

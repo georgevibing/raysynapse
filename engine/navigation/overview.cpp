@@ -7,7 +7,8 @@
 namespace engine::navigation {
 using namespace detail;
 namespace {
-constexpr std::uint32_t overviewFile = 0x33564f52; // ROV3
+constexpr std::uint32_t overviewFile = 0x34564f52; // ROV4
+constexpr std::uint32_t olderFile = 0x33564f52;    // ROV3, without Recipe::run and walk. It is still read.
 constexpr float heights = .25f; // Metres of a step in Floor.
 constexpr int cells = 8;        // Of a tile on a side, in Floor.
 constexpr float longest = 16;   // Metres of a gate. A longer one is cut in parts.
@@ -15,8 +16,14 @@ constexpr float longest = 16;   // Metres of a gate. A longer one is cut in part
 int down(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 Key regionOf(const Key& tile, int side) { return {down(tile.first, side), down(tile.second, side)}; }
 
-void note(Notes& n, Overview& o, Recipe& r) {
-    n(r.cell, r.rise, r.side, r.edge, r.radius, r.height, r.step, r.steep, r.outline, r.outlineHeight, r.longest, r.smallest, r.samples, r.sampleError, r.low, r.across, r.down, r.up, r.farthest, o.side);
+void note(Notes& n, std::uint32_t& kind, Overview& o, Recipe& r) {
+    n(kind);
+    if (kind != overviewFile && kind != olderFile)
+        return n.fail();
+    n(r.cell, r.rise, r.side, r.edge, r.radius, r.height, r.step, r.steep, r.outline, r.outlineHeight, r.longest, r.smallest, r.samples, r.sampleError, r.low, r.across, r.down, r.up, r.farthest);
+    if (kind == overviewFile)
+        n(r.run, r.walk);
+    n(o.side);
     o.gates.resize(n.count(o.gates.size(), 38));
     for (auto& g : o.gates)
         n(g.at, g.rooms, g.cost, g.both);
@@ -28,13 +35,13 @@ void note(Notes& n, Overview& o, Recipe& r) {
             n(gate);
         const auto size = room.gates.size();
         room.costs.resize(size * size);
-        bool same = true; // Both ways cost as much, unless there are jumps.
+        bool same = true; // The costs are symmetric, unless there are jumps.
         for (std::size_t i = 0; i < size * size; ++i)
             same &= room.costs[i] == room.costs[i % size * size + i / size];
         n(same);
         for (std::size_t i = 0; i < size; ++i)
             for (std::size_t k = same ? i + 1 : 0; k < size; ++k) {
-                float cost = room.costs[i * size + k] < never ? room.costs[i * size + k] : -1; // `never` is not a number for some platforms.
+                float cost = room.costs[i * size + k] < never ? room.costs[i * size + k] : -1; // Stored as -1, since `never` is infinity.
                 n(cost);
                 room.costs[i * size + k] = cost < 0 ? never : cost;
                 if (same)
@@ -47,7 +54,7 @@ void note(Notes& n, Overview& o, Recipe& r) {
     for (auto& [tile, floor] : o.floors)
         n(tile.first, tile.second, floor.cells, floor.room, floor.bottom, floor.top);
 }
-bool sound(const Overview& o) { // Every number points to something.
+bool sound(const Overview& o) { // Whether all indices are in range.
     const auto finite = [](glm::vec3 p) { return std::abs(p.x) < 1e6f && std::abs(p.y) < 1e6f && std::abs(p.z) < 1e6f; };
     if (o.side < 1 || o.side > 4096)
         return false;
@@ -129,7 +136,7 @@ bool Overview::route(glm::vec3 from, std::span<const std::uint32_t> starts, glm:
         const auto end = unsigned(here & 1);
         const float cost = best[here];
         if (-f > cost + length(gates[gate].at[end] - to) + 1e-3f)
-            continue; // An older entry.
+            continue; // An outdated entry.
         const auto number = gates[gate].rooms[end];
         const auto& room = rooms[number];
         if (std::ranges::find(goals, number) != goals.end())
@@ -158,7 +165,7 @@ bool World::missing(const Key& tile) const {
     return source == sources.end() || (source->second.baked.empty() && source->second.triangles.empty());
 }
 bool World::missing(glm::vec3 point, float around, std::uint32_t body_) const {
-    if (!std::isfinite(point.x) || !std::isfinite(point.z) || std::abs(point.x) > 1e6f || std::abs(point.z) > 1e6f || (!overviewOf(body_) && unloaded.empty()))
+    if (!std::isfinite(point.x) || !std::isfinite(point.z) || double(std::max(std::abs(point.x), std::abs(point.z))) > range() || (!overviewOf(body_) && unloaded.empty()))
         return false;
     const double side = double(std::clamp(around, 0.f, 50.f));
     for (int z = tileAt(double(point.z) - side); z <= tileAt(double(point.z) + side); ++z)
@@ -173,7 +180,7 @@ bool World::beyond(Search& one) const {
     const auto to = to_.at;
     const auto* overview = overviewOf(who.body);
     if ((!overview && unloaded.empty()) || space(one.from.polygon) || (one.to.polygon != nobody && space(one.to.polygon)) || (to_.space && to_.space != nobody))
-        return false; // Platforms are there or not, and not in parts.
+        return false; // Platforms are not loaded in parts.
     std::vector<bool> can;
     (void)way(one.from.polygon, one.from.polygon, who, &can);
     glm::vec3 last = one.from.at, next = to;
@@ -186,7 +193,7 @@ bool World::beyond(Search& one) const {
             auto room = starts[0];
             if (room != goals[0]) {
                 if (!overview->route(one.from.at, std::span(starts).first(1), to, std::span(goals).first(1), legs))
-                    return false; // The whole world has no way.
+                    return false; // There is no route in the whole world.
                 for (const auto& leg : legs) {
                     const auto& g = overview->gates[leg.gate];
                     next = g.at[leg.side], rest = leg.rest;
@@ -204,7 +211,7 @@ bool World::beyond(Search& one) const {
                 return false; // All of it is there, so a door or an obstacle is the reason.
         }
     }
-    // Where the ground that it gets to ends beside a tile that is missing.
+    // Where the ground that can be reached ends beside a tile that is missing.
     Found edge;
     edge.cost = never;
     for (std::uint32_t index = 0; index < slots.size(); ++index) {
@@ -226,7 +233,7 @@ bool World::beyond(Search& one) const {
         }
     }
     if (edge.polygon == nobody && gate.polygon == nobody)
-        return false; // Nothing is missing beside the ground that it gets to.
+        return false; // No tile is missing beside the ground that can be reached.
     one.to = edge.polygon == nobody ? gate : edge;
     one.out.rest = length(next - one.to.at) + rest;
     return true;
@@ -240,7 +247,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     checked(w, who);
     Overview o;
     o.side = std::clamp(int(double(side) / w.tileSize() + .5), 1, 4096);
-    // Rooms: pieces of one region that hang together inside of it.
+    // Rooms: connected pieces of one region.
     std::vector<std::uint32_t> parent(w.pieces.size(), nobody);
     std::vector<Key> region(w.pieces.size());
     const auto root = [&](std::uint32_t i) {
@@ -358,7 +365,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
         if (const auto& on = link.of(who.body); on.from != nobody && who.links >> link.set.kind & 1)
             if (const auto a = room(w.poly(on.from).piece), b = room(w.poly(on.to).piece); a != nobody && b != nobody && a != b)
                 gate(a, b, on.start, on.end, (link.set.wait + link.set.seconds) * who.speed, link.set.both);
-    // Of all jumps from one room to another one, that in the middle stands for the others.
+    // The middle one of all jumps from one room to another stands for the others.
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<const Leap*>> jumps;
     for (const auto& [key, slot] : tiles)
         for (const auto leap : w.slots[slot].made)
@@ -378,7 +385,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
         const auto size = one.gates.size();
         one.costs.assign(size * size, never);
         const auto at = [&](std::size_t i) { return o.gates[one.gates[i]].at[o.gates[one.gates[i]].rooms[0] == number ? 0 : 1]; };
-        const bool same = jumps.empty(); // Both ways are as long.
+        const bool same = jumps.empty(); // Both directions have the same length.
         for (std::size_t i = 0; i < size; ++i)
             for (std::size_t k = same ? i + 1 : 0; k < size; ++k)
                 if (i != k)
@@ -391,7 +398,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     Notes n;
     auto kind = overviewFile;
     auto recipe = w.recipes[who.body];
-    n(kind), note(n, o, recipe);
+    note(n, kind, o, recipe);
     return n.sealed();
 }
 
@@ -403,12 +410,11 @@ Report Map::loadOverview(std::span<const std::byte> bytes) {
     };
     Notes n(bytes);
     std::uint32_t kind = 0;
-    n(kind);
-    if (!n.good() || kind != overviewFile)
-        return fail("It is damaged or no overview.");
     auto o = std::make_shared<Overview>();
     Recipe recipe;
-    note(n, *o, recipe);
+    note(n, kind, *o, recipe);
+    if (kind != overviewFile && kind != olderFile)
+        return fail("It is damaged, was made by another version or is not an overview. Make it again.");
     if (!n.done() || !sound(*o))
         return fail("It is damaged.");
     if (std::ranges::find(world->recipes, recipe) == world->recipes.end())

@@ -1,4 +1,4 @@
-// Crowds in places where they go wrong: doors, corners, corridors, crossings, and goals that all want.
+// Crowds in difficult places: doors, corners, corridors, crossings, and goals that all of them share.
 #include "crowd.hpp"
 #include "map.hpp"
 #include "test-scenes.hpp"
@@ -187,7 +187,7 @@ void changingWorld() {
             map.update(), crowd.update(tick);
     };
     crowd.go(one, {6, 0, -3}), run(1);
-    map.open(near, false); // In front of its nose. It takes the other one.
+    map.open(near, false); // Right in front of it. It takes the other one.
     run(6);
     CHECK(crowd.state(one).doing == Doing::arrived && flat(crowd.state(one).at - glm::vec3(6, 0, -3)) < .2f);
     map.open(far, false), crowd.go(one, {-6, 0, 0}), run(6);
@@ -468,7 +468,7 @@ void jumpingChanges() { // The world and the orders change while people jump.
             }
             CHECK(before > 0 && before < 40);
         }
-    { // Two blocks in a second, all over the place. Their ground is there soon, however far everybody jumps.
+    { // Two blocks per second at random places. Their ground is there soon, however far the bodies jump.
         const Body far{.jumpAcross = 4, .jumpDown = 4};
         Map map({.body = far, .others = {{.radius = .4f, .height = 2, .jumpAcross = 4, .jumpDown = 4}}, .threads = 0});
         Scene s;
@@ -515,7 +515,7 @@ void jumpingChanges() { // The world and the orders change while people jump.
         CHECK(changed > 0);
     }
 }
-void orders() { // What a game can ask for at a bad moment: on a link, beside one, or right after the ground has changed.
+void orders() { // Calls at difficult moments: on a link, beside one, or right after the ground has changed.
     Scene s;
     s.floor(0, 0, 10, 10), s.floor(13, 0, 40, 10);
     struct World {
@@ -604,7 +604,7 @@ void orders() { // What a game can ask for at a bad moment: on a link, beside on
             for (const auto one : all)
                 CHECK(w.crowd.state(one).at.x > 14);
         }
-    { // A goal in every step, at the worst moment, still gets them around walls. And of a group one is left.
+    { // A new goal in every step still leads them around walls. Then a group of which one member is left.
         Scene rooms;
         rooms.floor(0, 0, 30, 40);
         for (int i = 1; i < 4; ++i)
@@ -1355,11 +1355,51 @@ void slowStart() { // In small steps and far out, where a step is less than the 
     CHECK(crowd.state(one).doing == Doing::arrived);
 }
 
+void longSteps() { // One long update gives the same as several short ones.
+    Scene s;
+    s.floor(-10, -10, 90, 10), s.grid(4, 4, {0, 0, 0}, 1, {80, 0, 0});
+    Map map({.searched = 1000000, .threads = 0}); // Both crowds get their paths in the same update.
+    s.load(map);
+    Crowd one(map), many(map);
+    for (auto* crowd : {&one, &many})
+        for (const auto& actor : s.actors)
+            crowd->go(crowd->add({.at = actor.at}), actor.goal);
+    const auto same = [&] {
+        return std::ranges::equal(one.agents(), many.agents(), [](const Agent& a, const Agent& b) { return a.at == b.at && a.velocity == b.velocity && a.facing == b.facing && a.doing == b.doing; });
+    };
+    for (int i = 0; i < 6; ++i) {
+        map.update(), one.update(.5f);
+        for (int k = 0; k < 5; ++k)
+            many.update(.1f);
+        CHECK(same());
+    }
+    CHECK(one.agents()[0].at.x - s.actors[0].at.x > 8); // 3 s at 3.5 m/s.
+    map.update(), one.update(100); // Only the first second counts.
+    for (int k = 0; k < 10; ++k)
+        many.update(.1f);
+    CHECK(same());
+}
+void largeBodies() { // Five in a row, who stay. Somebody of their size takes a way around them.
+    Scene s;
+    s.floor(-30, -20, 30, 20);
+    Map map({.body = {.radius = 1.5f, .height = 6, .step = 1}, .threads = 0});
+    s.load(map);
+    Crowd crowd(map);
+    for (int i = -2; i <= 2; ++i)
+        (void)crowd.add({.at = {0, 0, float(i) * 3}, .weight = 1000});
+    const auto walker = crowd.add({.at = {-20, 0, 0}, .speed = 7});
+    crowd.go(walker, {20, 0, 0});
+    float seconds = 0;
+    for (; seconds < 20 && crowd.state(walker).doing != Doing::arrived; seconds += tick)
+        map.update(), crowd.update(tick);
+    std::printf("  around five large bodies in %.1f s\n", double(seconds));
+    CHECK(seconds < 15);
+}
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"jumping-changes", jumpingChanges}, {"orders", orders}, {"slow-start", slowStart}, {"beside", beside}, {"boxed-in", boxedIn}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"jumping-changes", jumpingChanges}, {"orders", orders}, {"slow-start", slowStart}, {"beside", beside}, {"boxed-in", boxedIn}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}, {"long-steps", longSteps}, {"large-bodies", largeBodies}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

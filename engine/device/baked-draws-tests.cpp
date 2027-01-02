@@ -92,7 +92,7 @@ void lengths() {
     BakedDraws draws;
     draws.begin(s);
     expect(!draws(1), "none before");
-    // The entries arrive while the game runs. Those behind the old end count without being listed.
+    // The entries arrive at run time. Those behind the old end count without being listed.
     s.baked.assign(9, {});
     s.baked[4] = dark;
     expect(!draws(1), "the device has not read them");
@@ -102,7 +102,7 @@ void lengths() {
     expect(draws(1) && !draws(0), "the device still has them");
     draws.edited({});
     expect(!draws(1), "none after");
-    // A caller that let go of its arrays gets triangles, which show the right values.
+    // A caller that released its arrays gets triangles, which have the correct values.
     s.baked.assign(9, {});
     draws.begin(s);
     s.baked.clear();

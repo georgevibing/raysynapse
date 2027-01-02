@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The steps that read the depth of the camera, with the real effects on a stand-in card.
+// The steps that read the depth of the camera, with the real effects on the recording device.
 #include "../../passes/depth-steps.hpp"
 #include "../../transport.hpp"
 #include "draw-lists.hpp"

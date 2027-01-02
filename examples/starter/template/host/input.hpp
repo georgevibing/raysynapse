@@ -1,6 +1,6 @@
 #pragma once
-// Reads keyboard, mouse, gamepads and touch for host::Input, and plays the input of automated runs. Both go
-// through host::devices, so the actions of your game in main.cpp see the same.
+// Reads keyboard, mouse, gamepads and touch for host::Input, and replays the input of automated runs. Both
+// go through host::devices, so the actions in main.cpp receive the same input.
 
 #include "game.hpp"
 
@@ -17,7 +17,7 @@ class Listener {
     static constexpr unsigned keyCount = unsigned(Key::c) + 1;
     enum : std::uint16_t { move = keyCount, stick, look, escape, menu };
 
-    // In the order of host::Key, with the button of a gamepad that does the same.
+    // In the order of host::Key, each with its gamepad button.
     static std::vector<engine::input::Action> actions() {
         using namespace engine::input;
         using K = engine::input::Key;
@@ -26,7 +26,7 @@ class Listener {
             {K::q, Pad::leftBumper}, {K::e, Pad::rightBumper}, {K::space, Pad::south}, {K::enter, Pad::north},
             {K::leftShift, Pad::leftStickPress}, {K::backtick, Pad::select}, {K::digit1, Pad::left}, {K::digit2, Pad::up},
             {K::digit3, Pad::right}, {K::digit4, Pad::down}, {K::digit5, {}}, {K::digit6, {}}, {K::c, Pad::west}}};
-        // For {space} in the text of game.json.
+        // Key names for placeholders such as {space} in the text of game.json.
         constexpr std::array<std::string_view, keyCount> names{
             "w", "a", "s", "d", "up", "left", "down", "right", "q", "e", "space", "enter", "shift", "backtick",
             "digit1", "digit2", "digit3", "digit4", "digit5", "digit6", "c"};
@@ -51,7 +51,7 @@ class Listener {
   public:
     engine::input::Devices devices;
 
-    // Without a window it hears nothing and only plays what it is given.
+    // Without a window it receives no device input and only replays.
     explicit Listener(const std::optional<engine::input::Window>& window)
         : devices(window.value_or(engine::input::Window{.canvas = ""})), keys(devices, actions()) {
         host::devices = &devices;
@@ -61,7 +61,7 @@ class Listener {
     Listener(const Listener&) = delete;
     Listener& operator=(const Listener&) = delete;
 
-    // Once a frame, before Game::update.
+    // Call once per frame, before Game::update.
     const Input& read() {
         devices.poll();
         keys.update();
@@ -73,7 +73,7 @@ class Listener {
         }
         return input;
     }
-    // One frame of an automated run in place of the player.
+    // Applies one frame of an automated run instead of device input.
     const Input& play(const Input& script, float seconds) {
         const auto touch = [&](unsigned i, bool on) {
             devices.post(devices.keyboard(), keys.list()[i].bindings.front().parts[0], on ? 1.f : 0.f);
@@ -91,10 +91,11 @@ class Listener {
             devices.post(devices.mouse(), engine::input::Mouse::drag, script.look / keys.settings().touchTurn);
         devices.advance(seconds);
         keys.update();
-        return input = script; // As written, to the last bit.
+        return input = script; // Return the script unchanged, bit for bit.
     }
     [[nodiscard]] const Input& last() const { return input; }
-    // Did Escape or the start button of a gamepad go down? A game without a menu closes only for Escape.
+    // escaped() reports Escape and asked() the start button of a gamepad, in the frame of the press. Only
+    // Escape closes a game without a menu.
     [[nodiscard]] bool escaped() const { return keys.pressed(Id(escape)); }
     [[nodiscard]] bool asked() const { return keys.pressed(Id(menu)); }
 

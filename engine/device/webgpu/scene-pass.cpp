@@ -24,7 +24,7 @@
 EM_JS_DEPS(engine_gpu_own, "$WebGPU");
 EM_JS(int, engine_js_own_open, (), {
   const own = Module['engineOwn'] || (Module['engineOwn'] = { next: 1, lists: new Map() });
-  // Work that was submitted finishes first. A buffer on its way to the program is left alone until it has arrived.
+  // Submitted work finishes first. A buffer with a pending mapping is destroyed after the mapping has completed.
   own.end = own.end || ((thing, queue, tries) => {
     if (thing['mapState'] !== 'pending') thing['destroy']();
     else if (tries) queue['onSubmittedWorkDone']().then(() => setTimeout(() => own.end(thing, queue, tries - 1)), () => {});
@@ -40,7 +40,7 @@ EM_JS(void, engine_js_own_add, (int list, const void* thing), {
   all.made = all.made.filter((one) => one.deref());
   all.look = Math.max(256, 2 * all.made.length);
 });
-// After the running call has returned. Everything that it recorded with the old one is submitted by then.
+// Runs after the current call has returned. By then everything recorded with the old resource is submitted.
 EM_JS(void, engine_js_own_retire, (const void* thing, const void* queue), {
   const old = WebGPU.getJsObject(thing), from = WebGPU.getJsObject(queue);
   setTimeout(() => Module['engineOwn'].end(old, from, 8));
@@ -53,7 +53,7 @@ EM_JS(void, engine_js_own_close, (int list, const void* queue), {
     if (thing) own.end(thing, from, 8);
   }
 });
-// Other files call these. A link with -flto finds a function of JavaScript only from the file that defines it.
+// C entry points for other files. With -flto an EM_JS function is only found from the file that defines it.
 extern "C" {
 int engine_gpu_own_open() { return engine_js_own_open(); }
 void engine_gpu_own_add(int list, const void* thing) { engine_js_own_add(list, thing); }
@@ -102,7 +102,7 @@ render::CompressionSupport support(const wgpu::Device& gpu, bool forceUncompress
 } // namespace
 
 ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
-                     size_t extraInstances, bool forceUncompressed)
+                     size_t extraInstances, bool forceUncompressed, unsigned anisotropy)
     : gpu(wgpu::Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()),
       publishedDraws(scene.draws), draws(publishedDraws), instanceRuns(scene.instanceRuns),
       triangles(scene.indices), indexCount(triangles.size()), uniformSize(frameBytes),
@@ -126,6 +126,7 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
     if (!surface)
         throw std::runtime_error("Missing WebGPU canvas " + canvasName);
 
+    gpu.anisotropy = anisotropy;
     materialLayout = layout({sampled(0), sampled(1), sampled(2)});
     frame = buffer(BufferUsage::Uniform, uniformSize, nullptr, "Frame constants");
     instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws");
@@ -135,7 +136,7 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
                         .magFilter = FilterMode::Linear,
                         .minFilter = FilterMode::Linear,
                         .mipmapFilter = MipmapFilterMode::Linear,
-                        .maxAnisotropy = 8};
+                        .maxAnisotropy = std::uint16_t(anisotropy)};
     wrap = gpu.CreateSampler(&s);
 }
 
@@ -199,7 +200,7 @@ static std::string shaderText(const std::filesystem::path& directory, const char
     render::detail::InputFile file(path);
     if (!file)
         throw std::runtime_error("Missing shader " + path.string());
-    // In one piece. Character by character these files took a sixth of the time to make a Pipeline.
+    // Read in a single call. Character iterators are measurably slower for files of this size.
     std::string source(static_cast<size_t>(file.size()), '\0');
     if (!file.read(source.data(), source.size()))
         throw std::runtime_error("Cannot read shader " + path.string());
@@ -218,7 +219,7 @@ ShaderModule ScenePass::shaderModule(const char* name, std::string_view source) 
 }
 ShaderModule ScenePass::shader(const std::filesystem::path& directory, const char* name, bool invariant) const {
     auto source = shaderText(directory, name);
-    // Slang has no word for it.
+    // Slang has no syntax for @invariant.
     constexpr std::string_view position = "@builtin(position)";
     if (const auto at = invariant ? source.find(position) : source.npos; at != source.npos)
         source.insert(at, "@invariant ");
@@ -226,8 +227,8 @@ ShaderModule ScenePass::shader(const std::filesystem::path& directory, const cha
 }
 
 namespace {
-// One description serves both ways of creating a pipeline. With `later` the browser compiles
-// it in the background and hands it over, or hands over nothing. `refused` says that the driver did not take it.
+// Creates a pipeline, in the background when `later` is set. `later` receives the pipeline, or null. `refused` is
+// true when the driver rejected it.
 RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, const Program& program,
                      std::function<void(RenderPipeline, bool refused, std::string_view why)> later = {}) {
     VertexAttribute attributes[] = {
@@ -241,8 +242,8 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
                                 .attributeCount = std::size(attributes),
                                 .attributes = attributes};
 
-    // Slang reserves the explicit TEXCOORD locations first: widths in 1 and 2, baked light in
-    // 3 to 5, the number of the object in 6. The remaining members of Input follow position in the free locations.
+    // Slang assigns the explicit TEXCOORD locations first: widths in 1 and 2, baked light in 3 to 5, the object
+    // number in 6. The remaining members of Input take the free locations after position.
     for (uint32_t i = 1, next = 1; i < std::size(attributes); ++i, ++next) {
         if (program.widths && next == 1)
             next = 3;
@@ -285,8 +286,7 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
         colors[i] = {.format = target.format, .blend = target.mix ? &*target.mix : nullptr, .writeMask = target.writes};
     }
     const bool meshless = !program.depth || program.collects;
-    // Matches transport.slang. Specialize the existing blend pair without
-    // changing shader packaging, the pipeline count or the draw loop.
+    // Matches transport.slang. Specializes the blend pair without additional shader files or pipelines.
     const ConstantEntry emitter{.key = "12", .value = 1.0};
     const auto* constants = program.emits ? &emitter : nullptr;
     std::array<ConstantEntry, 2> vertexConstants;
@@ -295,7 +295,7 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
         vertexConstants[vertexConstantCount++] = emitter;
     if (program.collects && program.parts != ~0u && (program.parts & gpu::detail::PART_CLUSTERS))
         vertexConstants[vertexConstantCount++] = {.key = "15", .value = 1.0};
-    // Match body-shade.slang and constants.slang, for the fragment stage alone.
+    // Matches body-shade.slang and constants.slang. Fragment stage only.
     std::array<ConstantEntry, 3> pixel;
     size_t pixelCount = 0;
     if (constants)
@@ -324,7 +324,7 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
                       .cullMode = !program.depth || program.bothSides ? CullMode::None : CullMode::Back},
         .depthStencil = program.depth ? &depth : nullptr,
         .multisample = {.count = program.samples, .mask = program.mask},
-        .fragment = program.fragment ? &fragment : nullptr}; // Depth alone without one.
+        .fragment = program.fragment ? &fragment : nullptr}; // Depth only without a fragment shader.
     if (!later)
         return gpu.CreateRenderPipeline(&desc);
     gpu.CreateRenderPipelineAsync(
@@ -362,7 +362,7 @@ bool ScenePass::collectedReady() const {
 void ScenePass::bindCollected(const Corners& of, const Buffer& pool, const Buffer& indices, const Buffer& arguments) {
     if (const std::array from{of.drawn.Get(), of.tree.Get(), pool.Get()}; std::exchange(collected.from, from) == from && collected.indices.Get() == indices.Get() &&
         collected.arguments.Get() == arguments.Get())
-        return; // Most frames.
+        return; // Unchanged in most frames.
     collected.corners = group(cornerLayout, {bind(0, of.drawn), bind(1, pool), bind(2, of.tree)});
     collected.indices = indices;
     collected.arguments = arguments;
@@ -579,11 +579,11 @@ bool ScenePass::versionReady(const Prepared& program, bool repeatable) const {
         return true;
     if (!repeatable || !upscaleCamera)
         return false;
-    // After a refusal the whole program draws for good.
+    // After a rejection the complete program is used permanently.
     const auto& chosen = cameraProgram(program);
     if (!chosen || !cameraRefused(chosen).empty() || !upscaleCameras->checks->failure.empty())
         return false;
-    if (upscaleCameras->checks->pending) { // Its shader is new, and the browser has not said yet whether it takes it.
+    if (upscaleCameras->checks->pending) { // The browser has not validated its new shader yet.
         upscaleCameras->pendingFrame = true;
         return false;
     }
@@ -591,7 +591,7 @@ bool ScenePass::versionReady(const Prepared& program, bool repeatable) const {
     return true;
 }
 
-// Holds the page. A game never comes here: its upscaled programs compile in the background alone.
+// Blocks the page. Used only with Config::repeatable. Otherwise the upscaling programs compile in the background.
 void ScenePass::compileNow(const Prepared& program) const {
     for (const auto& state : {program.state, program.collects})
         if (state && !state->pipeline && !state->sleeps()) {
@@ -602,7 +602,7 @@ void ScenePass::compileNow(const Prepared& program) const {
 Prepared ScenePass::pipeline(const Program& program, bool counted, const Prepared* after, bool begin) const {
     auto result = single(program, counted, after, begin);
     if (program.gathers.vertex) {
-        // Both have one pixel stage, so the browser compiles it once.
+        // Both share one fragment stage, so the browser can compile it once.
         auto other = program;
         other.layout = program.gathers.layout;
         other.vertex = program.gathers.vertex;
@@ -642,9 +642,8 @@ Prepared ScenePass::single(const Program& program, bool counted, const Prepared*
     result.state->recipe = recipe;
     const bool rasterDeferred = rasterPrograms && begin;
     if (rasterDeferred) begin = false;
-    // A short recipe first requested by FSR needs only its biased variant.
-    // Keep the ordinary starter for an eventual off request, without compiling
-    // that unused program now. Construction and the absent path are unchanged.
+    // A reduced program first requested by the upscaler needs only its biased variant. The ordinary one is
+    // compiled only when upscaling is turned off.
     if (upscaleCamera && !upscaleCameras->creating && recipe->camera() && recipe->samples == 1 && !recipe->widths) {
         begin = false;
         counted = false;
@@ -656,7 +655,7 @@ Prepared ScenePass::single(const Program& program, bool counted, const Prepared*
     const bool behind = program.behind;
     if (!optional) result.state->now = [make] { return make({}); };
     const auto compiler = upscaleCameras ? gpu.programQueue() : std::shared_ptr<ProgramQueue>{};
-    // The queue holds this, so it must not hold the queue.
+    // Owned by the queue, so it must not own the queue.
     const auto finish = [pending = pending, idle = std::weak_ptr(idle), compiler, counted](const std::shared_ptr<Prepared::State>& state,
                                                                                            bool waits) {
         if (counted && --*pending == 0 && compiler)
@@ -671,7 +670,7 @@ Prepared ScenePass::single(const Program& program, bool counted, const Prepared*
             if (!*pending) queue->next();
         }
     };
-    // The whole program stands in for a version without some parts. Nothing stands in for the whole one.
+    // The complete program is the fallback of its reduced versions. It has no fallback itself.
     const bool replaced = recipe->camera() && recipe->parts != ~0u && recipe->parts != (gpu::detail::PART_ALL | wholeAir);
     const WGPUShaderModule shaded = (program.fragment ? program.fragment : program.vertex).Get();
     const auto known = refusals->shaders.find(shaded);
@@ -685,9 +684,9 @@ Prepared ScenePass::single(const Program& program, bool counted, const Prepared*
     };
     const auto run = [make, finish, makeTask, refusals = refusals, compiler, replaced, optional, behind, shader, key](
                          this const auto& self, const std::shared_ptr<Prepared::State>& state, bool waits) -> void {
-        if (state->pipeline) // It was needed sooner and made on the spot.
+        if (state->pipeline) // Already compiled synchronously, because it was needed earlier.
             return finish(state, waits);
-        if (replaced) { // The whole ones differ in more than this key.
+        if (replaced) { // Complete programs differ in more than this key.
             if (const auto said = refusals->programs.find(key); said != refusals->programs.end()) {
                 state->refused = said->second.why;
                 return finish(state, waits);
@@ -715,19 +714,19 @@ Prepared ScenePass::single(const Program& program, bool counted, const Prepared*
                           (why.empty() ? "; the ordinary camera draws instead"
                                        : ": " + std::string(why.substr(0, std::min(why.find('\n'), std::size_t(300)))))
                     : replaced ? "The graphics driver refused a short version of " + shader.name +
-                                      ". A fuller one draws instead: the picture is right, and slower"
+                                      ". The full version draws instead. The image is correct but slower to draw"
                                : "The graphics driver refused " + shader.name +
-                                      ", and no fuller one can draw instead. Its surfaces may be missing. The graphics card still works";
+                                      ", and no other version can replace it. Its surfaces may be missing";
                 if (!optional && refusals->programs.try_emplace(key, state->refused, replaced).second)
                     render::writeLog(replaced ? render::LogLevel::warning : render::LogLevel::error, "gpu",
-                                     state->refused + ". The driver says: " + std::string(why.substr(0, std::min(why.find('\n'), std::size_t(300)))));
+                                     state->refused + ". Driver message: " + std::string(why.substr(0, std::min(why.find('\n'), std::size_t(300)))));
             }
             finish(state, waits);
         });
     };
     const bool high = behind || (optional && (!replaced || upscaleCameras->urgent));
     if (!begin) {
-        // The state holds this, so it must not hold the state.
+        // Owned by the state, so it must not own the state.
         result.state->start = [run, makeTask, counted, high, pending = pending, idle = std::weak_ptr(idle), compiler, weak = std::weak_ptr(result.state)] {
             const auto state = weak.lock();
             if (!state) return;
@@ -846,7 +845,11 @@ Image ScenePass::image(Extent3D extent, TextureFormat fmt, TextureUsage usage, c
         extent.width > limits.maxTextureDimension2D || extent.height > limits.maxTextureDimension2D ||
         extent.depthOrArrayLayers > limits.maxTextureArrayLayers || !mips ||
         mips > static_cast<unsigned>(std::bit_width(std::max(extent.width, extent.height))))
-        throw std::invalid_argument("Invalid WebGPU texture extent or mip count");
+        throw std::invalid_argument(std::string("The image ") + name + " is " + std::to_string(extent.width) + " x " +
+                                    std::to_string(extent.height) + " with " + std::to_string(extent.depthOrArrayLayers) +
+                                    " layers and " + std::to_string(mips) + " mip levels. This device takes up to " +
+                                    std::to_string(limits.maxTextureDimension2D) + " on each side and " +
+                                    std::to_string(limits.maxTextureArrayLayers) + " layers");
     TextureDescriptor desc{.label = name,
                            .usage = usage,
                            .dimension = TextureDimension::e2D,
@@ -862,7 +865,9 @@ Image ScenePass::image(Extent3D extent, TextureFormat fmt, TextureUsage usage, c
 
 void ScenePass::validateMap(const render::Texture& src) const {
     if (src.width > limits.maxTextureDimension2D || src.height > limits.maxTextureDimension2D)
-        throw std::invalid_argument("Replacement exceeds WebGPU texture limits");
+        throw std::invalid_argument("The texture " + src.name + " is " + std::to_string(src.width) + " x " +
+                                    std::to_string(src.height) + ". This device takes up to " +
+                                    std::to_string(limits.maxTextureDimension2D) + " on each side");
     (void)gpu::detail::plannedTextureFormat(src, compression, "WebGPU setMaterialMaps");
 }
 
@@ -952,9 +957,9 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         if (d.material >= maps.size() || d.indexCount % 3 || d.firstIndex > triangles.size() ||
             d.indexCount > triangles.size() - d.firstIndex)
             throw std::invalid_argument("Invalid indexed triangle range or material");
-    // A later edit copies these into larger buffers on the device.
+    // Later edits copy these into larger buffers on the GPU.
     const auto writable = poseBytes ? BufferUsage::Storage : BufferUsage::None;
-    // An empty scene gets room for one row that nothing reads. The first edit grows from there.
+    // An empty scene reserves one unused row. The first edit grows from there.
     const auto rows = [](size_t count) { return std::max<size_t>(count, 1); };
     vertices = buffer(BufferUsage::Vertex | BufferUsage::CopySrc | writable, rows(scene.vertices.size()) * sizeof(Vertex),
                       scene.vertices.empty() ? nullptr : scene.vertices.data(), "Scene vertices", poseBytes);
@@ -1020,7 +1025,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         if (!grouped[i])
             load({&i, 1});
 
-    // Many materials have the same maps, often none. They share a group, so a pass binds it once.
+    // Many materials have the same maps, often none. They share one bind group, so a pass binds it once.
     std::map<MaterialMaps, BindGroup> shared;
     materials.reserve(maps.size());
     for (size_t i = 0; i < maps.size(); ++i) {
@@ -1036,7 +1041,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
     return views;
 }
 
-// Draws that the graphics card has not counted read the number of an object at its place.
+// Draws without GPU culling read their object number from this identity list.
 static std::vector<uint32_t> drawNumbers(size_t count) {
     const auto rows = std::bit_ceil(std::max<uint64_t>(count, 64));
     if (rows > std::numeric_limits<size_t>::max() / sizeof(uint32_t))
@@ -1068,7 +1073,10 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         if (!src.width || !src.height || !src.levels || src.width > limits.maxTextureDimension2D ||
             src.height > limits.maxTextureDimension2D ||
             src.levels > static_cast<unsigned>(std::bit_width(std::max(src.width, src.height))))
-            throw std::invalid_argument("Texture " + src.name + " exceeds WebGPU texture limits");
+            throw std::invalid_argument("The texture " + src.name + " is " + std::to_string(src.width) + " x " +
+                                        std::to_string(src.height) + " with " + std::to_string(src.levels) +
+                                        " mip levels. This device takes 1 to " + std::to_string(limits.maxTextureDimension2D) +
+                                        " on each side, with levels down to a single pixel at most");
         const auto [targetFmt, targetBytes] =
             gpu::detail::plannedTextureFormat(src, compression, "WebGPU Pipeline::edit");
         (void)format(targetFmt);
@@ -1134,7 +1142,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     const auto allocation = [](const Buffer& buffer) {
         return gpu::passes::stream::Allocation{reinterpret_cast<std::uintptr_t>(buffer.Get()), buffer ? buffer.GetSize() : 0};
     };
-    Buffer apart; // The lamps lie beside the light here.
+    Buffer apart; // Lamps are stored in the light buffer.
     const scene_data::Each<Buffer*> live{{&vertices, &indices, &baked, &apart}};
     for (const auto s : scene_data::streams) {
         const auto& held = *live[s];
@@ -1147,7 +1155,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
             if (!larger)
                 throw std::runtime_error("WebGPU could not allocate a scene buffer");
             result.retiring += held.GetSize();
-            result.grew = true; // Only these buffers count here, not the instances, the numbers or a new material.
+            result.grew = true; // Counts only these buffers, not the instances, the numbers or a new material.
         }
         if (const auto prefix = update.carried(s, allocation(held), allocation(larger))) {
             if (!encoder)
@@ -1195,7 +1203,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     const auto view = [&](unsigned id) -> const TextureView& {
         return patch.replaced(id) ? next.images.at(id).image.view : views[id];
     };
-    // The materials of one edit share. Nothing looks for the group of an earlier one.
+    // Materials of one edit share groups. Groups of earlier edits are not searched.
     std::map<MaterialMaps, BindGroup> shared;
     for (auto& [i, maps] : groups) {
         const auto& ids = after[i];
@@ -1232,7 +1240,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         update.write(s, [&](gpu::rhi::CopyRegion region, const auto& rows) {
             rows([&](const void* data, size_t bytes, size_t offset) { queue.WriteBuffer(*live[s], region.destination + offset, data, bytes); });
         });
-    result.uploaded += update.staged.bytes; // Beside the pictures, which count without padding.
+    result.uploaded += update.staged.bytes; // In addition to the images, which are counted without padding.
 
     if (!claimed.empty()) {
         size_t kept = 0;
@@ -1272,7 +1280,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     }
     result.retiring += spare;
     if (change.levelsOnly)
-        return result; // The triangles are the same.
+        return result; // The triangles are unchanged.
     publishedDraws.assign(scene.draws.begin(), scene.draws.end());
     draws = publishedDraws;
     instanceRuns = scene.instanceRuns;
@@ -1299,7 +1307,7 @@ gpu::ProgramState ScenePass::programs() const {
 }
 
 DrawSources ScenePass::sources() const {
-    // Only camera programs read the numbers and the baked light.
+    // Only camera programs read the object numbers and the baked light.
     return {&vertices, &indices, &numbers, baked ? &baked : nullptr, &showing.listed, &showing.counted, &showing.arguments,
             &collected.indices, &collected.arguments, &collected.corners};
 }
@@ -1319,7 +1327,7 @@ void ScenePass::surfaceOf(Chosen& programs, unsigned material, bool collects, gp
     if (!programs.of[side])
         programs.of[side] = &layered((*programs.sides)[side]);
     const auto& program = *programs.of[side];
-    if (!program || program.refused(collects)) // The driver does not take the program of these.
+    if (!program || program.refused(collects)) // The driver rejected the program for these.
         return;
     const auto& [lobes, terrain, pictures] = programs.beside;
     bound = {collects ? &program.collecting() : &static_cast<const RenderPipeline&>(program),

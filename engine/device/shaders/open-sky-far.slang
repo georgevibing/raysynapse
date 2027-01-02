@@ -11,9 +11,9 @@ struct AirFar {
 [[vk::binding(7,0)]] ConstantBuffer<AirFar> far : register(b1);
 [[vk::binding(8,0)]] RWStructuredBuffer<uint2> airOut : register(u0);
 
-// Each column goes from the eye outward. The far side of slice i lies at reach*((i+1)/slices)^2 of axial depth, as
-// airClear in fog.slang reads it. A flat world goes on where the round planet would end, so nothing stops a ray at
-// the ground: below the sea the air stays as dense as at the sea.
+// Each column is integrated from the eye outward. The far side of slice i lies at reach*((i+1)/slices)^2 of axial
+// depth, as airClear in fog.slang reads it. The scene is flat and can extend beyond the horizon of the planet, so the
+// ground does not end a ray: below the sea the air keeps its density at the sea.
 [numthreads(8,8,1)]
 void csFar(uint3 id:SV_DispatchThreadID) {
     uint at=far.shape.x, n=far.shape.y, slices=far.shape.z;
@@ -30,7 +30,7 @@ void csFar(uint3 id:SV_DispatchThreadID) {
     float3 light=0, left=1.;
     float from=0.;
     const uint steps=2u;
-    // Clouds shade the air, dim the light of the sky below them and let some through instead.
+    // Clouds shade the air, reduce the light of the sky below them and replace it with transmitted light.
     bool cloudy=airHas(AIR_CLOUDS); uint clouds=cloudy ? airPart(AIR_CLOUDS) : 0u;
     float pass=1.; float3 grey=0, above=0; float2 levels=0;
     if(cloudy) {

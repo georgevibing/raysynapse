@@ -109,7 +109,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
       state = await inside('state', quality).catch(() => null); // Null while the page loads.
       calm = state && !state.busy ? calm + 1 : 0;
       if (left() < Math.min(10000, timeout * 250) || (!state?.renderer && Date.now() - since > 20000)) break;
-      // A page that failed does not get further by waiting.
+      // A page with an error does not recover, so stop waiting.
       if (page.wrong.length && Date.now() - (failed ||= Date.now()) > 3000) break;
     }
     mark('loaded');
@@ -120,7 +120,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
       report.notes.push(`No renderer started.${state?.canvas ? '' : ' The page has no canvas.'}${state?.text ? ` The page says: ${state.text.replace(/\s+/g, ' ')}` : ''}`);
       return report;
     }
-    // Nothing was drawn yet, because of an error or because it takes long. More pictures of nothing would only hide it.
+    // Nothing was drawn yet, because of an error or a slow start. Further pictures would be empty.
     if (state.busy && (page.wrong.length || !state.begun)) {
       const data = await page.picture();
       writeFileSync(join(folder, 'page.png'), marked(data));
@@ -144,7 +144,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
       if (!draws && !report.notes.some((note) => note.startsWith('The page draws'))) report.notes.push('The page draws no frames by itself. Call renderer.start, or renderer.render in your own requestAnimationFrame loop');
     };
     await play(warm / fps, warm);
-    // Only pictures of an earlier run go. Files of somebody else in this folder stay.
+    // Delete only pictures of an earlier run. Other files in this folder stay.
     for (const file of readdirSync(folder)) if (/\.png$/.test(file)) { if (readFileSync(join(folder, file)).includes('raysynapse shot')) rmSync(join(folder, file)); }
     mark('warm');
     for (const step of steps) {
@@ -194,7 +194,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
             if ((met = !!(await page.run(`(async (renderer) => !!(${step.code}))(__raysynapse.renderer())`).catch(() => false)))) break;
             await play(0.25, 0);
           }
-          await inside('step', 16, 0); // The moment stands still while the picture settles.
+          await inside('step', 16, 0); // Time is frozen while the picture settles.
           report.answers.push({ code: `until ${step.code}`, value: met ? `after ${waited} s` : 'never' });
           if (!met) report.errors.push(`${step.code} did not come true in ${waited} s of play`);
           break;
@@ -206,7 +206,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
             await page.call('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false });
             await inside('look', step.view);
             await new Promise((done) => setTimeout(done, 60)); // The canvas takes its new size.
-            await inside('step', 24, 0); // Time stands still while the picture settles.
+            await inside('step', 24, 0); // Time is frozen while the picture settles.
           }
           let data = (await page.picture()).toString('base64');
           const name = step.name.replace(/[^\w.-]+/g, '-'), file = join(folder, `${name}.png`), numbers = await page.run(`(${measure})('${data}')`);
@@ -232,7 +232,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
     return report;
   } catch (error) {
     if (late) {
-      const slow = frames ? ` ${frames} frames took ${Math.round(spent / frames)} ms each.${spent / frames > 60 ? ' That is slow: the scene is heavy, or other programs use the graphics card. --profile names the longest passes.' : ''}` : '';
+      const slow = frames ? ` ${frames} frames took ${Math.round(spent / frames)} ms each.${spent / frames > 60 ? ' That is slow: the scene is heavy, or other programs use the GPU. --profile names the longest passes.' : ''}` : '';
       const said = `This took longer than ${timeout} s, at ${doing}.${slow}`, help = `Give it more time with --timeout ${timeout * 2}, or play fewer seconds.`;
       if (!report.pictures.length) throw new Trouble(said, `${help}${report.errors.length ? ` The page said: ${report.errors[0]}` : ''}`);
       report.errors.push(`${said} ${help} The pictures before it are good`);
@@ -252,7 +252,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
   }
 }
 
-// A note inside our own pictures, so that a later run knows which it may replace.
+// Metadata in the pictures, so that a later run knows which files it can replace.
 function marked(png) {
   const text = Buffer.from('tEXtSoftware\0raysynapse shot'), chunk = Buffer.alloc(text.length + 8);
   chunk.writeUInt32BE(text.length - 4, 0);

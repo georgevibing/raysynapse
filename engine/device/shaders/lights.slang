@@ -7,10 +7,10 @@ float4 localRecord(uint offset) {
 }
 #include "body-shade.slang"
 #if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
-// How much of up to four lamps contact-shadows.slang takes from this pixel. See lampContacts.
+// Shadow of up to four lamps from contact-shadows.slang at this pixel. See lampContacts.
 static float4 lampDark=0.,lampKeep=1.;
-static float3 lampSmooth=0.; // The normal between the corners of the triangle.
-static bool lampRays=false;  // Rays looked from this pixel. Glass, thin lines and mirrors ask the shadow map.
+static float3 lampSmooth=0.; // The interpolated normal of the triangle.
+static bool lampRays=false;  // Rays were traced from this pixel. Glass, thin lines and mirrors use the shadow map.
 float lampContact(uint id,float3 face,float3 toLight) {
     if(!holds(PART_CONTACT_LAMPS)) return 1.;
     float4 own=float4(frame.contactLamps==float4(float(id)));
@@ -23,7 +23,7 @@ float lampContact(uint id,float3 face,float3 toLight) {
 #endif
     return 1.-dark;
 }
-// How much of a lamp's shadow is still that of its map, where rays took over the rest.
+// Share of a lamp's shadow that comes from its map, where rays replaced the rest.
 float lampMap(uint id) {
 #ifdef RAY_SHADOWS
     return 1.-dot(float4(frame.contactLamps==float4(float(id))),1.-lampKeep);
@@ -50,9 +50,9 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     float3 direction=delta*rsqrt(dist2);
     float cosine=dot(s.n,direction);
 #ifdef LOBES
-    // A coat with its own normal can face a lamp that the bumps below it do not. So can the far side of a
-    // cornea, through which light reaches the iris here.
-    // A scattering surface takes light past its shadow edge, and through a thin body from behind.
+    // A coat with its own normal can face a lamp that the bumps below it do not. So can the far side of a cornea,
+    // through which light reaches the iris here. A scattering surface receives light past its shadow edge, and through
+    // a thin body from behind.
     if(cosine<=0 && !(s.lobe.coatRough>=0 && a.detail.z>0 && dot(s.lobe.coatN,direction)>0) &&
        !(s.lobe.scatter>0 && (s.lobe.depth>0 || cosine>-s.lobe.spread.x)) &&
        !(s.lobe.iris>0 && dot(s.lobe.eyeZ,direction)>=-.2) && !(s.lobe.hair>0)) return 0;
@@ -60,10 +60,10 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #else
     if(cosine<=0) return 0;
 #endif
-    // Most frames have no lamp that leaves out a layer, and read nothing here.
+    // Skipped in frames without a lamp that excludes a layer.
     [branch] if(frame.radiance.w>0. && (lightLayers(a)&~(lightSet[offset+15]>>16u))==0u) return 0;
 #ifdef BAKED_LIGHT
-    // A closed lamp costs nothing beyond this point.
+    // Early out for a lamp without light here.
     uint channel=lightSet[offset+15]&255u;
     float open=channel==0u ? 1. : bakedLamps[channel-1u];
     if(open<=0) return 0;
@@ -119,7 +119,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     [branch] if(holds(PART_LAMP_PAGES) && !simple && any(back>0)) {
         float3 at=position, facing=geometricNormal;
         scatterFar(s.lobe,direction,at,facing);
-        // Seen from there the lamp stands a little elsewhere.
+        // The direction to the lamp differs slightly from there.
         back*=pageVisibility(id,at,facing,unit(delta-(at-position)),true,frame.reserved[3].z>0 && lightSet[offset+14]!=0u,at-position-delta);
     }
 #endif
@@ -138,7 +138,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #elif !defined(BARE_CAMERA)
     if(holds(PART_LAMP_PAGES) && !simple) {
         bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
-        // The darker of the two. The map has nothing to add where contact shadows leave no light.
+        // The darker of the two. The map is not needed where contact shadows leave no light.
         float touch=lampContact(id,geometricNormal,direction);
 #ifdef LOBES
         float3 gap=receiver;
@@ -182,7 +182,7 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
     uint count=lightSet[0];
     if(count==0u) return 0;
     uint stride=lightSet[1];
-    // Most lists have tiles, none of them overfull, and one grid for every depth.
+    // Common case: lists with tiles, no tile over its limit, and one grid for every depth.
 #ifdef SAMPLE_CUTOUTS
     const bool general=true;
 #else

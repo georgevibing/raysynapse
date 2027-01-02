@@ -1,18 +1,17 @@
 // Trace the last resolved frame in its original unjittered camera. Its alpha stores
 // axial depth in metres. A moving source is one frame late. See docs/reflections.md.
-// The programs that know the weather ask whether water lies on surfaces. All others have none of its code.
+// Programs with weather test for a film of water on surfaces. All others compile without that code.
 #if defined(OPEN_AIR) || defined(WEATHER)
 #define REFLECT_WATER 1
 #define REFLECT_WET (reflection.march.y<0.)
-#define REFLECT_THIN reflection.limits.z // What passes behind a surface, water or not.
-#else
-#define REFLECT_THIN thickness
 #endif
+// Largest distance in metres that a ray at grazing angles has to pass a surface by before it counts as a hit.
+static const float REFLECT_MARGIN=.15;
 struct ReflectionConstants {
     Transform source;     // World to the previous unjittered clip space.
     float4 eye;           // xyz previous eye, w 1 / previous pre-exposure.
     float4 forward;       // xyz previous forward, w frame index for the step dither.
-    float4 limits;        // x strength (0 = no source), y max distance m, z thickness m, w max roughness.
+    float4 limits;        // x strength (0 = no source), y max distance m, z largest thickness m, w max roughness.
     float4 march;         // x steps, y refinements, negative while water lies on surfaces, z edge fade, w pyramid levels.
     float4 currentEye;     // w 1 for orthographic projection.
     float4 currentForward; // w 0 single, 1 temporal, 2 temporal with resolved mirror.
@@ -31,13 +30,13 @@ struct ReflectionHit {
     float2 pixel;
     float travelled; // Share of maxDistance, negative for a miss.
     float lengthPixels;
-    float confidence; // 1 at the surface, falling to 0 at thickness behind it.
+    float confidence; // 1 at the surface, falling to 0 at the thickness behind it.
 };
 
 float reflectDither(float2 pixel,float frame) {
-    // Interleaved gradient noise (Jimenez 2014), shifted each frame, for whole pixels. It counts in steps of 2^-32, where
-    // the overflow is the wanted fraction. As a float its last digit, which each compiler rounds in its own way, grew
-    // 2,400 times on the way to the angle of a ray.
+    // Interleaved gradient noise (Jimenez 2014), shifted each frame, for whole pixels. Computed in integer steps of
+    // 2^-32, where the overflow gives the fraction. In floating point the rounding of the last digit differs between
+    // compilers and was amplified 2,400 times in the angle of a ray.
     uint at=288237660u*uint(pixel.x)+25070368u*uint(pixel.y)+1750839832u*uint(frame)+156654014u;
     return float(((at>>11)*108509u)>>8)/16777216.;
 }
@@ -50,34 +49,7 @@ float reflectRayDepth(float z0,float z1,float k0,float k1,float s) {
     return (z0+(z1-z0)*s)/(k0+(k1-k0)*s);
 }
 
-// Estimate the thickness of a compact occluder from its connected depth span.
-// Walk pairs of texels along the projected major axis. Stop when the entire
-// pair has stepped out of the depth interval. A continuous or open silhouette
-// keeps the caller's bound. The depth extent is never below the measured one.
-float localThickness(float2 p,float d,float2 extent,float2 delta,float limit) {
-    float3 row=float3(reflection.source.x.y,reflection.source.y.y,reflection.source.z.y);
-    float pitch=2.*(reflection.source.w.w==1. ? 1. : d)/max(.0001,extent.y*length(row));
-    if(pitch*2.>=limit) return limit;
-    int2 cell=int2(p*.5), end=(int2(extent)+1)/2;
-    int2 axis=abs(delta.x)>abs(delta.y)?int2(1,0):int2(0,1);
-    float farthest=d;
-    int width=2;
-    for(int side=-1;side<=1;side+=2) {
-        [loop] for(int step=1;step<=8;step++) {
-            int2 at=cell+axis*(side*step);
-            if(any(at<0) || any(at>=end)) return limit;
-            float2 span=depthRange.Load(int3(at,0)).rg;
-            if(span.y==0 || span.x>d+limit || span.y<d-limit) break;
-            if(span.y<=d+limit) farthest=max(farthest,span.y);
-            width+=2;
-            if(float(width)*pitch>=limit || step==8) return limit;
-        }
-    }
-    return min(limit,max(float(width)*pitch,farthest-d));
-}
-
-#ifdef REFLECT_WATER
-// How far something reaches behind the pixel that shows it, for a ray from wet ground. Mirrors detail::reflectionDepth.
+// Estimated thickness of the object that pixel p shows at depth d, at most `most`. Mirrors detail::reflectionDepth.
 float reflectDeep(float2 p,float d,float2 extent,float most) {
     float3 row=float3(reflection.source.x.y,reflection.source.y.y,reflection.source.z.y);
     float pitch=4.*(reflection.source.w.w==1. ? 1. : d)/max(.0001,extent.y*length(row));
@@ -102,9 +74,6 @@ float reflectDeep(float2 p,float d,float2 extent,float most) {
     }
     return min(most,lerp(narrow,most,smoothstep(.2,.7,narrow)));
 }
-// How far behind a surface a ray may still end.
-float reflectReach() { return REFLECT_WET ? max(reflection.limits.z,3.) : reflection.limits.z; }
-#endif
 
 ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float dither,uint steps) {
     ReflectionHit none;
@@ -139,19 +108,16 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     if(!(pixels>=1) || !(sEnd>0)) return none;
 #ifdef REFLECT_WATER
     uint refinements=REFLECT_WET ? uint(-reflection.march.y) : uint(reflection.march.y);
-    if(REFLECT_WET) steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
+    if(REFLECT_WET) steps=min(steps,uint(ceil(pixels))); // At most one step in each pixel.
 #else
     uint refinements=uint(reflection.march.y);
 #endif
     float s0=min(sEnd,1.5/pixels*sEnd);
     float stride=(sEnd-s0)/float(steps);
-#ifdef REFLECT_WATER
-    float thickness=reflectReach();
-#else
     float thickness=reflection.limits.z;
-#endif
+    float most=min(.5*thickness,REFLECT_MARGIN);
     // The stored depth is the jittered sample of a whole texel. Near grazing the ray must pass a
-    // surface by what its own depth changes over 1.5 pixels, at most half the thickness.
+    // surface by what its own depth changes over 1.5 pixels, up to a limit that a steep ray still meets.
     float perPixel=(sEnd-s0)/pixels;
     float previous=s0;
     float previousRay=reflectRayDepth(z0,z1,k0,k1,s0);
@@ -160,7 +126,7 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
         float ray=reflectRayDepth(z0,z1,k0,k1,s);
         float d=reflectDepth(p0+delta*s,extent);
         float bias=d*(1./512);
-        float margin=min(.5*REFLECT_THIN,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,s+1.5*perPixel))-ray));
+        float margin=min(most,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,s+1.5*perPixel))-ray));
         // A crossing (McGuire and Mara 2014): over the step the ray reaches the surface and is
         // not yet thickness behind it.
         if(d>0 && max(previousRay,ray)>=d-bias+margin && min(previousRay,ray)<=d+thickness+bias) {
@@ -171,32 +137,22 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
                 if(m>0 && reflectRayDepth(z0,z1,k0,k1,mid)>=m-m*(1./512)) hi=mid;
                 else lo=mid;
             }
-            // Exact at the refined sample: outside [surface, surface + thickness] the ray passed
+            // Exact at the refined sample: outside [surface, surface + bound] the ray passed
             // behind something, so the march goes on. Confidence falls across the window
             // (FidelityFX SSSR), from the grazing margin on: within it the sample is as close as
             // the stored depth can tell.
             float h=reflectDepth(p0+delta*hi,extent);
-            float behind=reflectRayDepth(z0,z1,k0,k1,hi)-h;
-#ifdef REFLECT_WATER
             float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
-            float from=min(.5*REFLECT_THIN,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
+            float behind=hiRay-h;
+            float from=min(most,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
             float bound=thickness;
-            if(REFLECT_WET) {
-                if(h>0 && behind>from) bound=reflectDeep(p0+delta*hi,h,extent,thickness);
-            } else if(behind>0) bound=localThickness(p0+delta*hi,h,extent,delta,thickness);
-#else
-            float bound=behind>0 ? localThickness(p0+delta*hi,h,extent,delta,thickness) : thickness;
-#endif
+            [branch] if(h>0 && behind>from) bound=reflectDeep(p0+delta*hi,h,extent,thickness);
             if(!(h>0) || behind<-h*(1./512) || behind>bound+h*(1./512)) {
                 previous=s;
                 previousRay=ray;
                 continue;
             }
             ReflectionHit result;
-#ifndef REFLECT_WATER
-            float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
-            float from=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
-#endif
             result.confidence=1-smoothstep(from,max(from+.000001,bound),behind);
             result.pixel=p0+delta*hi;
             float k=k0+(k1-k0)*hi;
@@ -244,13 +200,12 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
     float pixels=span*sEnd;
     if(!(pixels>=1) || !(sEnd>0)) return none;
     float s0=min(sEnd,1.5/pixels*sEnd);
-#ifdef REFLECT_WATER
-    float thickness=reflectReach();
-#else
     float thickness=reflection.limits.z;
-#endif
+    float most=min(.5*thickness,REFLECT_MARGIN);
     float perPixel=(sEnd-s0)/pixels;
     float enter=s0;
+    // Depth of the object that the ray passes behind, or -1, and its estimated thickness.
+    float passed=-1., bound=thickness;
     int level=1;
     int top=int(reflection.march.w);
     float2 signStep=float2(delta.x>0?1:0,delta.y>0?1:0);
@@ -278,20 +233,19 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
                 continue;
             }
             float d=range.x;
-            float margin=min(.5*REFLECT_THIN,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,exitAt+1.5*perPixel))-b));
+            float margin=min(most,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,exitAt+1.5*perPixel))-b));
             if(max(a,b)>=d-d/512.+margin) {
                 // Invert the homogeneous depth at the surface and clamp it to this texel.
                 float denominator=z1-z0-d*(k1-k0);
                 float hi=abs(denominator)>1e-8 ? clamp((d*k0-z0)/denominator,enter,exitAt) : enter;
                 float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
                 float behind=hiRay-d;
-                float from=min(.5*REFLECT_THIN,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
-#ifdef REFLECT_WATER
-                if(REFLECT_WET && behind>from) {
-                    // It passed behind something. From here on the ray looks only for what is as deep as that.
-                    float bound=reflectDeep(p0+delta*hi,d,extent,thickness);
+                float from=min(most,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
+                [branch] if(behind>from) {
+                    // Neighbouring pixels of one object share the estimate. The next object gets its own.
+                    [branch] if(abs(d-passed)>.1+d/512.) bound=reflectDeep(p0+delta*hi,d,extent,thickness);
+                    passed=d;
                     if(behind>bound+d/512.) {
-                        thickness=max(bound,reflection.limits.z);
                         enter=max(exitAt,enter+.001/span);
                         continue;
                     }
@@ -299,10 +253,6 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
                 }
                 ReflectionHit result;
                 result.confidence=1-smoothstep(from,max(from+.000001,thickness),behind);
-#else
-                ReflectionHit result;
-                result.confidence=1-smoothstep(from,thickness,behind);
-#endif
                 result.pixel=p0+delta*hi;
                 float k=k0+(k1-k0)*hi;
                 result.travelled=hi*k1/k*len/reflection.limits.y;
@@ -311,13 +261,14 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
             }
         }
         enter=max(exitAt,enter+.001/span);
+        passed=-1.;
         level=min(level+1,top);
     }
     return none;
 }
 
 #ifdef REFLECT_WATER
-// A film of water from the weather. It covers whole streets, so it takes half the steps. See groundCover.
+// A film of water from the weather. It can cover large areas, so it uses half the steps. See groundCover.
 bool reflectFilm(float rough) { return REFLECT_WET && rough>=.12 && rough<.2; }
 #endif
 // Mirrors detail::reflectionFade and detail::reflectionLevel.
@@ -382,7 +333,8 @@ float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment)
         // over the cone's disc, a stratified radius and golden-angle turns, rotated each frame.
         float turn=frac(dither*7.3123);
 #ifdef REFLECT_WATER
-        // Where water dries, whole streets are half rough. One ray that turns with each frame has the same mean.
+        // Drying ground has a medium roughness over large areas. One ray with a rotation in each frame has the same
+        // mean.
         uint rays=REFLECT_WET?1u:4u;
         float share=REFLECT_WET?1.:.25;
 #else
@@ -393,7 +345,7 @@ float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment)
             float u=frac((float(k)+.5)*.25+dither);
             float angle=6.2831853*frac(float(k)*.618034+turn);
             float3 d=unit(direction+alpha*sqrt(u)*(cos(angle)*side+sin(angle)*up));
-            // A ray below the surface sees nothing: it keeps the environment's share.
+            // A ray below the surface has no hit: it keeps the environment's share.
             [branch] if(dot(d,n)>.01)
                 sum+=share*reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha);
         }

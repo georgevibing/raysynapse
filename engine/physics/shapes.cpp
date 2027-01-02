@@ -40,13 +40,13 @@ std::optional<glm::quat> unit(glm::quat turn) {
 glm::vec3 unit(glm::vec3 way, const char* what) {
     const float length = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
     if (!std::isfinite(length) || length < 1e-6f)
-        refuse(std::string(what) + " needs a direction");
+        refuse(std::string(what) + " has an axis that is not finite or has no length");
     return way / length;
 }
 #ifdef JPH_ENABLE_ASSERTS
 static bool failed(const char* expression, const char* message, const char* file, JPH::uint line) {
     std::fprintf(stderr, "Physics: %s:%u: (%s) %s\n", file, line, expression, message ? message : "");
-    return true; // Stop in the debugger.
+    return true; // Breaks into the debugger.
 }
 #endif
 void prepare() {
@@ -56,8 +56,8 @@ void prepare() {
         JPH::AssertFailed = failed;
 #endif
         JPH::PhysicsMaterial::sDefault = new Stuff(Stuff::none);
-        // The order counts: later ones replace pairs of the earlier ones. Meshes and heights come when they are used,
-        // so a game without them does not carry their code.
+        // The order matters: later registrations replace pairs of earlier ones. Meshes and height fields are registered
+        // on first use, so that the linker can drop them from builds without them.
         JPH::CollisionDispatch::sInit();
         JPH::CompoundShape::sRegister();
         JPH::ConvexShape::sRegister();
@@ -146,26 +146,26 @@ Shape Shape::scaled(glm::vec3 scale) const {
     if (!held)
         refuse("There is no shape to scale");
     if (!finite(scale) || std::min({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z)}) < 1e-4f)
-        refuse("A shape cannot be scaled to nothing");
+        refuse("The scale of a shape has to be finite and at least 0.0001 on each axis");
     if (scale == glm::vec3(1))
         return *this;
     const auto* shape = ShapeAccess::get(*this);
     if (!shape->IsValidScale(to(scale)))
         refuse("This shape is round, so it cannot be scaled by " + number(scale.x) + ", " + number(scale.y) + ", " + number(scale.z) +
-               ". Use one number for all three, or a hull");
+               ". Use the same factor for all axes, or a hull");
     return ShapeAccess::make(shape->ScaleShape(to(scale)), "The scaled shape");
 }
-constexpr float longest = 250; // Metres of one edge of a mesh. See split().
+constexpr float longest = 250; // Maximum edge length of a mesh triangle, m. See split().
 
 Shape Shape::moved(const Pose& by) const {
     const auto turn = unit(by.turn);
     if (!held || !finite(by.at) || !turn)
-        refuse(held ? "A shape needs a place and a rotation that are numbers" : "There is no shape to move");
+        refuse(held ? "The position or rotation of a moved shape is not finite" : "There is no shape to move");
     return ShapeAccess::make(JPH::RotatedTranslatedShapeSettings(to(by.at), to(*turn), ShapeAccess::get(*this)).Create(), "The moved shape");
 }
 Shape Shape::balanced(glm::vec3 centre) const {
     if (!held || !finite(centre) || !solid())
-        refuse(held ? "The centre of a weight needs a place, and a shape with an inside" : "There is no shape to balance");
+        refuse(held ? "balanced() needs a finite position and a shape with a volume" : "There is no shape to balance");
     return ShapeAccess::make(JPH::OffsetCenterOfMassShapeSettings(to(centre) - ShapeAccess::get(*this)->GetCenterOfMass(), ShapeAccess::get(*this)).Create(), "The balanced shape");
 }
 
@@ -174,7 +174,7 @@ Shape box(glm::vec3 size, Made material) {
     detail::size(size.x, "The width of a box");
     detail::size(size.y, "The height of a box");
     detail::size(size.z, "The depth of a box");
-    if (std::max({size.x, size.y, size.z}) > 2 * longest) { // As a mesh, which can be cut into exact pieces.
+    if (std::max({size.x, size.y, size.z}) > 2 * longest) { // Converted to a mesh, whose triangles can be split.
         glm::vec3 points[8];
         for (int i = 0; i < 8; ++i)
             points[i] = .5f * size * glm::vec3(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1);
@@ -213,14 +213,14 @@ Shape hull(std::span<const glm::vec3> points, Made material) {
     glm::vec3 low(1e30f), high(-1e30f);
     for (const auto& p : points) {
         if (!finite(p) || std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}) > 1e5f)
-            refuse("A point of the hull is not a place");
+            refuse("A point of the hull is not finite, or is more than 100000 metres from the origin");
         low = glm::min(low, p);
         high = glm::max(high, p);
     }
     if (points.size() < 4)
         refuse("A hull needs at least 4 points, not " + std::to_string(points.size()));
-    // More corners cost time in every contact and nobody sees them. Keep those that stick out most, all around.
-    constexpr std::size_t most = 64;
+    // Of more points than Jolt accepts for a hull, the support points of evenly distributed directions are kept.
+    constexpr std::size_t most = JPH::ConvexHullShape::cMaxPointsInHull;
     if (points.size() <= most) {
         for (const auto& p : points)
             corners.push_back(to(p));
@@ -246,13 +246,13 @@ Shape hull(std::span<const glm::vec3> points, Made material) {
     const auto extent = high - low;
     const float smallest = std::min({extent.x, extent.y, extent.z}), largest = std::max({extent.x, extent.y, extent.z});
     if (smallest < 1e-4f)
-        refuse("The points of the hull are flat. Give them a thickness, or use a thin box");
+        refuse("The points of the hull lie in a plane. Give them a thickness, or use a thin box");
     JPH::ConvexHullShapeSettings settings(corners, std::min(JPH::cDefaultConvexRadius, .1f * smallest), stuff(material));
     settings.mHullTolerance = std::min(1e-3f, 1e-3f * largest);
     return ShapeAccess::make(settings.Create(), "The hull");
 }
-// Jolt tells less and less exactly where something touches a piece that is kilometres long, and wheels and feet start to
-// jump. So long triangles are cut in half until none is. Two that share an edge cut it at the same places.
+// The precision of contact points decreases with the size of a triangle, which disturbs wheels and characters. Long
+// edges are bisected until all are short enough. Triangles that share an edge split it at the same point.
 static void split(JPH::VertexList& corners, JPH::IndexedTriangleList& triangles) {
     const auto length = [&](std::uint32_t a, std::uint32_t b) { return (JPH::Vec3(corners[a]) - JPH::Vec3(corners[b])).Length(); };
     float widest = 0;
@@ -294,7 +294,7 @@ Shape mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> ind
     corners.reserve(JPH::uint(points.size()));
     for (const auto& p : points) {
         if (!finite(p))
-            refuse("A point of the mesh is not a place");
+            refuse("A point of the mesh is not finite");
         corners.push_back({p.x, p.y, p.z});
     }
     std::vector<std::uint32_t> made;
@@ -304,13 +304,13 @@ Shape mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> ind
     for (std::size_t i = 0; i < indices.size(); i += 3) {
         const auto a = indices[i], b = indices[i + 1], c = indices[i + 2];
         if (std::max({a, b, c}) >= points.size())
-            refuse("Triangle " + std::to_string(i / 3) + " of the mesh asks for point " + std::to_string(std::max({a, b, c})) + " of " + std::to_string(points.size()));
+            refuse("Triangle " + std::to_string(i / 3) + " of the mesh uses point " + std::to_string(std::max({a, b, c})) + ", but there are only " + std::to_string(points.size()));
         triangles.push_back({a, b, c, made.empty() ? 0u : made[i / 3]});
     }
     split(corners, triangles);
     JPH::MeshShapeSettings settings(std::move(corners), std::move(triangles), std::move(kinds));
     if (settings.mIndexedTriangles.empty())
-        refuse("Every triangle of the mesh is flat to a line");
+        refuse("No triangle of the mesh has an area");
     return ShapeAccess::make(settings.Create(), "The mesh");
 }
 Shape heights(std::span<const float> samples, std::uint32_t columns, std::uint32_t rows, float spacing, std::span<const Id> materials) {
@@ -324,7 +324,7 @@ Shape heights(std::span<const float> samples, std::uint32_t columns, std::uint32
     size(spacing, "The spacing of the ground");
     std::vector<std::uint32_t> made;
     auto kinds = list(materials, made, "The ground");
-    // Jolt wants a square. What is outside of ours is a hole.
+    // Jolt height fields are square. Samples outside of the given grid are holes.
     const std::uint32_t side = std::max(4u, (std::max(columns, rows) + 1) / 2 * 2);
     JPH::HeightFieldShapeSettings settings;
     settings.mSampleCount = side;
@@ -342,7 +342,7 @@ Shape heights(std::span<const float> samples, std::uint32_t columns, std::uint32
                 settings.mMaterialIndices[std::size_t(z) * (side - 1) + x] = JPH::uint8(made[std::size_t(z) * (columns - 1) + x]);
         }
     if (!any)
-        refuse("The ground is nothing but holes");
+        refuse("Every sample of the ground is a hole");
     settings.mMaterials = std::move(kinds);
     settings.mBitsPerSample = std::max(4u, settings.CalculateBitsPerSampleForError(.002f));
     return ShapeAccess::make(settings.Create(), "The ground");
@@ -350,14 +350,14 @@ Shape heights(std::span<const float> samples, std::uint32_t columns, std::uint32
 Shape compound(std::span<const Part> parts) {
     prepare();
     if (parts.empty())
-        refuse("A compound needs parts");
+        refuse("A compound needs at least one part");
     if (parts.size() > 65535)
-        refuse("A compound can have 65535 parts, not " + std::to_string(parts.size()));
+        refuse("A compound can have up to 65535 parts, not " + std::to_string(parts.size()));
     JPH::StaticCompoundShapeSettings settings;
     for (const auto& part : parts) {
         const auto turn = unit(part.pose.turn);
         if (!part.shape || !finite(part.pose.at) || !turn)
-            refuse("Part " + std::to_string(&part - parts.data()) + " of the compound has " + (part.shape ? "a place or a rotation that is no number" : "no shape"));
+            refuse("Part " + std::to_string(&part - parts.data()) + " of the compound has " + (part.shape ? "a position or rotation that is not finite" : "no shape"));
         settings.AddShape(to(part.pose.at), to(*turn), ShapeAccess::get(part.shape), JPH::uint32(&part - parts.data()));
     }
     if (parts.size() == 1)

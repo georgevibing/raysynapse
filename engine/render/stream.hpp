@@ -84,7 +84,6 @@ class MeshStream {
         Maps maps;
         std::optional<Maps> replacement;
         std::size_t residentBytes{}, nextBytes{};
-        std::uint64_t residentCharge{}, nextCharge{};
     };
     struct Edit {
         unsigned index, page, count;
@@ -108,7 +107,6 @@ class MeshStream {
     unsigned mappedSlots{};
     std::vector<std::vector<Vertex>> stagingPool;
     std::size_t resident{}, reserved{};
-    std::uint64_t reservedCharge{};
     bool restoreMaps{};
     // Tokens are process-wide so old handles cannot alias newly constructed
     // streams, including another stream constructed at the same address.
@@ -366,8 +364,7 @@ class MeshStream {
         mark(index);
     }
 
-    std::pair<std::size_t, std::uint64_t> mapBytes(const Maps& maps) const {
-        std::uint64_t charge = 0;
+    std::size_t mapBytes(const Maps& maps) const {
         std::size_t result = 0;
         for (const auto* t : {&maps.albedo, &maps.normal, &maps.orm}) {
             if (!*t)
@@ -388,15 +385,13 @@ class MeshStream {
             if (isUniversalFormat(texture.format) && !limits.uastc)
                 throw std::invalid_argument("MeshStream map batch rejected format " + formatName(texture.format) +
                                             ": set Limits::uastc with ENGINE_BASIS_TRANSCODER");
-            charge += map_detail::charge(texture);
-            if (charge > map_detail::limit)
-                throw std::length_error("Stream texture charge exceeds 96 MiB");
+            (void)map_detail::charge(texture); // Validates the size, the format and the mip levels.
             const bool srgb = isSrgbFormat(texture.format);
             mesh_detail::check(srgb == (t == &maps.albedo) && texture.name.size() <= 255,
                                "Expected a short texture name, sRGB albedo and linear normal and ORM maps");
             result += texture.bytes.size();
         }
-        return {result, charge};
+        return result;
     }
 
     void hide(unsigned page) noexcept {
@@ -441,8 +436,6 @@ class MeshStream {
             reserved -= (std::max)(s.residentBytes, s.nextBytes) - s.nextBytes;
             resident = resident - s.residentBytes + s.nextBytes;
             s.residentBytes = s.nextBytes;
-            reservedCharge -= (std::max)(s.residentCharge, s.nextCharge) - s.nextCharge;
-            s.residentCharge = s.nextCharge;
             s.maps = std::move(*s.replacement);
             s.replacement.reset();
             setMapped(edit.index, s.residentBytes != 0);
@@ -609,7 +602,7 @@ class MeshStream {
                   !source.deform.revision && !source.deform.recorded,
               "MeshStream requires an unused deformation tail");
         check(limits.capacity && limits.capacity < 16384 && limits.triangles &&
-                  limits.textureBytes <= map_detail::limit && limits.maxTextureDimension2D &&
+                  limits.maxTextureDimension2D &&
                   limits.maxTextureDimension2D <= 16384,
               "Invalid mesh stream limits");
         const auto pages = limits.capacity + 1;
@@ -741,17 +734,13 @@ class MeshStream {
     // white or flat binding. Copying here releases caller-owned input at once.
     void maps(Handle id, const Maps& replacement) {
         auto& s = resolve(id);
-        const auto [bytes, charge] = mapBytes(replacement);
-        const auto otherCharge = reservedCharge - (std::max)(s.residentCharge, s.nextCharge);
-        if (charge > map_detail::limit - otherCharge)
-            throw std::length_error("Stream map set exceeds 96 MiB after per-image padding");
+        const auto bytes = mapBytes(replacement);
         const auto other = reserved - (std::max)(s.residentBytes, s.nextBytes);
         if (bytes > limits.textureBytes - other)
-            throw std::length_error("Stream texture budget exceeded");
+            throw std::length_error("The stream maps need " + std::to_string(bytes) + " bytes and " + std::to_string(limits.textureBytes - other) +
+                                    " of Limits::textureBytes (" + std::to_string(limits.textureBytes) + ") are left. Remove a map set or raise the limit");
         if (!bytes && !s.residentBytes) {
             reserved = other;
-            reservedCharge = otherCharge;
-            s.nextCharge = 0;
             s.replacement.reset();
             s.nextBytes = 0;
             setMapped(id.index, false);
@@ -762,8 +751,6 @@ class MeshStream {
         s.replacement = Maps(replacement);
         reserved = other + (std::max)(s.residentBytes, bytes);
         s.nextBytes = bytes;
-        reservedCharge = otherCharge + (std::max)(s.residentCharge, charge);
-        s.nextCharge = charge;
         setMapped(id.index, true);
         mark(id.index);
     }
@@ -780,14 +767,12 @@ class MeshStream {
             s.maps = {};
             s.replacement.reset();
             s.residentBytes = s.nextBytes = 0;
-            s.residentCharge = s.nextCharge = 0;
             scene.materials[firstMaterial + s.page].normalScale = 0;
             return true;
         });
         std::fill(mappedBits.begin(), mappedBits.end(), std::uint64_t{0});
         mappedSlots = 0;
         reserved = resident = 0;
-        reservedCharge = 0;
         restoreMaps = false;
     }
 
@@ -815,7 +800,6 @@ class MeshStream {
         setMapped(id.index, false);
         restoreMaps = restoreMaps || s.residentBytes != 0;
         resident -= s.residentBytes;
-        reservedCharge -= (std::max)(s.residentCharge, s.nextCharge);
         reserved -= (std::max)(s.residentBytes, s.nextBytes);
         releaseStaging(s.next);
         const auto page = s.page;

@@ -28,7 +28,7 @@ def fit(short, share, hertz):
     loudness of that tone from that direction, and evenly over the bands of hearing."""
     heard = rfft(short, SIZE, axis=1)
     band = np.where((hertz >= 60) & (hertz <= 17000), 1, 1e-2) / np.sqrt(24.7 * (4.37 * hertz / 1000 + 1))
-    # The start: the largest common parts.
+    # Initial value: the largest principal components.
     tones = np.concatenate([heard.real * band, heard.imag * band], 1)
     scale = np.sqrt(share) / np.sqrt((tones**2).sum(1))
     left = np.linalg.svd(tones * scale[:, None], full_matrices=False)[0][:, :FILTERS]
@@ -43,7 +43,7 @@ def fit(short, share, hertz):
             out[i] = np.linalg.solve((part @ part.conj().T).real + 1e-9 * np.eye(FILTERS), (part.conj() @ want).real)
         return out
 
-    for _ in range(4):  # Better filters for these weights, then better weights for these filters.
+    for _ in range(4):  # Alternating least squares: filters for fixed weights, then weights for fixed filters.
         weights = weigh()
         square, right = np.zeros((FILTERS * TAPS, FILTERS * TAPS)), np.zeros(FILTERS * TAPS)
         for i in range(0, len(short), 4):
@@ -59,28 +59,28 @@ def main(source, target):
     file = pyfive.File(source, "r")
     measured, at = file["Data.IR"][:], file["SourcePosition"][:]
     assert measured.shape == (8802, 2, 256) and file["Data.SamplingRate"][:][0] == RATE
-    azimuth, height = np.radians(at[:, 0]), np.radians(at[:, 1])  # To the left and up.
+    azimuth, height = np.radians(at[:, 0]), np.radians(at[:, 1])  # Positive to the left and up.
     way = np.stack([np.cos(height) * np.cos(azimuth), np.cos(height) * np.sin(azimuth), np.sin(height)], 1)
-    # The right ear hears what the left one hears from the mirrored side.
+    # The right ear uses the response of the left one with the direction mirrored.
     mirror = np.argmax(way @ (way * [1, -1, 1]).T, axis=0)
     loud = np.abs(rfft(measured, SIZE, axis=2))
     loud = np.sqrt((loud[:, 0] ** 2 + loud[mirror, 1] ** 2) / 2)
     points = np.random.default_rng(1).normal(size=(200000, 3))
     points /= np.linalg.norm(points, axis=1)[:, None]
-    share = np.maximum(np.bincount(cKDTree(way).query(points)[1], minlength=len(way)), .2)  # Of all directions.
+    share = np.maximum(np.bincount(cKDTree(way).query(points)[1], minlength=len(way)), .2)  # Solid angles.
     share /= share.sum()
 
-    # Sound from everywhere at once keeps its colour, and what is too low for the measurement passes unchanged.
+    # Diffuse-field equalization. Below the range of the measurement the response is flat.
     hertz = np.arange(SIZE // 2 + 1) * RATE / SIZE
     loud = np.exp(np.log(loud / np.sqrt(share @ loud**2)) * np.clip((hertz - 60) / 140, 0, 1))
-    # The shortest filter with that loudness (minimum phase).
+    # Minimum-phase filter with that magnitude.
     cepstrum = irfft(np.log(np.maximum(loud, 1e-4)), axis=1)
     fold = np.zeros(SIZE)
     fold[0] = fold[SIZE // 2] = 1
     fold[1 : SIZE // 2] = 2
     short = irfft(np.exp(rfft(cepstrum * fold, axis=1)), axis=1)
 
-    def delay(ear, filters):  # Where the measurement fits the filter best, to an eighth of a sample.
+    def delay(ear, filters):  # Delay with the highest correlation, in eighths of a sample.
         spectrum = fft(ear, SIZE) * np.conj(fft(filters, SIZE)) * (np.abs(np.fft.fftfreq(SIZE, 1 / RATE)) < 4000)
         fine = np.zeros((len(ear), SIZE * 8), complex)
         fine[:, : SIZE // 2], fine[:, -SIZE // 2 :] = spectrum[:, : SIZE // 2], spectrum[:, -SIZE // 2 :]
@@ -102,7 +102,7 @@ def main(source, target):
     weights, late = np.einsum("ij,ijk->ik", mean, weights[near]), np.einsum("ij,ij->i", mean, late[near])
     late -= late.min()
 
-    # A sound in front is as loud as one from two speakers: 3 dB down in each ear.
+    # Normalize a frontal sound to the level of two speakers: -3 dB in each ear.
     unit = np.abs(weights).max(0)
     shared = shared * unit[:, None] / np.sqrt(2)
     table = np.concatenate([np.round(weights / unit * 32767), np.round(late * 256)[:, None]], 1).astype(int)

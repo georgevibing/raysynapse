@@ -355,7 +355,7 @@ async function histories(page, out, failures) {
 // last of these requests to refuse.
 async function targets(page, out, failures) {
   const SMALL = [480, 270], LARGE = [960, 540], SMALLER = [320, 180], NONE = [0, 0], REST = PAUSE + 30;
-  const MEMORY = `The graphics card has ${REASON} for these render targets`, STAY = `${MEMORY}. The earlier ones stay`, BLACK = `${MEMORY}. They stay black`;
+  const MEMORY = `The GPU has ${REASON} for these render targets`, STAY = `${MEMORY}. The earlier ones stay`, BLACK = `${MEMORY}. They stay black`;
   const pixels = ([w, h], history = 5 * 16) => w * h * (20 + 16 + 4 + history); // Images at one sample, and the finer history.
   const steps = [
     { name: 'the first one', size: SMALL, frames: 30, bytes: pixels(SMALL), asks: 3 },
@@ -418,7 +418,7 @@ async function targets(page, out, failures) {
 // page of its own, so a broken one leaves no errors to the next.
 async function windows(open, browser, out, failures) {
   const FIRST = [1920, 1080], SECOND = [1600, 900], THIRD = [1280, 720], SMALL = 'Window at an earlier size', LARGE = 'Camera light';
-  const MEMORY = `The graphics card has ${REASON} for`, LATE = `${MEMORY} a window of 1600 x 900. `;
+  const MEMORY = `The GPU has ${REASON} for`, LATE = `${MEMORY} a window of 1600 x 900. `;
   const NO_PICTURE = `${MEMORY} the scene of 1920 x 1080 in a window of another size. The window stays empty`;
   const SETTLED = 24; // Frames at the end in which no window may be empty, unless the run never gets its images.
   const drag = (each) => Array.from({ length: 24 }, (_, i) => [[1904 - 16 * i, 1071 - 9 * i], i ? null : each, i < 23 ? 1 : 40]);

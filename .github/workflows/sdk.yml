@@ -79,7 +79,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-      - name: Run the C++ commands of the landing page as they stand there
+      - name: Run the C++ install commands of the landing page
         shell: bash
         run: |
           export PATH="$RUNNER_TEMP/vcpkg:$RUNNER_TEMP/conan/bin:$PATH" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"

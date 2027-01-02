@@ -261,7 +261,7 @@ test('no header that Direct3D 12 includes has a name that Windows takes away', (
   assert.deepEqual(found, []);
 });
 
-// Direct3D 12 gets such a block by its address alone and does not know where it ends. A read outside takes the device away.
+// Direct3D 12 binds such a block by its address alone, without a size. A read out of bounds removes the device.
 test('the sky and the weather stay inside their blocks of constants', () => {
   const shaders = fileURLToPath(new URL('../engine/device/shaders', import.meta.url)), files = readdirSync(shaders).filter((name) => /^(open-sky|weather).*\.slang$/.test(name));
   const text = new Map(files.map((name) => [name, readFileSync(join(shaders, name), 'utf8').replace(/\/\/.*/g, '')]));

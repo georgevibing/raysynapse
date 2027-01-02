@@ -414,7 +414,7 @@ test('synthetic fixtures enforce frozen limits on every mip and every active for
       const bc7Decoded = decodeBc7Image(bc7Blocks, w, h);
       const etc2Decoded = decodeEtc2RgbaImage(etc2Blocks, w, h);
 
-      // M1: Independent ASTC 4x4 decoder must match Basis Universal's own RGBA32 output bit-for-bit.
+      // Independent ASTC 4x4 decoder must match Basis Universal's own RGBA32 output bit-for-bit.
       for (let i = 0; i < rgba32.length; i += 4) {
         ++totalCheckedTexels;
         if (
@@ -427,7 +427,7 @@ test('synthetic fixtures enforce frozen limits on every mip and every active for
         }
       }
 
-      // Check frozen limits on EVERY mip for EVERY active upload target (ASTC4x4, BC7, RGBA8-fallback).
+      // Check frozen limits on every mip for every active upload target (ASTC4x4, BC7, RGBA8-fallback).
       for (const [format, decoded] of [
         ['ASTC4x4', astcDecoded],
         ['BC7', bc7Decoded],
@@ -541,7 +541,7 @@ test('KTX2 ETC1S and UASTC GLBs import out of the box, support uncompressed HUD 
       const glbPath = join(dir, `${label}.glb`);
       writeFileSync(glbPath, glb);
 
-      // 1. Scene compiler (both fast and compressed, no basisDirectory argument!)
+      // 1. Scene compiler (both fast and compressed, no basisDirectory argument)
       const fastPack = join(dir, `${label}-fast.pack`);
       const fastInfo = await compileScene(glbPath, fastPack, { textures: 'fast' });
       assert.equal(fastInfo.textures.length, 1);
@@ -557,7 +557,7 @@ test('KTX2 ETC1S and UASTC GLBs import out of the box, support uncompressed HUD 
       // Determinism: two identical compressed builds produce identical bytes.
       assert.deepEqual(readFileSync(compPackA), readFileSync(compPackB), `${label}: compressed output must be deterministic`);
 
-      // I1: uncompressedTextures keeps HUD-targeted textures uncompressed even under --textures compressed.
+      // uncompressedTextures keeps HUD-targeted textures uncompressed even under --textures compressed.
       const hudOptPack = join(dir, `${label}-hud.pack`);
       const hudOptInfo = await compileScene(glbPath, hudOptPack, {
         textures: 'compressed',
@@ -584,7 +584,7 @@ test('KTX2 ETC1S and UASTC GLBs import out of the box, support uncompressed HUD 
       assert.equal(inspected.textures.length, 1);
       assert.equal(inspected.textures[0].sourceFormat, `ktx2 (${label})`);
 
-      // 5. I5: Viewer and game print the exact same texture cost lines for the same file in both modes.
+      // 5. Viewer and game print the exact same texture cost lines for the same file in both modes.
       for (const mode of ['fast', 'compressed']) {
         const packed = await packGlb(glb, { textures: mode });
         assert(packed.bytes.byteLength > 0);
@@ -616,7 +616,7 @@ test('validateTextureMode and describeTextureCost compute accurate per-device by
   assert.equal(uastc.storedFormat, 'uastcsrgb');
   assert.equal(uastc.gpuBytes.bc, 349552);
   assert.equal(uastc.gpuBytes.astc, 349552);
-  // I2: ETC2-only devices fall back to uncompressed RGBA8 for universal UASTC textures.
+  // ETC2-only devices fall back to uncompressed RGBA8 for universal UASTC textures.
   assert.equal(uastc.gpuBytes.etc2, 1398100);
   assert.equal(uastc.gpuBytes.uncompressed, 1398100);
   assert(uastc.gpuBytes.bc / uastc.gpuBytes.uncompressed <= 0.26);
@@ -644,7 +644,7 @@ test('ASTC 4x4 decoder places dual-plane CCS below extra CEM bits in multi-parti
   // 6 color ints (8-bit range 20) starting at bit 29:
   const colors = [40, 200, 10, 110, 20, 220];
   colors.forEach((v, idx) => setBits(29 + idx * 8, 8, v));
-  setBits(116, 2, 3); // CCS = 3 (Alpha) below extra CEM bits!
+  setBits(116, 2, 3); // CCS = 3 (Alpha) below extra CEM bits.
   setBits(118, 2, 0); // extra CEM bits = 0
   // Weights reversed from bit 127 downwards: [0, 1, 0, 1, 0, 1, 0, 1]
   for (let i = 0; i < 8; ++i) {

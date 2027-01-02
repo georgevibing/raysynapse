@@ -147,7 +147,7 @@ struct Script {
   }
 };
 
-// The Stage policy, with what never casts a shadow and what never mirrors left out.
+// The Stage policy, without what never casts a shadow and what never mirrors.
 struct Sight : stage::Policy {
   explicit Sight(const stage::Policy &base) : stage::Policy(base) {}
   void configure(unsigned id, const render::Material &m, render::DrawStyle &style) const {
@@ -206,7 +206,8 @@ class Flats final : public worlds::World {
     return !view.film || t < 9.4f ? 1.f : glm::mix(.36f, 1.f, glm::smoothstep(12.7f, 14.2f, t));
   }
 
-  // What the models leave open. A game sets the same fields. See docs/skin.md, eyes.md, hair.md and surfaces.md.
+  // Material settings that the models do not contain. A game sets the same fields. See docs/skin.md, eyes.md, hair.md
+  // and surfaces.md.
   void dress() {
     auto &face = find(driver, "face");
     face.coat = .22f; // Oil on the skin.
@@ -330,7 +331,7 @@ public:
     const auto last = next - 1;
     const float u = (t - last->x) / (next->x - last->x), eased = glm::smoothstep(0.f, 1.f, next->y < last->y ? std::pow(u, .8f) : u);
     const float shut = glm::mix(last->y, next->y, eased);
-    return shut + .05f * shut * (1 - shut) * std::sin(47 * t) * std::sin(11 * t); // Never quite still.
+    return shut + .05f * shut * (1 - shut) * std::sin(47 * t) * std::sin(11 * t); // A small tremble.
   }
 
   void act(float t, bool filmed) {
@@ -410,7 +411,7 @@ public:
       beam.range = 26, beam.intensity = vec3(26, 28, 32) * cells * (view.film ? 14.f : 1.f), beam.radius = .05f, beam.layers = 2; // Not the car's own paint.
       beam.inner = glm::radians(9.f), beam.outer = glm::radians(27.f);
     }
-    // A white board beside the camera, as on any set. It lights the driver alone.
+    // A white reflector board beside the camera. It lights only the driver.
     auto &board = beams[2];
     board.position = vec3(round * glm::vec4(3.4f, 1.5f, 2.3f, 1));
     board.range = 6, board.intensity = vec3(2.9f, 2.5f, 2.25f), board.radius = .3f, board.layers = 4;
@@ -433,7 +434,7 @@ public:
     fx.finish.bloomFilter = gpu::BloomFilter::pyramid;
     fx.finish.bloom = .06f + (view.film ? .05f * cells : 0.f);
     fx.reflections = 1;
-    fx.screenReflections = {.maxRoughness = .21f, .maxDistance = 12, .thickness = .25f, // The brine. The table is too rough to show it.
+    fx.screenReflections = {.maxRoughness = .21f, .maxDistance = 12, .maxThickness = .25f, // The brine. The table is too rough to show it.
                             .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};
     // Evening haze. It lies low, so the mountains stand in it and the sky stays clear.
     fx.fog.albedo = {.97f, .95f, .95f};

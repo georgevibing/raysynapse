@@ -912,7 +912,7 @@ function renderType(typeItem, indent = '') {
   const lines = [];
   const nsPrefix = typeItem.namespace && !indent ? `${typeItem.namespace}::` : '';
   const heading = indent ? `${indent}- **\`${typeItem.signature}\`**` : `### \`${nsPrefix}${typeItem.name}\``;
-  // M2: if a large struct's pre-struct comment actually describes one of its opening fields
+  // If a large struct's pre-struct comment actually describes one of its opening fields
   // (for example "// World-space bounds... 2*extent/resolution" above Effects) rather than the
   // struct as a whole, attach it to that field instead of the struct heading.
   let typeComment = typeItem.comment;

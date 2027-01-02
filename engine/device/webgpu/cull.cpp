@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The installed calls. The work is that of all APIs, whose headers stay private.
+// Exported functions. The shared implementation is in private headers.
 #include "cull.hpp"
 #include "../passes/cull.hpp"
 #include "effects.hpp"
@@ -20,7 +20,7 @@ gpu::cull::Limits CullPass::limits(const wgpu::Device& device) {
     if (device.GetLimits(&limits) != wgpu::Status::Success)
         throw std::runtime_error("WebGPU device limits unavailable");
     return {.bytes = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension,
-            .missing = supported(device) ? nullptr : "The page asked for a device without indirect-first-instance"};
+            .missing = supported(device) ? nullptr : "The WebGPU device was created without the feature indirect-first-instance"};
 }
 
 void CullPass::enable(const Device& device, const render::Scene& scene, const wgpu::Buffer& instances,
@@ -66,10 +66,10 @@ void CullPass::encode(const wgpu::Queue&, const wgpu::CommandEncoder& encoder, c
                       size_t instanceCount) {
     if (!onGpu())
         throw std::logic_error("GPU culling unavailable");
-    state->effects.begin(0), state->effects.open(); // The queue orders its writes itself, so one turn is enough.
+    state->effects.begin(0), state->effects.open(); // Queue writes are ordered, so one set of constants is enough.
     EffectContext::Recorder recorder(encoder);
     state->pass.record(state->effects, recorder, viewProjection, state->instances, instanceCount);
-    state->pass.submitted(); // The queue has the bounds, whatever comes of the encoder.
+    state->pass.submitted(); // The bounds are uploaded even when the encoder is discarded.
 }
 
 } // namespace engine::webgpu

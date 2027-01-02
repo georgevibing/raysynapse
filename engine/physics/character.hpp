@@ -1,5 +1,5 @@
 #pragma once
-// Somebody who walks: up stairs, along slopes, on lifts and under low ceilings, without catching or trembling.
+// A kinematic character controller: stairs, slopes, moving platforms and crouching.
 //
 //     engine::physics::Character hero(world, {.at = start});
 //
@@ -11,67 +11,69 @@
 //     });
 //     draw(hero.where());
 //
-// The game says what the character wants and the world moves it in each of its steps. It keeps what it wants until it is
-// told something else, so calling once a frame works too.
+// The game sets the intended motion and every step of the world applies it. The intent stays until it changes, so
+// calling move() once per frame is also valid.
 
 #include "physics.hpp"
 
 namespace engine::physics {
 struct CharacterSettings {
-    glm::vec3 at{0};         // Of the feet.
+    glm::vec3 at{0};         // Position of the feet.
     float height = 1.8f, radius = .3f, crouched = 1.1f; // Metres.
-    float stair = .4f;       // The highest step it walks up, and down without a fall.
-    float slope = .87f;      // Radians. It slides down what is steeper. .87 is 50 degrees.
-    float mass = 80;         // Kilograms. Presses on what it stands on.
-    float strength = 400;    // Newtons it pushes with.
-    float speedUp = 40, slowDown = 50, inAir = 10; // Metres a second in each second.
-    float gravity = 1, fall = 1; // Factors, on the way up and on the way down. A `fall` of 1.5 feels heavier.
-    float late = .1f, early = .1f; // Seconds. A jump counts this long after an edge, and before the ground.
-    float smooth = .07f;     // Seconds in which where() glides over a stair.
+    float stair = .4f;       // Maximum height of a step, up and down, m.
+    float slope = .87f;      // Maximum walkable slope, radians. The character slides down steeper ones. 0.87 is 50 degrees.
+    float mass = 80;         // Kilograms. Load on the body it stands on.
+    float strength = 400;    // Maximum force on other bodies, N.
+    float speedUp = 40, slowDown = 50, inAir = 10; // Acceleration, deceleration and acceleration in the air, m/s^2.
+    float inAirStop = 2;     // Deceleration in the air without input, m/s^2. 0 keeps the horizontal speed of a jump.
+    float gravity = 1, fall = 1; // Gravity factors while rising and while falling.
+    float late = .1f, early = .1f; // Seconds. A jump is accepted this long after leaving an edge, and this long before landing.
+    float smooth = .07f;     // Time constant with which where() smooths a stair, s.
     Id layer{}, material{};
-    std::uint64_t tag = 0;   // Yours.
+    std::uint64_t tag = 0;   // User data.
 };
 struct Ground {
     Body body;               // Empty in the air.
     glm::vec3 at{0}, normal{0, 1, 0};
-    Id material{};           // For the sound of steps.
-    bool steep = false;      // Too steep to stand on.
+    Id material{};           // Material of the ground.
+    bool steep = false;      // Steeper than CharacterSettings::slope.
     [[nodiscard]] explicit operator bool() const noexcept { return bool(body); }
 };
 
 class Character {
   public:
     explicit Character(World& world, const CharacterSettings& settings = {});
-    ~Character(); // Before or after the world.
+    ~Character(); // May run before or after the destructor of the world.
     Character(Character&&) noexcept;
     Character& operator=(Character&&) noexcept;
 
-    // What it wants.
-    void move(glm::vec3 velocity); // Along the ground. Up and down count while it flies.
-    void jump(float height = 1.1f); // Metres. Counts once, as soon as it can.
-    void cut();                    // Ends the way up. Call it when the button is let go, and a short press jumps less high.
-    void crouch(bool on);          // It stands up again as soon as there is room.
-    void fly(bool on);             // Without gravity: ladders, water, a free look around.
-    void push(glm::vec3 impulse);  // Newton seconds: a blast, a blow. Upwards it leaves the ground.
-    void place(glm::vec3 feet);    // At once.
-    void settings(const CharacterSettings& settings); // Speeds, strength and times. The size stays.
+    // Input.
+    void move(glm::vec3 velocity); // Velocity along the ground, m/s. The vertical component is used only while flying.
+    void jump(float height = 1.1f); // Height in metres. Performed once, as soon as it is allowed.
+    void cut();                    // Shortens the rise. Call it on release of the button for jumps of variable height.
+    void crouch(bool on);          // Standing up is delayed until there is room.
+    void fly(bool on);             // Disables gravity, for ladders, swimming and free flight.
+    void push(glm::vec3 impulse);  // Impulse in N s. An upward component lifts the character off the ground.
+    void place(glm::vec3 feet);    // Teleports the character.
+    void settings(const CharacterSettings& settings); // Changes speeds, strength and times. The size does not change.
 
-    // How it is.
-    [[nodiscard]] glm::vec3 where() const; // The feet, to draw. Glides between steps and over stairs.
-    [[nodiscard]] glm::vec3 exact() const; // In the last step.
-    [[nodiscard]] glm::vec3 velocity() const; // How it really moved, with the lift it stands on.
-    [[nodiscard]] glm::vec3 walking() const;  // The same without the lift. For the animation.
+    // State.
+    [[nodiscard]] glm::vec3 where() const; // Position of the feet for drawing. Interpolated between steps and smoothed over stairs.
+    [[nodiscard]] glm::vec3 exact() const; // Position of the feet in the last step.
+    [[nodiscard]] glm::vec3 velocity() const; // Actual velocity, including that of the ground.
+    [[nodiscard]] glm::vec3 walking() const;  // Velocity relative to the ground, for animation.
     [[nodiscard]] bool grounded() const;
     [[nodiscard]] const Ground& ground() const;
-    [[nodiscard]] float airborne() const; // Seconds since it left the ground.
+    [[nodiscard]] float airborne() const; // Seconds since the last ground contact.
     [[nodiscard]] bool jumped() const;    // In the last update.
-    [[nodiscard]] float landed() const;   // How fast it hit the ground in the last update, or 0.
-    [[nodiscard]] float turned() const;   // Radians that the ground turned it in the last update. Add them to its heading.
+    [[nodiscard]] float landed() const;   // Landing speed in the last update, m/s, or 0.
+    [[nodiscard]] float turned() const;   // Rotation of the ground in the last update, radians. Add it to the heading of the character.
     [[nodiscard]] bool crouched() const;
     [[nodiscard]] float height() const;
-    [[nodiscard]] Body body() const;      // Stands for it in the world: rays and triggers find it. Give it to Filter::ignore.
+    [[nodiscard]] Body body() const;      // Body that represents the character in queries and triggers. Pass it to Filter::ignore.
     [[nodiscard]] const CharacterSettings& settings() const;
-    // Its outline, green on the ground and yellow in the air, where it goes, what it stands on, and its speed in words.
+    // Draws the capsule (green on the ground, yellow in the air), the velocity, the ground contact and the speed as
+    // text.
     void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
 
   private:

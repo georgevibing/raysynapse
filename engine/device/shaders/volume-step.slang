@@ -1,17 +1,17 @@
-// The solver of live fire and smoke, one program for each define. engine/device/volume.hpp fills StepFrame
-// and docs/volumes.md is the guide.
-//   VOXELS    distance to the caller's solids and how strongly their skin burns.
-//   ADVECT    carries the gas, lets new gas in, burns it and adds the forces.
-//   DIVERGE   what the pressure has to undo.
+// The solver of fire and smoke volumes, one program for each define. engine/device/volume.hpp fills StepFrame. See
+// docs/volumes.md.
+//   VOXELS    distance to the caller's solids and the burning rate of their surface.
+//   ADVECT    advects the gas, adds sources, combustion and forces.
+//   DIVERGE   divergence of the velocity.
 //   PRESSURE  one Jacobi sweep.
-//   PROJECT   takes the pressure off the velocity.
-//   SPARKS    lets sparks and ash fly in the gas.
-// All lengths and times are those of a fire in a box 0.8 m wide (Froude scaling, volume.hpp), so one set of rates
-// holds for a candle and for a burning house. Positions start at the lower corner of the box.
+//   PROJECT   subtracts the pressure gradient from the velocity.
+//   SPARKS    advects sparks and ash with the gas.
+// All lengths and times are scaled to a fire in a box 0.8 m wide (Froude scaling, volume.hpp), so one set of rates
+// holds for every size. Positions start at the lower corner of the box.
 //   gas        x fuel, y heat, z soot, w glowing products
-//   velocity   xyz at the upper faces of a cell, w a tracer that bends the fine folds. Below -1.5: a solid.
+//   velocity   xyz at the upper faces of a cell, w a tracer that distorts the fine folds. Below -1.5: a solid.
 //   pressure   x pressure, y divergence or SOLID
-//   solids     x distance to the nearest solid, y how strongly its skin burns here
+//   solids     x distance to the nearest solid, y burning rate of its surface here
 #ifdef ENGINE_EXPERIMENTAL_VULKAN
 // Mesa 22.2.5 llvmpipe can read zero from a uint4 that divergent branches read too. Four scalars lie at the same offsets.
 struct StepCounts {
@@ -25,7 +25,7 @@ struct StepFrame {
     float4 shift;   // whole cells the box moved since the last step, time step
     float4 wind;    // wind, time
     float4 control; // phase of the noise, 1 sharp transport, strength of the rolling plume, 1 first step
-    float4 gas;     // rise, cooling, turbulence, how fast smoke thins
+    float4 gas;     // buoyancy, cooling, turbulence, dissipation rate of smoke
     float4 anchor;  // where the noise starts, share of the last pressure to start from
     StepCounts counts; // sources, solids, movers, steps of this frame
     float4 pattern; // metres a repeat covers along a solid, 1 with a picture, 1 with clean air this frame, 0
@@ -103,7 +103,8 @@ void voxelMain(uint3 c:SV_DispatchThreadID) {
 [[vk::binding(5,0)]] [format("rgba16f")] WTexture3D<float4> velocityOut : register(u0);
 [[vk::binding(6,0)]] [format("rgba16f")] WTexture3D<float4> gasOut : register(u1);
 
-// Curl modes of a vector potential. Each wave is transverse to its wave vector, so the stirring makes no gas.
+// Curl modes of a vector potential. Each wave is transverse to its wave vector, so the turbulence is divergence-free
+// except for the shift of the phase by the tracer.
 float3 eddies(float3 p,float t,float phase,float tracer) {
     float a=sin(dot(p,float3(23.,17.,-11.))-13.1*t+phase);
     float b=sin(dot(p,float3(-13.,31.,21.))-24.7*t-2.*phase);
@@ -127,8 +128,8 @@ float3 rolls(float3 p,float t,float phase,float tracer) {
 float4 texel(Texture3D<float4> data,int3 c) {
     return data.Load(int4(clamp(c,0,int3(domain.grid.xyz)-1),0));
 }
-// The gas a step ago at a place in cells. Sharp transport takes the error of the linear blend off each axis
-// and stays within the eight values around it, so thin flames do not wash out.
+// The gas a step ago at a place in cells. Sharp transport corrects the error of the linear interpolation on each axis
+// and clamps to the eight values around it, which preserves thin flames.
 float4 carriedGas(float3 back) {
     float3 n=domain.grid.xyz;
     float3 q=clamp(back,0.,n-1.);
@@ -149,7 +150,7 @@ float4 carriedGas(float3 back) {
         fixedValue-=error.x*(gasIn.Load(int4(m-int3(1,0,0),0))+gasIn.Load(int4(m+int3(1,0,0),0))-twice)
                    +error.y*(gasIn.Load(int4(m-int3(0,1,0),0))+gasIn.Load(int4(m+int3(0,1,0),0))-twice)
                    +error.z*(gasIn.Load(int4(m-int3(0,0,1),0))+gasIn.Load(int4(m+int3(0,0,1),0))-twice);
-        // Less of it at a front, which would flatten against its own peak.
+        // Reduced at a steep front, where the correction would clip at its peak.
         float4 weight=1.-.42*smoothstep(.11,.46,high-low);
         value=lerp(value,clamp(fixedValue,low,high),weight);
     }
@@ -160,7 +161,7 @@ float capsule(float3 p,float3 a,float3 b,out float along) {
     along=saturate(dot(p-a,axis)/max(1e-8,dot(axis,axis)));
     return length(p-a-axis*along);
 }
-// New gas breaks up into jets of its own, so that neighbouring roots of the flame split and join.
+// Sources break up into separate jets, so that neighbouring roots of the flame split and merge.
 void feed(float3 q,float dt,float t,float phase,float supply,float breakup,float3 speed,float3 mix,
           inout float4 v,inout float4 f) {
     float sweep=sin(18.*q.x+12.*q.z+6.7*t+phase);
@@ -195,7 +196,7 @@ void advectMain(uint3 c:SV_DispatchThreadID) {
     [branch] if(domain.control.w==0.) {
         int3 old=int3(c)+int3(domain.shift.xyz);
         float3 motion=texel(velocityIn,old).xyz;
-        // The velocity lies on the faces. Bring it to the middle and follow the path back in two pieces.
+        // The velocity lies on the faces. Interpolate it to the centre and trace the path back in two steps.
         float3 incoming=float3(texel(velocityIn,old-int3(1,0,0)).x,texel(velocityIn,old-int3(0,1,0)).y,
                                texel(velocityIn,old-int3(0,0,1)).z);
         motion=.5*(motion+incoming);
@@ -204,7 +205,7 @@ void advectMain(uint3 c:SV_DispatchThreadID) {
         float3 back=float3(old)-motion*(dt/h);
         v=velocityIn.SampleLevel(linearClamp,(back+.5)/domain.grid.xyz,0);
         f=carriedGas(back);
-        // Gas that comes in from outside is clean air.
+        // Gas that enters from outside is clean air.
         if(any(back<-.5)||any(back>domain.grid.xyz-.5)) {
             f=0.;
             v=float4(wind,0.);
@@ -217,12 +218,12 @@ void advectMain(uint3 c:SV_DispatchThreadID) {
         if(weight*e.y>0.) feed(q,dt,t,phase+e.w,weight*e.y,e.z,s.xyz,float3(b.w,s.w,e.x),v,f);
     }
     if(wall.y>0.) {
-        // Hot joints keep feeding while the skin beside them goes dark for a moment.
+        // The burning rate varies over the surface and over time, 0.56 to 1.31 of the given strength.
         float pulse=.5+.5*sin(71.*q.x+47.*q.y-53.*q.z+7.7*t+phase);
         feed(q,dt,t,phase,wall.y*(.56+.75*pulse),1.,float3(0,.7,0),float3(1,1,0),v,f);
     }
 
-    // Rich gas burns slowly. New soot glows on after the reaction, and cold soot stays in the air as smoke.
+    // Rich gas burns slowly. New soot glows after the reaction, and cold soot remains as smoke.
     float react=smoothstep(.12,.42,f.y)*(1.-.67*f.x);
     float spent=f.x*(1.-exp(-dt*22.*react));
     f.x=(f.x-spent)*exp(-dt*.9);
@@ -247,12 +248,12 @@ void advectMain(uint3 c:SV_DispatchThreadID) {
     v.xz=lerp(v.xz,wind.xz,1.-exp(-dt*drift));
     v.w*=exp(-dt*.67);
 
-    // Bodies that move push the gas along and leave none inside.
+    // Moving bodies push the gas and remove the gas inside them.
     [loop] for(uint k=0u;k<domain.counts.z;++k) {
         float4 a=domain.mover[3u*k];
         float3 b=domain.mover[3u*k+1u].xyz, go=domain.mover[3u*k+2u].xyz;
         float unused;
-        // Where it was half a step and a whole step ago counts too, or a fast one would jump over cells.
+        // Includes the positions half a step and a whole step ago, because a fast body could skip cells.
         float d=min(capsule(p,a.xyz,b,unused),min(capsule(p+go*(.5*dt),a.xyz,b,unused),capsule(p+go*dt,a.xyz,b,unused)));
         float inside=1.-smoothstep(a.w-.5*h,a.w+1.5*h,d);
         if(inside>0.) {
@@ -261,7 +262,7 @@ void advectMain(uint3 c:SV_DispatchThreadID) {
             f*=1.-.85*inside*inside;
         }
     }
-    // Take the gas away near the open sides, so a gust that turns does not bring it back.
+    // Remove the gas near the open sides, which prevents its return when the wind turns.
     float3 edge=min(float3(c),domain.grid.xyz-1.-float3(c));
     f*=smoothstep(0.,4.,min(edge.x,min(edge.z,domain.grid.y-1.-float(c.y))));
     gasOut.Store(c,f);
@@ -270,9 +271,9 @@ void advectMain(uint3 c:SV_DispatchThreadID) {
 #endif
 
 #ifdef SPARKS
-// Places count from where the noise starts, so a box that moves leaves its sparks where they are.
+// Positions are relative to the origin of the noise, so sparks stay in place when the box moves.
 struct Spark {
-    float4 place;  // place, age. Below zero it waits.
+    float4 place;  // place, age. Below zero it is inactive.
     float4 motion; // velocity, life
     float4 style;  // heat, radius, 1 for ash, its own random number
 };
@@ -291,7 +292,7 @@ float random(inout uint h) {
     h=mixed(h+0x9e3779b9u);
     return float(h>>8)/16777216.;
 }
-// A place on what burns, one source or solid picked by its strength.
+// A place on a burning surface: one source or solid picked by its strength.
 bool ignite(inout uint h,out float3 p,out float3 v) {
     float total=0.;
     [loop] for(uint i=0u;i<domain.counts.x;++i) total+=domain.source[4u*i+3u].y*domain.source[4u*i+1u].w;
@@ -375,7 +376,7 @@ void sparkMain(uint3 id:SV_DispatchThreadID) {
         uvw=p/extent;
         if(within && all(uvw>0.) && all(uvw<1.)) {
             float d=solids.SampleLevel(linearClamp,uvw,0).x;
-            if(d<.5*domain.grid.w) { // Off the solid, with a little of its speed left.
+            if(d<.5*domain.grid.w) { // Pushed out of the solid, with part of its speed.
                 float3 step=domain.grid.xyz;
                 float3 n=float3(solids.SampleLevel(linearClamp,uvw+float3(1./step.x,0,0),0).x-solids.SampleLevel(linearClamp,uvw-float3(1./step.x,0,0),0).x,
                                 solids.SampleLevel(linearClamp,uvw+float3(0,1./step.y,0),0).x-solids.SampleLevel(linearClamp,uvw-float3(0,1./step.y,0),0).x,
@@ -412,7 +413,7 @@ void divergeMain(uint3 id:SV_DispatchThreadID) {
     if(c.x+1<n.x && velocityIn.Load(int4(c+int3(1,0,0),0)).w<-1.5) flux.x=0.;
     if(c.y+1<n.y && velocityIn.Load(int4(c+int3(0,1,0),0)).w<-1.5) flux.y=0.;
     if(c.z+1<n.z && velocityIn.Load(int4(c+int3(0,0,1),0)).w<-1.5) flux.z=0.;
-    // Every side but the floor is open. The gas leaves through it as fast as it comes near.
+    // Every side but the floor is open. The outflow has the speed of the gas near it.
     float3 incoming=float3(flux.x,max(0.,domain.wind.y),flux.z);
     if(c.x>0) incoming.x=velocityIn.Load(int4(c-int3(1,0,0),0)).x;
     if(c.y>0) incoming.y=velocityIn.Load(int4(c-int3(0,1,0),0)).y;
@@ -444,7 +445,7 @@ void pressureMain(uint3 id:SV_DispatchThreadID) {
     if(any(c>=n)) return;
     float2 p=pressureAt(c);
     if(p.y!=SOLID) {
-        // No pressure outside. The floor of the box is closed.
+        // Zero pressure outside. The floor of the box is closed.
         float s=0.;
         if(c.x>0) s+=neighbour(c-int3(1,0,0),p.x);
         if(c.y>0) s+=neighbour(c-int3(0,1,0),p.x); else s+=p.x;

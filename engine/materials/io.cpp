@@ -407,10 +407,11 @@ std::string encode(const Json& document) {
     require(output.size() <= MAX_BYTES, "Material library exceeds 1 MiB");
     return output;
 }
-// The format and count bounds match the portable static scene pack. Check
+// The count limits belong to the library file. A scene pack can hold more draws. Check
 // host keys before allocating any per-draw storage from the supplied data.
 std::map<std::string_view, size_t> indexDraws(const Policy& policy, std::span<const std::string> ids) {
-    require(ids.size() == policy.scene().draws.size() && ids.size() <= 65536, "Draw count mismatch");
+    require(ids.size() == policy.scene().draws.size(), "Draw count mismatch");
+    require(ids.size() <= 65536, "A material snapshot takes at most 65536 draws");
     std::map<std::string_view, size_t> index;
     size_t bytes = 0;
     for (const auto& id : ids) {

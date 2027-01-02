@@ -34,17 +34,17 @@ inline bool fitsSkinOutput(const render::Skinning* setup, std::uint64_t alignmen
            std::uint64_t(setup->vertices()) * sizeof(render::Vertex) <= binding;
 }
 
-// Which vertices of the deformation tail a frame reads, from the triangles that it draws. A simpler version of a mesh
-// uses fewer of its vertices, and the importer puts those first. So a body whose picture comes from clusters is posed
-// for the version that its shadows draw, and one that nobody looks at is not posed at all.
+// Selects the vertices of the deformation tail that a frame reads, from the triangles that it draws. A coarser detail
+// level uses fewer vertices of a mesh, and the importer stores those first. So a body drawn from clusters is posed
+// only for the level that its shadows draw, and a body that no pass reads is not posed.
 class PoseNeed {
   public:
-    static constexpr std::uint32_t GAP = 256; // Vertices that one more run would cost.
-    static constexpr std::size_t MOST = 256;  // Runs of a frame. More of them join over wider gaps.
-    static constexpr std::size_t KEPT = 16;   // Versions of a draw to remember.
-    static constexpr std::uint32_t LOOK = 1u << 20; // Indices to look through in a frame, and what the last version has more.
+    static constexpr std::uint32_t GAP = 256; // Cost of an additional range, in vertices.
+    static constexpr std::size_t MOST = 256;  // Maximum ranges in a frame. Above it, ranges merge over wider gaps.
+    static constexpr std::size_t KEPT = 16;   // Cached detail levels of a draw.
+    static constexpr std::uint32_t LOOK = 1u << 20; // Maximum indices to scan in a frame. The last level may exceed it.
 
-    // `setup` says which vertices a body has, and stays until end().
+    // `setup` has the vertex range of every body and must stay valid until end().
     void begin(const render::Scene& scene, const render::Skinning* setup) {
         actors = setup;
         left = LOOK;
@@ -54,11 +54,11 @@ class PoseNeed {
         out.clear();
         whole = firstDraw == UINT32_MAX || firstVertex == UINT32_MAX;
     }
-    // One draw, with the triangles that it draws. Still meshes read nothing of the tail.
+    // One draw, with the triangles that it draws. Static meshes do not read the tail.
     void add(const render::Scene& scene, unsigned id, const render::Draw& triangles) {
         if (whole || id < firstDraw || !triangles.indexCount)
             return;
-        // The caller may have let go of its triangles.
+        // The caller may have released its index data.
         if (triangles.firstIndex > scene.indices.size() || triangles.indexCount > scene.indices.size() - triangles.firstIndex) {
             whole = true;
             return;
@@ -68,7 +68,7 @@ class PoseNeed {
         auto& known = draws[id - firstDraw];
         auto found = std::ranges::find_if(known, [&](const Version& v) { return v.first == triangles.firstIndex && v.count == triangles.indexCount; });
         if (found == known.end()) {
-            if (!left) { // A crowd that arrives together: this frame poses all of the body.
+            if (!left) { // The budget is spent, for example when many bodies appear at once. Pose the whole body.
                 add(scene.indices[triangles.firstIndex]);
                 return;
             }
@@ -101,7 +101,7 @@ class PoseNeed {
         }
         need.runs = out;
     }
-    // The scene changed under the device.
+    // Invalidates the entries that a scene edit affects.
     void edited(const render::SceneEdit& change) {
         const auto touches = [](std::span<const render::SceneEdit::Range> ranges, std::uint32_t first, std::uint32_t count) {
             return std::ranges::any_of(ranges, [&](const auto& r) { return r.first < first + count && first < r.first + r.count; });
@@ -112,7 +112,7 @@ class PoseNeed {
     }
 
   private:
-    // The whole body that has this vertex of the scene.
+    // The whole body that contains this vertex of the scene.
     void add(std::uint32_t vertex) {
         for (std::size_t actor = 0; actors && actor < actors->actors(); ++actor)
             if (actors->alive(actor) && vertex - actors->firstVertex(actor) < actors->vertices(actor)) {
@@ -125,11 +125,11 @@ class PoseNeed {
         std::uint32_t first, count; // In Scene::indices.
         render::SkinRun reach;
     };
-    std::vector<std::vector<Version>> draws; // Those seen so far, from the first draw of the tail.
+    std::vector<std::vector<Version>> draws; // Cached levels, from the first draw of the tail.
     std::vector<render::SkinRun> out;
     std::uint32_t firstDraw = UINT32_MAX, firstVertex = UINT32_MAX;
     const render::Skinning* actors = nullptr;
-    std::uint32_t left = 0; // Of LOOK.
+    std::uint32_t left = 0; // Remaining budget of LOOK.
     bool whole = true;
 };
 } // namespace engine::gpu::detail

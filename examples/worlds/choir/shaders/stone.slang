@@ -90,8 +90,8 @@ void stoneSurface(MaterialInput i, float4 map, inout MaterialSurface s) {
     float outside = length(cross(p - float3(OPENING.x, 14.5, OPENING.y), SUN));
     if (p.y > 0 && lean > 0 && dot(i.normal, SUN) < .35 && outside > 3.2) s.normal = normalize(s.normal - SUN * (lean + .01));
     if (p.y < 0) {
-        // The renderer's shadows know nothing of waves. Drowned stone turns its side to that sun and takes
-        // another one from here, with a soft edge that moves.
+        // The renderer's shadows do not include waves. Submerged stone turns away from that sun and gets a separate one
+        // here, with a soft moving edge.
         float3 sun = SUN;
         float share = shaft(p, i.parameters.x) * saturate(dot(s.normal, sun) * .8 + .2);
         float sunny = 1 - 1.95 * (1 - i.parameters.z); // The sun fades more than the rest of the day.

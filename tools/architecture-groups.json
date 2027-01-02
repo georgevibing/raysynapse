@@ -100,16 +100,6 @@
     ]
   },
   {
-    "name": "Bounce light",
-    "native": "The hierarchy of hardware rays on Direct3D 12.",
-    "owner": ["engine/device/passes/lighting.hpp", "engine/device/passes/light-buffer.hpp", "engine/device/passes/diffuse-light.hpp"],
-    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/light-points-tests.cpp", "engine/device/tests/pictures/diffuse-tests.cpp", "engine/device/tests/pictures/light-points-tests.cpp"],
-    "review": "A solve that needs one API to behave differently.",
-    "files": [
-      "d3d12/diffuse.hpp"
-    ]
-  },
-  {
     "name": "Hardware ray tracing",
     "native": "Acceleration structures and ray queries exist on two of the three APIs. Each has a shared fallback.",
     "owner": ["engine/device/passes/rays.hpp", "engine/device/passes/ray-trees.hpp"],

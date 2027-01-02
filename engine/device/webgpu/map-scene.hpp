@@ -23,7 +23,7 @@ class MapScene : public ScenePass {
     std::vector<SurfaceMaterial> groups;
     int owner = 0;
     bool hidden = false;
-    bool unsent = false; // Published, and no frame with these maps has gone to the queue.
+    bool unsent = false; // Published, but not yet used by a submitted frame.
 
     static int cost(const gpu::detail::MapSet& plan, uint64_t resolvedBytes) {
         // Reserve three padded copies (using resolved GPU bytes, not compressed source
@@ -35,8 +35,7 @@ class MapScene : public ScenePass {
                        plan.table[i + 2] != UINT32_MAX;
         const uint64_t metadata = 64ull * (plan.table.size() / 3) + 1024ull * (changed + plan.images.size());
         const uint64_t charge = 3 * resolvedBytes + ((metadata + 65535) / 65536) * 65536;
-        if (charge > INT32_MAX)
-            throw std::length_error("Live map budget exceeded");
+        gpu::detail::requireMaps(charge, gpu::detail::mapBudget);
         return static_cast<int>(charge);
     }
 
@@ -74,8 +73,8 @@ class MapScene : public ScenePass {
 
   protected:
     MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled,
-             bool forceUncompressed = false)
-        : ScenePass(checked(scene, enabled), canvas, frameBytes, 0, forceUncompressed) {
+             bool forceUncompressed = false, unsigned anisotropy = 16)
+        : ScenePass(checked(scene, enabled), canvas, frameBytes, 0, forceUncompressed, anisotropy) {
         if (enabled) {
             owner = EM_ASM_INT({ return Module.mapRetirement.init(); });
             if (!owner)
@@ -125,8 +124,8 @@ class MapScene : public ScenePass {
         }
         const int bytes = plan ? cost(*plan, resolvedBytes) : 0;
         const int result = EM_ASM_INT({ return Module.mapRetirement.reserve($0, $1); }, owner, bytes);
-        if (!result)
-            throw std::length_error("Live map budget exceeded");
+        if (!result) // Other sets of this GPUDevice hold the rest.
+            gpu::detail::requireMaps(bytes, EM_ASM_INT({ return Module.mapRetirement.room(); }));
         if (result < 0)
             throw std::runtime_error("WebGPU map queue failed");
         try {
@@ -189,8 +188,8 @@ class MapScene : public ScenePass {
 class MapScene : public ScenePass {
   protected:
     MapScene(const render::Scene& scene, std::string_view canvas, size_t frameBytes, bool enabled,
-             bool forceUncompressed = false)
-        : ScenePass(scene, canvas, frameBytes, 0, forceUncompressed) {
+             bool forceUncompressed = false, unsigned anisotropy = 16)
+        : ScenePass(scene, canvas, frameBytes, 0, forceUncompressed, anisotropy) {
         if (enabled)
             throw std::invalid_argument("Build with ENGINE_MATERIAL_MAPS to enable map replacement");
     }

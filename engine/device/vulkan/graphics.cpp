@@ -6,12 +6,13 @@ namespace engine::gpu::vk {
 Module shader(VkDevice device, const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary | std::ios::ate);
     const auto bytes = static_cast<std::streamoff>(in.tellg());
-    if (bytes < 20 || bytes > 64 * 1024 * 1024 || bytes % 4)
-        throw std::runtime_error("Missing or invalid Vulkan shader " + file.string() +
-                                 ". Stage the matching .spv files.");
+    if (!in || bytes < 0)
+        throw std::runtime_error("The shader file " + file.string() + " is missing. Stage the .spv files of this build");
     std::vector<uint32_t> words(static_cast<size_t>(bytes / 4));
-    if (!in.seekg(0).read(reinterpret_cast<char*>(words.data()), bytes) || words.front() != 0x07230203)
-        throw std::runtime_error("Could not read SPIR-V from " + file.string());
+    // A SPIR-V module starts with a header of five words, and the first is a fixed number.
+    if (bytes < 20 || bytes % 4 || !in.seekg(0).read(reinterpret_cast<char*>(words.data()), bytes) || words.front() != 0x07230203)
+        throw std::runtime_error("The shader file " + file.string() + " has " + std::to_string(bytes) +
+                                 " bytes and is damaged. Stage the .spv files of this build again");
     VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     info.codeSize = size_t(bytes);
     info.pCode = words.data();
@@ -264,8 +265,8 @@ constexpr VkPipelineStageFlags rasterStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT
                                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 constexpr VkAccessFlags rasterWrites =
     VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-// A program may draw in another pass than its own only if both have the same dependencies.
-// So every pass that draws only colour has these two, whether it clears, keeps or drops what is there.
+// A pipeline can be used in another render pass only if the passes are compatible, which includes their dependencies.
+// Every colour-only pass therefore has these two, whether it clears, loads or discards the content.
 //
 // A front capture, the depth pyramid and the camera can use the same
 // attachments within one submission. Order automatic layout transitions
@@ -315,7 +316,7 @@ Pass colorPass(VkDevice d, VkFormat depth, VkImageLayout finalLayout, VkFormat f
                VkSampleCountFlagBits samples, bool readDepth, bool loadDepth, Attachments options) {
     const uint32_t colorCount = dual ? 2 : 1;
     const auto rests = readDepth ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                                 : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; // Where a pass leaves its depth.
+                                 : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; // Final layout of the depth attachment.
     VkAttachmentDescription attachments[] = {
         {0, first, samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
          VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,

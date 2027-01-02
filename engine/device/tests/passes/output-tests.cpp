@@ -583,7 +583,7 @@ void bloomEffect() {
     }
     require(gpu.fills == count - 1 + 3 * flights && !gpu.waits && gpu.alive() == count, "Another picture rebuilt the pyramid");
 
-    // A picture that its owner gives up. Without `unbind` the test has to see who holds on to it.
+    // A picture that its owner releases. Without `unbind` the test reports the remaining references.
     const auto lent = [&](const Recorded::Source& from) {
         auto source = from;
         source.id = history.id;

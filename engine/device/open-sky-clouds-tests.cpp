@@ -1,5 +1,5 @@
-// CPU contracts for the clouds of the open sky: the cover that was asked for, clouds that stay with the air when its
-// numbers wrap, storms, a map of the game, and the tiles that keep the maps up to date.
+// CPU contracts for the clouds of the open sky: the requested cover, continuity when the coordinates of the air
+// wrap, storms, a cover map of the host, and the tiles that keep the maps up to date.
 #include "open-sky-clouds.hpp"
 #include <array>
 #include <cstdio>
@@ -77,7 +77,7 @@ void moving() {
         const double x = i % 20 * 1700. - 15000, z = i / 20 * 1900. - 17000;
         const auto a = here.at(x, z), b = other.at(x, z), c = moved.at(x + 7321, z - 40123);
         cloudy += a.cover > 0;
-        // On an outline the last bit of a float may decide, so a thin edge may differ.
+        // On an outline the last bit of a float can decide, so a thin edge can differ.
         expect(std::abs(a.cover - b.cover) < .2f && (a.cover < .3f || std::abs(a.top - b.top) < 40), "the origin of the numbers does not matter");
         expect(std::abs(a.cover - c.cover) < .2f && (a.cover < .3f || std::abs(a.top - c.top) < 40), "clouds go with the air");
     }
@@ -95,7 +95,7 @@ void moving() {
 }
 
 void life() {
-    // In a second nothing jumps. In half an hour most heaps are others.
+    // Nothing jumps within a second. After half an hour most clouds are different.
     auto s = day(.35f);
     auto next = s, late = s;
     next.time += 1, late.time += 2400;
@@ -139,7 +139,7 @@ void storms() {
     for (int i = 0; i < 14400; ++i)
         lowestFloor = std::min(lowestFloor, reader.stormFloor(glm::vec2(levels.storms[4]) + glm::vec2(i % 120 - 60, i / 120 - 60) * .2f));
     expect(levels.heaps.y + lowestFloor - .04f > levels.reach.x, "the maps hold the shelf: " + std::to_string(lowestFloor));
-    // A crowd of turrets: it gets lower away from the core, stays within the volume that holds it, and grows without a jump.
+    // The convective turrets: lower away from the core, inside the volume of the storm, and growing continuously.
     const auto& body = levels.storms[4];
     const auto top = [&](float x, float z) { render::detail::CloudReader::Column o; reader.storm(o, glm::vec2(body) + glm::vec2(x, z), 2); return o.solid > 0 ? o.top : 0.f; };
     float middle = 0, upwind = 0;
@@ -188,7 +188,7 @@ void storms() {
         sum += rain.at(i * 700., 0).rain;
     expect(sum / 100 > 2 && sum / 100 <= 6, "it rains from a thick layer: " + std::to_string(sum / 100));
 
-    // Single clouds: the wide ones rain, no more than the game asks for, and never out of a clear sky.
+    // Isolated clouds: the wide ones rain, at most at the requested rate, and never from a clear sky.
     auto shower = day(.28f, 1, 2000);
     shower.clouds.rain = 6;
     const SkyCloudField drops(shower);
@@ -205,7 +205,7 @@ void storms() {
     expect(SkyCloudField(shower).at(0, 0).rain == 0, "and none without rain");
 }
 
-// A heap and a layer above it, with clear air between them.
+// A cumulus cloud and a layer above it, with clear air between them.
 void layers() {
     const SkyCloudField high(day(.8f, 1, 4000));
     int apart = 0;
@@ -223,7 +223,7 @@ void layers() {
     expect(patchy(.4f, 1) > .95 && patchy(.55f, 1) > .7, "between heaps a layer starts as single clouds");
     const auto domes = [](float cover, float heaps, float thickness) { return render::detail::cloudNumbers(day(cover, heaps, thickness).clouds).domes; };
     expect(domes(.55f, 0, 1200) == 1 && domes(.55f, 0, 400) == 0 && domes(1, 0, 1200) == 0 && domes(.55f, 1, 2000) == 0, "only a thick layer with gaps is a field of domes");
-    // Deep and open at once would be pillars.
+    // Deep clouds at partial cover would form pillars.
     const auto thick = [](float cover, float thickness, bool mapped = false) { return render::detail::cloudNumbers(day(cover, 0, thickness).clouds, mapped).sheetThick; };
     expect(thick(.6f, 6000) == 1.2 && thick(.9f, 6000) == 1.2 && thick(1, 6000) == 6, "a layer grows deep only when it is nearly closed");
     expect(thick(.95f, 6000) > 1.5 && thick(.95f, 6000) < thick(.98f, 6000) && thick(.98f, 6000) < 6, "bit by bit");
@@ -316,7 +316,7 @@ void tiles() {
         expect(seen[{int(CloudStep::boxes), i}].size() == 144, "every tile of every box comes round: " + std::to_string(seen[{int(CloudStep::boxes), i}].size()));
     expect(seen[{int(CloudStep::storms), 0}].size() == 36 * 8, "and those of a storm: " + std::to_string(seen[{int(CloudStep::storms), 0}].size()));
     near(f.maps.w, medium.stormHeights, 0, "the shaders know the heights of a storm");
-    // Four storms come round as often as one, in small parts. One that has just come is made at once.
+    // Four storms are updated as often as one, in small parts. A new one is generated at once.
     auto four = s;
     for (std::size_t i = 0; i < 4; ++i)
         four.clouds.storms[i] = {.x = 20000.f * float(i), .z = 9000, .radius = 4000};
@@ -352,7 +352,7 @@ void tiles() {
         expect(int(parts.size()) == 4 * all.stormTiles() && made == parts, "all storms are new after 288 frames: " + std::to_string(parts.size()));
     }
     expect(seen[{int(CloudStep::columns), 0}].size() == 144 && seen[{int(CloudStep::columns), 1}].size() == 144 && seen[{int(CloudStep::high), 0}].size() == 36, "so do the far maps");
-    // The way of the camera only makes tiles later that lie behind it.
+    // The direction of the camera only delays tiles behind it.
     const auto count = [&](glm::vec2 ahead) {
         CloudSchedule some(medium);
         for (int step = 0; step < CloudSchedule::startSteps; ++step)
@@ -368,7 +368,7 @@ void tiles() {
     };
     const auto all = count({0, 0}), north = count({0, -1});
     expect(std::abs(all.x - north.x) <= all.x / 20 && north.y < all.y * 4 / 5, "tiles behind the camera wait: " + std::to_string(all.y) + " to " + std::to_string(north.y));
-    // A tile that stays as it is has no cloud, now and at its next turn.
+    // A tile that is not rewritten has no cloud, now and at its next update.
     auto few = day(.012f);
     for (const float cover : {0.f, .012f}) {
         few.clouds.cover = cover;
@@ -396,7 +396,7 @@ void tiles() {
                 expect(field.at(place.x, place.y).cover == 0, "a tile that was left alone has no cloud");
             }
     }
-    // A tile keeps its corner in the endless air when the camera flies on: that is what lets its texels stay.
+    // A tile keeps its corner in the unbounded air when the camera moves, which preserves its texels.
     const auto corner = [&](glm::dvec3 eye) {
         const auto g = cloudFrame(s, eye, medium, {});
         CloudSchedule(medium).start(g, CloudSchedule::farSteps, again);
@@ -413,7 +413,7 @@ void tiles() {
         if (const auto at = b.find(texel); at != b.end())
             kept += glm::length(at->second - place) < 1e-3;
     expect(kept > 0 && !a.empty(), "tiles stay where they are in the air");
-    // The numbers of the model that the shapes were made with.
+    // The model parameters that the shapes were generated with.
     const auto n = render::detail::cloudNumbers(day(.35f).clouds);
     near(n.sizes[0], .27945, .3, "clouds of the first size");
     expect(f.reach.x < 1.2f && f.reach.y > 13, "the levels hold the storm");

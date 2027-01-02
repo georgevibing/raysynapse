@@ -8,7 +8,7 @@
 
 namespace engine::gpu::passes::volume {
 
-// What the programs of shaders/volume-draw.slang read. `many` is for a scene with four samples.
+// Bindings of shaders/volume-draw.slang. `many`: the scene has four samples.
 namespace slots {
 using enum rhi::BindingAccess;
 inline constexpr rhi::Slot domain{.number = 0, .access = uniform, .block = true}, view{.number = 13, .access = uniform, .place = 1, .block = true};
@@ -31,9 +31,9 @@ inline constexpr std::array march{domain, air, view, scene(false), rhi::Slot{15,
 }
 } // namespace slots
 
-// Puts the gas of a view over its picture, one run of volumes after the other from the back. A run goes into a layer of the
-// size of the view or of half of it, and the layer over the scene. Heat bends the scene behind it, and sparks fly on top. All
-// views share the images, for each is a submission of its own.
+// Composites the smoke of a view, one run of volumes after the other, back to front. A run is ray marched into a layer at
+// full or half resolution, and the layer is blended over the scene. Heat distorts the scene behind it, and sparks are drawn
+// on top. All views share the images, because each view is a separate submission.
 template<rhi::EffectDevice Gpu>
 class SmokeLayer {
     using Source = typename Gpu::Source;
@@ -42,15 +42,15 @@ class SmokeLayer {
     using Tables = rhi::LiveTables<Gpu>;
 
   public:
-    // Lent by a view, with nothing drawing into it. The target is the colour again.
+    // Borrowed from a view, outside of any pass. `target` is the colour again.
     struct Scene {
-        Source frame;              // The constants of the camera.
-        std::optional<Source> air; // Its fog, where it has one.
+        Source frame;              // Camera constants.
+        std::optional<Source> air; // The fog volume, if the view has one.
         Lent colour, depth;
         typename Gpu::Target target;
     };
 
-    // `prefix` names the programs that stand in the air of the open sky or of weather, or is empty.
+    // `prefix` selects the programs with the air of the open sky or weather, or is empty.
     void create(Gpu& gpu, unsigned views, unsigned count, const std::string& prefix, unsigned samples) {
         const bool many = samples > 1;
         const std::string four = many ? "4" : "";
@@ -80,9 +80,9 @@ class SmokeLayer {
         return std::uint64_t(layer.size.x) * layer.size.y * 16 + std::uint64_t(behind.size.x) * behind.size.y * 8;
     }
 
-    // Images for a view of this size. They only grow, and wait for the graphics card then. A browser answers later. Smoke waits
-    // for the first ones and heat for its own. Larger ones take part before the answer, as all images of a view do there, or a
-    // fire would go out while a window grows.
+    // Images for a view of this size. They only grow, which blocks until the GPU is idle. WebGPU answers later: smoke waits
+    // for the first images, and heat for its own. Larger images are used before the answer, like all images of a view in
+    // WebGPU, so that smoke stays visible while a window is resized.
     [[nodiscard]] rhi::Fit reserve(Gpu& gpu, detail::VolumeFrame& frame, detail::VolumePlan& plan, glm::uvec2 size) {
         const auto image = [](glm::uvec2 n, rhi::Format format, const char* label, float alpha = 0) {
             return rhi::ImageDesc{.size = {n.x, n.y}, .format = format, .label = label, .drawn = true, .alpha = alpha};
@@ -99,14 +99,14 @@ class SmokeLayer {
             plan.waitForHaze(frame);
         return there == rhi::Fit::no ? there : frame.any() || here == rhi::Fit::no ? here : rhi::Fit::yes;
     }
-    // Gives the images back. No submitted work can read them any more.
+    // Releases the images. No submitted work may be reading them.
     void clear() { layer = {}, behind = {}, unbind(); }
-    // Before the first draw() of a view.
+    // Call before the first draw() of a view.
     void open(const detail::VolumeFrame& frame, glm::uvec2 size, auto now) { composition.open(frame, size, now); }
     // Opaque readers of the background can write depth between two runs of smoke.
     void depthChanged() noexcept { composition.depthChanged(); }
 
-    // Puts the jobs [begin, end) of the frame over the scene. `gas` says where the images of a slot are.
+    // Composites the jobs [begin, end) of the frame over the scene. `gas` gives the images of a slot.
     void draw(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned view, std::size_t begin, std::size_t end, const Scene& scene, const auto& gas) {
         const auto extent = [](glm::uvec2 n) { return rhi::Extent{n.x, n.y}; };
         const auto fill = [&](const Kernel& program, const Tables& tables, unsigned table, const detail::VolumeRect& r) {
@@ -149,7 +149,7 @@ class SmokeLayer {
         };
         const auto toScene = [&](const Group& group) {
             const auto speaker = group.plumes[group.speaker].slot;
-            // Without heat nothing looks at the last one.
+            // Without heat the last one is not read.
             const std::array sources{gas.viewOf(gpu, speaker), scene.depth.source, gpu.source(image(DEPTH)), gpu.source(image(LIGHT)),
                                      gpu.source(image(BEND)), gpu.source(group.haze ? behind.held->images[0] : image(LIGHT))};
             const auto table = full.bind(gpu, own(speaker), 2, join, {}, sources);
@@ -158,7 +158,7 @@ class SmokeLayer {
                 fill(join, full, table, r);
             group.sparks([&](unsigned, unsigned slot, unsigned count) {
                 const std::array lit{scene.frame, air, gas.viewOf(gpu, slot), scene.depth.source, gpu.source(image(LIGHT)), gpu.source(gas.sparks(slot))};
-                const auto whole = extent(composition.view()); // They leave the box of the gas.
+                const auto whole = extent(composition.view()); // Sparks can leave the projected box of the gas.
                 recorder.draw(fly, few.tables, few.bind(gpu, own(slot), 1, fly, {}, lit), rhi::Vertices{6, count}, {0, 0, whole.width, whole.height});
             });
             recorder.close(scene.target);
@@ -171,7 +171,7 @@ class SmokeLayer {
         recorder.end();
     }
 
-    // Let go of a view, or of one slot in all of them, or of what all views share.
+    // Forgets the bindings of a view, of one slot in all views, or of the shared images.
     void release(unsigned view) {
         for (unsigned slot = 0; slot < volumes; ++slot)
             drop(view * volumes + slot);
@@ -181,11 +181,11 @@ class SmokeLayer {
     void unbind() { few.unbind(), full.unbind(), copies.unbind(); }
 
   private:
-    static constexpr unsigned DEPTH = 0, LIGHT = 1, BEND = 2; // How far the scene is, what the smoke leaves of it, and how heat moves it.
+    static constexpr unsigned DEPTH = 0, LIGHT = 1, BEND = 2; // Scene depth, smoke light with transmittance, and heat distortion.
     struct Images {
         std::optional<typename Gpu::Set> held;
         glm::uvec2 size{0};
-        bool known = false; // That there was room for one of them.
+        bool known = false; // An allocation has succeeded before.
     };
     [[nodiscard]] static rhi::Fit answer(Images& of) {
         const auto fit = of.held ? of.held->state() : rhi::Fit::yes;
@@ -198,13 +198,13 @@ class SmokeLayer {
         size = glm::max(size, of.size);
         if (of.held)
             gpu.idle(), unbind();
-        of.held.reset(); // Before the larger ones, so that both never take memory at once.
+        of.held.reset(); // Released before the larger ones, so that both never exist at once.
         of.held.emplace(gpu.request(describe(size), {}));
         of.size = size;
     }
 
     Kernel distance, march, copy, join, fly;
-    Tables few, full, copies; // Of each view and slot: the depth and the sparks, then the march through either gas and the join.
+    Tables few, full, copies; // Per view and slot: depth and sparks, then the march through either gas image and the join.
     Images layer, behind;
     Composition composition;
     unsigned volumes = 0;

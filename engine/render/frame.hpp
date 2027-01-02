@@ -33,14 +33,14 @@ struct ViewInput {
     float jitterScale = 1;                   // Fraction of a pixel, (0, 1]. Temporal sampling only.
     bool sobol = false;                      // Stratified 256-phase temporal sequence instead of Halton.
     unsigned movingPeriod = 0;               // Optional Halton cycle at restart and in motion.
-    // The shot this frame belongs to, from camera::Director or a counter of your own. A new number is a
-    // cut. While it stays the same the renderer does not guess a cut from movement. 0 leaves it to guess.
+    // Shot number, from camera::Director or a counter of the host. A new value is a cut. An unchanged nonzero
+    // value disables the automatic cut detection. 0 enables it.
     std::uint64_t shot = 0;
 };
 
-// How far one frame may go beyond the pace of the frame before it until the view counts as a jump.
-// Speed alone is no jump, so a fast car, a roll and a zoom keep their history. Declare a real
-// jump with ViewInput::cut. This guess stays for the ones a host forgets.
+// Thresholds of the automatic cut detection, relative to the motion of the previous frame. Constant speed
+// never counts as a cut, so fast movement, rolls and zooms keep the temporal history. Use ViewInput::cut or
+// ViewInput::shot for known cuts.
 struct CutPolicy {
     float translation = .25f;     // World units the eye may move beyond its pace.
     float directionCosine = .94f; // Cosine of the angle the view may turn or roll beyond its pace.
@@ -55,9 +55,9 @@ struct FrameView {
     Sampling sampling = Sampling::single;
     bool reset = true;
     bool recovering = false; // Stratified sampling while a restarted view rebuilds support.
-    // Which picture of a device this is: 0 is the window, 1 + i render target i. What a policy remembers of one, for
-    // example the version of a model that it drew last, must not reach another. `pictureSet` rises when the device gets
-    // other targets, whose memory starts empty. Leave both at 0 if you fill this yourself and draw one picture.
+    // Identifies the output of a device: 0 is the window, 1 + i is render target i. A policy must keep
+    // per-view state, such as selected levels of detail, separate for each. `pictureSet` increases when the
+    // device gets other render targets, whose state starts empty. Leave both at 0 for a single view.
     unsigned picture = 0, pictureSet = 0;
 };
 

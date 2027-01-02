@@ -8,29 +8,29 @@ Headers: `engine/save/store.hpp`, `engine/save/settings.hpp`, `engine/save/field
 - `enum class engine::save::Status : std::uint8_t { good, recovered, missing, damaged, newer, changed, replaced, noSpace, unavailable }`
 - `const char* engine::save::name(Status status)`
 - `enum class engine::save::Kind : std::uint8_t { manual, automatic, quick }`
-- `bool engine::save::offerFile(std::string_view name, std::span<const std::byte> file)` — For take and give. False when there is no way.
-- `bool engine::save::askForFile(std::function<void(Bytes file)> done)` — Lets the player choose a file and calls `done` with it, or not at all.
+- `bool engine::save::offerFile(std::string_view name, std::span<const std::byte> file)` — For files of take(). Returns false when neither is available.
+- `bool engine::save::askForFile(std::function<void(Bytes file)> done)` — Shows a file dialog and calls `done` with the file, or not at all. Browsers require a preceding user gesture.
 - `template <class T> Bytes engine::save::pack(const T& value, Problems* problems = nullptr)`
-- `template <class T> bool engine::save::unpack(std::span<const std::byte> bytes, T& value, Problems* problems = nullptr)` — False when the bytes are damaged or are something else. `value` changes only when it returns true, except for a type that cannot be made or moved.
+- `template <class T> bool engine::save::unpack(std::span<const std::byte> bytes, T& value, Problems* problems = nullptr)` — Returns false for damaged or unknown data. `value` changes only when it returns true, except for types that are not default-constructible or not movable.
 - `template <class T, class Read> Field<T, Read>& Field<T, Read>::was(const char* name)`
 - `template <class T, class Read> template <class N> requires detail::Numeric<T> Field<T, Read>& Field<T, Read>::within(N low, N high)`
 - `template <class Base> template <std::derived_from<Base> T> Kinds<Base>& Kinds<Base>::add(std::string name)`
 - `template <class T> Bytes engine::save::pack(const T& value, Problems* problems)`
 - `template <class T> bool engine::save::unpack(std::span<const std::byte> bytes, T& value, Problems* problems)`
 - `using engine::save::Bytes = std::vector<std::byte>`
-- `using engine::save::Problems = std::vector<std::string>` — One sentence each, with the place: "bag[3].count: 300 does not fit".
-- `enum class engine::save::Number : std::uint8_t { u8, i8, u16, i16, u32, i32, u64, i64, f32, f64 }` — How numbers in a row are stored, such as the heights of a terrain.
+- `using engine::save::Problems = std::vector<std::string>` — One sentence each, with the path: "bag[3].count: 300 does not fit".
+- `enum class engine::save::Number : std::uint8_t { u8, i8, u16, i16, u32, i32, u64, i64, f32, f64 }` — Element type of stored number arrays, such as the heights of a terrain.
 - `std::size_t engine::save::sizeOf(Number type)`
-- `std::string engine::save::json(const Value& value, unsigned spaces = 2)` — Text that people can read.
+- `std::string engine::save::json(const Value& value, unsigned spaces = 2)` — JSON.
 - `std::optional<Value> engine::save::fromJson(std::string_view text, std::string* problem = nullptr)`
-- `Value engine::save::changes(const Value& from, const Value& to, std::string_view id = "id")` — What turns `from` into `to`, such as a level as you shipped it into the level as the player left it.
-- `Value engine::save::changed(Value from, const Value& changes, Problems* problems = nullptr)` — Apply them to the same `from`, or to a newer one: what is no longer there is left out and named in `problems`.
-- `std::uint64_t engine::save::fingerprint(std::span<const std::byte> bytes)` — A number for some bytes, to see whether two are the same.
+- `Value engine::save::changes(const Value& from, const Value& to, std::string_view id = "id")` — The changes that turn `from` into `to`, such as a shipped level and its current state.
+- `Value engine::save::changed(Value from, const Value& changes, Problems* problems = nullptr)` — Applies changes to `from` or to a newer version of it.
+- `std::uint64_t engine::save::fingerprint(std::span<const std::byte> bytes)` — XXH64 hash, for comparisons.
 
-### `engine::save::Parts` — What a save contains.
+### `engine::save::Parts` — The contents of a save.
 - `template <class T> void put(std::string_view name, const T& value, Problems* problems = nullptr)`
-- `template <class T> bool get(std::string_view name, T& value, Problems* problems = nullptr) const` — False when there is no such part, or when it is damaged.
-- `void packed(std::string_view name, Bytes bytes)` — Bytes of your own, in any format.; `std::optional<Bytes> packed(std::string_view name) const`
+- `template <class T> bool get(std::string_view name, T& value, Problems* problems = nullptr) const` — Returns false when the part is missing or damaged.
+- `void packed(std::string_view name, Bytes bytes)` — Raw bytes in any format.; `std::optional<Bytes> packed(std::string_view name) const`
 - `bool has(std::string_view name) const`
 - `bool remove(std::string_view name)`
 - `std::vector<std::string> names() const`
@@ -39,26 +39,26 @@ Headers: `engine/save/store.hpp`, `engine/save/settings.hpp`, `engine/save/field
 
 ### `engine::save::Result`
 - `Status status = Status::good`
-- `std::string message` — One sentence for a log, or for a player when nothing better is there. Empty when good.
+- `std::string message` — Description for a log or a generic error dialog. Empty for Status::good.
 - `explicit operator bool() const`
 
-### `engine::save::Picture` — A small picture for the list, such as 320 by 180.
+### `engine::save::Picture` — A thumbnail for lists, such as 320 by 180 pixels.
 - `unsigned width = 0`; `unsigned height = 0`
-- `std::vector<std::uint8_t> pixels = {}` — Red, green, blue and alpha of each, from the top left.
+- `std::vector<std::uint8_t> pixels = {}` — RGBA, 8 bits per channel, from the top left.
 
-### `engine::save::Facts` — What a list of saves shows. Reading it does not read the save.
+### `engine::save::Facts` — Metadata for a list of saves.
 - `std::string title = {}`; `std::string place = {}`
-- `double played = 0` — Seconds.
+- `double played = 0` — Play time, s.
 - `Kind kind = Kind::manual`
 - `Picture picture = {}`
-- `Value more = {}` — Anything else.
+- `Value more = {}` — Additional data of the application.
 
 ### `engine::save::Entry`
 - `std::string slot = {}`
 - `Status status = Status::good` — Or recovered, damaged and newer.
-- `std::int64_t at = 0` — Milliseconds since 1970, in UTC.
-- `unsigned version = 0` — Options::version of the game that made it.
-- `std::uint64_t bytes = 0` — On the disk.
+- `std::int64_t at = 0` — Milliseconds since 1970-01-01 UTC.
+- `unsigned version = 0` — Options::version of the game that wrote it.
+- `std::uint64_t bytes = 0` — Size on the disk.
 
 ### `engine::save::Loaded`
 - `Entry entry`
@@ -66,54 +66,54 @@ Headers: `engine/save/store.hpp`, `engine/save/settings.hpp`, `engine/save/field
 
 ### `engine::save::Store`
   - **`struct Options`**
-  - `std::string game = {}` — Saves are found by it, so never change it.
-  - `std::string studio = {}` — The folder around the one of the game. Do not change it either.
-  - `std::filesystem::path folder = {}` — Windows: in place of "Saved Games", for a cloud service or a test.
-  - `bool memory = false` — Keeps nothing after the program ends, for a test or a demo.
-  - `unsigned version = 1` — Raise it when older versions of the game can no longer read what this one saves.
-  - `unsigned autosaves = 3` — How many are kept in turn.
-  - `bool backup = true` — Keeps the save before each one, in case that is damaged. Takes twice the space.
-  - `bool persist = true` — Browser: ask it to keep the saves, after the first one by hand. Firefox asks the player.
-  - `std::size_t largest = std::size_t(1) << 30` — Bytes. Anything that claims to be larger is refused.
-  - `std::function<void()> leaving = {}` — The player goes away: save now.; `std::function<void(Bytes& bytes)> seal = {}` — Encrypts or signs, if you must. `open` returns false for a forged one. Windows calls them from another thread.
+  - `std::string game = {}` — Determines the location of the saves. Do not change it after a release.
+  - `std::string studio = {}` — Parent folder of `game`. Do not change it after a release.
+  - `std::filesystem::path folder = {}` — Windows: overrides "Saved Games", for a cloud service or a test.
+  - `bool memory = false` — Keeps saves in memory only, for tests and demos.
+  - `unsigned version = 1` — Increase it when older versions of the game cannot read the new saves.
+  - `unsigned autosaves = 3` — Number of autosave slots, used in rotation.
+  - `bool backup = true` — Keeps the previous save of each slot as a fallback. Doubles the space.
+  - `bool persist = true` — Browser: requests persistent storage after the first manual save. Firefox asks the user.
+  - `std::size_t largest = std::size_t(1) << 30` — Maximum size in bytes. Larger saves are rejected.
+  - `std::function<void()> leaving = {}` — Called when the page is hidden, which can be the last chance to save. A copy in localStorage covers that for saves of up to 2 MiB after compression.; `std::function<void(Bytes& bytes)> seal = {}` — Optional encryption or signature. It does not protect against a determined user. `open` returns false for invalid data. On Windows both are called from another thread.
   - `std::function<bool(Bytes& bytes)> open = {}`
 - `using Done = std::function<void(const Result&)>`
-- `explicit Store(Options options)` — Throws without a name of the game.
-- `void save(std::string_view slot, const Parts& parts, Facts facts = {}, Done done = {}, bool force = false)` — A slot is a name of up to 64 small letters, digits, - and _.
-- `void autosave(const Parts& parts, Facts facts = {}, Done done = {})` — Into "auto-1", "auto-2" and so on, over the oldest.
+- `explicit Store(Options options)` — Throws when `game` is empty.
+- `void save(std::string_view slot, const Parts& parts, Facts facts = {}, Done done = {}, bool force = false)` — A slot is an identifier of up to 64 lowercase letters, digits, - and _.
+- `void autosave(const Parts& parts, Facts facts = {}, Done done = {})` — Writes to "auto-1", "auto-2" and so on, over the oldest one.
 - `void load(std::string_view slot, std::function<void(Loaded& loaded)> done)`
 - `void list(std::function<void(const Result& result, std::span<const Entry> newestFirst)> done)`
-- `void remove(std::string_view slot, Done done = {})` — restore brings it back, until something else is saved there.
+- `void remove(std::string_view slot, Done done = {})` — restore() undoes it until the slot is saved again.
 - `void restore(std::string_view slot, Done done = {})`
-- `void removeAll(Done done = {})` — Everything of this game, also what restore would bring back.
-- `void take(std::string_view slot, std::function<void(const Result& result, Bytes file)> done)` — One save as one file, for a backup or another device.
-- `void give(std::string_view slot, Bytes file, Done done = {})` — Checks it first.
-- `void update()` — Once a frame.
-- `void finish()` — Everything now. In a browser it hands everything over without waiting.
-- `void leave()` — Calls Options::leaving, then finish.
-- `bool busy() const` — Something is being written. Show it.
-- `double sinceSave() const` — Seconds since the last good save, or since the start.
-- `std::filesystem::path folder() const` — Windows: where they are. Empty in a browser.
-- `bool persistent() const` — Browser: if it promised to keep the saves when it needs space.
+- `void removeAll(Done done = {})` — All saves of this game, including removed ones.
+- `void take(std::string_view slot, std::function<void(const Result& result, Bytes file)> done)` — Exports a save as one file, for a backup or another device.
+- `void give(std::string_view slot, Bytes file, Done done = {})` — Imports a file after validation.
+- `void update()` — Once per frame.
+- `void finish()` — Completes all operations. In a browser it starts them without waiting.
+- `void leave()` — Calls Options::leaving and then finish().
+- `bool busy() const` — A write is pending or in progress. Can be shown as an indicator.
+- `double sinceSave() const` — Seconds since the last successful save, or since the start.
+- `std::filesystem::path folder() const` — Windows: the folder of the saves. Empty in a browser.
+- `bool persistent() const` — Browser: whether persistent storage was granted.
 
 ### `engine::save::Settings`
   - **`struct Options`**
-  - `std::string game = {}` — They are found by it, so never change it.
-  - `std::string studio = {}` — The folder around the one of the game. Do not change it either.
-  - `std::string name = "settings"` — Another name has other settings. Small letters, digits, - and _.
-  - `bool device = false` — For this computer only, such as the resolution. A cloud service leaves them here.
-  - `std::filesystem::path folder = {}` — Windows: in place of the usual one.
-  - `bool memory = false` — Reads and writes nothing, for a test.
-- `explicit Settings(Options options)` — Throws without a name of the game.
-- `template <class T> T get(std::string_view name, T otherwise) const` — Any type that can be saved.; `std::string get(std::string_view name, const char* otherwise) const`; `template <class T> T get(std::string_view name, T otherwise, T low, T high) const` — The same, moved between the two.
+  - `std::string game = {}` — Determines the location of the file. Do not change it after a release.
+  - `std::string studio = {}` — Parent folder of `game`. Do not change it after a release.
+  - `std::string name = "settings"` — Separate settings have separate names. Lowercase letters, digits, - and _.
+  - `bool device = false` — Specific to this computer, such as the resolution. Stored where cloud services do not synchronize it.
+  - `std::filesystem::path folder = {}` — Windows: overrides the default folder.
+  - `bool memory = false` — Does not access any storage. For tests.
+- `explicit Settings(Options options)` — Throws when `game` is empty.
+- `template <class T> T get(std::string_view name, T otherwise) const` — Any serializable type. Returns `otherwise` when there is no value or it has another type.; `std::string get(std::string_view name, const char* otherwise) const`; `template <class T> T get(std::string_view name, T otherwise, T low, T high) const` — The same, clamped to a range.
 - `template <class T> void set(std::string_view name, const T& value)`
 - `bool has(std::string_view name) const`
-- `bool remove(std::string_view name)` — Back to what the game starts with.
+- `bool remove(std::string_view name)` — Removes a value, so that the default applies again.
 - `void clear()`
 - `std::vector<std::string> names() const`
-- `void update()` — Once a frame.
-- `bool write()` — Now. False when the disk or the browser refuses.
-- `std::string json() const`; `bool json(std::string_view text)` — Takes over all of them. False for anything else, and then nothing changes.
+- `void update()` — Once per frame.
+- `bool write()` — Writes now. Returns false when the disk or the browser refuses.
+- `std::string json() const`; `bool json(std::string_view text)` — Replaces all settings. Returns false, without any change, for anything but a JSON object.
 - `const Problems& problems() const`
 
 ### `engine::save::Kinds` — const Kinds<Enemy> enemies = Kinds<Enemy>().add<Goblin>("goblin").add<Troll>("troll").gone("ghost"); f("enemies", world.enemies, enemies); // std::vector<std::unique_ptr<Enemy>>
@@ -123,27 +123,27 @@ Headers: `engine/save/store.hpp`, `engine/save/settings.hpp`, `engine/save/field
   - `void (*save)(Fields&, const Base&)`
   - `bool (*load)(Fields&, Base&)`
 - `template <std::derived_from<Base> T> Kinds& add(std::string name)`
-- `Kinds& was(std::string name)` — An older name of the one that was added last.
-- `Kinds& gone(std::string name)` — The game no longer has it. Saves with it load without a word about that.
+- `Kinds& was(std::string name)` — An older name of the type added last.
+- `Kinds& gone(std::string name)` — A type that no longer exists. Objects of it are dropped without a problem being reported.
 - `const One* find(const Base& object) const`; `const One* find(std::string_view name) const`
 - `bool isGone(std::string_view name) const`
 
-### `engine::save::Field` — What f("name", value) returns, for more to say about that field.
+### `engine::save::Field` — Returned by f("name", value) for further options of the field.
 - `Field(Fields& in, T& what, Read how, bool there)`
-- `Field& was(const char* name)` — Its name in older saves. Call it once for each.
-- `template <class N> requires detail::Numeric<T> Field& within(N low, N high)` — What is loaded is moved between the two.
-- `explicit operator bool() const` — The save had it. Always true while saving.
+- `Field& was(const char* name)` — A name of the field in older saves. Can be called several times.
+- `template <class N> requires detail::Numeric<T> Field& within(N low, N high)` — Clamps the loaded value.
+- `explicit operator bool() const` — True when the field was present in the data. Always true while saving.
 
 ### `engine::save::Fields`
 - `bool loading() const`
-- `template <class T> auto operator()(const char* name, T& value)`; `template <class E> requires std::is_enum_v<E> auto operator()(const char* name, E& value, std::initializer_list<const char*> names)` — An enum by the names of its values, from 0 on.; `template <class T, class Base> auto operator()(const char* name, T& value, const Kinds<Base>& kinds)` — Objects behind a pointer to their base class: one std::unique_ptr, or a std::vector of them.
+- `template <class T> auto operator()(const char* name, T& value)`; `template <class E> requires std::is_enum_v<E> auto operator()(const char* name, E& value, std::initializer_list<const char*> names)` — Stores an enum by name.; `template <class T, class Base> auto operator()(const char* name, T& value, const Kinds<Base>& kinds)` — Polymorphic objects: one std::unique_ptr, or a std::vector of them.
 - `unsigned version(unsigned now, const std::function<void(Value& old, unsigned from)>& migrate = {})` — f.version(3, [](Value& old, unsigned from) { if (from < 2) old["speed"] = old["kmh"].get<float>() / 3.6f; });
-- `template <class T> void self(T* me)` — Pointers from one object to another.
+- `template <class T> void self(T* me)` — Pointers between objects.
 - `template <class T> void refer(const char* name, T*& target)`
-- `void rest(Value& unknown)` — Keeps what this version of the game does not know, and writes it back with the next save.
-- `template <class T> requires std::is_trivially_copyable_v<T> void raw(const char* name, std::vector<T>& all)` — The memory of simple structs as it is: fast and small, but after any change to the struct it is lost.
-- `template <class T, class F> void after(T& object, F call)` — Runs after everything is loaded and every pointer is set.
-- `void problem(std::string_view what)` — Adds one, with the place where the loading is.
+- `void rest(Value& unknown)` — Loads the fields that this version does not know into `unknown` and writes them back when saving.
+- `template <class T> requires std::is_trivially_copyable_v<T> void raw(const char* name, std::vector<T>& all)` — Stores the memory of trivially copyable structs directly.
+- `template <class T, class F> void after(T& object, F call)` — Called after all data is loaded and all pointers are set.
+- `void problem(std::string_view what)` — Adds a problem with the current path in the data.
 
 ### `engine::save::Value`
 - `enum class Kind : std::uint8_t { nothing, boolean, integer, real, text, numbers, list, object }`
@@ -152,21 +152,21 @@ Headers: `engine/save/store.hpp`, `engine/save/settings.hpp`, `engine/save/field
   - `Number type = Number::u8`
   - `Bytes bytes`
   - **`struct Object`**
-  - `unsigned version = 0` — Of its type. 0 has none.
+  - `unsigned version = 0` — Version of the type. 0 for none.
   - `std::vector<std::string> names`
-  - `std::vector<Value> values` — As many as names.
+  - `std::vector<Value> values` — In the order of `names`.
   - `bool operator==(const Object& other) const`
 - `using Data = std::variant<std::monostate, bool, std::int64_t, std::uint64_t, float, double, std::string, Numbers, List, Object>`
-- `Value() = default` — Nothing.; `template <class T> requires(!std::is_same_v<std::remove_cvref_t<T>, Value>) Value(const T& value)` — Anything that can be saved.
+- `Value() = default` — Null.; `template <class T> requires(!std::is_same_v<std::remove_cvref_t<T>, Value>) Value(const T& value)` — From any serializable type.
 - `static Value of(Data data)`
 - `Kind kind() const`
 - `explicit operator bool() const`
-- `template <class T> T get(T otherwise = {}) const` — As a type of the game, or `otherwise` when it is something else.
-- `Value& operator[](std::string_view name)` — Adds the member when there is none. Makes nothing an object.
+- `template <class T> T get(T otherwise = {}) const` — Converts to T, or returns `otherwise` when it does not fit.
+- `Value& operator[](std::string_view name)` — Adds a missing member. A null value becomes an object.
 - `const Value* find(std::string_view name) const`; `Value* find(std::string_view name)`
 - `bool remove(std::string_view name)`
-- `bool rename(std::string_view from, std::string_view to)` — Replaces a member that has the new name.
-- `std::span<const std::string> names() const` — Empty for everything that is no object.
-- `List& list()` — Makes nothing a list. Throws std::logic_error for anything else.
-- `std::size_t size() const` — Of a list, of numbers, or the members of an object.
+- `bool rename(std::string_view from, std::string_view to)` — Replaces an existing member with the new name.
+- `std::span<const std::string> names() const` — Empty when this is not an object.
+- `List& list()` — A null value becomes a list. Throws std::logic_error for other types.
+- `std::size_t size() const` — Number of elements of a list or an array, or of members of an object.
 - `const Data& raw() const`; `Data& raw()`

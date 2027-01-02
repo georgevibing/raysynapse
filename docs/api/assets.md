@@ -23,7 +23,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `enum class engine::assets::Schedule : uint8_t { automatic, worker, cooperative }`
 - `enum class engine::assets::LoadStatus : uint8_t { idle, loading, ready, failed, cancelled }`
 - `inline auto engine::assets::sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes. The decoder copies the magic text before this call returns, so the caller may change or free it.
-- `std::shared_ptr<render::clusters::Source> engine::assets::openPages(const std::filesystem::path& where)` — Natively a file, read on a thread of its own where the build has threads. Throws std::runtime_error when there is none or when it is something else.
+- `std::shared_ptr<render::clusters::Source> engine::assets::openPages(const std::filesystem::path& where)` — Native builds take a file and read it on a thread where the build has threads. Throws std::runtime_error when the file is missing or is not a .pages file. From a server without range requests the file is downloaded once as a whole.
 
 ### `engine::assets::PackInfo`
 - `std::string magic`

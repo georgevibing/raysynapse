@@ -244,7 +244,7 @@ Keep drawing a loading state until the new scene is ready.
 
 ## When it fails
 
-- **Missing or changed texture pack.** Restore the original file or reload the scene before creating the next pipeline. A failed `materialize()` keeps the source for retry.
+- **`The scene pack ... was changed, moved or deleted`.** Restore the original file or reload the scene before creating the next pipeline. A failed `materialize()` keeps the source for retry.
 - **A pack is rejected.** Loads throw `std::runtime_error`, for example `Truncated asset pack` or `Trailing data in asset pack`. Your scene is untouched. Correct the bytes and call again.
 - **A pack is too new.** Newer format versions (`v3+`), unknown `requiredFeatures` bits or unknown required extension chunks throw a message naming the file (`ReadOptions::sourceName` or the loaded path), its version, the reader's supported versions (`v1..v2`) and the rebuild command. See [Compiled asset format stability](releases.md#compiled-asset-format-stability-0x).
 - **An unknown texture format.** Pack reading rejects it with a message naming `unknown(N)`.

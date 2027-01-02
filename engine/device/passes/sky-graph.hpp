@@ -47,17 +47,17 @@ namespace engine::gpu::passes::sky {
     return made;
 }
 
-// Programs that are made beside the frames, where the device can, the first time that something needs them.
+// Programs that are compiled in the background on first use, where the device supports it.
 template<rhi::EffectDevice Gpu>
 class Arrival {
   public:
-    // `make` asks for all of `kernels`, and only once. Whether they are there.
+    // `make` requests all of `kernels`, once. Returns whether they are ready.
     [[nodiscard]] bool want(Gpu& gpu, std::span<const typename Gpu::Kernel> kernels, auto&& make) {
         if (complete || !why.empty())
             return complete;
         try {
             make();
-        } catch (const std::exception& error) { // The sky goes on without them and says why.
+        } catch (const std::exception& error) { // The sky draws without them and reports the error.
             why = error.what();
             return false;
         }
@@ -70,7 +70,7 @@ class Arrival {
         }
         return complete;
     }
-    // Why they will never be ready. Empty while there is hope.
+    // The error that keeps them from becoming ready. Empty while they still can.
     [[nodiscard]] const std::string& fault() const { return why; }
 
   private:
@@ -78,21 +78,21 @@ class Arrival {
     bool complete = false;
 };
 
-// Runs the passes of the lists that ../sky-graph.hpp describes. All views share the images and buffers, which rest readable between
-// two runs. Each view has its own constants and tables, because it counts its frames in flight by itself. A steady view binds
-// nothing again.
+// Runs the passes of the lists that ../sky-graph.hpp describes. All views share the images and buffers, which are in `read`
+// between two runs. Each view has its own constants and tables, because frames in flight are counted per view. Unchanged
+// bindings are not written again.
 template<rhi::EffectDevice Gpu>
 class Graph {
     using Source = typename Gpu::Source;
 
   public:
-    // `given`: the first items, which give() names. They are readable whenever a pass reads them.
+    // `given`: number of leading items that are set by give(). They must be readable whenever a pass reads them.
     Graph(std::span<const detail::SkyProgram> list, std::uint32_t given) : programs(list), lent(given), slots(list.size()), kernels(list.size()), made(list.size()) {
         for (std::size_t i = 0; i < list.size(); ++i)
             for (const auto& bind : list[i].binds)
                 slots[i].push_back(slot(bind));
     }
-    // Asks for all programs, see Arrival. Without this call each is made when its first pass runs.
+    // Starts compiling all programs, see Arrival. Otherwise each one is compiled when its first pass runs.
     [[nodiscard]] bool want(Gpu& gpu) {
         return arrival.want(gpu, kernels, [&] {
             for (std::uint32_t i = 0; i < programs.size(); ++i)
@@ -104,7 +104,7 @@ class Graph {
     void give(std::uint32_t id, const Source& source) { lent.at(id) = source; }
     [[nodiscard]] const typename Gpu::Image& image(std::uint32_t id) const { return items.at(id - lent.size()).image; }
     [[nodiscard]] const typename Gpu::Buffer& buffer(std::uint32_t id) const { return items.at(id - lent.size()).buffer; }
-    // What programs read there. Of an item without a size it is an empty one.
+    // The source that programs read. Empty for an item without a size.
     [[nodiscard]] Source source(Gpu& gpu, std::uint32_t id, std::uint32_t level = detail::SkyUse::ALL) const {
         if (id < lent.size())
             return lent[id];
@@ -116,7 +116,7 @@ class Graph {
         return level == detail::SkyUse::ALL ? gpu.source(item.image) : gpu.source(item.image, level);
     }
 
-    // A frame is planned, and the one before it was submitted. Until begin() it has changed nothing here.
+    // Call when a frame is planned and the previous one was submitted. Nothing changes here until begin().
     void next(Gpu& gpu) {
         for (auto& [id, old] : replaced) {
             if (!old.made.wanted())
@@ -128,8 +128,8 @@ class Graph {
         }
         replaced.clear(), cleared.clear();
     }
-    // Instead of next(): the list of that frame never ran, and nothing is on its way any more. What it replaced comes back. Whether
-    // there was something, as of begin().
+    // Replaces next() if the previous list was abandoned and no work is in flight. Restores what it replaced. Returns
+    // whether anything was restored, as begin() does.
     bool lost() {
         const bool changed = !replaced.empty();
         for (const auto id : cleared)
@@ -144,14 +144,14 @@ class Graph {
             forget();
         return changed;
     }
-    // Let go of what the tables of a view bound. Submitted work must not read it.
+    // Forgets the bindings of a view. Submitted work must not be reading them.
     void release(unsigned view) {
         if (view < views.size())
             views[view].release();
     }
 
-    // Makes and drops what the items say, and takes the constants. Before the first run() of a frame. Whether an item changed, so
-    // that no table of the owner may hold on to the one before.
+    // Creates and releases items as described, and writes the constants. Call before the first run() of a frame. Returns
+    // whether an item changed, in which case the owner must update its tables too.
     bool begin(Gpu& gpu, unsigned view, std::span<const detail::SkyItem> wanted, const detail::SkyList& list) {
         if (views.size() <= view)
             views.resize(view + 1);
@@ -166,14 +166,14 @@ class Graph {
             items[i].opened = false;
         }
         if (changed)
-            forget(); // The tables would hold on to what is gone.
+            forget(); // The tables would keep released items alive.
         current = view;
         auto& mine = views[view];
         mine.steps.resize(programs.size());
         mine.used.assign(programs.size(), 0);
         if (list.constants.empty())
             return changed;
-        // A program binds a whole block, also where the list ends.
+        // A program binds a whole block, also at the end of the list.
         if (const auto need = list.constants.size() + detail::SkyList::BLOCK; mine.room < need) {
             const auto room = std::max<std::uint64_t>(4096, 2 * need);
             auto larger = gpu.block({room, "Sky pass constants"});
@@ -184,11 +184,11 @@ class Graph {
         mine.constants = gpu.write(mine.block, list.constants, false);
         return changed;
     }
-    // Between two runs a draw can read all that they made. The first one of a frame comes before any such draw, also when it has
-    // no passes. The recorder has no open scope.
+    // Draws between two runs can read all results. The first run of a frame has to precede any such draw, even if it has no
+    // passes. The recorder must have no open scope.
     void run(Gpu& gpu, typename Gpu::Recorder& recorder, std::span<const detail::SkyPass> passes, const char* label) {
         using detail::SkyPass;
-        for (std::uint32_t id = 0; id < items.size(); ++id) { // Everything starts as zeros, also the levels that a later frame fills.
+        for (std::uint32_t id = 0; id < items.size(); ++id) { // All items are cleared first, including levels that only a later frame fills.
             auto& item = items[id];
             if (item.zeroed)
                 continue;
@@ -202,7 +202,7 @@ class Graph {
         auto& mine = views[current];
         auto before = SkyPass::COPY;
         for (const auto& pass : passes) {
-            // Tiles that one program writes in turns never touch each other. Another program waits for them.
+            // Consecutive tiles of one program are disjoint. Another program needs a barrier.
             const bool same = std::exchange(before, pass.program) == pass.program;
             if (pass.program >= programs.size()) {
                 transfer(gpu, recorder, mine, pass);
@@ -223,11 +223,12 @@ class Graph {
                 bound[count++] = source(gpu, use.id, use.level);
             });
             order(recorder);
-            // The passes of a frame differ, so each program has its own tables. It gets another one when it runs more often than ever.
+            // The passes of a frame vary, so each program has its own tables, and gets another one when it runs more often than
+            // before.
             auto& steps = mine.steps[pass.program];
             const auto step = mine.used[pass.program]++;
             if (step == steps.size()) {
-                rhi::LiveTables<Gpu> more; // There may be no room for it.
+                rhi::LiveTables<Gpu> more; // This allocation can fail.
                 more.create(gpu, 1, 1, slots[pass.program], 0);
                 steps.push_back(std::move(more));
             }
@@ -245,16 +246,16 @@ class Graph {
     struct Item {
         detail::SkyItem made;
         typename Gpu::Image image;
-        typename Gpu::Buffer buffer; // Instead of that one.
-        std::vector<rhi::State> states; // Of each level.
-        bool opened = false; // A buffer that this frame used.
-        bool zeroed = false; // By the first list with a run() after it was made, which can be one of a later frame.
+        typename Gpu::Buffer buffer; // Instead of `image`.
+        std::vector<rhi::State> states; // One per level.
+        bool opened = false; // A buffer that this frame has used.
+        bool zeroed = false; // Set by the first run() after its creation, which can be in a later frame.
     };
     struct View {
         typename Gpu::Block block;
         Source constants;
         std::uint64_t room = 0;
-        std::vector<std::vector<rhi::LiveTables<Gpu>>> steps; // Of each program, for its first pass of a frame, its second and so on.
+        std::vector<std::vector<rhi::LiveTables<Gpu>>> steps; // Per program, then per use of it within a frame.
         std::vector<std::uint32_t> used;
 
         void release() {
@@ -315,7 +316,7 @@ class Graph {
         } else
             recorder.copy(gpu.source(from.buffer), to.image, box);
     }
-    // Brings one level or all of them into a state. `waits`: a pass that wrote it before must be done.
+    // Transitions one level, or all of them. `waits`: also add a barrier after an earlier write.
     void enter(Item& item, std::uint32_t level, rhi::State to, bool waits) {
         const auto change = [&](rhi::State from, unsigned which) {
             if (from == to && !(waits && to == rhi::State::write))
@@ -350,7 +351,7 @@ class Graph {
     std::vector<std::vector<rhi::Slot>> slots;
     std::vector<typename Gpu::Kernel> kernels;
     std::vector<bool> made;
-    std::vector<Item> items;                             // After the ones that are given.
+    std::vector<Item> items;                             // The items after the given ones.
     std::vector<std::pair<std::uint32_t, Item>> replaced; // By this frame.
     std::vector<std::uint32_t> cleared;                   // By this frame, see Item::zeroed.
     std::vector<View> views;

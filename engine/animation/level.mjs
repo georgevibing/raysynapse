@@ -47,11 +47,9 @@ export const LEVEL_EXTENSION_FLAG = Object.freeze({ none: 0, required: 1 << 0, k
 export const LIGHT_TYPE = Object.freeze({ directional: 0, point: 1, spot: 2 });
 export const CAMERA_TYPE = Object.freeze({ perspective: 0, orthographic: 1 });
 export const PROPERTY_TYPE = Object.freeze({ flag: 0, number: 1, text: 2, numbers: 3 });
-// What the reader accepts. engine/stage/level.hpp holds the same numbers.
-export const LEVEL_LIMITS = Object.freeze({
-  name: 256, text: 4096, toolRevision: 128, models: 4096, packBytes: 1 << 30, lights: 65536, cameras: 4096,
-  textures: 65536, textureBytes: 512 << 20, modelTextures: 4096, nodes: 1 << 20, properties: 256, numbers: 16, localLights: 4096, extensions: 64, extensionBytes: 64 << 20,
-});
+// Point and spot lights, as many as the renderer stores (render::lights::MAX_LIGHTS). Only the length of the file limits
+// all other records. engine/stage/level.hpp has the same rules.
+export const LEVEL_LIMITS = Object.freeze({ localLights: 4096 });
 
 // A refusal that names what to fix. reason is one of: damaged, extension, skinned, spotCone,
 // light, missing, mesh, limit. The starter turns it into an RS-* problem code.
@@ -92,10 +90,14 @@ class Writer {
     b.writeDoubleLE(v);
     this.parts.push(b);
   }
-  string(s, limit, what) {
+  length(n, what) {
+    if (n > 0xffffffff) throw new LevelError('limit', `${what} takes ${n} bytes. A level file stores lengths in 32 bits, so it can take 4 GiB.`);
+    this.u32(n);
+  }
+  string(s, what) {
     const b = Buffer.from(s, 'utf8');
-    if (b.length > limit || s.includes('\0')) throw new LevelError('limit', `${what} "${s.slice(0, 40)}" is longer than ${limit} bytes or holds a NUL.`);
-    this.u32(b.length);
+    if (s.includes('\0')) throw new LevelError('limit', `${what} "${s.slice(0, 40)}" contains a NUL character.`);
+    this.length(b.length, what);
     this.parts.push(b);
   }
   finish() {
@@ -109,7 +111,7 @@ const f32 = (x) => Math.fround(x);
 // level: { name, models: [{ name, pack, textures }], textures: [...], lights: [...], cameras: [...], nodes: [...],
 //          extensions: [] }. Without textures every pack holds its own.
 export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatures = 0 } = {}) {
-  const L = LEVEL_LIMITS, w = new Writer();
+  const w = new Writer();
   const need = (ok, message) => {
     if (!ok) throw new LevelError('limit', message);
   };
@@ -119,37 +121,34 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
   w.u32(shared.length ? requiredFeatures | LEVEL_FEATURE.sharedTextures : requiredFeatures);
   w.u32(0);
   need(toolRevision.length >= 1, 'The tool revision is empty.');
-  w.string(toolRevision, L.toolRevision, 'The tool revision');
-  w.string(level.name ?? '', L.name, 'The level name');
-  need(level.models.length <= L.models, `A level holds at most ${L.models} models.`);
+  w.string(toolRevision, 'The tool revision');
+  w.string(level.name ?? '', 'The level name');
   w.u32(level.models.length);
   for (const model of level.models) {
-    w.string(model.name, L.name, 'The model name');
-    need(model.pack.length > 0 && model.pack.length <= L.packBytes, `The model ${model.name} is empty or larger than 1 GiB.`);
-    w.u32(model.pack.length);
+    w.string(model.name, 'The model name');
+    need(model.pack.length > 0, `The model ${model.name} is empty.`);
+    w.length(model.pack.length, `The model ${model.name}`);
     w.bytes(model.pack);
   }
   if (shared.length) {
-    need(shared.length <= L.textures, `A level holds at most ${L.textures} different textures.`);
     w.u32(shared.length);
     for (const t of shared) {
-      w.string(t.name, L.text, 'The texture name');
+      w.string(t.name, 'The texture name');
       const bytes = t.mips.reduce((sum, mip) => sum + mip.byteLength, 0);
-      need(bytes <= L.textureBytes, `The texture ${t.name} is larger than 512 MiB.`);
-      for (const value of [t.width, t.height, t.mips.length, t.format, bytes]) w.u32(value);
+      for (const value of [t.width, t.height, t.mips.length, t.format]) w.u32(value);
+      w.length(bytes, `The texture ${t.name}`);
       for (const mip of t.mips) w.bytes(mip);
     }
     for (const model of level.models) {
       const used = model.textures ?? [];
-      need(used.length <= L.modelTextures && used.every((i) => i >= 0 && i < shared.length), `The model ${model.name} uses a texture the level does not have.`);
+      need(used.every((i) => i >= 0 && i < shared.length), `The model ${model.name} uses a texture the level does not have.`);
       w.u32(used.length);
       for (const i of used) w.u32(i);
     }
   }
-  need(level.lights.length <= L.lights, `A level holds at most ${L.lights} lights.`);
   w.u32(level.lights.length);
   for (const light of level.lights) {
-    w.string(light.name, L.name, 'The light name');
+    w.string(light.name, 'The light name');
     w.u32(LIGHT_TYPE[light.type]);
     for (const c of light.colour) w.f32(c);
     w.f32(light.intensity);
@@ -157,17 +156,15 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
     w.f32(light.inner ?? 0);
     w.f32(light.outer ?? 0);
   }
-  need(level.cameras.length <= L.cameras, `A level holds at most ${L.cameras} cameras.`);
   w.u32(level.cameras.length);
   for (const camera of level.cameras) {
-    w.string(camera.name, L.name, 'The camera name');
+    w.string(camera.name, 'The camera name');
     w.u32(CAMERA_TYPE[camera.type]);
     for (const key of ['yfov', 'aspect', 'znear', 'zfar', 'xmag', 'ymag']) w.f32(camera[key] ?? 0);
   }
-  need(level.nodes.length <= L.nodes, `A level holds at most ${L.nodes} nodes.`);
   w.u32(level.nodes.length);
   for (const node of level.nodes) {
-    w.string(node.name, L.name, 'The node name');
+    w.string(node.name, 'The node name');
     w.i32(node.parent);
     for (const x of node.local) w.f32(x);
     for (const x of node.world) w.f32(x);
@@ -175,14 +172,13 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
     w.i32(node.light ?? -1);
     w.i32(node.camera ?? -1);
     const properties = node.properties ?? [];
-    need(properties.length <= L.properties, `The node ${node.name} has more than ${L.properties} custom properties.`);
     w.u32(properties.length);
     for (const p of properties) {
-      w.string(p.key, L.name, 'The property name');
+      w.string(p.key, 'The property name');
       w.u32(PROPERTY_TYPE[p.type]);
       if (p.type === 'flag') w.u32(p.value ? 1 : 0);
       else if (p.type === 'number') w.f64(p.value);
-      else if (p.type === 'text') w.string(p.value, L.text, `The text of ${p.key}`);
+      else if (p.type === 'text') w.string(p.value, `The text of ${p.key}`);
       else {
         w.u32(p.value.length);
         for (const x of p.value) w.f64(x);
@@ -195,7 +191,7 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
     w.bytes(Buffer.from(e.tag, 'ascii'));
     w.u32(e.version);
     w.u32(e.flags);
-    w.u32(e.payload.length);
+    w.length(e.payload.length, `The part ${e.tag}`);
     w.bytes(e.payload);
   }
   return w.finish();
@@ -204,7 +200,7 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
 // The JS twin of stage::readLevel, for tools and tests. Refuses what the C++ reader refuses.
 export function decodeLevel(input, sourceName = 'level') {
   const buf = Buffer.from(input.buffer ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : input);
-  const L = LEVEL_LIMITS, rebuild = 'Import the level from its .glb again.';
+  const rebuild = 'Import the level from its .glb again.';
   let p = 0;
   const fail = (what) => {
     throw new LevelError('damaged', `${sourceName}: ${what}. ${rebuild}`);
@@ -216,17 +212,18 @@ export function decodeLevel(input, sourceName = 'level') {
   const i32 = () => (need(4), (p += 4), buf.readInt32LE(p - 4));
   const g32 = () => (need(4), (p += 4), buf.readFloatLE(p - 4));
   const g64 = () => (need(8), (p += 8), buf.readDoubleLE(p - 8));
-  const count = (limit, what) => {
+  // The number of records that follow, each of at least `smallest` bytes.
+  const count = (smallest, what) => {
     const n = u32();
-    if (n > limit) fail(`${what} count ${n} is over ${limit}`);
+    if (n * smallest > buf.length - p) fail(`the level file is truncated or its ${what} count ${n} is damaged`);
     return n;
   };
-  const str = (limit, what) => {
-    const n = count(limit, what);
+  const str = (what) => {
+    const n = u32();
     need(n);
     const s = buf.toString('utf8', p, p + n);
     p += n;
-    if (s.includes('\0')) fail(`${what} holds a NUL`);
+    if (s.includes('\0')) fail(`${what} contains a NUL character`);
     return s;
   };
   need(8);
@@ -243,25 +240,23 @@ export function decodeLevel(input, sourceName = 'level') {
     throw new LevelError('damaged', `${sourceName}: level file v1 requires unsupported feature bits 0x${(requiredFeatures >>> 0).toString(16).padStart(8, '0')}. ${rebuild}`);
   const headerFlags = u32();
   if (headerFlags) fail(`it has unsupported headerFlags 0x${headerFlags.toString(16).padStart(8, '0')}`);
-  const toolRevision = str(L.toolRevision, 'the tool revision');
+  const toolRevision = str('the tool revision');
   if (!toolRevision) fail('the tool revision is empty');
-  const level = { magic, version, requiredFeatures, headerFlags, toolRevision, name: str(L.name, 'the level name'), models: [], lights: [], cameras: [], nodes: [], shots: [], skippedOptionalExtensions: 0 };
-  for (let i = 0, n = count(L.models, 'model'); i < n; ++i) {
-    const name = str(L.name, 'a model name'), length = count(L.packBytes, 'pack byte');
+  const level = { magic, version, requiredFeatures, headerFlags, toolRevision, name: str('the level name'), models: [], lights: [], cameras: [], nodes: [], shots: [], skippedOptionalExtensions: 0 };
+  for (let i = 0, n = count(9, 'model'); i < n; ++i) {
+    const name = str('a model name'), length = count(1, 'pack byte');
     if (!length) fail(`model ${name} is empty`);
-    need(length);
     level.models.push({ name, pack: buf.subarray(p, p + length) });
     p += length;
   }
   if (requiredFeatures & LEVEL_FEATURE.sharedTextures) {
     level.textures = [];
-    for (let i = 0, n = count(L.textures, 'texture'); i < n; ++i) {
-      const name = str(L.text, 'a texture name'), width = u32(), height = u32(), levels = u32(), format = u32();
-      const length = count(L.textureBytes, 'texture byte');
+    for (let i = 0, n = count(24, 'texture'); i < n; ++i) {
+      const name = str('a texture name'), width = u32(), height = u32(), levels = u32(), format = u32();
+      const length = count(1, 'texture byte');
       const known = Object.values(FORMAT).includes(format) && width >= 1 && height >= 1 && width <= 16384 && height <= 16384 &&
         levels >= 1 && levels <= Math.floor(Math.log2(Math.max(width, height))) + 1 && (format < 3 || (width % 4 === 0 && height % 4 === 0));
-      if (!known || length !== formatByteSize(format, width, height, levels)) fail(`the texture ${name} has a size, format or byte count a texture cannot have`);
-      need(length);
+      if (!known || length !== formatByteSize(format, width, height, levels)) fail(`the texture ${name} has an invalid size, format or byte count (${width}x${height}, ${levels} levels, format ${format}, ${length} bytes)`);
       const mips = [];
       for (let k = 0; k < levels; ++k) {
         const size = formatByteSize(format, Math.max(1, width >> k), Math.max(1, height >> k), 1);
@@ -271,36 +266,36 @@ export function decodeLevel(input, sourceName = 'level') {
       level.textures.push({ name, width, height, format, mips });
     }
     for (const model of level.models)
-      model.textures = Array.from({ length: count(L.modelTextures, 'model texture') }, () => {
+      model.textures = Array.from({ length: count(4, 'model texture') }, () => {
         const i = u32();
-        if (i >= level.textures.length) fail(`the model ${model.name} uses texture ${i}, which the level does not have`);
+        if (i >= level.textures.length) fail(`the model ${model.name} uses texture ${i}, but the level has ${level.textures.length}, numbered from 0`);
         return i;
       });
   }
   const types = (table) => Object.fromEntries(Object.entries(table).map(([k, v]) => [v, k]));
   const lightTypes = types(LIGHT_TYPE), cameraTypes = types(CAMERA_TYPE), propertyTypes = types(PROPERTY_TYPE);
-  for (let i = 0, n = count(L.lights, 'light'); i < n; ++i) {
-    const name = str(L.name, 'a light name'), type = lightTypes[u32()];
+  for (let i = 0, n = count(36, 'light'); i < n; ++i) {
+    const name = str('a light name'), type = lightTypes[u32()];
     if (!type) fail(`light ${name} has an unknown type`);
     level.lights.push({ name, type, colour: [g32(), g32(), g32()], intensity: g32(), range: g32(), inner: g32(), outer: g32() });
   }
-  for (let i = 0, n = count(L.cameras, 'camera'); i < n; ++i) {
-    const name = str(L.name, 'a camera name'), type = cameraTypes[u32()];
+  for (let i = 0, n = count(32, 'camera'); i < n; ++i) {
+    const name = str('a camera name'), type = cameraTypes[u32()];
     if (!type) fail(`camera ${name} has an unknown type`);
     level.cameras.push({ name, type, yfov: g32(), aspect: g32(), znear: g32(), zfar: g32(), xmag: g32(), ymag: g32() });
   }
-  for (let i = 0, n = count(L.nodes, 'node'); i < n; ++i) {
-    const name = str(L.name, 'a node name'), parent = i32();
+  for (let i = 0, n = count(152, 'node'); i < n; ++i) {
+    const name = str('a node name'), parent = i32();
     if (parent < -1 || parent >= i) fail(`node ${name} has a parent that does not come before it`);
     const local = Array.from({ length: 16 }, g32), world = Array.from({ length: 16 }, g32);
     const ref = (table, what) => {
       const v = i32();
-      if (v < -1 || v >= table.length) fail(`node ${name} uses ${what} ${v}, which the level does not have`);
+      if (v < -1 || v >= table.length) fail(`node ${name} uses ${what} ${v}, but the level has ${table.length}, numbered from 0`);
       return v;
     };
     const node = { name, parent, local, world, model: ref(level.models, 'model'), light: ref(level.lights, 'light'), camera: ref(level.cameras, 'camera'), properties: [] };
-    for (let k = 0, m2 = count(L.properties, 'property'); k < m2; ++k) {
-      const key = str(L.name, 'a property name'), type = propertyTypes[u32()];
+    for (let k = 0, m2 = count(12, 'property'); k < m2; ++k) {
+      const key = str('a property name'), type = propertyTypes[u32()];
       if (!key) fail(`node ${name} has a property without a name`);
       if (!type) fail(`property ${key} of node ${name} has an unknown type`);
       let value;
@@ -309,25 +304,24 @@ export function decodeLevel(input, sourceName = 'level') {
         if (v > 1) fail(`property ${key} of node ${name} is not 0 or 1`);
         value = v === 1;
       } else if (type === 'number') value = g64();
-      else if (type === 'text') value = str(L.text, `the text of ${key}`);
+      else if (type === 'text') value = str(`the text of ${key}`);
       else {
-        const c = count(L.numbers, `numbers of ${key}`);
-        if (!c) fail(`property ${key} of node ${name} holds no numbers`);
+        const c = count(8, 'property number');
+        if (!c) fail(`property ${key} of node ${name} is an empty array`);
         value = Array.from({ length: c }, g64);
       }
       node.properties.push({ key, type, value });
     }
     level.nodes.push(node);
   }
-  for (let i = 0, n = count(L.extensions, 'extension'); i < n; ++i) {
+  for (let i = 0, n = count(16, 'extension'); i < n; ++i) {
     need(16);
     const tag = buf.toString('latin1', p, p + 4);
     p += 4;
     if (!/^[\x21-\x7e]{4}$/.test(tag)) fail('an extension tag is invalid');
-    const v = u32(), flags = u32(), length = count(L.extensionBytes, 'extension byte');
+    const v = u32(), flags = u32(), length = count(1, 'extension byte');
     if (!v) fail(`extension '${tag}' has invalid chunk version 0`);
     if (flags & ~LEVEL_EXTENSION_FLAG.knownMask) fail(`extension '${tag}' has unsupported extension flags 0x${flags.toString(16).padStart(8, '0')}`);
-    need(length);
     if (tag === MIPS_TAG && v === MIPS_VERSION) { // Images that stream. Here they have their last levels.
       (level.extensions ??= []).push({ tag, version: v, flags, payload: buf.subarray(p, p += length) });
       continue;
@@ -355,23 +349,20 @@ export function readProperties(extras, prefix = '', depth = 0) {
   if (!extras || typeof extras !== 'object' || Array.isArray(extras)) return { kept, skipped };
   for (const [name, value] of Object.entries(extras)) {
     const key = prefix + name;
-    if (!name || Buffer.byteLength(key) > LEVEL_LIMITS.name || key.includes('\0')) skipped.push({ key, why: 'its name is empty or too long' });
+    if (!name || key.includes('\0')) skipped.push({ key, why: 'its name is empty or contains a NUL character' });
     else if (typeof value === 'boolean') kept.push({ key, type: 'flag', value });
     else if (finite(value)) kept.push({ key, type: 'number', value });
     else if (typeof value === 'string') {
-      if (Buffer.byteLength(value) > LEVEL_LIMITS.text || value.includes('\0')) skipped.push({ key, why: `text holds up to ${LEVEL_LIMITS.text} bytes` });
+      if (value.includes('\0')) skipped.push({ key, why: 'its text contains a NUL character' });
       else kept.push({ key, type: 'text', value });
     } else if (Array.isArray(value)) {
-      if (value.length >= 1 && value.length <= LEVEL_LIMITS.numbers && value.every(finite)) kept.push({ key, type: 'numbers', value: [...value] });
-      else skipped.push({ key, why: `a list holds 1 to ${LEVEL_LIMITS.numbers} numbers` });
+      if (value.length && value.every(finite)) kept.push({ key, type: 'numbers', value: [...value] });
+      else skipped.push({ key, why: 'a list holds one or more finite numbers' });
     } else if (value && typeof value === 'object' && depth < 4) {
       const inner = readProperties(value, key + '.', depth + 1);
       kept.push(...inner.kept);
       skipped.push(...inner.skipped);
     } else skipped.push({ key, why: value === null ? 'it has no value' : 'groups nest at most four deep' });
-  }
-  if (kept.length > LEVEL_LIMITS.properties) {
-    for (const p of kept.splice(LEVEL_LIMITS.properties)) skipped.push({ key: p.key, why: `a node keeps at most ${LEVEL_LIMITS.properties} properties` });
   }
   return { kept, skipped };
 }
@@ -425,7 +416,7 @@ export function checkLevelJson(json, name) {
       ? p && finite(p.yfov) && p.yfov > 0 && p.yfov < Math.PI && finite(p.znear) && p.znear > 0 && (p.zfar === undefined || (finite(p.zfar) && p.zfar > p.znear)) && (p.aspectRatio === undefined || (finite(p.aspectRatio) && p.aspectRatio > 0))
       : camera.type === 'orthographic' && o && finite(o.xmag) && o.xmag !== 0 && finite(o.ymag) && o.ymag !== 0 && finite(o.znear) && o.znear >= 0 && finite(o.zfar) && o.zfar > o.znear;
     if (!ok)
-      throw new LevelError('missing', `${name}: ${what} has a lens or clip planes a camera cannot use.`, 'Set a focal length and clip distances above 0 on the camera in Blender.');
+      throw new LevelError('missing', `${name}: ${what} has an invalid lens or clip planes.`, 'Set a focal length and clip distances above 0 on the camera in Blender.');
   }
 }
 
@@ -468,7 +459,7 @@ async function convertLevel(input, output, options) {
     io.registerDependencies({ 'draco3d.decoder': await draco.createDecoderModule() });
   }
   const doc = await io.read(input);
-  doc.setLogger(new Logger(Logger.Verbosity.ERROR)); // Pruning each model's copy is not news.
+  doc.setLogger(new Logger(Logger.Verbosity.ERROR)); // Hides the messages about pruning the copy for each model.
   const root = doc.getRoot(), scene = root.getDefaultScene() ?? root.listScenes()[0];
   const notes = [];
   if (root.listScenes().length > 1) notes.push(`Only the scene "${scene?.getName() || 'Scene'}" is imported. The file has ${root.listScenes().length} scenes.`);
@@ -582,7 +573,7 @@ async function convertLevel(input, output, options) {
     const name = node.getName() || `Node${i}`;
     const world = node.getWorldMatrix(), local = node.getMatrix();
     if (![...world, ...local].every(finite) || Math.abs(determinant(world)) < 1e-30)
-      throw new LevelError('damaged', `${shown}: "${name}" has a transform that is not finite or squashes it flat.`, 'In Blender select it, check its scale is not 0 and apply its transforms.');
+      throw new LevelError('damaged', `${shown}: "${name}" has a transform that is not finite or has zero scale on an axis.`, 'In Blender select it, check its scale is not 0 and apply its transforms.');
     const model = node.getMesh() ? models.findIndex((m) => m.mesh === node.getMesh()) : -1;
     if (model >= 0) {
       ++models[model].placements;

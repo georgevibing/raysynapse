@@ -4,6 +4,7 @@
 #include "geometry.hpp"
 #include "upscale-part.hpp"
 #include "../debug-draw.hpp"
+#include "../hud.hpp"
 #include <functional>
 #include <optional>
 
@@ -47,7 +48,7 @@ class TransportPasses {
     [[nodiscard]] uint64_t detailShare(unsigned slot) const noexcept; // One buffer, reserved in the group budget.
     // Waits for the queue. A target that does not get `perField` bytes for each buffer tries the compact pair.
     void makeDetail(unsigned slot, uint64_t perField);
-    [[nodiscard]] uint64_t stockBytes(unsigned slot) const noexcept; // Both stock pictures and the pair, also a reserved one.
+    [[nodiscard]] uint64_t stockBytes(unsigned slot) const noexcept; // Stock images and the history pair, including a reserved one.
     [[nodiscard]] bool supportsUpscale() const noexcept;
     // Waits for the queue when something changes. Without a tier the view gets the spatial filter alone.
     passes::upscale::Status prepareUpscale(unsigned slot, upscaling::Extent render, upscaling::Extent displaySize,
@@ -59,8 +60,9 @@ class TransportPasses {
     [[nodiscard]] std::pair<std::uint64_t, bool> shownHistory() const noexcept; // Its bytes, and whether it holds more than the picture.
     void chargeViewStorage(RasterStorage&) const noexcept;
     [[nodiscard]] std::uint64_t extraTargetBytes(unsigned index) const noexcept;
-    [[nodiscard]] std::uint64_t pendingViewBytes(unsigned slot) const noexcept;
+    [[nodiscard]] std::optional<detail::GpuMemory> card() const; // With the optional parts of all views.
     [[nodiscard]] bool mirrorAvailable(unsigned target) const noexcept;
+    void returnMirror(unsigned target); // Call once per frame for a view that needs its mirrored camera and has none.
     float beginExposure(unsigned view, float gain, bool cut, const Effects&);
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned view) const;
     [[nodiscard]] LightPointState points() const;

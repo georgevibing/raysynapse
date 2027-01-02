@@ -11,7 +11,7 @@ namespace host {
 // docs/hdr-display.md and docs/exposure.md in the RaySynapse repository.
 struct OutputSwitch {
     bool hdr = true, automatic = true;
-    float seconds = 0, note = 0; // note: seconds left to show what changed.
+    float seconds = 0, note = 0; // note: remaining seconds of the status message.
     const engine::gpu::Pipeline* configured = nullptr; // The renderer with the current request.
 
     void update(const Input& input, float elapsed) {
@@ -28,13 +28,13 @@ struct OutputSwitch {
                 .compensation = compensation,
                 .seconds = seconds};
     }
-    // A new renderer after a shader save needs the request again.
+    // Repeats the request on a renderer that was recreated after a shader save.
     void apply(engine::gpu::Pipeline& pipeline) {
         if (configured != &pipeline)
             pipeline.setOutput({.hdr = hdr ? engine::gpu::Hdr::available : engine::gpu::Hdr::off});
         configured = &pipeline;
     }
-    // Shown for a moment after 5 or 6.
+    // Status message, shown briefly after key 5 or 6.
     std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const {
         if (note <= 0)
             return {};
@@ -84,9 +84,8 @@ class Overlay {
     std::vector<ExtraSprite> extraSprites;
     const engine::input::Actions* actions = nullptr;
 
-    // "{copy} copy" becomes "Space copy", or "A copy" for a player with a gamepad. The names are those of the
-    // game's actions, then of host::Key. Two spaces part the hints, and one for an action that this game does not
-    // have is left out.
+    // "{copy} copy" becomes "Space copy", or "A copy" with a gamepad. Names resolve to the actions of the game first,
+    // then to host::Key. Two spaces separate the hints; a hint for an unknown action is omitted.
     std::u8string named(std::u8string_view words) const {
         std::u8string out;
         while (!words.empty()) {
@@ -120,7 +119,7 @@ class Overlay {
         : font(fonts.add(readFile(content / "fonts/NotoSans.ttf"))) {
         fonts.fallback(font, fonts.add(readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
-    // Lines of game.json can name these in braces.
+    // The actions whose names game.json text can use in braces.
     void prompts(const engine::input::Actions& of) { actions = &of; }
     // Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
     void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1)) {
@@ -156,7 +155,7 @@ class Overlay {
         const auto write = [&](std::u8string_view words, vec2 at, float size, vec4 colour = vec4(1)) {
             const text::Style style{.size = size * unit, .width = float(width) - 2 * at.x * unit};
             if (style.size < 4 || style.width <= 0)
-                return; // Too small to read.
+                return; // Too small to be legible.
             if (report.active)
                 report.lines.emplace_back(reinterpret_cast<const char*>(words.data()), words.size());
             text::draw(target, fonts, font, words, (at + vec2(0, 2)) * unit, style, {0, 0, 0, .5f});
@@ -171,7 +170,7 @@ class Overlay {
         if (motionFilter)
             write(preset == Preset::low ? u8"4  History guard (bloom off)" : u8"4  Coverage bloom + history guard",
                   {32, 142}, 18);
-        if (!output.empty()) // What 5 and 6 changed.
+        if (!output.empty()) // Result of key 5 or 6.
             write(std::u8string(output.begin(), output.end()), {32, 166}, 18);
         for (const auto& extra : extraText)
             write(extra.words, extra.at, extra.size, extra.colour);
@@ -179,7 +178,7 @@ class Overlay {
             const auto reason = animation.message();
             write(std::u8string(reason.begin(), reason.end()), {34, errorY}, 18, {1, .82f, .3f, 1});
         }
-        if (!problem.empty()) // ./dev could not use the last save. The game runs on with what it had.
+        if (!problem.empty()) // ./dev could not apply the last save. The previous state keeps running.
             write(std::u8string(problem.begin(), problem.end()), {34, problemY}, 18, {1, .82f, .3f, 1});
         extraText.clear();
         extraRects.clear();

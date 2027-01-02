@@ -67,7 +67,7 @@ export async function checkPanels(parse) {
     control.data.set([255, 255, 255, 255, 0, 0, 0, 255, 128, 128, 128, 255, 255, 5, 0, 255]);
     writeFileSync(png, PNG.sync.write(control));
 
-    // The same artwork on one textured quad used to become uniformly bright.
+    // The same artwork as an emissive texture on one quad becomes uniformly bright. The report has to say so.
     const io = new NodeIO();
     const solid = { width: 1, height: 1, data: Uint8Array.of(255, 255, 255, 255) };
     const source = await io.readBinary((await makePanel(solid)).bytes);

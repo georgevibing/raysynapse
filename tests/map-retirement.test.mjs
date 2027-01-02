@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The browser's ledger of live material maps, on a device that this file plays.
+// Tests the memory accounting of live material maps in the browser, with a mock device.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
@@ -25,7 +25,7 @@ function play() {
       assert.equal(maps.reserve(id, bytes), 1);
       maps.commit(id, true);
     },
-    // Everything that the queue has is done.
+    // Completes all submitted work.
     async done() {
       for (const done of waiting.splice(0)) done();
       await new Promise(setImmediate);
@@ -43,11 +43,12 @@ test('a frame that is given up leaves its maps to the next one and stops nobody'
   edit(one, MiB);
   assert.equal(maps.begin(one), 1);
   assert.equal(scopes.length, 3);
-  maps.finish(one, false); // Something threw before the queue had the frame.
+  maps.finish(one, false); // An error occurred before the frame was submitted.
   await done();
   assert.equal(scopes.length, 0);
   assert(maps.valid(one) && maps.valid(other) && maps.available(), maps.report().error);
   assert.equal(maps.report().used, 3 * MiB);
+  assert.equal(maps.room(), 509 * MiB, 'A refusal can name what is left of 512 MiB');
 
   assert.equal(maps.begin(one), 1, 'The next frame takes the same maps');
   assert.equal(scopes.length, 3);
@@ -71,7 +72,7 @@ test('an edit after a frame that was given up waits for the queue, which can sti
   assert.equal(maps.report().used, 3 * MiB);
   await done();
   assert.equal(maps.report().used, 2 * MiB);
-  edit(one, 4 * MiB); // No frame has begun those of before.
+  edit(one, 4 * MiB); // No frame has used the previous maps.
   assert.equal(maps.report().used, 4 * MiB);
 
   assert.equal(maps.begin(one), 1);

@@ -1,6 +1,6 @@
-// How far the solid scene lies along the view, in metres, for behind.slang. The depth of the camera pass cannot
-// be read while the surfaces that ask for it draw. Two halves keep about 22 bits: the red one is rounded and the
-// green one holds the rest. At 4 samples the farthest surface counts, because the one in front has its own pixels.
+// Distance of the opaque scene along the view, in metres, for behind.slang. The depth target of the camera pass cannot
+// be read while the surfaces that need it are drawn. Two halves keep about 22 bits: red holds the rounded value and
+// green the remainder. At 4 samples the farthest surface counts, because the nearer one covers pixels of its own.
 #include "types.slang"
 #include "constants.slang"
 #ifdef MULTISAMPLED
@@ -34,7 +34,7 @@ float4 psBehind(float4 position : SV_Position) : SV_Target0 {
     #define AWAY(v) (parallel ? ((v)-a)/b : b/((v)-a))
     bool empty=falls ? last<=0. : last>=1.;
     float far=empty ? 65504. : clamp(AWAY(last),0.,65504.);
-    // The samples of one surface lie evenly around the middle of the pixel. Those of two do not mix.
+    // The samples of one surface are averaged. Samples of two surfaces are not.
     if(!empty && far-AWAY(first)<.02*far) far=AWAY(value);
     float whole=halfPart(far).x;
     return float4(whole,far-whole,0.,1.);

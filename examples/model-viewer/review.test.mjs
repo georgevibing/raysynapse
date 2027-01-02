@@ -342,7 +342,7 @@ test('timing grading enforces 3 warmed alternating 360-frame trials, budgets, p9
   assert.equal(gpuP95Fail.invalidInput, false);
   assert(gpuP95Fail.failures.some((f) => f.code === 'GPU_P95_OVER_BUDGET'));
 
-  // GPU p99 spike overrun (>= 20 ms) while p95 stays comfortably below 16.67 ms!
+  // GPU p99 spike overrun (>= 20 ms) while p95 stays comfortably below 16.67 ms.
   const p99Spike = makeGoodTiming({ gpuBase: 11.0 });
   // 4 frames out of 360 at 20.0 ms pushes nearest-rank p99 (357th of 360) to exactly 20.0 ms (violates < 20).
   for (let i = 0; i < 4; ++i) p99Spike.trials[1].gpuMs[i] = 20.0;
@@ -367,7 +367,7 @@ test('timing grading enforces 3 warmed alternating 360-frame trials, budgets, p9
   assert.equal(memFail.ok, false);
   assert(memFail.failures.some((f) => f.code === 'GPU_BYTES_OVER_BUDGET'));
 
-  // Missing GPU samples must NOT be inferred from CPU
+  // Missing GPU samples must not be inferred from CPU
   const missingGpu = makeGoodTiming();
   delete missingGpu.trials[0].gpuMs;
   const missingGpuRes = gradeTiming(missingGpu);

@@ -5,13 +5,13 @@
 
 namespace engine::gpu::passes::sky {
 
-// Where the light that an open sky gives to surfaces has the one from everywhere: in the unit of the scene, plain and for fog.
+// Byte offsets of the ambient light in the sky lighting buffer, in the unit of the scene: unscaled, and scaled for fog.
 namespace shares {
 inline constexpr unsigned everywhere = 64, fog = 80;
 }
 
-// What the open sky takes from a finished view. `frame` holds the depth direction that draws, since the clouds
-// compare themselves with that depth. `size` is the drawn part of the picture in pixels.
+// Inputs of the open sky from a prepared view. `frame` holds the depth direction, because clouds are tested against that
+// depth. `size`: the drawn part of the image in pixels.
 // The settings are template arguments because a pass does not include the pipeline.
 template<class Constants, class Lighting, class Effects>
 [[nodiscard]] detail::SkyWork::Inputs inputs(const Constants& frame, const Lighting& light, const Effects& effects,
@@ -22,15 +22,15 @@ template<class Constants, class Lighting, class Effects>
             .held = detail::rainInAir(effects.openSky, effects.weather), .many = samples == 4};
 }
 
-// The atlas holds light times a scale of its own, see SkyWork::stored. Surfaces read it with this one.
+// Factor for reading the atlas, whose light is stored with its own scale. See SkyWork::stored.
 template<class Effects>
 [[nodiscard]] float atlasScale(const Effects& effects, float stored) { return effects.environmentScale / stored; }
 
 struct Sources {
     bool opened = false, panorama = false; // Effects::openSky draws, Quality::environment is ready.
-    bool atmosphere = false, fsr = false;  // Only FSR needs the plain atmosphere drawn, for its motion.
+    bool atmosphere = false, fsr = false;  // Only FSR needs the plain atmosphere as a draw, for its motion vectors.
 };
-// Whether a view draws a sky behind its surfaces. A picture at infinity has no parallel projection.
+// Whether a view draws a sky behind its surfaces. Not for an environment map in parallel projection.
 template<class Effects>
 [[nodiscard]] bool pictured(const Sources& from, const render::Perspective& camera, const Effects& effects) {
     using Measurement = decltype(effects.measurement);

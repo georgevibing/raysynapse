@@ -7,15 +7,15 @@
 
 namespace engine::gpu::d3d12 {
 
-// passes::scene::DrawsPages. The frame sets the size of a layer and turns all of them to depth before the step, and back
-// after it. `Holes` is that of the step, and `Pick` collects the clusters of a turn.
+// passes::scene::DrawsPages. The frame sets the viewport of a layer and transitions all layers to DEPTH_WRITE before the
+// step, and back after it. `Holes` is the type of the step, and `Pick` selects the clusters of a turn.
 template<class Places, class Looks, class Surfaces, class Holes, class Pick>
 class PageView : public SceneView<Places, Looks, Surfaces> {
   public:
     using View = SceneView<Places, Looks, Surfaces>;
     struct Pool {
-        ID3D12Resource *active, *still; // What the second one holds waits to be copied from. It can be missing.
-        std::vector<D3D12_RESOURCE_BARRIER>& barriers; // Memory, kept from frame to frame.
+        ID3D12Resource *active, *still; // `still` rests in COPY_SOURCE and can be null.
+        std::vector<D3D12_RESOURCE_BARRIER>& barriers; // Scratch storage, reused between frames.
     };
 
     PageView(const typename View::Frame& frame, const passes::SceneDraws& draws, const Pool& images, Places at, Looks of, Surfaces fill, Holes cut, Pick some)

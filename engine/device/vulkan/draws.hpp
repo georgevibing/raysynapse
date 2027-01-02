@@ -8,27 +8,27 @@
 
 namespace engine::gpu::vk {
 
-// The buffers that the draws of a view read. Only what a view uses has to be there.
+// Buffers that the draws of a view read. Members that a view does not use can stay empty.
 struct DrawSources {
-    VkBuffer triangles{}; // Geometry::bindMesh left these bound.
-    // passes::visibility::HiddenObjects. Without a test of its own a view keeps the numbers that are bound.
+    VkBuffer triangles{}; // Bound by Geometry::bindMesh.
+    // From passes::visibility::HiddenObjects. Without an occlusion test the view keeps the bound object indices.
     VkBuffer numbers{}, expected{}, counted{}, tested{};
-    VkDeviceSize listed = 0; // Where the expected ones of this frame start.
+    VkDeviceSize listed = 0; // Offset of the predicted list of this frame.
     // ClusterPass.
     VkBuffer collected{}, gathered{};
     VkDescriptorSet corners{};
-    // JoinedDraws. Without memory each draw is a call of its own.
+    // From JoinedDraws. Without memory each draw is a separate call.
     VkBuffer joined{};
     rhi::DrawMemory<VkDrawIndexedIndirectCommand>* room = nullptr;
     uint32_t most = 1; // VkPhysicalDeviceLimits::maxDrawIndirectCount.
 };
 
-// rhi::DrawRecorder. Draws that follow each other can go in one call. A worker thread can have one for its own command buffer.
-// A test counts the calls with a device of its own.
+// rhi::DrawRecorder. Consecutive draws can merge into one indirect call. A worker thread can use its own for a separate
+// command buffer. The template parameter allows a test double that counts calls.
 template<class Device = Context>
 class SceneRecorder {
   public:
-    enum class DepthWrite : std::uint8_t { fixed, off, on }; // Some programs leave it to the command buffer.
+    enum class DepthWrite : std::uint8_t { fixed, off, on }; // `fixed`: part of the pipeline. Otherwise dynamic state.
     struct Program {
         VkPipeline pipeline{};
         VkPipelineLayout layout{};
@@ -36,19 +36,20 @@ class SceneRecorder {
     };
     struct Table {
         VkDescriptorSet scene{}, maps{}, more{}; // Sets 0 to 2.
-        VkPipelineLayout moreLayout{};           // Of set 2, where it is not that of the program.
+        VkPipelineLayout moreLayout{};           // For set 2, if it differs from the layout of the program.
     };
 
     SceneRecorder(const Device& device, VkCommandBuffer commands, const DrawSources& sources)
         : context(device), cmd(commands), from(sources), held(sources.room) {}
-    SceneRecorder(const Device&, VkCommandBuffer, const DrawSources&&) = delete; // They have to stay.
+    SceneRecorder(const Device&, VkCommandBuffer, const DrawSources&&) = delete; // The sources must outlive the recorder.
 
     bool program(const Program& next) {
         if (!next.pipeline)
             return false;
         flush();
         layout = next.layout;
-        // One pipeline serves both answers, and a program that fixes its own takes the last one away.
+        // One pipeline serves both dynamic states. Binding a pipeline with fixed depth write invalidates the dynamic
+        // state.
         const bool changed = bound.bindPipeline(cmd, next.pipeline);
         const bool other = std::exchange(writes, next.writes) != next.writes;
         if ((changed || other) && next.writes != DepthWrite::fixed)
@@ -64,7 +65,7 @@ class SceneRecorder {
     void draw(const rhi::SceneDraw& draw, rhi::Numbers of) {
         const bool listed = of == rhi::Numbers::expected;
         if (listed)
-            flush(); // Each of these binds its own place in the list.
+            flush(); // Each of these binds its own offset in the list.
         triangles(false);
         if (from.numbers)
             numbers(listed ? from.expected : from.numbers, listed ? from.listed + 4ull * draw.base : 0);
@@ -73,8 +74,8 @@ class SceneRecorder {
         flush();
         direct(draw, listed ? 0 : draw.base);
     }
-    // The numbers start at the bound byte, because not every device lets an indirect draw name its first copy. Without numbers
-    // the device does.
+    // Bind the object indices at their offset, because firstInstance in an indirect draw requires
+    // drawIndirectFirstInstance. Without object indices the device supports that feature.
     void counted(unsigned command, rhi::ByteRange places) {
         flush();
         triangles(false);
@@ -105,7 +106,7 @@ class SceneRecorder {
         if (std::exchange(collects, collected) == collected)
             return;
         vkCmdBindIndexBuffer(cmd, collected ? from.collected : from.triangles, 0, VK_INDEX_TYPE_UINT32);
-        corners = VK_NULL_HANDLE; // Other programs can take the place of set 3.
+        corners = VK_NULL_HANDLE; // Another program can replace set 3.
     }
     void direct(const rhi::SceneDraw& draw, uint32_t base) {
         vkCmdDrawIndexed(cmd, draw.indexCount, draw.copies, draw.firstIndex, 0, base);

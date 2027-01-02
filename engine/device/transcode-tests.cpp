@@ -77,7 +77,8 @@ int main() {
     disk.bytes.resize(16);
     rejectsContaining([&] { (void)resolveTexture(disk, {}, "upload"); }, "upload", "deferred",
                       "Reject two owners of the same pixels");
-    // Representative non-solid multi-mode UASTC 4x4 blocks (modes 12, 19, 27, 28, 31) for m4 throughput check.
+    // Representative non-solid multi-mode UASTC 4x4 blocks (modes 12, 19, 27, 28, 31) for the throughput
+    // check.
     constexpr std::array<std::array<std::uint8_t, 16>, 16> variedBlocks{{
         {60, 137, 91, 170, 0, 2, 138, 88, 200, 229, 93, 110, 229, 246, 110, 127},
         {60, 137, 123, 176, 224, 139, 170, 90, 200, 213, 92, 110, 229, 246, 110, 127},
@@ -135,7 +136,7 @@ int main() {
         check(rAstc.transcoded && rAstc.texture().format == Format::astc4x4 && rAstc.texture().bytes.size() == 48,
               "UASTC linear -> ASTC 4x4");
 
-        // ETC2 only -> falls back to uncompressed RGBA8 because 4 bpp ETC2 misses quality bar on mipmaps (I2)
+        // ETC2 only -> falls back to uncompressed RGBA8 because 4 bpp ETC2 misses quality bar on mipmaps
         const auto rEtc = resolveTexture(uastcLinear, {.etc2 = true}, "test");
         check(rEtc.transcoded && rEtc.texture().format == Format::rgba8 && rEtc.texture().bytes.size() == 84,
               "UASTC ETC2-only -> RGBA8 quality fallback");
@@ -159,7 +160,7 @@ int main() {
                   rForced.texture().bytes[2] == 50 && rForced.texture().bytes[3] == 255,
               "UASTC solid color unpacked accurately");
 
-        // Off-thread prepareSceneTextures (I3): pre-transcoded scene uploads with transcoded == false.
+        // Off-thread prepareSceneTextures: pre-transcoded scene uploads with transcoded == false.
         Scene scene;
         scene.textures.push_back(uastcSrgb);
         scene.textures.push_back(uastcLinear);
@@ -176,9 +177,8 @@ int main() {
               "compressionSupport follows the configuration");
 #endif
 
-        // Security fix: measureResolvedMapSet charges resolved padded GPU bytes (not UASTC source bytes).
-        // 30 MiB of UASTC (three 4096x2048 UASTC textures = 3 x 8 MiB = 24 MiB source, each 32 MiB RGBA8 = 96 MiB,
-        // so four 4096x2048 UASTC textures = 32 MiB source < 96 MiB limit, but 4 x 32 MiB = 128 MiB RGBA8 > 96 MiB!).
+        // measureResolvedMapSet charges resolved padded GPU bytes, not UASTC source bytes. Four 4096x2048 UASTC
+        // textures have 32 MiB of source, 32 MiB as BC7 and 4 x 32 MiB = 128 MiB as RGBA8.
         constexpr std::uint32_t bigW = 4096, bigH = 2048;
         const auto bigUastcBytes = static_cast<std::size_t>(textureByteSize(Format::uastcsrgb, bigW, bigH, 1));
         std::vector<Texture> bigMaps(4);
@@ -192,27 +192,25 @@ int main() {
             {3, engine::gpu::Channel::albedo, &bigMaps[3]},
         }};
         const MapSet bigPlan(4, overrides);
-        // On a BC device, 4 x 8 MiB = 32 MiB fits easily under the 96 MiB MapSet::limit.
         const auto bcResolved = measureResolvedMapSet(bigPlan, {.bc = true}, "WebGPU setMaterialMaps");
         check(bcResolved == 4ull * 8ull * 1024ull * 1024ull, "Resolved BC7 MapSet charges 32 MiB");
-        // On an uncompressed fallback device, 4 x 32 MiB = 128 MiB exceeds the 96 MiB MapSet::limit!
-        rejectsContaining([&] { (void)measureResolvedMapSet(bigPlan, {}, "WebGPU setMaterialMaps"); },
-                          "WebGPU setMaterialMaps", "4 image(s)", "Uncompressed UASTC MapSet over 96 MiB is rejected with image count");
+        check(measureResolvedMapSet(bigPlan, {}, "WebGPU setMaterialMaps") == 128ull << 20,
+              "A device without compression charges the uncompressed size");
 
-        // Measure steady-state single-threaded 1 MP (1024x1024) UASTC transcode throughput on varied multi-mode blocks (m4).
+        // Measure steady-state single-threaded 1 MP (1024x1024) UASTC transcode throughput on varied multi-mode blocks.
         Texture oneMp{"1mp", 1024, 1024, 1, Format::uastcsrgb, std::vector<std::uint8_t>(1024 * 1024, 0)};
         for (size_t i = 0, b = 0; i < oneMp.bytes.size(); i += 16, ++b) {
             const auto& blk = variedBlocks[b % variedBlocks.size()];
             std::copy(blk.begin(), blk.end(), oneMp.bytes.begin() + i);
         }
-        // Ahead of an upload: the same blocks as one after the other, whatever the order and the room.
+        // TexturesAhead: the same blocks as sequential transcoding, for any order and any byte limit.
         std::vector<Texture> many;
         for (std::uint32_t i = 0; i < 40; ++i) {
             const std::uint32_t side = 4u << (i % 7);
             Texture t{"many_" + std::to_string(i), side, side, 1, i % 3 ? Format::uastc : Format::uastcsrgb, std::vector<std::uint8_t>(side * side)};
             for (size_t at = 0, b = i; at < t.bytes.size(); at += 16, ++b)
                 std::ranges::copy(variedBlocks[b % variedBlocks.size()], t.bytes.begin() + at);
-            if (i % 5 == 4) // Between them some that need nothing.
+            if (i % 5 == 4) // Some textures in between need no transcoding.
                 t = {"plain_" + std::to_string(i), 4, 4, 1, Format::bc7, std::vector<std::uint8_t>(16, std::uint8_t(i))};
             many.push_back(std::move(t));
         }
@@ -230,14 +228,15 @@ int main() {
                     const size_t i = order == 0 ? k : order == 1 ? many.size() - 1 - k : (k * 17) % many.size();
                     right &= same(i, ahead.take(i), {.bc = true});
                 }
-                right &= same(3, ahead.take(3), {.bc = true}); // Again, which nobody prepared.
+                right &= same(3, ahead.take(3), {.bc = true}); // A second time, without a prepared result.
                 check(right, "Textures prepared ahead equal those prepared alone");
             }
         {
-            TexturesAhead unused(many, {.bc = true}, "ahead"); // An upload that failed takes none of them.
+            TexturesAhead unused(many, {.bc = true}, "ahead"); // A failed upload takes none of them.
             TexturesAhead none({}, {.bc = true}, "ahead");
         }
-        // A bad one is reported when its turn comes, as without threads, and spoils no other.
+        // An invalid texture is reported at its turn, as without threads, and does not affect the
+        // others.
         const auto good = many[21];
         many[21].bytes.pop_back();
         {

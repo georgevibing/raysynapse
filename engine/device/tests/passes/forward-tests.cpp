@@ -399,6 +399,9 @@ void views() {
     std::array list{gpu::RenderTarget{97, 63, 1}, gpu::RenderTarget{151, 89}};
     auto make = [&] { return display.targets(list, 2, 4096, false); };
     reject<std::logic_error>([&] { (void)display.targets(list, 2, 4096, true); });
+    const std::vector heavy(13, gpu::RenderTarget{4096, 2048}); // 64 MiB each.
+    reject<std::length_error>([&] { (void)display.targets(heavy, 2, 4096, false); });
+    require(display.targets(heavy, 2, 4096, false, std::uint64_t(1) << 30).changed, "The free memory of the device was not asked");
     const auto abandoned = make();
     const auto set = make();
     require(set.changed && set.monitors, "Missing monitor descriptors");

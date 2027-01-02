@@ -1,22 +1,22 @@
-// Quality::virtualGeometry. The graphics card walks the cluster trees of all objects, for every shadow page at once
-// and then for the camera, and writes one index list for each group of draws. Lists, limits and the
-// processor reference: ../clusters.hpp. Mesh data: ../../render/clusters.hpp.
+// Quality::virtualGeometry. Traverses the cluster trees of all objects on the GPU, for every shadow page at once and
+// then for the camera, and writes one index list for each group of draws. Lists, limits and the CPU reference:
+// ../clusters.hpp. Mesh data: ../../render/clusters.hpp.
 #include "types.slang"
 
 struct View {
     Transform vp;
-    float4 sides;  // How long the planes x + w, w - x, y + w and w - y are, for the distance to a sphere.
+    float4 sides;  // Lengths of the normals of the planes x + w, w - x, y + w and w - y, for the radius of a sphere.
     float4 depths; // The planes z and w - z, then pixels for a unit at clip w 1, and the length of w.
 };
 static const uint VIEWS=512;
 struct Frame {
     uint4 sizes;   // Bins, triangles that fit, visible clusters that fit, samples of a pixel.
     uint4 lists;   // Where the groups, the later records and the later clusters start in items, and end.
-    uint4 tree;    // Where the meshes, the records and the page table start in tree, in uint4. The triangles to aim for while
-                   // the error is at most SPARED times what was asked.
-    uint4 asks;    // Where the pages start in counters, 0 while all of them are there. Then where the matrices of the
-                   // bodies start in tree, and two floats: Lists::sure(), 0 for shadows.
-    float4 screen; // Drawn pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is of use. -1 for
+    uint4 tree;    // Where the meshes, the records and the page table start in tree, in uint4. The target triangle count
+                   // while the error is at most SPARED times the requested one.
+    uint4 asks;    // Where the pages start in counters, 0 while all of them are resident. Then where the matrices of
+                   // the bodies start in tree, and two floats: Lists::sure(), 0 for shadows.
+    float4 screen; // Drawn pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is valid. -1 for
                    // shadows, which have one round.
     uint4 mips[16]; // Of the pyramid: start, width, height.
     Transform before; // The camera a frame ago.
@@ -24,7 +24,7 @@ struct Frame {
 };
 [[vk::binding(0,0)]] ConstantBuffer<Frame> frame : register(b0);
 
-// A test on the processor brings a plain number. See tools/cluster-steps.
+// The CPU test passes a plain number. See tools/cluster-steps.
 #ifndef COUNTER
 #define COUNTER Atomic<uint>
 #endif
@@ -35,25 +35,25 @@ static const uint LATER_RECORDS=8,LATER_CLUSTERS=9;
 static const uint DRAWN_FROM=10,DRAWN_COUNT=11,DRAWN_TAIL=12,TRIANGLES=13;
 static const uint ROUND=14; // 0, then 1 for what the first round found hidden.
 static const uint FULL=15;  // One bit for each list that was too short.
-static const uint COARSER=16; // A float: how much more error than asked, to make everything fit.
-static const float SPARED=3;  // Shadows that are coarser still darken the surfaces that cast them.
+static const uint COARSER=16; // A float: factor on the requested error that makes everything fit.
+static const float SPARED=3;  // Limit of that factor for shadows, against self-shadowing.
 static const uint QUEUE_BASE=17,GROUP_BASE=18; // The tails when the frame began.
-static const uint TRIES=19; // How often a round began again.
+static const uint TRIES=19; // Number of restarts of a round.
 static const uint SERIAL=20; // The number of the frame, for the processor.
 static const uint SEEDS=21;  // Entries of the first queue, for the processor.
 static const uint SHOWN=22;  // Triangles that the draws got, for the processor.
-static const uint LACKED=23; // Clusters that stand for finer ones that are not there yet, for the processor.
-static const uint TRIED=24;  // A float: the error of the try before the one that takes the simplest of everything, for the processor.
+static const uint LACKED=23; // Clusters drawn in place of finer ones that are not resident, for the processor.
+static const uint TRIED=24;  // A float: the error of the try before the one that uses the coarsest level of everything, for the processor.
 static const uint BINS=25;
-static const float LAST=1e12; // The error of that one.
-// Places in `args`, in words.
+static const float LAST=1e12; // The error of that last try.
+// Offsets in `args`, in words.
 static const uint RECORD_ARGS=0,GROUP_ARGS=4,LATER_ARGS=8,INDEX_ARGS=12;
-// Copies of the counters that every thread of a step reads. A browser turns each read of an atomic number into a
-// write on Direct3D, and thousands of threads then wait for each other.
+// Copies of the counters that every thread of a step reads. In a browser on Direct3D each read of an atomic is compiled
+// to a write, which serializes the threads.
 static const uint NOW=16,NOW_QUEUE_FROM=16,NOW_QUEUE_COUNT=17,NOW_GROUP_FROM=18,NOW_GROUP_COUNT=19,NOW_LATER=20,NOW_ROUND=21,NOW_COARSER=22;
 static const uint NOW_DRAWN_FROM=16,NOW_DRAWN_COUNT=17; // For clusterIndices, which reads none of the others above NOW_ROUND.
 static const uint DRAW_ARGS=24;
-static const uint WIDE=32768; // A browser starts at most 65535 groups in a row.
+static const uint WIDE=32768; // A browser dispatches at most 65535 groups along an axis.
 static const uint GROUP=0x80000000u,NONE=0xffffffffu;
 
 struct Entry {
@@ -94,14 +94,14 @@ Record recordAt(uint i) {
     uint at=frame.tree.y+3*i;
     Record r; r.bounds=asfloat(tree[at]); r.sphere=asfloat(tree[at+1]); r.rest=tree[at+2]; return r;
 }
-// Where a page lies in pool, or NONE while it is not there.
+// Offset of a page in pool, or NONE while it is not resident.
 uint pageAt(uint page) { return tree[frame.tree.z+(page>>2)][page&3]; }
 uint treeWord(uint i) { return tree[i>>2][i&3]; }
 
-// The joints that a sphere follows. A corner with several of them stays between the places to which each would take it, so
-// every test looks at all of those. The processor does the same in engine/assets/cluster-skin.mjs.
+// The joints that a sphere follows. A skinned corner lies between its positions under each of its joints, so every test
+// uses all of them. Mirrored by engine/assets/cluster-skin.mjs.
 struct Joints {
-    uint count; // Zero for what follows none.
+    uint count; // Zero for a sphere without joints.
     uint at;    // The word where their numbers start, two in each, or NONE for all joints of the body.
     uint first; // The matrices of the body in tree.
     bool paged; // Those words are in pool.
@@ -113,7 +113,7 @@ Joints jointsAt(Entry e,Mesh m,uint at,uint count,bool paged) {
     j.paged=paged;
     [branch] if(m.joints!=0) {
         j.first=frame.asks.y+6*(e.place.z>>8);
-        j.count=count>0 ? count : treeWord(m.joints)&0xffffu; // As many as a joint has numbers, whatever the word says.
+        j.count=count>0 ? count : treeWord(m.joints)&0xffffu; // Zero: all joints of the body.
         if(count>0) j.at=at;
     }
     return j;
@@ -123,7 +123,7 @@ Joints jointsOf(Entry e,Mesh m,uint record) {
     [branch] if(m.joints!=0) word=treeWord(m.joints+1+record-m.records.x);
     return jointsAt(e,m,m.joints+1+(word&0xffffffu),word>>24,false);
 }
-// Where one of them takes a sphere of the mesh, and how much it stretches it at most. As ErrorScale::stretch.
+// Position of a sphere of the mesh under one of them, and its largest stretch. As ErrorScale::stretch.
 float4 moved(Joints j,uint i,float4 s,out float longer) {
     uint number=i;
     [branch] if(j.at!=NONE) {
@@ -141,7 +141,7 @@ float4 moved(Joints j,uint i,float4 s,out float longer) {
 float4 sphereOf(Transform world,float stretch,float4 local) {
     return float4(world.apply(float4(local.xyz,1)).xyz,local.w*stretch);
 }
-// Whether an error around a sphere is small enough to show. As ErrorScale in ../../render/error-scale.hpp.
+// Whether the error of a sphere is below the visible limit. As ErrorScale in ../../render/error-scale.hpp.
 bool fits(View v,float4 s,float error) {
     float w=v.vp.apply(float4(s.xyz,1)).w,spread=v.depths.w*s.w;
     float depth=w-spread>0 ? w-spread : w+spread<0 ? -(w+spread) : 0;
@@ -151,7 +151,7 @@ bool outside(View v,float4 s) {
     float4 p=v.vp.apply(float4(s.xyz,1));
     return any(float4(p.w+p.x,p.w-p.x,p.w+p.y,p.w-p.y)<-s.w*v.sides) || any(float2(p.z,p.w-p.z)<-s.w*v.depths.xy);
 }
-// The same for a sphere that follows joints: all places have to lie behind one plane.
+// The same for a sphere that follows joints: all positions have to lie behind one plane.
 bool outside(View v,Entry e,float4 local,Joints j) {
     Transform world=instances[e.place.x].world;
     float4 sides=-3e38;
@@ -164,7 +164,7 @@ bool outside(View v,Entry e,float4 local,Joints j) {
     }
     return any(sides<0) || any(depths<0);
 }
-// Between which clip depths its joints take a sphere, and how much they stretch it at most.
+// Range of clip depth of a sphere under its joints, and its largest stretch.
 float3 reaches(View v,Entry e,float4 local,Joints j) {
     Transform world=instances[e.place.x].world;
     float3 to=float3(3e38,-3e38,0);
@@ -190,8 +190,8 @@ bool hidden(Transform vp,float4 s) {
     float front=frame.screen.z>0 ? at.z+reach.z : reach.z-at.z;
     return front<farthestIn(lo,hi);
 }
-// Leave out what the view does not see. In the first round, `later` says that last frame's depth hides it.
-// Nothing hides a body yet.
+// Culls what the view does not see. In the first round, `later` is set when the depth of the last frame hides it.
+// Bodies have no occlusion culling.
 bool gone(uint view,Entry e,float4 bounds,Joints j,out bool later) {
     later=false;
     [branch] if(j.count>0) return outside(frame.views[view],e,bounds,j);
@@ -215,8 +215,8 @@ bool replaced(uint view,Entry e,float4 sphere,float error,Joints j) {
     return fits(frame.views[view],sphereOf(instances[e.place.x].world,e.scale.z,sphere),seen);
 }
 void full(uint list) { counters[FULL].or(1u<<list); }
-// Tell the processor that a view looks for the page of a group, and how much more error than asked shows without it.
-// Shadows count half.
+// Requests the page of a group for a view, with the factor on the error that is visible without it. Shadows have half
+// the priority.
 void ask(uint view,Entry e,Record r,Joints j) {
     View v=frame.views[view];
     float w,depth,longer=1;
@@ -245,7 +245,7 @@ void test(uint2 draw,uint record,uint number) {
     float4 sphere=asfloat(uint4(pool[head+4],pool[head+5],pool[head+6],pool[head+7]));
     uint finer=pool[head+12];
     uint own=pool[head+14],made=pool[head+15];
-    // Something finer replaces it, if that is there.
+    // A finer cluster replaces it, if that is resident.
     bool wanted=finer!=NONE && !replaced(view,e,sphere,asfloat(pool[head+8]),jointsAt(e,m,page+(made&0xffffu),made>>16,true));
     if(wanted && pageAt(m.records.w+finer)!=NONE) return;
     Joints follows=jointsAt(e,m,page+(own&0xffffu),own>>16,true);
@@ -366,7 +366,7 @@ void clusterPlan() {
 void clusterAgain() {
     counters[ROUND].store(1);
     counters[TRIES].store(0);
-    counters[FULL].store(counters[FULL].load()<<8); // The second round clears its own bits when it begins again.
+    counters[FULL].store(counters[FULL].load()<<8); // The second round clears its own bits when it restarts.
     uint tail=min(counters[QUEUE_TAIL].load(),frame.lists.x),group=min(counters[GROUP_TAIL].load(),frame.lists.y-frame.lists.x);
     counters[QUEUE_TAIL].store(tail);
     counters[GROUP_TAIL].store(group);
@@ -380,8 +380,7 @@ void clusterAgain() {
     tell();
 }
 #endif
-// When a list was too short the round begins again with more error. Otherwise the steps after this find
-// nothing to do.
+// When a list was too short the round restarts with more error. Otherwise the remaining steps have no work.
 #ifdef RETRY
 [numthreads(1,1,1)]
 void clusterRetry() {
@@ -401,19 +400,19 @@ void clusterRetry() {
         groups(RECORD_ARGS,0);
         return;
     }
-    // The second round then draws everything once more.
+    // The second round then draws everything again.
     if(second) {
         uint from=counters[DRAWN_FROM].load();
         wanted+=uint(taken);
         over=max(over,float(counters[DRAWN_TAIL].load())/float(max(frame.sizes.z-min(from,frame.sizes.z),1)));
     }
-    // Twice the error leaves about half of the triangles, but fewer go where even the finest ones show little of it.
-    // The later tries take more, because a picture or a shadow that is coarser for a frame is better than one with holes. A
-    // shadow has a third try only where it asks for finer detail than usual. See Lists::tries(). That of the picture takes
-    // what is sure to fit, and no try takes more than that.
+    // Twice the error leaves about half of the triangles, but fewer are removed where even the finest level has little
+    // error. Later tries use a larger factor, because one coarser frame is preferable to one with holes. A shadow has a
+    // third try only where it requests finer detail than usual. See Lists::tries(). The last try of the picture uses an
+    // error that always fits, and no try uses more than that.
     uint tries=counters[TRIES].load();
-    // The second round is sure of a quarter of the lists. Where the first one left three quarters, its error is sure to fit too.
-    // Only the triangles and the drawn clusters of both rounds share a list. The others begin again.
+    // The second round has at least a quarter of the lists. Where the first one left three quarters, its error also
+    // fits. Only the triangles and the drawn clusters of both rounds share a list. The others start empty.
     bool left=4*uint(taken)<=frame.sizes.y && 4*counters[DRAWN_FROM].load()<=frame.sizes.z;
     float sure=asfloat(second && !left ? frame.asks.w : frame.asks.z);
     bool last=frame.screen.w<0 ? tries>1 : second || tries!=0;
@@ -437,8 +436,8 @@ void clusterRetry() {
     counters[LATER_RECORDS].store(0);
     counters[LATER_CLUSTERS].store(0);
     if(second) {
-        // With more error something coarser stands for what was hidden, and the first round left that out. So this
-        // walks down from the roots again, and for one frame also draws what is there already.
+        // With more error a coarser cluster replaces what was hidden, and the first round left that out. So this starts
+        // at the roots again, and for one frame also draws what is drawn already.
         counters[QUEUE_FROM].store(0);
         counters[QUEUE_COUNT].store(tail);
         groups(RECORD_ARGS,tail);
@@ -447,7 +446,7 @@ void clusterRetry() {
     }
 }
 #endif
-// Give every bin its place in the index list, with room for all its triangles, and write its draw.
+// Assigns every bin its range of the index list, with room for all its triangles, and writes its draw.
 #ifdef BIN
 [numthreads(1,1,1)]
 void clusterBins() {
@@ -455,7 +454,7 @@ void clusterBins() {
     [loop] for(uint i=0;i<frame.sizes.x;++i) {
         uint count=counters[BINS+first+i].load(),fit=min(count,frame.sizes.y-next);
         if(fit<count) counters[FULL].or(32);
-        counters[BINS+first+i].store(next); // Where its next triangle goes.
+        counters[BINS+first+i].store(next); // Position of its next triangle.
         uint at=DRAW_ARGS+5*(first+i);
         args[at]=0; args[at+1]=1; args[at+2]=3*next; args[at+3]=0; args[at+4]=0;
         next+=fit;
@@ -467,7 +466,7 @@ void clusterBins() {
     args[NOW_DRAWN_FROM]=from; args[NOW_DRAWN_COUNT]=to-from;
 }
 #endif
-// The draws take what clusterIndices left.
+// The draws use the counts of clusterIndices.
 #ifdef DRAWS
 [numthreads(1,1,1)]
 void clusterDraws() {
@@ -492,12 +491,11 @@ void clusterDraws() {
 #define CLUSTER_WORD(i) pool[i]
 #define CLUSTER_ROW(i) asfloat(tree[i])
 #include "cluster-pose.slang"
-static const float FINE=256; // The rasterizer rounds corners to this part of a pixel.
-groupshared float3 corners[128]; // On the screen in those parts, y upward, and 1 when that says where it lies.
+static const float FINE=256; // Subpixel precision of the rasterizer, 1/256 pixel.
+groupshared float3 corners[128]; // On the screen in those units, y upward, and 1 when the position is valid.
 groupshared Atomic<uint> kept[4];
 groupshared uint base;
-// Whether a triangle may cover a sample. The rasterizer decides the same with its own rounding, so whatever is
-// close stays.
+// Whether a triangle may cover a sample. The rasterizer uses its own rounding, so borderline triangles are kept.
 bool shows(float3 a,float3 b,float3 c,bool turned,bool both) {
     if(a.z*b.z*c.z==0) return true;
     float2 u=b.xy-a.xy,v=c.xy-a.xy,low=min(a.xy,min(b.xy,c.xy))-1,high=max(a.xy,max(b.xy,c.xy))+1;

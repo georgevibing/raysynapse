@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream> // For games that rely on it. Nothing here uses it.
+#include <fstream> // Kept for source compatibility. Not used here.
 #include <limits>
 #include <memory>
 #include <span>

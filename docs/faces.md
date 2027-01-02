@@ -64,7 +64,7 @@ Make an `animation::Face` for each character. Call `face.apply(player, frame)` a
 
 - **Processor.** A few microseconds for each face. Nothing is allocated after the first call.
 - **Upload.** With [GPU skinning](skinning.md) a face that changes sends the vertices that its shape keys can move, and nothing else. Keep the head a small part of the mesh and give shape keys to the face alone.
-- **Distance.** Where the eyes of a character are less than 5 pixels apart, blinks, gaze and mouth stop and cost nothing. Expressions stay. A hidden copy costs nothing.
+- **Distance.** Where the eyes of a character are less than 5 pixels apart, blinks, gaze and mouth stop and cost nothing. Expressions stay. `setup.pixels` sets that distance, and 0 never stops them. A hidden copy costs nothing.
 
 ## Limits
 

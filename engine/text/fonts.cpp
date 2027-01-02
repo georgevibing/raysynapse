@@ -6,13 +6,14 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 
-// Damaged input must not abort the player. add() checks the tables first.
+// Damaged input must not abort the process. add() checks the tables first.
 #define STBTT_assert(x) ((void)0)
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -38,7 +39,7 @@
 namespace engine::text {
 namespace {
 constexpr char32_t replacement = 0xFFFD;
-constexpr unsigned box = 0xFFFFFF; // Drawn here for a missing character when the font has no shape for it.
+constexpr unsigned box = 0xFFFFFF; // Glyph index of the built-in box, drawn for a missing character when the font has no shape for it.
 
 bool between(char32_t c, char32_t a, char32_t b) {
     return c >= a && c <= b;
@@ -106,7 +107,7 @@ struct Face {
     std::vector<std::vector<std::size_t>> pairs;   // GPOS pair subtables of each kern lookup.
     Table kern;                                    // Used only without GPOS kerning.
     std::size_t map = 0;                           // The chosen character map.
-    unsigned place = 0;                            // In a collection.
+    unsigned place = 0;                            // Index in a collection.
 
     [[nodiscard]] Bytes bytes() const { return {file}; }
     void check(std::size_t start);
@@ -120,7 +121,28 @@ struct Face {
 
 void require(bool ok) {
     if (!ok)
-        throw std::invalid_argument("Damaged or unsupported font file");
+        throw std::invalid_argument("The font file is damaged or has an unsupported format. Use a .ttf, .otf or .ttc file with outlines");
+}
+
+// The cell of the largest sheet without the empty texel on each side, in pixels.
+constexpr int largest = int(render::GlyphSheet::maxSize) - 2;
+
+void checkStyle(const Style& style) {
+    const auto check = [](bool ok, const char* name, float value, const char* range) {
+        if (ok)
+            return;
+        std::array<char, 200> text{};
+        std::snprintf(text.data(), text.size(), "Style::%s is %g. It has to be %s", name, double(value), range);
+        throw std::invalid_argument(text.data());
+    };
+    static_assert(largest == 4094);
+    constexpr float finite = 1e6f; // Keeps the sums of a long text finite.
+    check(style.size > 0 && style.size <= float(largest), "size", style.size, "above 0 and at most 4094 pixels, the space of the largest glyph sheet");
+    check(style.width >= 0 && std::isfinite(style.width), "width", style.width, "0 or a positive number of pixels");
+    check(style.lineHeight >= 0 && style.lineHeight <= finite, "lineHeight", style.lineHeight, "from 0 to 1000000");
+    check(std::abs(style.spacing) <= finite, "spacing", style.spacing, "from -1000000 to 1000000 pixels");
+    check(style.align >= Align::left && style.align <= Align::end, "align", float(style.align), "a value of text::Align");
+    check(style.direction >= Direction::automatic && style.direction <= Direction::rightToLeft, "direction", float(style.direction), "a value of text::Direction");
 }
 
 // stb_truetype trusts every offset. Check what it reads before it sees the file.
@@ -520,15 +542,15 @@ struct Paragraph {
     std::vector<Run> runs;
     std::vector<Glyph> glyphs;
     std::vector<int> advance;      // Of the glyphs that start with each character, in units of its font.
-    std::vector<unsigned char> cut; // A line can start here: 1 in need, 2 gladly.
+    std::vector<unsigned char> cut; // Line break opportunities: 1 only if necessary, 2 preferred.
     bool rightToLeft = false;
     unsigned missing = 0;
 };
-constexpr std::size_t kept = 512; // Paragraphs in each half of the store.
+constexpr std::size_t kept = 512; // Paragraphs in each of the two generations of the cache.
 bool newline(char32_t c) {
     return c == '\n' || c == 0x2028 || c == 0x2029;
 }
-bool empty(char32_t c) { // Has a width and no ink.
+bool empty(char32_t c) { // Has an advance but no visible shape.
     return space(c) || c == 0xA0 || c == 0x2007 || c == 0x202F;
 }
 } // namespace
@@ -585,8 +607,8 @@ struct Fonts::Impl {
     std::vector<unsigned char> scratch;
     std::vector<Item> items;
     std::unique_ptr<Shaper> shaper;
-    std::unordered_map<std::string, Paragraph> recent, older; // Shaped text, for every size at once.
-    std::string name;                                         // Of a paragraph in there.
+    std::unordered_map<std::string, Paragraph> recent, older; // Shaped paragraphs. Independent of the text size.
+    std::string name;                                         // Key of a paragraph in the cache.
     std::vector<Glyph> again;
     bool overflow = false; // A glyph did not fit since the last beginFrame.
     bool clean = true;     // The sheet started empty at the last beginFrame.
@@ -606,7 +628,7 @@ struct Fonts::Impl {
     }
     const Face& face(Id id) const {
         if (id >= faces.size())
-            throw std::invalid_argument("Unknown font");
+            throw std::invalid_argument("The font " + std::to_string(id) + " is not known. Use an ID that Fonts::add() of the same object returned");
         return *faces[id];
     }
     // Depth first through the fallback chain. Cycles are rejected in fallback().
@@ -678,10 +700,9 @@ struct Fonts::Impl {
         } else if (faces[key.face]->usable[key.glyph])
             stbtt_GetGlyphBitmapBoxSubpixel(&info, int(key.glyph), scale, scale, shift, down, &x0, &y0, &x1, &y1);
         Cell cell{x0, y0, {}};
-        constexpr int most = int(render::GlyphSheet::maxSize) - 2;
-        // A shape no sheet can hold stays blank. Only a damaged box is that large.
-        const bool fits = x1 > x0 && y1 > y0 && std::int64_t(x1) - x0 <= most && std::int64_t(y1) - y0 <= most;
-        if (fits) {
+        if (x1 > x0 && y1 > y0) {
+            if (std::int64_t(x1) - x0 > largest || std::int64_t(y1) - y0 > largest)
+                return nullptr; // No sheet can hold it, so a larger or an empty one would not help.
             const auto w = unsigned(x1 - x0), h = unsigned(y1 - y0);
             unsigned x = 0, y = 0;
             // One empty texel on each side keeps neighbours out of the linear filter.
@@ -725,7 +746,7 @@ struct Fonts::Impl {
                              {float(cell->area.x) * texel, float(cell->area.y) * texel, extent * texel}});
         out.at.push_back(at);
     }
-    // What to draw for a character that no font has.
+    // Glyph for a character that no font has.
     void standIn(Id id, unsigned& owner, unsigned& glyph) const {
         if ((!find(id, replacement, owner, glyph) || !drawable(owner, glyph)) && !drawable(owner = id, glyph = 0))
             glyph = box;
@@ -738,7 +759,7 @@ struct Fonts::Impl {
         return float(wide) * stbtt_ScaleForMappingEmToPixels(&faces[owner]->info, size);
     }
     Layout layout(Id id, std::string_view utf8, const Style& style, bool draw);
-    // With a shaper.
+    // Layout with a shaper.
     [[nodiscard]] bool draws(unsigned face, std::span<const Character> cluster) const;
     bool cover(Id id, std::span<const Character> cluster, unsigned& owner) const;
     const Paragraph& paragraph(Id id, std::string_view text, const Style& style);
@@ -747,14 +768,9 @@ struct Fonts::Impl {
 
 Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, bool draw) {
     const auto& primary = face(id);
-    const auto finite = [](float v) { return std::isfinite(v); };
-    if (!(style.size >= 4 && style.size <= 512) || !finite(style.width) || style.width < 0 ||
-        !(style.lineHeight >= 0 && style.lineHeight <= 100) || !(std::abs(style.spacing) <= 1000) ||
-        style.align < Align::left || style.align > Align::end || style.direction < Direction::automatic ||
-        style.direction > Direction::rightToLeft)
-        throw std::invalid_argument("Invalid text style");
+    checkStyle(style);
     // Quantize once, so the cache key and the metrics agree.
-    const auto sizeKey = unsigned(std::lround(style.size * 8));
+    const auto sizeKey = std::max(1u, unsigned(std::lround(style.size * 8)));
     const float size = float(sizeKey) / 8;
     const auto scaleOf = [&](const Face& f) { return stbtt_ScaleForMappingEmToPixels(&f.info, size); };
     const float scale = scaleOf(primary);
@@ -881,7 +897,7 @@ bool Fonts::Impl::draws(unsigned owner, std::span<const Character> cluster) cons
         const auto glyph = f.glyph(c);
         return glyph && glyph < f.usable.size() && f.usable[glyph];
     };
-    const auto either = [&](char32_t c) { // Itself, or its parts.
+    const auto either = [&](char32_t c) { // The character itself, or its decomposition.
         char32_t base = 0, mark = 0;
         return has(c) || (empty(c) && has(' ')) || (shaper->split(c, base, mark) && has(base) && (!mark || has(mark)));
     };
@@ -924,7 +940,7 @@ const Paragraph& Fonts::Impl::paragraph(Id id, std::string_view text, const Styl
     for (auto rest = text; !rest.empty();) {
         const auto at = unsigned(text.size() - rest.size());
         const auto code = decode(rest);
-        if (code == '\t' || !(code < 0x20 || between(code, 0x7F, 0x9F))) // Control characters draw nothing.
+        if (code == '\t' || !(code < 0x20 || between(code, 0x7F, 0x9F))) // Control characters are not drawn.
             out.text.push_back({code, at});
     }
     const auto count = unsigned(out.text.size());
@@ -974,7 +990,7 @@ const Paragraph& Fonts::Impl::paragraph(Id id, std::string_view text, const Styl
         }
         run.end = unsigned(out.glyphs.size());
     }
-    // A line may start where a glyph does, between two characters that allow it.
+    // A line can start at a glyph between two characters that allow a break.
     char32_t before = 0;
     bool glued = false;
     for (unsigned i = 0; i < count; ++i) {
@@ -1019,7 +1035,7 @@ void Fonts::Impl::lines(Id id, const Paragraph& p, unsigned start, const Style& 
             if (a < b)
                 parts.push_back({&run, a, b, p.text[run.first].level});
         }
-        // Turn each stretch of a level or higher around, from the highest level down to 1.
+        // Reverses each run of a level or higher, from the highest level down to 1.
         int top = 0;
         for (const auto& part : parts)
             top = std::max(top, int(part.level));
@@ -1038,7 +1054,7 @@ void Fonts::Impl::lines(Id id, const Paragraph& p, unsigned start, const Style& 
         };
         thread_local std::vector<Placed> placed;
         placed.clear();
-        float pen = 0, tail = 0; // tail is the last spacing, which nothing follows.
+        float pen = 0, tail = 0; // `tail` is the spacing after the last character, which the width excludes.
         for (const auto& part : parts) {
             const auto& run = *part.run;
             if (run.kind != Run::Kind::shaped) {
@@ -1052,7 +1068,7 @@ void Fonts::Impl::lines(Id id, const Paragraph& p, unsigned start, const Style& 
                 continue;
             }
             auto glyphs = std::span(p.glyphs).subspan(run.glyphs, run.end - run.glyphs);
-            // Letters at a cut may look different. The text around the cut still tells them how to join.
+            // Glyphs at a cut can change. The surrounding text still determines how they join.
             const auto whole = [&](unsigned at) {
                 return std::ranges::any_of(glyphs, [&](const Glyph& glyph) { return glyph.character == at && glyph.whole; });
             };
@@ -1090,7 +1106,7 @@ void Fonts::Impl::lines(Id id, const Paragraph& p, unsigned start, const Style& 
                 put(out, glyph.owner, glyph.glyph, sizeKey, left + glyph.x, baseline + glyph.y, glyph.fine, start + glyph.at);
     };
 
-    // Widths in the order of reading.
+    // Widths in reading order.
     std::size_t run = 0;
     const auto width = [&](unsigned i) {
         while (i >= p.runs[run].first + p.runs[run].count)
@@ -1127,7 +1143,7 @@ void Fonts::Impl::lines(Id id, const Paragraph& p, unsigned start, const Style& 
 Fonts::Fonts(unsigned sheetSize) : impl(std::make_unique<Impl>()) {
     if (sheetSize < render::GlyphSheet::minSize || sheetSize > render::GlyphSheet::maxSize ||
         (sheetSize & (sheetSize - 1)))
-        throw std::invalid_argument("Use a power of two from 256 to 4096 for the glyph sheet");
+        throw std::invalid_argument("The glyph sheet has " + std::to_string(sheetSize) + " pixels on a side. It has to be a power of two from 256 to 4096");
     impl->start(sheetSize);
 }
 Fonts::~Fonts() = default;
@@ -1138,21 +1154,20 @@ Fonts::Id Fonts::add(std::span<const std::byte> file, unsigned index) {
     if (!file.empty())
         std::memcpy(face->file.data(), file.data(), file.size());
     auto& bytes = face->file;
-    if (bytes.size() < 16 || bytes.size() > std::size_t(std::numeric_limits<int>::max()))
-        throw std::invalid_argument("Damaged or unsupported font file");
+    require(bytes.size() >= 16 && bytes.size() <= std::size_t(std::numeric_limits<int>::max()));
     std::size_t start = 0;
     if (std::memcmp(bytes.data(), "ttcf", 4) == 0) {
         const auto count = face->bytes().u32(8);
         if (index >= count || (bytes.size() - 12) / 4 <= index)
-            throw std::invalid_argument("Font collection has no such face");
+            throw std::invalid_argument("The font collection has no face " + std::to_string(index) + ". It has " + std::to_string(count));
         start = face->bytes().u32(12 + std::size_t(index) * 4);
     } else if (index) {
-        throw std::invalid_argument("Font collection has no such face");
+        throw std::invalid_argument("The font file has one face, so its index is 0. It was " + std::to_string(index));
     }
     face->check(start);
     stbtt_GetFontVMetrics(&face->info, &face->ascent, &face->descent, &face->gap);
     if (face->ascent <= face->descent)
-        throw std::invalid_argument("Font has no usable line metrics");
+        throw std::invalid_argument("The font file has no usable line metrics: its ascent is not above its descent");
     impl->faces.push_back(std::move(face));
     if (impl->shaper)
         impl->shaper->open(std::as_bytes(std::span(impl->faces.back()->file)), index);
@@ -1170,7 +1185,7 @@ void Fonts::fallback(Id font, Id next) {
     (void)impl->face(font);
     (void)impl->face(next);
     if (impl->reaches(next, font))
-        throw std::invalid_argument("Font fallbacks form a cycle");
+        throw std::invalid_argument("Fonts::fallback() would form a cycle: font " + std::to_string(next) + " already leads to font " + std::to_string(font));
     impl->faces[font]->next.push_back(next);
     impl->forget();
 }
@@ -1187,7 +1202,7 @@ bool Fonts::beginFrame() {
         state.clean = state.cells.empty();
         return false;
     }
-    // Grow when one frame alone filled a sheet that started empty.
+    // Grows when a single frame filled a sheet that started empty.
     const bool grow = state.clean && size < render::GlyphSheet::maxSize;
     const bool stuck = state.clean && !grow && !state.overflow;
     if (stuck)

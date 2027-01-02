@@ -27,7 +27,7 @@ const POST_COLUMNS = [464, 497]; // The post's silhouette at 960 x 540, widened 
 const WALL_ROWS = 250; // Rows above this see only the far wall.
 // The pan leaves out pixels whose colour without occlusion moved more than this against the
 // settled view: they are edges that moved, not occlusion. Added after the first run, with the
-// sideways move, as were side strips of 160 pixels (fix round 1: the horizon's reach, below).
+// sideways move, as were side strips of 160 pixels (the horizon's reach, below).
 const PAN_MOVED = 2;
 const VARIANT_DARKER = 1000; // Pixels at least 3 codes darker with occlusion on, in each variant.
 const WIDTH = 960, HEIGHT = 540;

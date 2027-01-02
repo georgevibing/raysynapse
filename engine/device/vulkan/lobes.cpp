@@ -19,7 +19,7 @@ LobeMaps::LobeMaps(Context& ctx, const render::Scene& scene, detail::LobePlan wa
     layout = descriptorLayout(d, bindings);
     if (plan.rows.empty())
         return;
-    // One staging batch for all of them.
+    // All maps share one staging batch.
     shared = Shared(plan, previous ? previous->shared : Shared(), [&](unsigned map) { return textures.images.at(map).view(); },
                     [&](std::span<const detail::LobePlan::Pair> pairs) {
         std::vector<render::Texture> texels;
@@ -60,7 +60,7 @@ CopySets::CopySets(Context& ctx, VkDescriptorSetLayout layout, const SceneTable&
             bindTo<Reads::reflectedMotion>(device, group, picture.distance.view);
             rest = rest.without({Reads::reflectedMotion});
         }
-        if (glass) // Each frame has another one.
+        if (glass) // Changes every frame.
             rest = rest.without({Reads::reflectionImage});
         borrow(copies, rest, group);
     }

@@ -29,7 +29,7 @@ constexpr float walkSpeed = 3.2f, runSpeed = 5.6f;
 constexpr std::uint8_t lawn = 1; // A kind of ground. The other one is 0, the paving.
 inline vec3 sunward() { return glm::normalize(vec3(.58f, .60f, .55f)); }
 
-// What people like: a lawn is worth a walk around it, and a jump is fun.
+// Path costs: a lawn costs more than paving, so people walk around it, and a jump costs little.
 navigation::Who townsfolk() {
     navigation::Who who;
     who.price[lawn] = 2.5f, who.jumping = .3f;
@@ -51,7 +51,7 @@ struct Crate {
     float turn = 0, high = 0, speed = 0; // Metres above the ground, while it falls.
     navigation::Obstacle obstacle;
 };
-// Who crosses the river on the stones: how high above the straight line that the crowd takes.
+// Jump height for crossing the river on the stones, added to the straight line of the crowd.
 float hop(vec3 at) {
     constexpr std::array z{-3.5f, -1.5f, 0.f, 1.5f, 3.5f};
     for (std::size_t i = 0; i + 1 < z.size(); ++i)
@@ -79,10 +79,11 @@ class ToyTown final : public host::Game {
     camera::Fly fly{.lens = {.frame = .62f}};
     bool flying = false, ways = false;
 
-    // Where people can walk, and who walks. The map comes first, because the crowd uses it.
+    // Navigation map and crowd. The map is declared first, because the crowd uses it.
     navigation::Map map{{.body = {.radius = .28f, .height = 1.7f, .step = .3f, .jumpDown = 1.8f}}}; // It finds where people can jump down.
     navigation::Crowd crowd{map, {.near = 80}};
-    // The air above it reads the same walls, roofs and crates. Birds are balls of 60 centimetres there.
+    // Navigation volume for the birds, from the same walls, roofs and crates. A bird is a sphere with a diameter of
+    // 60 centimetres there.
     navigation::Volume air{map, {.radius = .3f, .rooms = {{.low = {-half, 0, -half}, .high = {half, 9, half}}}}};
     navigation::Flock flock{air};
     const std::vector<vec3> perch = perches();
@@ -92,7 +93,7 @@ class ToyTown final : public host::Game {
     std::array<navigation::Link, 2> raftWays{}; // On the south bank, where z is above 0, and on the north bank.
     std::vector<vec3> errands;
     std::vector<Person> folk;
-    std::vector<navigation::Member> members; // The same people, for the crowd.
+    std::vector<navigation::Member> members; // The same people as members of the crowd.
     std::vector<Crate> crates;
     stage::Model box{};
     stage::Object bridgeDeck{}, gateLeaf{}, raftDeck{}, raftRod{};
@@ -122,8 +123,8 @@ class ToyTown final : public host::Game {
         // The map reads the same models that are drawn.
         (void)map.add(navigation::meshOf(stage, floor));
         (void)map.add(navigation::meshOf(stage, deck), over);
-        (void)map.add(navigation::meshOf(stage, rest).as(0, false)); // In the way, and nobody walks on a roof.
-        for (const auto& h : houses) // They are hollow, and nobody should have an errand inside.
+        (void)map.add(navigation::meshOf(stage, rest).as(0, false)); // Obstacles only: nobody walks on a roof.
+        for (const auto& h : houses) // The houses are hollow, so exclude their inside from the targets.
             (void)map.block(navigation::box(h.size), {.at = h.at + vec3(0, h.size.y / 2, 0), .turn = glm::angleAxis(h.turn * glm::half_pi<float>(), vec3(0, 1, 0))});
         for (const auto& l : lawns)
             (void)map.mark(navigation::box({l.high.x - l.low.x, 1, l.high.y - l.low.y}), {.at = {(l.low.x + l.high.x) / 2, 0, (l.low.y + l.high.y) / 2}}, lawn);
@@ -174,15 +175,15 @@ class ToyTown final : public host::Game {
     }
 
     // ---- What happens ----
-    void send(unsigned i) { // Somebody has nothing to do.
+    void send(unsigned i) { // Gives an idle agent its next target.
         const vec3 goal = errands[std::size_t(chance() * float(errands.size())) % errands.size()];
         const auto spot = chance() < .25f ? map.random([&] { return chance(); }, crowd.state(members[i]).at, 15, townsfolk()) : map.nearest(goal + vec3(chance.between(-1.2f, 1.2f), 0, chance.between(-1.2f, 1.2f)));
-        if (spot && !spot->on) // The raft is no place to stay.
+        if (spot && !spot->on) // The raft is not a valid place to stay.
             crowd.go(members[i], spot->at, {.stop = .3f});
         folk[i].rest = chance.between(1, 7);
     }
     [[nodiscard]] vec3 overIt(vec3 place) const { return air.nearest(place + vec3(0, .4f, 0), 1.5f).value_or(place + vec3(0, 2, 0)); }
-    // A bird sits for a while, or until the player comes near. Then it looks for a perch that nobody else has.
+    // A bird sits for a while, or until the player comes near. Then it looks for a free perch.
     void moveBirds(float seconds) {
         for (auto& one : flyers) {
             const auto now = flock.state(one.who);
@@ -215,7 +216,7 @@ class ToyTown final : public host::Game {
         const vec3 wanted = vec3(stick.x * c + stick.y * s, 0, stick.x * s - stick.y * c) * (input.down(host::Key::shift) ? runSpeed : walkSpeed);
         velocity += (wanted - velocity) * std::min(1.f, 12 * seconds);
         const vec3 before = at;
-        if (const auto here = map.nearest(at)) // Along the walls, up the stairs and never into the river.
+        if (const auto here = map.nearest(at)) // Slides along walls and up the stairs, and never leaves the map.
         {
             auto next = map.slide(*here, here->at + velocity * seconds);
             const float pace = glm::length(velocity);
@@ -237,14 +238,14 @@ class ToyTown final : public host::Game {
         const auto view = cameras.shown();
         const auto hit = stage.pick({view.eye, view.forward(), 60.f}, [&](stage::Object object) { return object != hero && std::ranges::none_of(folk, [&](const Person& one) { return one.object == object; }); });
         const auto spot = hit ? map.nearest(hit->position, {.side = 2, .up = .5f, .down = 3}) : std::nullopt;
-        if (!spot || spot->on) // The raft would sink.
+        if (!spot || spot->on) // No crates on the raft.
             return;
         if (crates.size() == mostCrates)
             removeCrate(crates.begin());
         crates.push_back({.object = stage.spawn(box, glm::translate(mat4(1), spot->at + vec3(0, 4, 0))), .at = spot->at, .turn = chance.between(-.4f, .4f), .high = 4, .obstacle = {}});
     }
-    // It goes to the other bank when somebody waits there, or on board for it. First it stays until nobody has got on or
-    // off for a while, or it is full.
+    // It crosses when somebody waits on the other bank or is on board. It first waits until nobody has boarded or left
+    // for a while, or until it is full.
     void moveRaft(float seconds) {
         const auto place = [&](float z) { return z * (raftGoes ? -1.f : 1.f); };
         raftStill += seconds;
@@ -275,7 +276,7 @@ class ToyTown final : public host::Game {
         for (auto& c : crates) {
             if (!c.obstacle) {
                 c.speed += 20 * seconds, c.high = std::max(0.f, c.high - c.speed * seconds);
-                if (c.high == 0) // It is down. From the next update on there is no way through it.
+                if (c.high == 0) // The crate has landed. From the next update on it blocks the way.
                     c.obstacle = map.block(navigation::box(vec3(crateSize)), {.at = c.at + vec3(0, crateSize / 2, 0), .turn = glm::angleAxis(c.turn, vec3(0, 1, 0))});
             }
             (void)stage.move(c.object, glm::rotate(glm::translate(mat4(1), c.at + vec3(0, c.high, 0)), c.turn, vec3(0, 1, 0)));
@@ -294,12 +295,12 @@ class ToyTown final : public host::Game {
         gateTurn = std::clamp(gateTurn + (gateOpen ? 3.f : -3.f) * seconds, 0.f, 1.f);
         (void)stage.move(gateLeaf, glm::rotate(glm::translate(mat4(1), gateAt - vec3(0, 0, gateWide / 2)), 1.75f * glm::smoothstep(0.f, 1.f, gateTurn), vec3(0, 1, 0)));
     }
-    // Feet on the ground, rocking from one side to the other as wooden people do.
+    // The feet stay on the ground and the body rocks from side to side, like a wooden toy.
     [[nodiscard]] static mat4 standing(vec3 where, float turn, float phase, float moves, float size) {
         const float rock = std::sin(phase) * moves;
         return glm::scale(glm::rotate(glm::rotate(glm::translate(mat4(1), where + vec3(0, .05f * std::abs(rock), 0)), turn, vec3(0, 1, 0)), .13f * rock, vec3(0, 0, 1)), vec3(size));
     }
-    // The part of the way to the camera that no house takes.
+    // Distance along the ray to the nearest house, or the length of the ray when none is in the way.
     [[nodiscard]] static float freeWay(const render::Ray& ray) {
         float nearest = ray.distance;
         for (const auto& h : houses) {
@@ -403,7 +404,7 @@ class ToyTown final : public host::Game {
         out.hasCamera = observed.hasCamera, out.camera = observed.camera, out.lighting = observed.lighting;
         out.stats = observed.stats, out.localLights = observed.localLights, out.cascades = observed.cascades;
     }
-    // A crate, the bridge up, everybody called, and the bridge down. The same every time, for a test.
+    // Drop a crate, raise the bridge, call everybody and lower the bridge. Deterministic, for a test.
     host::Input script(unsigned frame) override {
         const auto bit = [](host::Key key) { return 1u << unsigned(key); };
         host::Input input;
@@ -457,7 +458,7 @@ class ToyTown final : public host::Game {
         milliseconds += (took - milliseconds) * .05f;
 
         moveBirds(seconds);
-        // The crowd says where everybody is, and the game shows it.
+        // Copies the places of the agents to their models.
         for (const auto& agent : crowd.agents()) {
             const float pace = glm::length(vec2(agent.velocity.x, agent.velocity.z));
             if (agent.member == me) {
@@ -466,7 +467,7 @@ class ToyTown final : public host::Game {
                 continue;
             }
             auto& one = folk[agent.tag];
-            const bool off = agent.doing == navigation::Doing::crossing, hops = off && std::abs(agent.at.x - stonesAt) < 1 && std::abs(agent.at.z) < 4; // A jump has its curve already.
+            const bool off = agent.doing == navigation::Doing::crossing, hops = off && std::abs(agent.at.x - stonesAt) < 1 && std::abs(agent.at.z) < 4; // A jump already has its own curve.
             one.phase += pace * 4.2f / one.size * seconds;
             const vec3 where = agent.at + vec3(0, hops ? hop(agent.at) : 0, 0);
             (void)stage.move(one.object, standing(where, std::atan2(agent.facing.x, agent.facing.z), one.phase, off ? 0 : std::min(1.f, pace), one.size));
@@ -495,7 +496,7 @@ class ToyTown final : public host::Game {
         light.clear = vec4(.75f, .80f, .84f, 1);
         light.direction = sunward();
         light.radiance = vec3(3.5f, 2.9f, 2.2f);
-        light.exposure *= 1.3f; // For Low. The other levels meter the picture.
+        light.exposure *= 1.3f; // For Low. The other levels use automatic exposure.
         const vec3 ahead = shot.camera.forward;
         auto effects = raster::frame(at + vec3(ahead.x, 0, ahead.z) * 5.f, false, output, *pipeline);
         effects.extent = 20; // Metres that the one sun map of Low covers to each side.

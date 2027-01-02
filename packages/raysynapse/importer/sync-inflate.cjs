@@ -1,4 +1,4 @@
-// pngjs/lib/sync-inflate.js reaches into the zlib of Node. This gives the same bytes.
+// Replaces pngjs/lib/sync-inflate.js, which depends on internals of zlib in Node. The output is the same.
 const { inflateSync } = require('./node.js');
 module.exports = (bytes, { maxLength } = {}) => {
   const out = inflateSync(bytes);

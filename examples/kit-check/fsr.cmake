@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Only for disposable comparison builds. Never stage in a packaged player.
+# FSR 2 as a reference in comparison builds. Do not use it in a packaged player.
 include(FetchContent)
 function(kit_check_fsr)
     if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR EMSCRIPTEN)
@@ -26,8 +26,8 @@ function(kit_check_fsr)
     target_include_directories(engine-device PRIVATE "${api}")
     target_link_libraries(engine-device PRIVATE ffx_fsr2_api_x64 ffx_fsr2_api_dx12_x64 d3dcompiler)
 
-    # Compile a private copy of the backend in this test build only. A change to
-    # a splice must stop configuration instead of silently scoring a stock pass.
+    # Compile a patched copy of the backend in this test build only. kit_fsr_insert() stops the configuration when a
+    # marker has changed. Otherwise the comparison would measure the unpatched pass.
     get_target_property(device_dir engine-device SOURCE_DIR)
     set(d3d "${device_dir}/d3d12")
     set(source "${d3d}/transport.cpp")
@@ -41,8 +41,8 @@ function(kit_check_fsr)
     kit_fsr_insert("reverse = quality.reversedDepth;" [=[
         reverse = quality.reversedDepth;
         readableDepth |= quality.temporalScale != TemporalScale::off && quality.sceneSamples == 1;]=])
-    # What Direct3D 12 gives to the shared step from the scene to the picture. The reference replaces the scene there, before
-    # that step records anything, and the stock resolve then reads other constants.
+    # The frame constants that Direct3D 12 passes to the shared post-processing step. The reference replaces the scene
+    # colour here, before that step records commands, and returns the constants for the stock resolve.
     kit_fsr_insert(".frame = EffectContext::Source{.resource = slot.upload}," [=[
                 .frame = [&] {
                     EffectContext::Source constants{.resource = slot.upload};

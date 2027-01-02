@@ -83,8 +83,10 @@ test("the port, the install guides and the release guide name the same tag and a
   for (const suffix of ["-web.zip", "-source.zip", "-sdk.tar.gz", "-vcpkg.zip", "-npm.tgz", name.sums]) assert.ok(releases.includes(suffix), suffix);
   for (const step of ["packaging/release.mjs", "packaging/archive.mjs --index", "x-add-version", "packaging/test.cmake", "packaging/candidate.mjs", "make npm BUILD=", "packaging/npm.mjs check"])
     assert.ok(releases.includes(step), "The release checklist names " + step);
-  const rules = read("AGENTS.md");
-  assert.ok(rules.includes("## One version, one release") && rules.includes("docs/releases.md#maintain-a-release"));
+  assert.ok(releases.includes("**One release is one version, one annotated `v<version>` tag and one release page.**"), "The release guide states the rule");
+  const decisions = read("docs/engineering/decisions.md");
+  assert.ok(decisions.includes("\n## One version, one release\n") && decisions.includes("](../releases.md#maintain-a-release)"), "The decision is on record");
+  assert.ok(releases.includes("\n## Maintain a release\n") && read("AGENTS.md").includes("](docs/releases.md#maintain-a-release)"), "AGENTS.md leads to the checklist");
 });
 
 test("the port of a new version offers every module", t => {

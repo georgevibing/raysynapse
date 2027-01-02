@@ -138,7 +138,24 @@ void sharing() {
     share({}, 7, 7, {}, "An empty group was charged");
     share({uhd}, targetBudget, targetBudget - 8 * small, {4 * small}, "One binding exceeded its limit");
 
-    // Mirrors come last. One that does not fit leaves every history and the room alone.
+    // The limit of larger histories counts every history of the group. The small ones stay where they exceed it.
+    const std::array two{hd, hd};
+    Shares each{small, small};
+    std::uint64_t spare = 10 * large;
+    enlarge(two, each, spare, TemporalHistory::automatic, binding, 1, 2 * (large + small) - 1);
+    check(each == Shares{small, small} && spare == 10 * large, "A larger history exceeded the limit of its group");
+    enlarge(two, each, spare, TemporalHistory::automatic, binding, 1, 2 * (large + small));
+    check(each == Shares{large, small} && spare == 8 * large + 2 * small, "The exact limit of a group did not hold a larger history");
+    enlarge(two, each, spare, TemporalHistory::automatic, binding, 1, 0);
+    check(each == Shares{large, small} && spare == 8 * large + 2 * small, "A limit took a history away");
+    const auto alone = [&](std::uint64_t available, std::uint64_t larger) {
+        return historyBytes(hd, TemporalHistory::automatic, binding, 1, available, larger);
+    };
+    check(alone(2 * large, 2 * large) == large && alone(2 * large, 2 * large - 1) == small && alone(2 * large - 1, UINT64_MAX) == small &&
+              alone(2 * small, 0) == small && alone(2 * small - 1, UINT64_MAX) == 0,
+          "A single view does not follow both limits");
+
+    // An optional part that does not fit leaves every history and the room alone.
     std::uint64_t room = 2 * small + 100;
     const std::array views{hd, tiny};
     const auto kept = shareTargets(views, room, TemporalHistory::output, binding);

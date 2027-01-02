@@ -30,7 +30,7 @@ class WeatherPass final : public WeatherPart {
 extern "C" {
 extern const int raysynapse_weather;
 }
-[[gnu::used]] const int raysynapse_weather = [] { // Unused, the linker would drop it and with it what runs before main().
+[[gnu::used]] const int raysynapse_weather = [] { // Referenced by the linker, so that the static initialization in this file is kept.
     engine::webgpu::makeWeather = []() -> std::unique_ptr<engine::webgpu::WeatherPart> { return std::make_unique<engine::webgpu::WeatherPass>(); };
     return 1;
 }();

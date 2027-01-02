@@ -27,16 +27,16 @@ inline constexpr std::array fly{domain, cells(1, 0), cells(2, 1), cells(3, 2), r
 inline constexpr std::array measure{view, cells(14, 10), rhi::Slot{15, sampler, 3}, rhi::Slot{16, storageReadWrite}};
 inline constexpr std::array settle{view, rhi::Slot{14, storageReadWrite}, rhi::Slot{15, storageWrite, 1}};
 inline constexpr std::array follow{view, rhi::Slot{14, storageRead, 10}, rhi::Slot{15, storageReadWrite}};
-// What one table of the steps has at most.
+// The largest table of the simulation steps.
 inline constexpr std::array step{domain, cells(1, 0), cells(2, 1), cells(3, 2), rhi::Slot{4, sampler}, out(5), out(6, 1),
                                  rhi::Slot{14, storageReadWrite}, rhi::Slot{15, storageReadWrite, 1}};
 // The last three only with shadow pages.
 inline constexpr std::array light{
-    domain, // The camera of the scene.
+    domain, // Camera constants of the scene.
     rhi::Slot{.number = 3, .access = sample, .place = 4, .texel = rhi::Texel::exact},
     rhi::Slot{.number = 5, .access = storageRead, .space = 1},
     view, cells(14, 10), rhi::Slot{15, sampler, 3}, rhi::Slot{16, storageRead, 11}, out(17), out(18, 1),
-    rhi::Slot{19, storageRead, 12}, // For the shadow of clouds.
+    rhi::Slot{19, storageRead, 12}, // Cloud shadow.
     rhi::Slot{.number = 7, .access = storageRead, .place = 2, .space = 1},
     rhi::Slot{.number = 8, .access = sample, .place = 3, .texel = rhi::Texel::depth, .shape = rhi::Shape::layers, .space = 1},
     rhi::Slot{.number = 9, .access = sampler, .place = 1, .compare = true}};
@@ -59,8 +59,8 @@ inline constexpr std::array<Program, 9> programs{{
     {"volume-follow", "followMain", "Lamps of flames", slots::follow},
 }};
 
-// Live fire and smoke with Quality::volumes only: the cells of all volumes, their steps, the light on them and their way over
-// the scene. All views see the same gas, and each lights it again. See docs/volumes.md.
+// Fire and smoke of Quality::volumes: the simulation grids of all volumes, their steps, their lighting and their
+// compositing. All views share the simulation, and each one computes the lighting. See docs/volumes.md.
 template<rhi::EffectDevice Gpu>
 class SmokePass {
     using Source = typename Gpu::Source;
@@ -73,21 +73,21 @@ class SmokePass {
 
   public:
     using Scene = typename SmokeLayer<Gpu>::Scene;
-    // Lent by the view to step().
+    // Borrowed from the view in step().
     struct StepLoans {
-        Lent lamps;                     // The lights, for programs that write them.
-        std::optional<Source> around{}; // The light from everywhere in 12 bytes, where only the graphics card knows it.
+        Lent lamps;                     // The light list, for steps that write lamps.
+        std::optional<Source> around{}; // Ambient light in 12 bytes, if only the GPU knows it.
     };
-    // Lent by the view to shine(). The pages only when it has them.
+    // Borrowed from the view in shine(). Pages only if the view has them.
     struct LightLoans {
-        Source frame; // The constants of the camera.
+        Source frame; // Camera constants.
         Lent lights, normals;
         Source pageTable;
         Lent pageDepth;
-        std::optional<Source> clouds{}; // What they leave of the sun.
+        std::optional<Source> clouds{}; // Sun transmittance of the clouds.
     };
 
-    // `prefix` names the programs that know the clouds of the open sky and weather, or is empty.
+    // `prefix` selects the programs with clouds of the open sky and weather, or is empty.
     void create(Gpu& gpu, unsigned views, unsigned count, const std::string& prefix, bool pages, unsigned samples) {
         for (std::size_t i = 0; i < programs.size(); ++i)
             kernels[i] = gpu.kernel({programs[i].file, programs[i].entry, programs[i].label, programs[i].slots});
@@ -112,15 +112,14 @@ class SmokePass {
     [[nodiscard]] std::uint64_t bytes() const {
         std::uint64_t sum = layer.bytes();
         for (const auto& s : volumes)
-            if (s.held) // The distance to the solids and how strongly their skin burns take fewer bytes on some APIs.
+            if (s.held) // The distance to solids and their burn rate use smaller formats on some APIs.
                 sum += detail::volumeBytes(s.cells) - std::uint64_t(s.cells.x) * s.cells.y * s.cells.z * (8 - solidBytes);
         return sum;
     }
 
-    // Makes what the jobs need in a view of this size, before the frame records anything of them. False without memory for it:
-    // then nothing is kept, and the plan has to shrink. Waits for the graphics card when it replaces something. A browser
-    // answers some time after it was asked. Until then the frame goes on without that volume, for a use of what is refused
-    // would be an error.
+    // Allocates what the jobs need in a view of this size, before the frame records any of them. Returns false without
+    // enough memory. Nothing is kept then, and the plan has to shrink. Blocks when it replaces a resource. WebGPU answers
+    // later, and the frame omits that volume until then, because using a refused resource is an error.
     [[nodiscard]] bool reserve(Gpu& gpu, detail::VolumeFrame& frame, detail::VolumePlan& plan, std::size_t lamps, glm::uvec2 size) {
         schedule.prepare(frame, volumes.size(), lamps);
         const auto refused = [](const auto& asked) { return asked && asked->state() == rhi::Fit::no; };
@@ -132,7 +131,7 @@ class SmokePass {
             if (fit == rhi::Fit::yes) {
                 fit = paint(gpu, job, plan);
                 if (const auto& gas = volumes[job.slot].gas; fit == rhi::Fit::later && !gas.fresh && gas.painted == gas.painting)
-                    continue; // The solids go on with the picture that they have.
+                    continue; // Solids keep the image that they have.
             }
             if (fit == rhi::Fit::later)
                 late |= 1u << job.slot;
@@ -153,7 +152,7 @@ class SmokePass {
         layer.open(frame, size, [&](unsigned slot) { return volumes[slot].gas.now; });
         return true;
     }
-    // Gives all cells and images back.
+    // Releases all grids and images.
     void clear(Gpu& gpu) {
         gpu.idle();
         layer.clear();
@@ -161,13 +160,13 @@ class SmokePass {
             drop(slot);
     }
 
-    // The steps of the gas and the lamps that follow it. After the lights are uploaded and before anything reads them.
+    // The simulation steps, and the lamps that follow a flame. Call after the lights are uploaded and before they are read.
     void step(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, detail::VolumePlan& plan, const StepLoans& loans,
               Pending& pending) {
         for (const auto& job : frame.jobs) {
             auto& s = volumes[job.slot];
             if (s.gas.fresh) {
-                for (const auto i : {FLOW, GAS, PRESSURE}) // The others are written before anything reads them.
+                for (const auto i : {FLOW, GAS, PRESSURE}) // The others are written before they are read.
                     recorder.zero(s.image(i));
                 recorder.zero(s.buffer(SUMS)), recorder.zero(s.buffer(SPARKS));
             }
@@ -180,7 +179,7 @@ class SmokePass {
         }
         pending.encoded(plan, frame, [&](unsigned slot) -> Gas& { return volumes[slot].gas; });
         const auto work = schedule.simulation();
-        if (work.empty() && !frame.any()) // Out of sight, or in a view without smoke, while time stands still.
+        if (work.empty() && !frame.any()) // Not visible, or a view without smoke while the simulation is paused.
             return;
         upload(gpu, recorder, frame, loans.around);
         if (work.empty())
@@ -189,7 +188,7 @@ class SmokePass {
         changes.clear();
         for (std::size_t i = 0; i < work.size(); ++i) {
             const auto& batch = work[i];
-            // Sparks and the light of the flames have nothing in common, so both wait at once.
+            // Sparks and flame light are independent, so one barrier covers both.
             if (!i || work[i - 1].pass != Pass::fly) {
                 opens(batch, frame);
                 if (batch.pass == Pass::fly)
@@ -205,7 +204,7 @@ class SmokePass {
                 recorder.dispatch(kernels[unsigned(batch.pass)], stepTables, job.slot * EACH + table(batch, job), {n.x, n.y, n.z});
             });
             written(batch, frame, [&](auto what, State) {
-                if (batch.pass != Pass::measure) // The next step writes on in the sums.
+                if (batch.pass != Pass::measure) // The next step keeps writing the sums.
                     change(what, State::write, State::read);
             });
         }
@@ -213,7 +212,7 @@ class SmokePass {
         recorder.end();
     }
 
-    // Light on the smoke that is in sight. After the shadows and before the scene.
+    // Lights the visible smoke. Call after the shadows and before the scene.
     void shine(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, const LightLoans& loans) {
         if (!frame.any())
             return;
@@ -244,7 +243,7 @@ class SmokePass {
         recorder.end();
     }
 
-    // The jobs [begin, end) over the scene, between its surfaces. After shine().
+    // Composites the jobs [begin, end) over the scene, between its surfaces. Call after shine().
     void draw(Gpu& gpu, Recorder& recorder, unsigned view, std::size_t begin, std::size_t end, const Scene& scene) {
         layer.draw(gpu, recorder, view, begin, end, scene, *this);
     }
@@ -256,10 +255,10 @@ class SmokePass {
             followTables.release(own(view, slot)), lightTables.release(own(view, slot));
         layer.release(view);
     }
-    // The light buffer is another one now, or the scene.
+    // Call when the light buffer or the scene is replaced.
     void unbind() { followTables.unbind(), lightTables.unbind(), layer.unbind(); }
 
-    // For the layer.
+    // Zeros, for unused inputs of the layer.
     [[nodiscard]] Source nothing(Gpu& gpu) const { return gpu.part(gpu.source(constants), volumes.size() * STRIDE, NOTHING); }
     [[nodiscard]] Source viewOf(Gpu& gpu, unsigned slot) const { return gpu.part(gpu.source(constants), slot * STRIDE, sizeof(detail::VolumeView)); }
     [[nodiscard]] const Image& gas(unsigned slot, unsigned i) const { return volumes.at(slot).image(GAS + i); }
@@ -268,26 +267,27 @@ class SmokePass {
     [[nodiscard]] const Buffer& sparks(unsigned slot) const { return volumes.at(slot).buffer(SPARKS); }
 
   private:
-    // Images and buffers of a volume. Two of the first four, and each step reads one and writes the other.
+    // Image and buffer indices of a volume. The first four are double buffered: each step reads one and writes the other.
     static constexpr unsigned FLOW = 0, GAS = 2, PRESSURE = 4, LIGHT = 6, SOLIDS = 8, SUMS = 0, FLAMES = 1, SPARKS = 2;
-    // Tables of a volume, for each turn and for both images of the gas.
+    // Table indices of a volume, for each substep and for both images of the gas.
     static constexpr unsigned VOXELS = 0, ADVECT = 1, DIVERGE = ADVECT + 2 * turns, SWEEP = DIVERGE + 2 * turns, PROJECT = SWEEP + 2, FLY = PROJECT + 1,
                               MEASURE = FLY + 2 * turns, SETTLE = MEASURE + 2, EACH = SETTLE + 1;
-    // A table binds constants at a step of 256 bytes. Each volume has its view and then its turns. Zeros follow the last one.
+    // Constants are bound at multiples of 256 bytes. Each volume has its view and then its substeps. Zeros follow the last
+    // one.
     static constexpr std::uint64_t VIEW = (sizeof(detail::VolumeView) + 255) / 256 * 256, STEP = (sizeof(detail::VolumeStep) + 255) / 256 * 256,
                                    STRIDE = VIEW + turns * STEP, NOTHING = 64;
     struct Volume {
-        std::optional<typename Gpu::Set> held, pattern, next; // The second one only for solids with a picture, the third for its size.
+        std::optional<typename Gpu::Set> held, pattern, next; // `pattern`: only for solids with an image. `next`: its replacement in another size.
         glm::uvec3 cells{0};
-        glm::uvec2 across{0}, coming{0}; // Of the picture and the next one.
-        bool bound = false;              // The tables of its steps.
+        glm::uvec2 across{0}, coming{0}; // Size of that image and of its replacement.
+        bool bound = false;              // The simulation tables are filled.
         Gas gas;
         [[nodiscard]] const Image& image(unsigned i) const { return held->images[i]; }
         [[nodiscard]] const Buffer& buffer(unsigned i) const { return held->buffers[i]; }
     };
     [[nodiscard]] unsigned own(unsigned view, unsigned slot) const { return view * unsigned(volumes.size()) + slot; }
 
-    // Nothing may read the volume any more.
+    // Submitted work must not be reading the volume.
     void drop(unsigned slot) {
         for (unsigned view = 0; view < viewSlots; ++view)
             followTables.release(own(view, slot)), lightTables.release(own(view, slot)), layer.drop(own(view, slot));
@@ -337,7 +337,7 @@ class SmokePass {
                 fill(DIVERGE + 2 * turn + g, Pass::diverge, {at(turn), image(FLOW + 1), image(GAS + 1 - g), image(PRESSURE), image(PRESSURE + 1)});
                 fill(FLY + 2 * turn + g, Pass::fly, {at(turn), image(FLOW), image(GAS + g), image(SOLIDS), buffer(SPARKS)});
             }
-            fill(SWEEP + g, Pass::pressure, {at(0), image(PRESSURE + 1 - g), image(PRESSURE + g)}); // These two only need the size of the box.
+            fill(SWEEP + g, Pass::pressure, {at(0), image(PRESSURE + 1 - g), image(PRESSURE + g)}); // These two need only the size of the grid.
             fill(MEASURE + g, Pass::measure, {viewOf(gpu, slot), image(GAS + g), buffer(SUMS)});
         }
         fill(PROJECT, Pass::project, {at(0), image(PRESSURE), image(FLOW + 1), image(FLOW)});
@@ -360,7 +360,7 @@ class SmokePass {
         }
     }
 
-    // The picture of where solids let gas out. Without one no program looks at it, so all of them share a texel.
+    // The image of where solids emit gas. Without one no program reads it, and a shared texel is bound.
     [[nodiscard]] rhi::Fit paint(Gpu& gpu, const detail::VolumeJob& job, const detail::VolumePlan& plan) {
         auto& s = volumes[job.slot];
         const auto version = plan.patternVersion(job.slot);
@@ -369,7 +369,7 @@ class SmokePass {
         const bool pictured = !plan.pattern(job.slot).empty();
         const auto size = pictured ? plan.patternSize(job.slot) : glm::uvec2(0);
         if (!pictured || size == s.across) {
-            s.next.reset(); // For a picture that has changed again.
+            s.next.reset(); // The image changed again.
         } else {
             if (!s.next || size != s.coming) {
                 const std::array picture{rhi::ImageDesc{.size = {size.x, size.y}, .format = rhi::Format::r8, .label = "Vents of a solid", .zeroed = true,
@@ -390,7 +390,7 @@ class SmokePass {
         return rhi::Fit::yes;
     }
 
-    // Of all jobs at once. The light from everywhere goes over a part of the view where the smoke is in sight, which nothing else reads.
+    // Constants of all jobs at once. The ambient light is copied into a part of the view constants that nothing else reads.
     void upload(Gpu& gpu, Recorder& recorder, const detail::VolumeFrame& frame, const std::optional<Source>& around) {
         constexpr std::uint64_t ambient = offsetof(detail::VolumeView, ambient), three = 12;
         std::array<rhi::Piece<Gpu>, 3 * maxVolumes> pieces;
@@ -415,7 +415,7 @@ class SmokePass {
         recorder.load(gpu, constants, std::span<const rhi::Piece<Gpu>>(pieces).first(count));
     }
 
-    // Several flames may light the same lamp, so each waits for the one before.
+    // Several flames can light the same lamp, so each waits for the previous one.
     void follow(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, const Batch& batch, const Lent& lamps) {
         const auto& kernel = kernels[unsigned(Pass::follow)];
         const std::array<const Lent*, 1> lends{&lamps};
@@ -430,7 +430,7 @@ class SmokePass {
         recorder.give(lends);
     }
 
-    // Visits what a batch writes, beside the lamps, and the state that it is in before. None of it is needed from most.
+    // Visits what a batch writes, except for the lamps, with the state before it. Most passes discard the old content.
     void written(const Batch& batch, const detail::VolumeFrame& frame, auto&& visit) const {
         batch.each(frame, [&](unsigned, const auto& job) {
             const auto& s = volumes[job.slot];
@@ -440,7 +440,7 @@ class SmokePass {
             case Pass::diverge:
             case Pass::pressure: return visit(&s.image(PRESSURE + batch.target), State::none);
             case Pass::project: return visit(&s.image(FLOW), State::none);
-            case Pass::fly: return visit(&s.buffer(SPARKS), State::read); // They fly on.
+            case Pass::fly: return visit(&s.buffer(SPARKS), State::read); // Sparks continue from their last state.
             case Pass::measure: return visit(&s.buffer(SUMS), State::read);
             case Pass::settle: return visit(&s.buffer(SUMS), State::write), visit(&s.buffer(FLAMES), State::none);
             case Pass::follow: return;
@@ -449,7 +449,7 @@ class SmokePass {
     }
     void opens(const Batch& batch, const detail::VolumeFrame& frame) {
         written(batch, frame, [&](auto what, State from) {
-            if (from == State::read) // The first use of the buffer in this frame.
+            if (from == State::read) // First use of the buffer in this frame.
                 change(what, State::read, State::read);
             change(what, from, State::write);
         });
@@ -464,7 +464,7 @@ class SmokePass {
 
     std::array<typename Gpu::Kernel, programs.size()> kernels;
     typename Gpu::Kernel light;
-    typename Gpu::Tables stepTables; // Of all views, so nothing changes in them while a frame is on its way.
+    typename Gpu::Tables stepTables; // Shared by all views, so they do not change while a frame is in flight.
     rhi::LiveTables<Gpu> followTables, lightTables;
     Buffer constants;
     Image plain;

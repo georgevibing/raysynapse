@@ -348,7 +348,7 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
         std::array<unsigned, 2> times{};
         for (const unsigned draws : {few, all}) {
             const std::uint64_t before = taken;
-            for (unsigned turn = 0;; ++turn) { // Twice each, because the depth pyramid stays after a no to the rest.
+            for (unsigned turn = 0;; ++turn) { // Twice each, because the depth pyramid is kept after the rest is refused.
                 step = "Clusters, " + std::to_string(draws) + " panels, room for " + std::to_string(turn / 2) + " more buffers";
                 require(turn < 64, "The clusters never have all of their buffers");
                 full = Full::no;
@@ -373,7 +373,8 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
         std::printf("Clusters: %u times no to the first buffers, %u times to longer ones\n", times[0], times[1]);
         require(times[0] >= 16 && times[1] >= 6, "Some buffers were never refused");
     });
-    // The card stays full while the panels with clusters and the light change in each frame. The views ask for each length once.
+    // Memory stays exhausted while the panels with clusters and the light change in each frame. The views request each
+    // length once.
     play("Clusters, a full card in play", [&](gpu::Pipeline& pipeline, const auto& draw, const auto&, const auto&) {
         require(whole(draw(few), few), "Some panels do not draw from clusters");
         full = Full::all;
@@ -399,7 +400,7 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
             step = "Clusters, " + std::to_string(draws) + " panels, the rest";
             spare = draws == few ? 4 : 1, full = Full::soon;
             require(less(draw(draws), draws), "A full card has another result");
-            full = Full::no; // Nobody tells the renderer.
+            full = Full::no; // The renderer is not notified.
             const unsigned rest = pause + (draws == all); // The no to longer lists comes late in a view, so the next one begins the rest.
             unsigned views = 1;
             while (!whole(draw(draws), draws))
@@ -410,7 +411,8 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
     });
 }
 
-// A fine tile behind nothing. The view that the card refuses has to say so itself, not only the views after it.
+// A finely divided tile that nothing occludes. The view whose allocation is refused has to report it, not only later
+// views.
 void culling(const gpu::Config& config) {
     auto scene = gpu::test::receiverAndBlocker();
     constexpr unsigned copies = gpu::hidden::LEAST;
@@ -441,7 +443,8 @@ void culling(const gpu::Config& config) {
     });
 }
 
-// A monitor culls, and then the card fills up before the window finds anything to test. The window alone goes without.
+// A monitor culls, and then memory runs out before the window has anything to test. Only the window draws without
+// culling.
 void cullingViews(const gpu::Config& config) {
     auto scene = gpu::test::receiverAndBlocker();
     constexpr unsigned copies = gpu::hidden::LEAST;
@@ -621,7 +624,7 @@ void growth(const gpu::Config& config) {
     const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .15f, .65f}, .radiance = glm::vec3(4)};
     const auto frames = [&](bool contact, bool target) {
         gpu::Effects effects{.indirect = 0, .reflections = 0};
-        effects.contactShadows = {.enabled = contact, .thickness = .015f, .lamps = 0};
+        effects.contactShadows = {.enabled = contact, .thickness = .015f, .length = .25f, .lamps = 0};
         for (unsigned i = 0; i < 8; ++i) {
             if (target)
                 pipeline.renderTo(0, large, light, effects);

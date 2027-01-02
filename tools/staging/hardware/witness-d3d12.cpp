@@ -185,7 +185,7 @@ void STDMETHODCALLTYPE viewTarget(ID3D12Device* self, ID3D12Resource* resource, 
     NEXT(self, CreateRenderTargetView)(self, resource, desc, at);
 }
 
-// A new heap can lie where an old one was. Forget the views of the old one.
+// A new heap can reuse the address of an old one. Remove the views of the old one.
 HRESULT STDMETHODCALLTYPE createDescriptors(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID iid, void** out) {
     const auto result = NEXT(self, CreateDescriptorHeap)(self, desc, iid, out);
     if (FAILED(result)) return result;

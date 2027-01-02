@@ -56,10 +56,10 @@ bool ridge(float a,float b,float c) {
     return (a-b)*(c-b)>0 && gap>max(abs(a-c),.1*max(a,max(b,c)));
 }
 
-// Two points on the ray of this sample, at rest in the world, at these depths of the previous view. Returns the
-// depth of the front one in this view, or zero once the two have moved apart on the screen or the eye has passed
-// it. The rear one has to explain the motion of the pixel, or nothing is known. An orthographic view is left out:
-// near and far part there only while it turns.
+// Two points on the ray of this sample, at rest in the world, at these depths of the previous view. Returns the depth
+// of the front one in this view, or zero once the two have moved apart on the screen or the eye has passed it. The rear
+// one has to match the motion of the pixel, otherwise the result is zero. Orthographic views are excluded: near and far
+// move apart there only while the view turns.
 float together(float2 uv,float2 travel,float front,float back) {
     float3 a=float3(frame.vp.x.x,frame.vp.y.x,frame.vp.z.x);
     float3 b=float3(frame.vp.x.y,frame.vp.y.y,frame.vp.z.y);
@@ -105,9 +105,9 @@ struct Reconstruction {
 };
 
 #ifdef OPEN_SKY
-// Where all pixels around this one are sky and differ by 1% at most, about a step of the display, history is not read:
-// it is held to their range, so it cannot change more than that. Only a ridge that this frame missed may keep a colour
-// outside that range, such as a wire before the sky. The programs of games without an open sky lack all this.
+// Where all pixels around this one are sky and differ by at most 1%, about a step of the display, history is not read:
+// it is clamped to their range, so it cannot change more than that. Only a ridge that this frame missed may keep a
+// colour outside that range, such as a wire before the sky. Compiled only with the open sky.
 static const float SKY_DEPTH=60000.; // As in open-sky-picture.slang.
 bool keepsRidge(float2 uv,float2 size) {
     if(frame.temporal.x<=0. || any(uv<0.) || any(uv>=1.)) return false;
@@ -139,8 +139,8 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float backNow=mv.w;
     float spread=0;
     bool mixed=false;
-    // Sky has no motion. A mirrored floor refuses its own, for its picture moves
-    // on its own. Neither can keep an outline that something else draws on it.
+    // Sky has no motion. A planar mirror rejects its own motion, because its picture moves independently. Neither can
+    // keep an outline that something else draws on it.
     uint seen=0;
 #ifdef RAYSYNAPSE_EXPERIMENTAL_SKY_HISTORY
     float removed=0.;
@@ -178,8 +178,8 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
             // The plane forbids reuse of its own reflection, not a
             // neighbour's foreground surface in front of it.
             mirrored=max(mirrored,s.z==-2. ? s.w : 0.);
-            // One test in two forms. In the browser `continue` cost over a quarter of this pass on an Apple
-            // GPU. On Direct3D 12 the form without it costs an RTX 4090 11 to 40% more.
+            // Two forms of one test. `continue` is slow on Apple GPUs in the browser, and the form without it is slower
+            // on Direct3D 12.
 #ifdef WEB
             if(s.z!=-2. || mv.z<=0. || before(s.w,mv.w))
 #else
@@ -244,10 +244,9 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_SKY_HISTORY
     if(result.detail.x<=1. && result.blockedSky>0.) result.detail.z=-result.blockedSky;
 #endif
-    // An outline with something behind it that moves apart, as in any walk.
-    // The samples of one output pixel land on both sides of it in turn. Follow
-    // the nearer surface from either side, so the outline keeps its coverage.
-    // Blended and replaced samples have no motion to follow.
+    // An outline with parallax to the surface behind it. The samples of one output pixel alternate between its two
+    // sides. Follow the nearer surface from either side, so the outline keeps its coverage. Blended and replaced
+    // samples have no motion to follow.
     bool stands=front.z>0. && !veiled && (open || before(front.w,mirrored));
     bool contour=valid && !mixed ? !coherent || stands : !valid && stands;
     float2 travel=contour || !mixed && !valid ? front.xy : mv.xy;
@@ -311,9 +310,8 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
 #ifdef LINEAR_OUTPUT
     exposureRatio=abs(frame.temporal.w);
 #endif
-    // Either side of an outline may have filled this pixel. Only what stood in
-    // front of both has left. Elsewhere the depth has to match, over the whole
-    // step where one surface spans more than the tolerance.
+    // Either side of an outline may have filled this pixel, so only a surface in front of both counts as gone.
+    // Elsewhere the depth has to match, over the whole step where one surface spans more than the tolerance.
     bool step=contour || stair;
     float nearest=step ? front.z : mv.z,farthest=contour ? 1e10 : stair ? backDepth : mv.z;
     nearest-=max(.005,.015*nearest);
@@ -356,7 +354,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
             if(w>held.y) held=float2(observed ? distance : -prior.w,w);
         }
     }
-    // A lock follows what is behind the ridge. Once the two move apart, it would drag the ridge along.
+    // A lock follows the surface behind the ridge. It ends when the two move apart.
     bool keeps=carried.z>0.;
     [branch] if(keeps && held.x>0.) {
         held.x=together(uv,travel,held.x,rear);
@@ -426,7 +424,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // subpixel jitter. Current samples closest to the output centre earn
     // higher weight when upscaling.
     float disagreement=abs(history.x-y)/max(.001,max(y,history.x));
-    // Both sides of an outline disagree in every other frame. That is no reveal.
+    // The two sides of an outline alternate between frames. This does not count as a reveal.
     float apart=contour || stair ? 0. : saturate(spread)*(1.-lockWeight);
     float reactive=fixedStep ? 0. : saturate(disagreement*max(1.-1./limit,apart));
     float trust=frame.temporal.x*min(1.,2.*support)*(1.-reactive);
@@ -550,8 +548,8 @@ float3 supersample(Reconstruction r,float2 pixel) {
                     support+=w.x*w.y;
                 }
             }
-            // Linear reads would blur moving detail a little more in each frame. Where the four samples
-            // differ, read a cubic held to their range. A flat area has nothing to lose.
+            // Repeated linear reads blur moving detail. Where the four samples differ, read a cubic held to their
+            // range. Flat areas keep the linear result.
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
             // The four 4x4 footprints start at bits 0, 1, 5 and 6 of the row-major 5x5 tile.
             // Only the perimeter needs an extra check. The inner four already determine support.

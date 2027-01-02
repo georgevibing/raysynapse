@@ -79,7 +79,7 @@ The bytes are not kept. Copies of a static model share one mesh and draw in one 
 | `spawn(model, at)` | Adds a copy. `at` is its transform in the world. A mirrored transform (negative determinant) is drawn facing the right way, with its normal maps turned |
 | `move(object, at)` | Places it. The renderer sees continuous motion from the last place |
 | `move(object, at, stage::Motion::teleport)` | Places it without motion blur or reprojection across the jump |
-| `tint(object, {r, g, b})` | Multiplies the colour of every material. `{1, 1, 1}` is the model as made |
+| `tint(object, {r, g, b})` | Multiplies the colour of every material by 0 to 1. `{1, 1, 1}` is the model as made |
 | `glow(object, {r, g, b})` | Adds light, in the units of `Material::emissive` |
 | `layers(object, mask)` | Which lamps reach it, one bit for each of 16 [light layers](many-lights.md#light-only-chosen-objects). 1 by default |
 | `outline(object, number)` | Which [outline](outlines.md) it shows, 1 to 7. 0 is none |
@@ -216,7 +216,7 @@ if (loads.poll() == assets::LoadStatus::ready)
 - **A single very large model** still arrives in one frame.
 - **A model keeps the shape of its file.** Parts move separately only if the file animates them.
 - **GPU posing** poses at most 8,388,480 vertices at once. `stage.scene().vertices` keeps the rest pose. Use `stage.pick(ray)` for hit tests, or `stage.pick(ray, among)` to skip copies. [GPU skinning](skinning.md) is experimental and has not passed [qualification](qualification.md).
-- **Device buffers.** All vertices share one buffer. `pipeline.limits()` gives its largest size, 4 GB on Direct3D 12. In a browser the starter's [support.js](../examples/starter/template/host/web/support.js) asks for up to 1 GB. A page that asks for nothing gets 256 MB, about 4 million vertices.
+- **Device buffers.** All vertices share one buffer. `pipeline.limits()` gives its largest size, 4 GB on Direct3D 12. In a browser the starter's [support.js](../examples/starter/template/host/web/support.js) asks for the largest that the adapter has. A page that asks for nothing gets 256 MB, about 4 million vertices.
 - **HUD textures.** On D3D12 a HUD sprite shows a scene texture present at first HUD use. WebGPU and native Vulkan bind current textures on the next frame.
 - **No lights, cameras, sound or physics.** A [level](levels.md) brings lights and cameras.
 - **`pick` reads every triangle** of a copy whose box the ray crosses. Call it for a click or a shot, not hundreds of times a frame.

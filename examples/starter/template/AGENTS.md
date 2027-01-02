@@ -5,7 +5,7 @@ This is a **RaySynapse** C++23 real-time 3D game that builds for Windows Direct3
 
 ## The loop
 
-1. Before you design a scene read `docs/look.md` in the renderer. It is one page: one sentence first, one main light, shapes before effects.
+1. Before you design a scene read `docs/look.md` in the folder that `./dev doctor --json` names as `checks.renderer.root`. It is one page: one sentence first, one main light, shapes before effects.
 2. Ask before you guess: `./dev docs recipes`, `./dev docs load-a-level`, `./dev docs Pipeline::draw`. It is short and works offline.
 3. Edit code, assets, shaders or [game.json](game.json), then verify: `./dev check --json` (add `--web`, `--windows` or `--all`). It builds, imports, plays and takes a picture.
 4. If `ok` is `false`, fix each item in `problems` by its `file`, `line` and `fix`. The full output is in `log`.
@@ -44,7 +44,7 @@ This is a **RaySynapse** C++23 real-time 3D game that builds for Windows Direct3
 
 ## Guides on disk
 
-`checks.renderer.root` of `./dev doctor --json` is the folder of the renderer. Never edit it. In its `docs/`: `look.md` (a good picture), `agent-json.md` (every answer, input step and state field), `errors.md` (`RS-*` codes), `choose.md` (lines to change for each option), `features.md` (cost and limits), `stage.md`, `levels.md`, `input.md`, `sound.md`, `saving.md`, `animation-graph.md` and `shaders.md`. The same guides are at https://raysynapse.com/docs/.
+Never edit the folder of the renderer. In its `docs/`: `look.md` (a good picture), `agent-json.md` (every answer, input step and state field), `errors.md` (`RS-*` codes), `choose.md` (lines to change for each option), `features.md` (cost and limits), `stage.md`, `levels.md`, `input.md`, `sound.md`, `saving.md`, `animation-graph.md` and `shaders.md`. The same guides are at https://raysynapse.com/docs/.
 
 <!-- raysynapse:digest:start -->
 ## API digest and recipes
@@ -63,6 +63,7 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 - `render` — `Perspective`, `Ray`, `Scene`, `Material`, `ViewInput`, `Format`, `CompressionSupport`, `MeshBuilder`, `raycast`
 - `cameras` — `camera::Director`, `Orbit`, `Subject`, `Fly`, `State`, `Lens`, `look()`, `from()`, `Film`, `Shot`, `Key`, `Rail` · `input` — `input::Actions`, `Action`, `State::pressed`, `stick`, `look`, `Devices`, `Settings`, `Key`, `Mouse`, `Pad`, `Touch`, `chord`, `prompt`, `rumble`
 - `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
+- `physics` — `physics::World`, `Body`, `Shape`, `box`, `Contact`, `Joint`, `Layers`, `LevelBodies` · `characters` — `physics::Character`, `Ragdoll`, `Vehicle`, `Breakables`, `Water` · `diffuse-light` — `DiffuseLight`, `LightPoints`, `AmbientOcclusion`
 - `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
 - `text` — `Fonts`, `Style`, `Layout`, `text::draw` · `sound` — `sound::Mixer`, `Voice`, `Group`, `Play` · `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
 - `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker` · `debug` — `render::Profiler`, `Zone`, `ProfilePanel`, `DebugDraw` · `save` — `save::Store`, `Parts`, `Facts`, `Settings`, `Fields`, `Value`, `changes` · `navigation` — `navigation::Map`, `Crowd`, `Path`, `LevelGround`, `meshOf`

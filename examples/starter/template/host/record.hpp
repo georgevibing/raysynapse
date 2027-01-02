@@ -10,15 +10,15 @@
 namespace host {
 class Recording {
   public:
-    // After the game is made. If the game already runs a profiler of its own, that one is read.
-    // The first `warm` frames are left out of the sums, because programs and caches still fill.
+    // Create it after the game. If the game already runs a profiler, that one is read. The sums
+    // leave out the first `warm` frames, in which programs and caches are still filling.
     Recording(std::size_t frames, std::size_t warm)
         : own({.spans = std::size_t(1) << 18, .frames = std::max<std::size_t>(frames + 8, 1200)}),
           counted(frames - std::min(frames, warm)) {
         if (!engine::render::Profiler::active())
             own.start();
     }
-    // Before each frame, and once after the last.
+    // Call before each frame and once after the last.
     void frame() { own.frame(); }
 
     [[nodiscard]] std::string json() const { return read().json(counted); }

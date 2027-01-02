@@ -8,8 +8,8 @@ endif()
 cmake_path(ABSOLUTE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE here)
 cmake_path(SET root NORMALIZE "${here}/../../..")
 
-# A page downloads this module, so the engine is built for size and linked as a whole. bridge.cpp
-# holds the loops over all objects of a frame, which cost 5% more time that way, so it is not.
+# A page downloads this module, so the engine is optimised for size, with link-time optimisation. bridge.cpp has the
+# loops over all objects of a frame, which take 5% longer with -Os, so it uses -O2.
 set(ENGINE_WEB_EXCEPTIONS "-fwasm-exceptions" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG -flto")
 set(ENGINE_BUILD_DEVICE ON)
@@ -20,7 +20,7 @@ set(ENGINE_BUILD_INPUT ON)
 set(ENGINE_BUILD_SAVE ON)
 set(ENGINE_BUILD_NAVIGATION ON)
 set(ENGINE_BUILD_PHYSICS ON)
-set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
+set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # The package does not use them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -flto")
@@ -39,8 +39,8 @@ target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEM
     --no-entry
     "SHELL:-Wl,--undefined=raysynapse_sky -Wl,--undefined=raysynapse_weather -Wl,--undefined=raysynapse_upscaling") # One renderer module; optional programs still download only when requested.
 
-# A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
-# The same holds for the others. Pathfinding and physics also run in a worker.
+# Each optional feature is a module of its own, so a page downloads only what it imports. `where` lists the
+# environments: pathfinding, physics and animation also run in a worker.
 function(small_module name memory methods where)
     add_executable(raysynapse-${name} ${name}.cpp)
     set_source_files_properties(${name}.cpp PROPERTIES COMPILE_OPTIONS -Os)
@@ -58,7 +58,7 @@ small_module(input 1MB "specialHTMLTargets," web)
 small_module(save 1MB "" web)
 small_module(navigation 4MB "" web,worker)
 small_module(physics 16MB "" web,worker)
-target_link_libraries(raysynapse-physics PRIVATE engine::animation) # Characters that fall.
+target_link_libraries(raysynapse-physics PRIVATE engine::animation) # For ragdolls.
 small_module(animation 1MB "" web,worker)
 add_library(engine-particles INTERFACE)
 add_library(engine::particles ALIAS engine-particles)
@@ -87,11 +87,11 @@ add_custom_command(OUTPUT "${stamp}"
 add_custom_target(package-shaders ALL DEPENDS "${stamp}")
 add_dependencies(package-shaders shader-programs)
 
-# How the surface shaders of a game are compiled, for `npx raysynapse shaders`. This stages a small one for every mix of
-# what such a shader can do, builds none of them, and writes down the programs that the engine asks for. So a new program
-# of engine_stage_material reaches the command by itself. One line each: the mix, the file, the source, the entry point,
-# the stage and the options, or the mix, the file and the text of a mark that lies beside the programs. <own> is the folder
-# of host-material.slang, which includes the shader.
+# Compile recipes for the surface shaders of a game, read by `npx raysynapse shaders`. A minimal shader is staged, but
+# not built, for each combination of capabilities, and the programs that engine_stage_material asks for are written to a
+# file. A new program of the engine therefore needs no change here. Each line is combination|file|source|entry
+# point|stage|options, or combination|file|text for a marker file beside the programs. <own> is the folder of
+# host-material.slang, which includes the shader.
 set(recipes "")
 foreach(mix RANGE 15)
     set(can)
@@ -143,7 +143,7 @@ foreach(mix RANGE 15)
             cmake_path(RELATIVE_PATH source BASE_DIRECTORY "${root}")
             list(JOIN recipe " " recipe)
             string(REPLACE "${CMAKE_CURRENT_BINARY_DIR}/${player}-materials/own" "<own>" recipe "${recipe}")
-            # One text for pages with a sky and without, so that the shaders of a game compile once.
+            # Always compile with WEATHER, so that one program serves pages with and without an open sky.
             get_property(air GLOBAL PROPERTY "ENGINE_WEATHER_${file}")
             if(air)
                 string(APPEND recipe " -DWEATHER=1")

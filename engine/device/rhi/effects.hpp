@@ -14,31 +14,30 @@
 #include <utility>
 #include <vector>
 
-// What an effect needs from a graphics API, so that the effect itself is written once. Each adapter has one type of
-// this shape, and an effect is a template over it. The calls resolve at build time, so they add no cost to a frame,
-// and a test can record an effect without a graphics card.
+// The graphics API interface that effects are written against. Each backend provides one type that satisfies EffectDevice,
+// and an effect is a template over that type. Calls resolve at compile time, and a test can record an effect without a GPU.
 namespace engine::gpu::rhi {
 
 enum class Format : std::uint8_t {
     none,
     rgba16f,
     rg16f,
-    rg16fStored, // The same for programs that store into it. An adapter says how many bytes it takes.
+    rg16fStored, // rg16f with storage writes. The backend reports its size in bytes.
     rgb9e5,
-    r8,   // Programs store into it only where the adapter found that they can. The same holds for the next one.
+    r8,   // Storage writes need a device capability. Also applies to r16f.
     r16f,
-    rg8, // No program stores into it in a browser.
+    rg8, // No storage writes in WebGPU.
     rgba8,
-    r32f,    // A sampler cannot blend it everywhere, nor the next one.
+    r32f,    // Linear filtering needs a device capability. Also applies to rg32f.
     rg32f,
-    rg32u,   // Packed bits, as the next one.
+    rg32u,   // Packed bits. Also applies to rgba32u.
     rgba32u,
-    rgba16u, // Whole numbers.
-    depthStencil, // At least 24 bits of depth. An adapter says how many bytes it takes.
-    depth,        // 32 bits of it and no stencil, as those of the scene and its shadows.
-    display,      // Of a window or a render target without HDR.
-    srgb8,        // Of maps, as those below: only a picture that is made with its texels has one of them.
-    bc7,          // From here on in blocks of 4 x 4 texels, and only where the graphics card reads them.
+    rgba16u, // Unsigned integer.
+    depthStencil, // At least 24 bits of depth. The backend reports its size in bytes.
+    depth,        // 32-bit depth without stencil, used for scene depth and shadow maps.
+    display,      // The format of a window or of a render target without HDR.
+    srgb8,        // Only for images created with their texels, as all formats below.
+    bc7,          // First block-compressed format, 4 x 4 texels per block. Needs device support, as all below.
     bc7srgb,
     astc4x4,
     astc4x4srgb,
@@ -46,7 +45,7 @@ enum class Format : std::uint8_t {
     etc2srgb,
 };
 [[nodiscard]] constexpr unsigned blockEdge(Format format) { return format >= Format::bc7 ? 4 : 1; }
-// Of one block, where it has blocks.
+// Bytes per texel, or per block for a block-compressed format.
 [[nodiscard]] constexpr unsigned texelBytes(Format format) {
     switch (format) {
     case Format::none: return 0;
@@ -76,11 +75,11 @@ enum class Format : std::uint8_t {
     }
     return 0;
 }
-// Only draws of the scene write one of these.
+// Depth formats. Only scene draws write them.
 [[nodiscard]] constexpr bool deep(Format format) { return format == Format::depthStencil || format == Format::depth; }
-// Of a level in memory of the processor, whose rows follow each other without a gap.
+// Layout of one mip level in CPU memory, with tightly packed rows.
 struct Rows {
-    std::uint64_t bytes; // Of one.
+    std::uint64_t bytes; // Per row.
     unsigned count;
     [[nodiscard]] constexpr std::uint64_t all() const { return bytes * count; }
 };
@@ -91,28 +90,28 @@ struct Rows {
 }
 enum class Plane : std::uint8_t { depth, stencil };
 enum class Edge : std::uint8_t { clamp, mirror };
-enum class Filter : std::uint8_t { linear, nearest, anisotropic }; // The last one takes up to eight samples along a slope.
-enum class Texel : std::uint8_t { filtered, exact, depth, integer }; // A sampler must not blend exact values. It compares a depth.
-enum class Shape : std::uint8_t { flat, layers, volume, cube }; // The last one is read by direction, over all of its levels.
+enum class Filter : std::uint8_t { linear, nearest, anisotropic }; // Anisotropic takes up to Quality::anisotropy samples.
+enum class Texel : std::uint8_t { filtered, exact, depth, integer }; // How a program samples an image. `exact` is unfilterable, and `depth` is for comparison.
+enum class Shape : std::uint8_t { flat, layers, volume, cube }; // A cube is sampled by direction, over all of its mip levels.
 
-// The number of a binding on Vulkan and in a browser, and its register on Direct3D: b, t, u or s by its access.
+// A binding: its number on Vulkan and WebGPU, and its register on Direct3D 12 (b, t, u or s, by its access).
 struct Slot {
     unsigned number;
     BindingAccess access;
-    unsigned place = 0;           // The register.
-    Format format = Format::none; // Of an image that the program writes.
-    Texel texel = Texel::filtered; // Of an image that it samples.
-    bool multisampled = false;     // Likewise.
-    Shape shape = Shape::flat;     // Of an image, sampled or written.
-    unsigned space = 0;            // Of the register of a resource.
-    bool compare = false;          // Of a sampler: blends whether the program's depth is at least that of each texel, and clamps.
-    bool block = false;            // Of constants that the table binds like a buffer: a block, or those of the scene.
-    bool repeats = false;          // Of a sampler: goes on from the opposite side, whatever edge the program names.
-    bool across = false;           // With it: only to the left and right, as a map of all directions does.
-    std::optional<Filter> filter{}; // Of a sampler: in place of that of the program.
+    unsigned place = 0;           // Direct3D 12 register.
+    Format format = Format::none; // Of a storage image.
+    Texel texel = Texel::filtered; // Of a sampled image.
+    bool multisampled = false;     // Of a sampled image.
+    Shape shape = Shape::flat;     // Of a sampled or storage image.
+    unsigned space = 0;            // Direct3D 12 register space.
+    bool compare = false;          // Comparison sampler: passes where the reference depth is greater or equal. Clamps.
+    bool block = false;            // A uniform buffer bound through the table: a block, or the scene constants.
+    bool repeats = false;          // Sampler with repeat addressing, in place of the edge mode of the program.
+    bool across = false;           // With `repeats`: repeats along U only, as an equirectangular map needs.
+    std::optional<Filter> filter{}; // Of a sampler. Replaces the filter of the program.
     bool operator==(const Slot&) const = default;
 
-    // Other constants and the sampler come with the table and the program.
+    // Whether the table binds a resource here. Inline constants and samplers belong to the program.
     [[nodiscard]] constexpr bool resource() const {
         return access == BindingAccess::uniform ? block : access != BindingAccess::sampler;
     }
@@ -123,28 +122,28 @@ struct Slot {
         found += slot.resource();
     return found;
 }
-// How many places a table takes in a heap of image descriptors. Buffers and constants are bound by their address.
+// Descriptors that a table takes in the image descriptor heap. Buffers and constants are bound by address.
 [[nodiscard]] constexpr unsigned places(std::span<const Slot> slots) {
     unsigned found = 0;
     for (const auto& slot : slots)
         found += slot.access == BindingAccess::sample || slot.access == BindingAccess::store;
     return found;
 }
-// Of the heap for the tables of all shared effects on Direct3D 12, which cannot grow while frames read it. 32 bytes each.
-// Every effect at once in every view takes four fifths of it at most, see tables-tests.cpp.
+// Size of the Direct3D 12 descriptor heap shared by all effect tables, at 32 bytes per descriptor. The heap cannot grow
+// while submitted frames read it. tables-tests.cpp checks that all effects in all views take at most four fifths of it.
 inline constexpr unsigned heapPlaces = 3 << 16;
-// Where a program is that a browser compiles in the background. The largest of several is that of all of them.
+// State of a program that compiles in the background. The state of several programs is the largest of theirs.
 enum class Compiled : std::uint8_t { ready, coming, refused };
 struct KernelDesc {
     const char *file, *entry, *label;
     std::span<const Slot> slots;
-    unsigned constantBytes = 0; // Of the uniform slot that is no block. A multiple of four.
-    Edge edge = Edge::clamp;    // Of its samplers, as is the filter.
+    unsigned constantBytes = 0; // Size of the inline constants. A multiple of 4.
+    Edge edge = Edge::clamp;    // Address mode of its samplers. `filter` applies to them too.
     Filter filter = Filter::linear;
-    bool later = false; // A browser compiles it in the background, and nothing runs it before it is ready.
-    bool apart = false; // With `later`: Direct3D 12 does so too, on one thread for all of them. For what a frame can do without.
-    // With `later`: a browser starts it after the programs of the first picture and never compiles more than two of these at
-    // once, so what a game turns on beside its picture does not hold that back.
+    bool later = false; // Compiled in the background in WebGPU. It must not run before it is ready.
+    bool apart = false; // With `later`: also compiled in the background on Direct3D 12, on one shared thread. For optional effects.
+    // With `later`: WebGPU compiles it after the programs of the first frame, at most two at once, so that optional effects
+    // do not delay the first frame.
     bool behind = false;
 };
 inline constexpr unsigned everyLevel = ~0u;
@@ -152,59 +151,62 @@ struct ImageDesc {
     Extent size;
     Format format;
     const char* label;
-    unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
-    bool drawn = false; // Draws write it, not programs that store. A depth image always is.
-    bool either = false; // Instead of that: draws write it at one time and programs that store at another.
-    unsigned samples = 1; // Of a depth image, or of a colour that the scene draws.
-    Shape shape = Shape::flat; // Only programs that store write the other shapes, and a picture can have layers. One level of a cube is six.
-    unsigned depth = 1;        // Their layers or slices. Six of a cube.
-    bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
-    bool copied = false;       // Gives texels to a copy, or takes them.
-    bool stored = true;        // Programs may store into it. Otherwise copies alone fill it.
-    float alpha = 0;           // Of one that draws write: what stands there where an open target or a draw fills it with zeros.
+    unsigned levels = 1; // Mip levels. Each layer has all of them. A volume also halves its depth.
+    bool drawn = false; // A render target instead of a storage image. Implied for a depth image.
+    bool either = false; // Instead of `drawn`: both a render target and a storage image, at different times.
+    unsigned samples = 1; // Of a depth image or a scene colour target.
+    Shape shape = Shape::flat; // Other shapes cannot be render targets. A cube has six layers per level.
+    unsigned depth = 1;        // Number of layers or slices. Six for a cube.
+    bool zeroed = false;       // Holds zeros after `zero`. Otherwise the initial content is undefined.
+    bool copied = false;       // Source or destination of copies.
+    bool stored = true;        // Allows storage writes. Otherwise only copies fill it.
+    float alpha = 0;           // Clear value of the alpha channel of a render target.
 };
-// A box of texels that goes over a part of an image.
+// A region copied into an image.
 struct Copy {
     struct Place {
-        unsigned x = 0, y = 0, z = 0; // The last one counts layers or slices.
+        unsigned x = 0, y = 0, z = 0; // `z` is a layer or slice.
     };
     Extent size;
-    unsigned depth = 1; // Layers or slices.
-    Place to{}, from{}; // The second one is of an image.
-    unsigned level = 0; // Where it goes. An image gives its finest level.
-    unsigned texel = 0; // Bytes of one, from a buffer.
+    unsigned depth = 1; // Number of layers or slices.
+    Place to{}, from{}; // `from` applies to an image source.
+    unsigned level = 0; // Destination level. The source is level 0 of an image.
+    unsigned texel = 0; // Bytes per texel, for a buffer source.
 
-    // What a row takes in a buffer. The slices follow each other without a gap.
+    // Row pitch in a buffer, in bytes. Slices are tightly packed.
     [[nodiscard]] static constexpr std::uint64_t row(unsigned width, unsigned texel) { return (std::uint64_t(width) * texel + 255) / 256 * 256; }
 };
 
-// A program that draws a triangle over a rectangle of one target. It has no depth.
-// `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target. `stack`
-// is a layer that adds up there as well. `most` keeps the larger number of each channel. `light` replaces the colour alone,
-// and leaves the alpha of the target. `add` and `fade` leave it as well, for draws in the scene: light on top of what is there,
-// or light and how much of what is there stays. `through` is that for an own target, which starts with an alpha of one and
-// keeps what is left of what was behind all of them. It needs a second one, where the draws add up.
+// A program that draws a full-screen triangle into a rectangle of one target, without depth. Blend modes:
+// - `over`: straight alpha.
+// - `layer`: premultiplied alpha. Keeps the alpha of the target.
+// - `stack`: premultiplied alpha. Accumulates alpha in the target.
+// - `most`: maximum of each channel.
+// - `light`: replaces the colour. Keeps the alpha of the target.
+// - `add`, `fade`: for draws in the scene pass. Additive, or additive with a transmittance that scales the target.
+// - `through`: `fade` into a separate target, whose alpha starts at one and accumulates transmittance. Needs a second,
+//   additive target.
 enum class Blend : std::uint8_t { none, over, layer, stack, most, light, add, fade, through };
 struct ScreenDesc {
-    const char *vertex, *pixel; // Files.
+    const char *vertex, *pixel; // File names.
     const char *vertexEntry, *pixelEntry, *label;
     std::span<const Slot> slots;
-    Format target; // None in a browser, for a program whose first colour nobody needs. The second target then is its only one.
+    Format target; // `none` in WebGPU when the first output is not needed. The second target is then the only one.
     Blend blend = Blend::none;
-    unsigned constantBytes = 0; // As those of a kernel, and the two below.
+    unsigned constantBytes = 0; // As in KernelDesc, like `edge` and `filter`.
     Edge edge = Edge::clamp;
     Filter filter = Filter::linear;
-    bool later = false, behind = false; // As those of a kernel.
-    bool needed = false; // A picture cannot do without it. A draw may come before it is ready, and holds the page until then.
-    Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends, but for `through`.
-    unsigned samples = 1; // Of a target that an adapter lends.
-    // For a program that leaves texels out: zeros fill the whole level of its own target first, beyond the area as well.
+    bool later = false, behind = false; // As in KernelDesc.
+    bool needed = false; // Required for a frame. A draw before it is ready blocks until it is compiled.
+    Format second = Format::none; // Format of a second render target. Blending is off for both, except with `through`.
+    unsigned samples = 1; // Sample count of a borrowed target.
+    // For a program that discards texels: clears the whole level of its own target first, also outside of the area.
     bool clears = false;
-    bool keeps = false; // Likewise for such a program without a blend: a lent target keeps its texels there.
-    bool corners = false; // The first stage reads the table as well, to find the corners of small things.
-    bool strip = false;   // Each corner after the third makes a triangle with the two before it.
-    // For draws with `Vertices::first`: the word of its constants that Direct3D 12 sets to it, where the numbers of the small
-    // things start at zero in each draw. It is zero elsewhere, and in what `constants` gets.
+    bool keeps = false; // For such a program without blending: a borrowed target keeps its discarded texels.
+    bool corners = false; // The vertex stage reads the table too, for geometry generated from it.
+    bool strip = false;   // Triangle strip topology.
+    // For draws with `Vertices::first`: the index of the 32-bit constant that Direct3D 12 sets to it, because its instance
+    // index starts at zero in each draw. The constant is zero on the other backends and in the data given to `constants`.
     std::optional<unsigned> from{};
 };
 struct Area {
@@ -214,71 +216,72 @@ struct Area {
         return left < other.left + other.width && other.left < left + width && top < other.top + other.height && other.top < top + height;
     }
 };
-// Texels of the processor for a part of a picture, from the first one of its first row on.
+// CPU texels for a rectangle of an image, from the first texel of its first row.
 struct Stroke {
     Area where;
     std::span<const std::byte> texels;
-    unsigned texel = 4;      // Bytes of one.
-    std::uint64_t pitch = 0; // Bytes from one row to the next. Zero for rows without a gap.
+    unsigned texel = 4;      // Bytes per texel.
+    std::uint64_t pitch = 0; // Row pitch in bytes. Zero for tightly packed rows.
     [[nodiscard]] constexpr std::uint64_t row() const { return std::uint64_t(where.width) * texel; }
     [[nodiscard]] constexpr std::uint64_t step() const { return pitch ? pitch : row(); }
 };
-// How often the first stage of a program runs: three corners over everything, or a few for each of many small things.
+// Vertex count and instance count of a draw. The default is one full-screen triangle.
 struct Vertices {
     unsigned each = 3, many = 1;
-    unsigned first = 0; // The number of the first small thing, in a target that stays open.
+    unsigned first = 0; // First instance, for draws into an open target.
 };
 
-// A triangle on the far plane, in the pass that the scene has open. It draws where nothing wrote depth and reads what the
-// scene has bound there.
+// A full-screen triangle on the far plane, drawn in the open scene pass where no depth was written. It reads the resources
+// that the scene has bound.
 struct BackdropDesc {
-    const char *vertex, *pixel; // Files.
+    const char *vertex, *pixel; // File names.
     const char *vertexEntry, *pixelEntry, *label;
-    bool over = false; // Blends over the colour that is there and leaves its motion. Otherwise it replaces both.
+    bool over = false; // Blends over the colour and keeps the motion vectors. Otherwise it replaces both.
 };
 
-// A program with a table of its own that draws in the pass that the scene has open. It has the constants of the scene's camera
-// beside its table, and the air of the view where there is one. The numbers of its vertices say where they are.
-// Its points show by the depth that is there, and never write any: where nothing is, for a program that puts them on the far
-// plane, where something is, for the same program, or where nothing is nearer than they are.
+// A program with its own table that draws in the open scene pass. It also has the scene camera constants and, where the
+// view has one, the fog volume. It generates its vertices from their index. It is depth tested and never writes depth.
+// `empty` and `covered` are for geometry on the far plane, and pass where no depth or some depth was written. `nearer`
+// passes where nothing is closer.
 enum class Where : std::uint8_t { empty, covered, nearer };
 struct CoverDesc {
-    const char *vertex, *pixel; // Files.
+    const char *vertex, *pixel; // File names.
     const char *vertexEntry, *pixelEntry, *label;
-    std::span<const Slot> slots; // Both stages read them. Constants come in blocks.
+    std::span<const Slot> slots; // Visible to both stages. Constants come in blocks.
     Where where = Where::empty;
-    Blend blend = Blend::none; // Or `add` or `fade`.
-    bool moves = false; // Writes its motion as well, which the first blend always does. Otherwise the motion that is there stays.
-    bool later = false, apart = false; // As those of a kernel.
+    Blend blend = Blend::none; // `none`, `add` or `fade`.
+    bool moves = false; // Writes motion vectors. Always so with `none`. Otherwise those in the target are kept.
+    bool later = false, apart = false; // As in KernelDesc.
 };
-// Tables that are made and freed together. The constants belong to a table and stay until they are written again.
+// Tables that are created and freed together. Constants belong to a table and persist until they are written again.
 struct TableBudget {
     unsigned tables;
-    std::span<const Slot> slots; // All that one table can have.
-    unsigned constantBytes = 0;  // Likewise.
+    std::span<const Slot> slots; // The largest set of slots of any table.
+    unsigned constantBytes = 0;  // The largest size of any table.
 };
 
-// What an effect does with an image or a buffer of its own. Between two effects all of them rest in `read`, where any
-// program can read them. From `none` the next write replaces the whole content. From `write` to `write` a dispatch sees
-// what the dispatches before it wrote. A frame that reads what an earlier one left in a buffer and then writes there first
-// orders it from `read` to `read`, once: Direct3D 12 forgets the state of a buffer when its list ends. Its next change may
-// follow at once. Otherwise one call names each level or buffer once. In `arguments` a
-// buffer that was made `indirect` gives a dispatch or a draw its counts, one that was made `indices` gives a draw its
-// triangles, and no program can use it. A frame may leave it like that for the draws of the scene. The next one then starts
-// from `none`. In `both` it gives a dispatch its counts while the program of that dispatch reads it. In `filled` a buffer
-// takes ranges of others, at any time in a frame.
+// How an effect uses one of its own images or buffers. All of them are in `read` between effects.
+// - `none`: the content is undefined. The next write replaces all of it.
+// - `write` to `write`: a barrier between dispatches that write the same resource.
+// - `read` to `read`: needed once in a frame that first writes a buffer after reading what an earlier frame left there,
+//   because buffer state decays at the end of a Direct3D 12 command list. Its next change may follow in the same call.
+//   Otherwise a call names each level or buffer once.
+// - `arguments`: indirect arguments of a buffer made `indirect`, or indices of one made `indices`. Programs cannot read it.
+//   A frame may leave it in this state for the scene draws. The next frame then starts from `none`.
+// - `both`: indirect arguments of a dispatch whose program also reads the buffer.
+// - `filled`: destination of buffer copies, at any time in a frame.
 enum class State : std::uint8_t { none, read, write, arguments, both, filled };
 template<class Gpu>
 struct Change {
     const typename Gpu::Image* image = nullptr;
     const typename Gpu::Buffer* buffer = nullptr;
     State from, to;
-    const typename Gpu::Lent* lent = nullptr; // Instead of both: a buffer that the effect writes, between `borrow` and `give`.
-    unsigned level = everyLevel;              // Of an image.
+    const typename Gpu::Lent* lent = nullptr; // Instead of both: a borrowed buffer that the effect writes, between `borrow` and `give`.
+    unsigned level = everyLevel;              // Mip level of an image.
 };
 
-// Writes bytes where they go, so that a large piece needs no copy of its own: function(at, room), with their place in the
-// buffer. A long piece comes in several parts, each of whole rows. It only borrows the function.
+// Writes upload data in place, without an intermediate copy. Calls function(offset, destination), with the offset in the
+// buffer. A long piece may take several calls, each with whole rows. Borrows the function.
 struct Pack {
     const void* function = nullptr;
     void (*call)(const void*, std::uint64_t, std::span<std::byte>) = nullptr;
@@ -288,18 +291,18 @@ struct Pack {
         return {&function, [](const void* own, std::uint64_t at, std::span<std::byte> room) { (*static_cast<const F*>(own))(at, room); }, bytes};
     }
 };
-// What goes to one place of a buffer: bytes of the processor, `size` bytes that a function writes, or as many from the start
-// of a source. All in steps of four.
+// A write to one range of a buffer: CPU bytes, `size` bytes written by a function, or the first `size` bytes of a source.
+// Offsets and sizes are multiples of 4.
 template<class Gpu>
 struct Piece {
     std::uint64_t at = 0;
     std::span<const std::byte> bytes{};
-    const typename Gpu::Source* from = nullptr; // Instead of them.
+    const typename Gpu::Source* from = nullptr; // Instead of `bytes`.
     std::uint64_t size = 0;
-    Pack pack{}; // Likewise.
+    Pack pack{}; // Instead of `bytes`.
 
     [[nodiscard]] std::uint64_t length() const { return from || pack.call ? size : bytes.size(); }
-    // Of one that comes from the processor.
+    // Writes the CPU data of this piece to `room`.
     void put(std::span<std::byte> room) const {
         pack.call ? pack.call(pack.function, at, room) : void(std::ranges::copy(bytes, room.begin()));
     }
@@ -310,7 +313,7 @@ struct Piece {
     [[nodiscard]] bool touches(const Piece& other) const { return at < other.at + other.length() && other.at < at + length(); }
     [[nodiscard]] bool holds(const Piece& other) const { return at <= other.at && other.at + other.length() <= at + length(); }
 };
-// A value for each piece. A few pieces need no memory for that.
+// One value per piece, without a heap allocation for a small number of pieces.
 template<class Value>
 class PerPiece {
   public:
@@ -324,17 +327,18 @@ class PerPiece {
     std::array<Value, 48> few{};
     std::vector<Value> many;
 };
-// For an API where the processor fills memory of the frame first: `store` puts a piece into it, and `copy` records a copy from
-// there or from the source, with `over` when it has to wait for an earlier one. A piece inside of earlier bytes needs no copy.
+// For an API with upload memory per frame. `store` writes a piece to that memory. `copy` records a copy from there or from
+// the source. Its last argument says whether the copy overlaps an earlier one and needs a barrier. A piece that lies within
+// an earlier CPU piece needs no copy.
 template<class Gpu>
 void gather(std::span<const Piece<Gpu>> pieces, auto&& store, auto&& copy) {
     PerPiece<std::uint64_t> places(pieces.size());
-    std::uint64_t used = 0, end = 0; // No piece is at `end` or behind it yet, so those in ascending order need no search.
+    std::uint64_t used = 0, end = 0; // `end`: one past the last byte of the earlier pieces. Pieces in ascending order need no overlap search.
     for (std::size_t i = 0; i < pieces.size(); ++i) {
         const auto& piece = pieces[i];
         if (!piece.length())
             continue;
-        auto below = piece.at < end ? i : 0; // One more than the last piece under this one.
+        auto below = piece.at < end ? i : 0; // One past the index of the last overlapping piece.
         while (below && !(pieces[below - 1].length() && piece.touches(pieces[below - 1])))
             --below;
         end = std::max(end, piece.at + piece.length());
@@ -348,12 +352,12 @@ void gather(std::span<const Piece<Gpu>> pieces, auto&& store, auto&& copy) {
             copy(piece, piece.from ? 0 : places[i], under != nullptr);
     }
 }
-// For an API whose queue writes before all that a frame records: `each` gets a piece and whether it has to be a recorded copy.
-// These come from a source or go over another one of them.
+// For an API whose queue writes run before the commands of a frame. `each` gets a piece and whether it needs a recorded
+// copy, which applies to a piece with a source and to one that overlaps an earlier recorded copy.
 template<class Gpu>
 void queued(std::span<const Piece<Gpu>> pieces, auto&& each) {
     PerPiece<std::uint8_t> late(pieces.size());
-    std::uint64_t end = 0; // No recorded copy is at `end` or behind it yet.
+    std::uint64_t end = 0; // One past the last byte of the earlier recorded copies.
     for (std::size_t i = 0; i < pieces.size(); ++i) {
         const auto& piece = pieces[i];
         if (!piece.length())
@@ -366,7 +370,7 @@ void queued(std::span<const Piece<Gpu>> pieces, auto&& each) {
         each(piece, after);
     }
 }
-// At most what `store` fills.
+// Upper bound of the bytes that `store` writes.
 template<class Gpu>
 [[nodiscard]] std::uint64_t gathered(std::span<const Piece<Gpu>> pieces) {
     std::uint64_t sum = 0;
@@ -374,8 +378,8 @@ template<class Gpu>
         sum += piece.from ? 0 : piece.length();
     return sum;
 }
-// For memory that is smaller than the pieces of the processor: `take` gets as many of them as fit and how many bytes that
-// is, one turn after the other. A long piece goes into several turns.
+// For upload memory that is smaller than the data. `take` gets a batch of pieces that fits and its size in bytes, once per
+// batch. A long piece is split over several batches.
 template<class Gpu>
 void turns(std::span<const Piece<Gpu>> pieces, std::uint64_t room, auto&& take) {
     std::vector<Piece<Gpu>> turn;
@@ -387,7 +391,7 @@ void turns(std::span<const Piece<Gpu>> pieces, std::uint64_t room, auto&& take) 
     };
     for (const auto& piece : pieces) {
         if (piece.from || piece.pack.row > room)
-            throw std::invalid_argument("Only pieces of the processor come in turns, and a row has to fit");
+            throw std::invalid_argument("A staged upload accepts only CPU data, and one row must fit in the upload memory");
         for (std::uint64_t done = 0; done < piece.length();) {
             const auto count = std::min(piece.length() - done, (room - used) / piece.pack.row * piece.pack.row);
             if (count)
@@ -398,9 +402,8 @@ void turns(std::span<const Piece<Gpu>> pieces, std::uint64_t room, auto&& take) 
     }
     send();
 }
-// Strokes for an API where the processor fills memory of the frame first. In it a row starts at a step of 256 bytes, as for a
-// copy from a buffer, and a stroke at one of 512. `copy` gets a stroke, its place there, and whether it has to wait because
-// it goes over one that came after the last wait.
+// Strokes for an API with upload memory per frame. Row pitch is a multiple of 256 bytes and a stroke starts at a multiple
+// of 512. `copy` gets a stroke, its offset, and whether it overlaps a stroke since the last barrier and needs one.
 [[nodiscard]] inline std::uint64_t gathered(std::span<const Stroke> strokes) {
     std::uint64_t sum = 0;
     for (const auto& stroke : strokes)
@@ -409,7 +412,7 @@ void turns(std::span<const Piece<Gpu>> pieces, std::uint64_t room, auto&& take) 
 }
 void gather(std::span<const Stroke> strokes, std::span<std::byte> room, auto&& copy) {
     std::uint64_t at = 0;
-    std::size_t apart = 0; // The first stroke since the last wait.
+    std::size_t apart = 0; // Index of the first stroke since the last barrier.
     for (std::size_t i = 0; i < strokes.size(); ++i) {
         const auto& stroke = strokes[i];
         const auto step = Copy::row(stroke.where.width, stroke.texel);
@@ -423,13 +426,13 @@ void gather(std::span<const Stroke> strokes, std::span<std::byte> room, auto&& c
         at += (step * stroke.where.height + 511) / 512 * 512;
     }
 }
-inline constexpr std::uint64_t loadedAtOnce = 32u << 20; // Before a frame, while a native API waits.
+inline constexpr std::uint64_t loadedAtOnce = 32u << 20; // Upload memory of a blocking load on Direct3D 12 and Vulkan, in bytes.
 [[noreturn]] inline void refuseLoad(const char* label, std::uint64_t bytes) {
     throw std::runtime_error(std::string(label) + ": no memory to load " + std::to_string(bytes) + " bytes");
 }
 
-// Whether an adapter also has a way to load strokes without a frame. Its queue puts them behind the frames that were sent and
-// before the next one, so the processor needs no copy of the picture.
+// Whether a backend can write strokes through its queue, without a recorded frame. The writes run after the submitted
+// frames and before the next one, so no CPU copy of the image is needed.
 template<class Gpu>
 concept LoadsAtOnce = requires(Gpu& gpu, const typename Gpu::Image& image, std::span<const Stroke> strokes) { gpu.load(image, strokes); };
 
@@ -451,155 +454,155 @@ concept EffectDevice =
              const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request, const typename Gpu::Set& set,
              std::span<const Piece<Gpu>> pieces, std::span<const CopyRegion> regions) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
-        // Whether it can run, and why it never will. Both take programs that draw as well.
+        // Compilation state and error message. Also for screen and cover programs.
         { gpu.state(kernel) } -> std::same_as<Compiled>;
         { gpu.fault(kernel) } -> std::convertible_to<std::string>;
         { gpu.image(ImageDesc{}) } -> std::same_as<typename Gpu::Image>;
-        // An image with one or several flat layers that holds these texels, the finest level of each layer first. The last piece
-        // counts for the layers that have none. Only one that is made `copied` can change later.
+        // An image with one or more 2D layers, created with these texels: for each layer all levels, finest first. Layers
+        // without data use the last entry. The content can change later only if the image is made `copied`.
         { gpu.picture(ImageDesc{}, texels) } -> std::same_as<typename Gpu::Image>;
-        // Where the API says at once that there is no memory, this waits for what was retired and tries again before it throws.
+        // On an immediate out-of-memory error this waits for retired resources and tries again before it throws.
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
-        // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` takes
-        // what goes away, also images and blocks, and frees it when nothing reads it any more. Before the first command of a
-        // frame it is gone for that frame too, so that a request that waits finds its memory free. After it, that frame may
-        // have used it and still can. No later one can.
+        // Like `buffer`, but reports a lack of memory instead of an error. Used by Asked and `fits` in asked.hpp. `retire`
+        // takes a resource of any kind and frees it once no submitted work reads it. A resource retired before the first
+        // command of a frame is not held by that frame. One retired later stays valid for that frame, but not for the next.
         { gpu.request(BufferDesc{}) } -> std::same_as<typename Gpu::Request>;
         { request.state() } -> std::same_as<Fit>;
-        // Images and buffers that are of use only together, in the order of what was asked. There is one answer for all of
-        // them, and after a no nothing of them is left on a native API. A browser answers later. What uses them before that
-        // comes to nothing when it says no. `missing` is then the label of the first one that found no memory, or nothing when
-        // the API does not ask for each of them.
+        // Images and buffers that are only useful together, in the order of the request. They share one answer. After a
+        // refusal the native APIs keep none of them. WebGPU answers later, and commands that used them before a refusal
+        // have no effect. `missing` is the label of the first resource that did not fit, or null when the API does not
+        // report it.
         { gpu.request(std::span<const ImageDesc>{}, std::span<const BufferDesc>{}) } -> std::same_as<typename Gpu::Set>;
         { set.state() } -> std::same_as<Fit>;
         { set.missing() } -> std::same_as<const char*>;
         gpu.retire(std::move(request.buffer));
         gpu.retire(gpu.image(ImageDesc{}));
         gpu.retire(gpu.block(BufferDesc{}));
-        // Into this frame's bytes of a buffer that was made `written`, in steps of four. The frame reads what they hold when
-        // it is submitted, so its last draw can still change them. Nothing orders them, and they start as anything. Such a
-        // buffer belongs to one view, because each view counts its frames in flight for itself.
+        // Writes this frame's copy of a buffer made `written`, at multiples of 4 bytes. Every command of the frame sees
+        // the content at submission, so a late write also affects earlier draws. The initial content is undefined. Such
+        // a buffer belongs to one view, because frames in flight are counted per view.
         gpu.write(request.buffer, std::uint64_t(0), bytes);
-        // Pieces of the processor for a buffer before the first frame that uses it, which then rests in `read`. A native API
-        // takes `loadedAtOnce` bytes of memory for them at most and waits for the copies. Without that memory it throws, and
-        // the message has the label and the size. Some of the pieces may be there then, so let the buffer go.
+        // Uploads CPU data to a buffer before its first use in a frame, and leaves it in `read`. The native APIs take at
+        // most `loadedAtOnce` bytes of upload memory and block until the copies are done. Throws with the label and the
+        // size when that memory is not available. The content is then undefined, and the caller has to release the buffer.
         gpu.load(request.buffer, pieces, label);
-        // For a buffer that was made `returned`: whether a copy may go there, and its bytes once the frame of that copy is
-        // over. That is true once, and then the buffer is free again. A frame that is abandoned returns nothing. Nobody waits.
-        // A view takes back what it copied itself. Vulkan then has it in the next frame of that view and Direct3D 12 when the
-        // same frame in flight comes round again, so that every run is the same. A browser cannot promise when. With `soon`
-        // it comes when the graphics card is done, for an effect that says itself which answer a frame uses, or a report.
-        // A browser can lose the bytes of a frame that was sent. The buffer is then free, though nobody took them.
+        // Readback through a buffer made `returned`. `free` says whether a copy may target it. `take` returns true once,
+        // with the bytes, after the frame of the copy is complete, and the buffer is then free again. It never blocks. An
+        // abandoned frame returns nothing. Only the view that recorded the copy reads it back. The result arrives at a
+        // fixed time for repeatable runs: in the next frame of that view on Vulkan, and when the same frame in flight comes
+        // round again on Direct3D 12. WebGPU has no fixed time. With `soon` the result arrives as soon as the GPU is done,
+        // for reports and for effects that pick the frame of a result themselves. WebGPU can lose the bytes of a submitted
+        // frame. The buffer is then free without a result.
         { gpu.free(buffer) } -> std::same_as<bool>;
         { gpu.take(request.buffer, room) } -> std::same_as<bool>;
         { gpu.take(request.buffer, room, true) } -> std::same_as<bool>;
-        // What a table binds. Two of them are equal only while they name the same living resource.
+        // A resource as a table binds it. Two sources are equal only if they name the same live resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(image, Plane::stencil) } -> std::same_as<typename Gpu::Source>;
-        // One level of an image. A program that stores into an image with several needs it.
+        // A single mip level. Storage writes to an image with several levels need it.
         { gpu.source(image, 0u) } -> std::same_as<typename Gpu::Source>;
-        { gpu.texelBytes(Format::depthStencil, 4u) } -> std::same_as<unsigned>; // For one of this many samples.
+        { gpu.texelBytes(Format::depthStencil, 4u) } -> std::same_as<unsigned>; // Bytes per texel for a sample count.
         { gpu.tables(TableBudget{}) } -> std::same_as<typename Gpu::Tables>;
-        // Bind one resource for each slot that takes one, in their order. Submitted work must not read the table.
+        // Binds one resource for each slot that takes one, in slot order. Submitted work must not be using the table.
         gpu.fill(tables, 0u, kernel, bound);
-        // The same holds for the constants. A browser orders these writes by itself.
+        // The same applies to the constants. WebGPU orders these writes itself.
         gpu.constants(tables, 0u, bytes);
-        // Constants that several steps read, or more than 256 bytes. Each frame in flight has its own, so a block belongs
-        // to one view as well. `write` returns what a table of this frame binds. With `patched` the graphics card then writes a
-        // part of them.
+        // Constants shared by several steps, or larger than 256 bytes. There is one copy per frame in flight, so a block
+        // belongs to one view. `write` returns the source to bind in this frame. With `patched` the GPU then overwrites a
+        // part of it.
         { gpu.block(BufferDesc{}) } -> std::same_as<typename Gpu::Block>;
         { gpu.write(block, bytes, true) } -> std::same_as<typename Gpu::Source>;
-        // Some of the bytes of such a source, or of a buffer. They start at a multiple of 256, for a copy between buffers at one of four.
+        // A byte range of a block source or a buffer. The offset is a multiple of 256, or of 4 for a copy between buffers.
         { gpu.part(gpu.source(buffer), 0u, 0u) } -> std::same_as<typename Gpu::Source>;
-        // How many frames the graphics card may still read, and which of them this one is.
+        // The number of frames in flight, and the index of the current one.
         { std::integral_constant<unsigned, Gpu::flights>{} };
         { gpu.flight() } -> std::same_as<unsigned>;
-        // Wait until submitted work reads nothing that this device made. A browser tracks that by itself.
+        // Blocks until submitted work uses no resource of this device. WebGPU tracks that itself.
         gpu.idle();
 
-        // Outside of a scope: bytes of a lent buffer that rests ready for copies go over this part of a block. Name the
-        // place in the block, the buffer, the place there and how many bytes, all in steps of four. Once a frame for a block.
+        // Outside of a scope: copies a range of a lent buffer, ready as a copy source, into a block. Takes the offset in
+        // the block, the buffer, the offset there and the size, all multiples of 4. At most once per frame for a block.
         recorder.patch(block, 0u, lent, 0u, 0u);
-        // Also outside of a scope: what was made `zeroed` holds zeros, before anything uses it, and rests in `read`. A list
-        // that is abandoned takes it back, so repeat it until one was submitted. Only Vulkan has something to do here.
+        // Outside of a scope: clears a resource made `zeroed` before its first use and leaves it in `read`. Abandoning the
+        // command list undoes this, so it has to be repeated until a list was submitted. Only Vulkan needs it.
         recorder.zero(image);
         recorder.zero(buffer);
-        // Also outside of a scope: pieces of this frame for a buffer that the frame has not used yet. Later ones go over earlier
-        // ones, and the buffer keeps the rest. It is open then and rests in `read`. A source rests as for a copy. The
-        // memory for the bytes belongs to the device. A browser writes them through its queue, so nothing is copied twice.
-        // Many pieces cost least in ascending order.
+        // Outside of a scope: writes pieces into a buffer that this frame has not used yet, and leaves it open in `read`.
+        // Later pieces overwrite earlier ones, and the rest of the buffer is kept. A source has to be ready as a copy
+        // source. The device owns the upload memory. WebGPU writes through its queue. Pieces in ascending order cost least.
         recorder.load(gpu, buffer, pieces);
-        // Likewise, strokes over the finest level of a flat picture that the frame has not used yet, but for its zeros.
+        // The same for strokes on level 0 of a 2D image that this frame has not used yet, except for `zero`.
         recorder.load(gpu, image, strokes);
         recorder.begin(label);
-        recorder.part(label); // Names what comes next, up to the end, for the report on a lost device. A literal.
+        recorder.part(label); // Labels the following commands until the end, for the device-lost report. A string literal.
         recorder.order(changes);
-        // What another part of the renderer owns. It says how the resource rests and what the effect does with it. An image that
-        // it lends to programs that store into it loses its content.
-        // `again` lets a dispatch see what the dispatches before it wrote there. `give` puts it back. The owner of a
-        // resource that rests as the effect uses it orders the effect with the work around it.
+        // Resources owned by another part of the renderer. A Lent gives the state in which the resource rests and the use
+        // that the effect makes of it. An image lent for storage writes loses its content. `again` is a barrier between
+        // dispatches that write it. `give` returns it to its rest state. When both states are the same, the owner
+        // synchronizes the effect with the work around it.
         { lent.source } -> std::convertible_to<const typename Gpu::Source&>;
         recorder.borrow(loans);
         recorder.again(lent);
         recorder.give(loans);
         recorder.dispatch(kernel, tables, 0u, Groups{});
-        // As many groups as three counts in a buffer say, from this byte on. The table has that buffer only in `both`.
+        // Indirect dispatch, with three counts at this byte offset. The table may bind that buffer only in `both`.
         recorder.dispatch(kernel, tables, 0u, gpu.source(buffer), std::uint64_t(0));
-        // Both images rest in `read` before and after, and the second one holds something already. Rows from a buffer or a
-        // block start at a multiple of 512 bytes and go into a flat image or a volume. An own buffer is in `read` as well.
+        // Both images are in `read` before and after, and the destination already has content. Rows from a buffer or a
+        // block start at a multiple of 512 bytes and go into a 2D image or a volume. A buffer of the effect is in `read` as
+        // well.
         recorder.copy(image, image, Copy{});
         recorder.copy(gpu.source(buffer), image, Copy{});
-        // So many bytes, in steps of four, to the start of a buffer that was made `returned`, or of one that this frame has
-        // not used yet. That one is open then and rests in `read`.
+        // Copies this many bytes, a multiple of 4, to the start of a buffer made `returned`, or of one that this frame has
+        // not used yet. The latter is left open in `read`.
         recorder.copy(gpu.source(buffer), buffer, std::uint64_t(0));
-        // Ranges of a buffer that rests in `read` go into one that an adapter lends for copies, between `borrow` and `give`,
-        // into one of the effect that is in `filled`, or into one that was made `returned`. That one may take several such
-        // copies in a frame. No two ranges meet there.
+        // Copies ranges of a buffer in `read` into one that is lent for copies, between `borrow` and `give`, into one of
+        // the effect in `filled`, or into one made `returned`, which may take several such copies per frame. Ranges must
+        // not overlap.
         recorder.copy(gpu.source(buffer), lent, regions);
         recorder.copy(gpu.source(buffer), buffer, regions);
 
-        // Programs of the fragment stage. Their tables are filled and bound like those of a kernel.
+        // Fragment programs. Their tables are filled and bound like those of a kernel.
         { gpu.screen(ScreenDesc{}) } -> std::same_as<typename Gpu::Kernel>;
-        // An image of the effect that draws write. The draw replaces its content and leaves it in `read`, after everything
-        // that read it before. What an adapter lends for draws keeps its content outside of the area and below a blend.
+        // An image of the effect as a render target. The draw replaces its content, after all earlier reads, and leaves it
+        // in `read`. A lent target keeps its content outside of the area and under blending.
         { gpu.target(image) } -> std::same_as<typename Gpu::Target>;
-        // One level of it, alone or with a second target that an adapter lends. That one is as large as the level at least.
+        // One mip level, alone or with a second, lent target that is at least as large.
         { gpu.target(image, 0u) } -> std::same_as<typename Gpu::Target>;
         { gpu.target(image, 0u, target) } -> std::same_as<typename Gpu::Target>;
-        // Or two of the effect that have the same size and one level. Both rest in `read` afterwards.
+        // Two images of the effect with the same size and one level each. Both are left in `read`.
         { gpu.target(image, image) } -> std::same_as<typename Gpu::Target>;
         recorder.draw(kernel, tables, 0u, target, Area{});
-        // Several draws into a target that stays open, inside of a scope and with nothing else in between. They cover its upper
-        // left corner, and each one a part of that. Zeros fill an own target first, all of it. So these draws can blend, and
-        // what they leave out is not left from another frame. `close` leaves it in `read`.
+        // Several draws into one open target, inside of a scope and with no other commands in between. Each covers a part
+        // of the extent, which starts at the upper left corner. A target of the effect is cleared to zero first, so the
+        // draws can blend and may leave texels out. `close` leaves it in `read`.
         recorder.open(target, Extent{});
         recorder.draw(kernel, tables, 0u, Vertices{}, Area{});
         recorder.close(target);
-        // Draws of the scene into the top left corner of a depth image, with a stencil or without one, where both start at zero.
-        // An adapter records them into `marks`, which numbers what they leave in the stencil. `marked` ends them and leaves the
-        // image in `read`. A source without a plane is the depth of one that has no stencil.
+        // Scene draws into the upper left corner of a depth image, with or without a stencil. Both are cleared to zero. The
+        // backend records them into `marks`, which sets their stencil reference. `marked` ends them and leaves the image in
+        // `read`. A source without a plane is the depth of an image that has no stencil.
         { recorder.mark(image, Extent{}) } -> std::same_as<typename Gpu::Marks>;
         marks.number(1u);
         recorder.marked(image);
         recorder.end();
 
-        // `layout` is what an adapter knows about the programs of its scene, and `scene` is their open pass. A backdrop
-        // can read one picture beside what they read. Null is none.
+        // `layout` describes the programs of the backend's scene, and `scene` is its open pass. A backdrop can read one
+        // more image, or null for none.
         { gpu.backdrop(layout, BackdropDesc{}, &image) } -> std::same_as<typename Gpu::Backdrop>;
-        scene.draw(backdrop, true); // With a reversed depth.
-        // Programs with a table, which is filled and bound like that of a kernel. Such a draw opens no pass and orders nothing:
-        // what it reads rests in `read` before the pass opens, and may be the depth of a pass that only tests it. The targets,
-        // the viewport and what the scene's own programs read stay bound on Vulkan and in a browser, where the draw brings the
-        // second set alone. On Direct3D 12 it brings its root signature and heap, so whoever lends the pass binds all of the
-        // scene again after the last one, and before a backdrop. A program that needs no direction of depth is told false.
+        scene.draw(backdrop, true); // With reversed depth.
+        // Programs with a table, filled and bound like that of a kernel. Such a draw opens no pass and adds no barrier.
+        // What it reads is in `read` before the pass opens, and may be the depth of a pass that only tests depth. Targets,
+        // viewport and scene resources stay bound on Vulkan and WebGPU, where the draw binds only the second descriptor
+        // set. On Direct3D 12 it sets its own root signature and heap, so the owner of the pass rebinds all scene state
+        // after the last such draw and before a backdrop. A program that does not depend on the depth direction gets false.
         { gpu.cover(layout, CoverDesc{}) } -> std::same_as<typename Gpu::Kernel>;
         scene.draw(kernel, tables, 0u, Vertices{}, true);
     };
 
-// Tables whose bindings can change from frame to frame, such as the depth image of a view. Every frame in flight has its
-// own, so nothing waits, and a steady view binds nothing again. The steps can have different slots, as long as each has at
-// most the resources that `slots` name.
+// Tables whose bindings can change per frame, such as the depth image of a view. There is one table per frame in flight, so
+// nothing blocks, and unchanged bindings are not written again. Steps may have different slots, each with at most as many
+// resources as `slots` has.
 template<EffectDevice Gpu>
 class LiveTables {
   public:
@@ -629,8 +632,8 @@ class LiveTables {
         gpu.constants(tables, index, constants);
         return index;
     }
-    // Let go of what a view bound. The table itself stays as it is. Submitted work can go on reading it as long as the owner
-    // keeps the resource, as retire() does.
+    // Forgets the bindings of a view. The tables themselves are unchanged, and submitted work can still read them while the
+    // owner keeps the resources alive, as retire() does.
     void release(unsigned view) {
         const auto first = std::size_t(view) * steps * Gpu::flights, count = std::size_t(steps) * Gpu::flights;
         if (first + count > filled.size())
@@ -638,8 +641,8 @@ class LiveTables {
         std::fill_n(bound.begin() + std::ptrdiff_t(first * width), count * width, typename Gpu::Source{});
         std::fill_n(filled.begin() + std::ptrdiff_t(first), count, false);
     }
-    // The same for all views, when something that they share gives way to a larger one. A source keeps its resource on Direct3D
-    // 12, and a view that draws no more would never bind another. What went through retire() stays for submitted work.
+    // Forgets the bindings of all views, for when a shared resource is replaced. On Direct3D 12 a source keeps its resource
+    // alive, and a view that no longer draws would never bind another one. Retired resources stay valid for submitted work.
     void unbind() {
         std::ranges::fill(bound, typename Gpu::Source{});
         std::fill(filled.begin(), filled.end(), false);

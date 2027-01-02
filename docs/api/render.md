@@ -8,6 +8,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 ## Free Functions, Enums and Constants
 - `inline glm::vec2 engine::render::haltonJitter(unsigned sample)` — One-based Halton sample in pixel units, centred on the pixel.
 - `inline glm::vec2 engine::render::sobolJitter(unsigned phase)` — Zero-based, digitally shifted two-dimensional Sobol sequence.
+- `enum class engine::render::Wetting : std::uint8_t { automatic, sealed, porous, foliage }` — How rain and melting snow change a material.
 - `enum class engine::render::Sampling { single, temporal, progressive }`
 - `inline void engine::render::checkLevels(const Scene& scene)` — Simpler versions of draws: ordered, inside their arrays and over the scene's vertices.
 - `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — Values 5..10 are 4x4 16-byte block formats.
@@ -31,9 +32,9 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `inline std::optional<MeshHit> engine::render::raycast(const Scene& scene, const Ray& ray)` — Closest visible CPU triangle.
 - `inline StaticRange engine::render::appendStatic(Scene& host, Scene&& attachment, int parent = -1)` — Assemble at load time, before creating any rig, device, renderer or editor that borrows storage, or later for a gpu::Pipeline, which takes the returned ranges through Pipeline::edit.
 - `inline std::vector<StaticRange> engine::render::instanceStatic(Scene& host, StaticRange original, std::span<const int> parents)` — Mount a rigid assembly under each parent before creating a renderer, rig or editor.
-- `inline Texture engine::render::thicknessMap(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, float most, unsigned size = 256)` — A linear texture for MaterialLobes::scatterMap. Throws std::invalid_argument when the mesh or a number is unusable.
-- `inline Texture engine::render::thicknessMap(const Scene& scene, std::size_t draw, float most, unsigned size = 256)` — The same for one draw of a scene, in the units of its mesh.
-- `inline glm::vec3 engine::render::corneaShape(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, const MaterialLobes& eye)` — Fits the part of the mesh whose texture coordinates lie in the iris (iris and irisCentre of `eye`) with a round dome. Throws std::invalid_argument where that part is no round dome, or the texture does not show it from the front: the iris would then not stay in place behind the cornea.
+- `inline Texture engine::render::thicknessMap(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, float most, unsigned size = 256)` — Linear texture for MaterialLobes::scatterMap. Triangles must face outward (counterclockwise). Throws std::invalid_argument for an invalid mesh or parameter.
+- `inline Texture engine::render::thicknessMap(const Scene& scene, std::size_t draw, float most, unsigned size = 256)` — The same for one draw of a scene, in its mesh units.
+- `inline glm::vec3 engine::render::corneaShape(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, const MaterialLobes& eye)` — Fits a radial polynomial to the part of the mesh whose UVs lie within the iris (iris and irisCentre of `eye`). Throws std::invalid_argument if that part is not a round dome, or if the texture projection is not frontal.
 
 ### `engine::render::Ray`
 - `glm::vec3 origin`; `glm::vec3 direction`
@@ -61,13 +62,12 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::optional<Projection> project(glm::vec3 point) const` — Uses the same unjittered matrices as the rasterized image. Returns no value for an invalid lens, a nonfinite point, a perspective point on or behind the eye plane or a result that overflows.
 
 ### `engine::render::LensBlur` — Focus and motion blur in the units of the renderer, for gpu::Finish::blur.
-- `static constexpr float widest = 128` — What gpu::Finish takes.
-- `static constexpr float longest = 8`
+- `static constexpr float widest = 128` — Limit of gpu::Finish::maxBlurPixels. The layered blur has up to five rings of samples.
 - `float focusDistance = 1` — Depth in metres that stays sharp.
-- `float defocus = 0` — Radius in pixels at an endless distance.
-- `float shutter = 0` — How many frames of motion one streak covers.
+- `float defocus = 0` — Blur radius in pixels at infinite distance.
+- `float shutter = 0` — Streak length in frames of motion.
 - `float maxBlurPixels = 12`
-- `bool limited = false` — The lens asked for a wider blur than the renderer draws.
+- `bool limited = false` — The radius at infinite distance exceeds maxBlurPixels.
 
 ### `engine::render::Material` — Texture indices refer to the owning scene. A negative index means no map.
 - `std::string name` — Material identifier used by Stage::material() and retexture().
@@ -85,6 +85,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `float coat = -1` — Clear-coat intensity in [0, 1], or -1 for off.
 - `float reflection = 1` — Environment reflection scale in [0, 1].
 - `bool unlit = false` — Display base colour plus emission through the same exposure and finish.
+- `Wetting wetting = Wetting::automatic` — Used with gpu::Quality::weather.
 - `int shader = -1` — Index into gpu::Quality::shaders, or -1 for the stock surface.
 - `glm::vec4 parameters{0}` — Four host-defined floats passed to custom surface shaders.
 - `float displacement = 0` — Farthest a host shader's materialVertex moves any vertex of this material, in mesh units: the space the function works in, before the draw's world transform. 0 means it does not move. At most maxDisplacement.
@@ -106,7 +107,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `float jitterScale = 1` — Fraction of a pixel, (0, 1]. Temporal sampling only.
 - `bool sobol = false` — Stratified 256-phase temporal sequence instead of Halton.
 - `unsigned movingPeriod = 0` — Optional Halton cycle at restart and in motion.
-- `std::uint64_t shot = 0` — The shot this frame belongs to, from camera::Director or a counter of your own. While it stays the same the renderer does not guess a cut from movement.
+- `std::uint64_t shot = 0` — Shot number, from camera::Director or a counter of the host.
 
 ### `engine::render::Vertex`
 - `glm::vec3 position`; `glm::vec3 normal`
@@ -139,13 +140,13 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::uint32_t firstIndex`; `std::uint32_t indexCount`
 - `float error`
 
-### `engine::render::FinerLevels` — The first mip levels of an image that a .pages file keeps. A Stage reads them when a view needs them.
+### `engine::render::FinerLevels` — The finest mip levels of a streamed image, stored in a .pages file.
 - `std::uint32_t width = 0` — Of the whole image.
 - `std::uint32_t height = 0`; `std::uint32_t levels = 0`
 - `Format format = Format::rgba8`
 - `std::shared_ptr<clusters::Source> source`
 - `std::vector<clusters::Away> away` — Level 0 first.
-- `std::vector<clusters::Away> bc7` — The same levels in BC7 blocks. Only for universal blocks, and not always.
+- `std::vector<clusters::Away> bc7` — The same levels in BC7 blocks. Optional, and only for universal blocks.
 
 ### `engine::render::TextureSource` — An immutable, complete mip chain. Fill the entire destination or throw.
 - `virtual std::size_t size() const noexcept = 0`
@@ -208,7 +209,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::span<const Range> indices`
 - `std::span<const std::uint32_t> textures` — Appended or replaced images. Each index once.
 - `std::span<const Range> draws` — Draws that now show another mesh, or whose vertices or simpler versions in Scene::levelIndices were rewritten.
-- `bool levelsOnly = false` — Nothing changed but `textures`, and those show the same as before with more or fewer mip levels. A device then keeps everything that does not depend on them.
+- `bool levelsOnly = false` — Only `textures` changed, and only in their number of mip levels, not in their content. A device then keeps everything that does not depend on the mip levels.
 
 ### `engine::render::CompressionSupport` — Device compressed texture capability set reported by D3D12 or WebGPU. Both D3D12 (BC7_UNORM_SRGB) and WebGPU (texture-compression-{bc,astc,etc2}) guarantee sRGB format variants whenever the corresponding base feature is enabled.
 - `bool bc = false`; `bool astc = false`
@@ -271,11 +272,11 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 ### `engine::render::SkinRun` — Neighbouring vertices to pose, from the start of the tail.
 - `std::uint32_t first{}`; `std::uint32_t count{}`
 
-### `engine::render::SkinNeed` — What a frame reads of the tail: everything, or these vertices.
+### `engine::render::SkinNeed` — Vertices of the tail that a frame reads: all, or sorted and disjoint runs.
 - `bool all = true`
 - `std::vector<SkinRun> runs`
-- `static void join(std::vector<SkinRun>& runs, std::uint32_t gap = 0)` — Put the runs in order and join those with at most `gap` vertices between them.
-- `static void split(std::span<const SkinRun> runs, std::span<const SkinRun> other, std::vector<SkinRun>* in, std::vector<SkinRun>* out)` — Add what `runs` has inside `other` to `in`, and the rest to `out`.
+- `static void join(std::vector<SkinRun>& runs, std::uint32_t gap = 0)` — Sorts the runs and merges those with at most `gap` vertices between them, because a separate run costs more than a few unused vertices.
+- `static void split(std::span<const SkinRun> runs, std::span<const SkinRun> other, std::vector<SkinRun>* in, std::vector<SkinRun>* out)` — Splits `runs` by `other`: appends the common part to `in` and the rest to `out`. Both inputs must be sorted and merged.
 
 ### `engine::render::Skinning` — Built from a list of actors the setup is fixed: the actors fill the tail and nothing may move.
 - `static constexpr std::size_t MAX_VERTICES = 65535u * 128u` — one dispatch dimension
@@ -289,10 +290,10 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `Skinning(const Scene& scene, std::span<const SkinActor> actors, Rest source = Rest::copy, Output destination = Output::separate, Weights weights = Weights::full)` — A fixed setup. Rest::scene borrows Scene::vertices from firstVertex to the end. Keep that scene alive and its tail and deformation revision unchanged. The tail must initially match the actors byte for byte. Invalid setups throw std::invalid_argument. Rest::fixedScene borrows the same tail permanently and refuses reshape. Direct3D 12 can then reuse rest vertices at the shared weight offsets when every repeated span also has byte-identical rest vertices. Weights::shared keeps the original eight slots and 64-byte shader layout. Weights::compact also shares these spans and asks for four full-precision slots on the GPU. Every index fits because palette rows start at zero.; `explicit Skinning(const Scene& scene)` — An empty setup that takes actors later. The scene needs no deformation tail yet.
 - `std::size_t add(const SkinActor& actor)` — Place one more actor in the tail of the scene. Append or reuse the actor's vertices in Scene::vertices first, declare the tail in Scene::deform and send the change with Pipeline::edit before the next draw. Returns its number, which stays valid until remove(). Throws std::invalid_argument and changes nothing when the actor cannot be used.
 - `bool remove(std::size_t actor)` — Its vertices and palette rows are free for another actor. False for a number that names no actor.
-- `bool reshape(std::size_t actor, std::span<const Vertex> rest)` — Replace the rest vertices of one actor, for example with shape keys applied. Throws std::invalid_argument and changes nothing for another count or a value that is not finite. False for no actor. Rest::fixedScene throws std::logic_error for a live actor.; `bool reshape(std::size_t actor, std::span<const Vertex> rest, std::span<const SkinRun> runs)` — The same where only these vertices differ from the last shape, for example those of a face.
-- `bool restart(std::size_t actor)` — Forget the actor's earlier pose, for example after it jumped to another place or was hidden for a while. False for no actor.
-- `bool show(std::size_t actor, bool shown = true)` — Stop or continue posing an actor. False for no actor.
-- `void follow()` — After the tail moved or grew in the scene. Actors keep their place relative to the start of the tail, so moving the whole tail up to make room for static meshes needs nothing else. add() calls it. Throws when live actors no longer fit.
+- `bool reshape(std::size_t actor, std::span<const Vertex> rest)` — Replace the rest vertices of one actor, for example with shape keys applied. Throws std::invalid_argument and changes nothing for another count or a value that is not finite. False for no actor. Rest::fixedScene throws std::logic_error for a live actor.; `bool reshape(std::size_t actor, std::span<const Vertex> rest, std::span<const SkinRun> runs)` — The same if only some vertices differ from the previous shape, for example those of a face. Only these vertices are read and uploaded, but `rest` must have the full size.
+- `bool restart(std::size_t actor)` — Discards the previous pose of an actor, for example after a teleport. Returns false for an unknown actor.
+- `bool show(std::size_t actor, bool shown = true)` — Enables or disables the skinning of an actor. Returns false for an unknown actor.
+- `void follow()` — Call after the tail was moved or resized in the scene. Actors keep their offset within the tail, so moving the whole tail to make room for static meshes needs no other call. Throws if live actors no longer fit.
 - `void associate(const Scene& scene) const` — The device must be created for the same scene and tail layout.
 - `std::size_t actors() const` — Actor numbers in use lie below this.
 - `bool alive(std::size_t actor) const`
@@ -320,8 +321,8 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::uint64_t layout() const` — Advances when an actor arrives or leaves and when the tail changes size.
 - `std::uint64_t born(std::size_t actor) const` — The layout() value at which the actor was placed.
 - `template <class Emit> bool changes(std::uint64_t since, Emit&& emit) const` — Calls emit(first, count), in vertices from the start of the tail, for every range of rest() and influences() written after layout value `since`. False when that is too long ago to know. Then resend the full rest stream and any editable weights.
-- `void runs(std::vector<SkinRun>& out) const` — The vertices to pose, in order: the whole tail, or what the shown actors own as soon as one is hidden.
-- `void reshaped(std::vector<SkinRun>& out) const` — Adds the shown actors that reshape() has changed.; `void reshaped(std::vector<SkinRun>& out, std::uint64_t since) const` — Adds the shown actors that took another shape after layout value `since` and were there before.
+- `void runs(std::vector<SkinRun>& out) const` — The vertices to skin, in order: the whole tail, or those of the enabled actors if one is disabled.
+- `void reshaped(std::vector<SkinRun>& out) const` — Adds the enabled actors that reshape() has changed.; `void reshaped(std::vector<SkinRun>& out, std::uint64_t since) const` — Adds the enabled actors that were present before and changed their shape after layout value `since`. The previous palette alone does not give their previous positions.
 - `std::uint64_t revision() const` — Advances only when a palette's bytes change.
 - `template <class Fill> bool writePalette(std::size_t actor, Fill&& fill)` — Fill receives scratch storage with joints(actor) matrices and returns success. On failure the previous palette stays resident and the call returns false. A byte-identical pose succeeds without advancing revision(). Signed zeros count as different bytes.
 - `bool setPalette(std::size_t actor, std::span<const glm::mat4> matrices)`
@@ -338,7 +339,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
   - `std::span<const float> prior` — same size for palette motion, else empty
   - `bool readPosed = false` — every run uses its last submitted position in place of prior rows
   - `std::span<const SkinRun> runs` — what to pose, never empty with dispatch
-  - `std::size_t kept = 0` — so many runs at the front use their last submitted position
-- `Plan plan(const Skinning& setup, const SkinProfile& job, bool reset, bool retained = false, const SkinNeed* need = nullptr, bool shapes = false)` — Throws std::invalid_argument when `job` does not describe `setup`. Rows stay valid until the next plan(). With `need` only the vertices that it names are posed. Both need an output that still holds the last posed frame.
+  - `std::size_t kept = 0` — number of leading runs that use their last submitted position
+- `Plan plan(const Skinning& setup, const SkinProfile& job, bool reset, bool retained = false, const SkinNeed* need = nullptr, bool shapes = false)` — Throws std::invalid_argument when `job` does not describe `setup`. Rows stay valid until the next plan(). With `need` only the listed vertices are skinned, and the others must not be read. Previous positions are computed from the previous palette, which does not account for a new shape. Both require an output that still holds the last frame.
 - `void invalidate()` — The vertex stream was replaced or its tail moved, for example by a scene edit.
 - `void committed()` — Call after the frame that used the last plan() was submitted.

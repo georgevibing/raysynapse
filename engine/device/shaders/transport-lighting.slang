@@ -1,9 +1,9 @@
 #if defined(SHADOW_PAGES) && defined(CENTER_PAGES) && !defined(LOBES)
 #define SUN_AT_SAMPLES 1
-// Where the plane of a triangle lies under the middle of the samples that it covers, for a pixel with four. The centre of
-// the pixel can lie beyond the edge of the triangle, under or over the ground that is there.
+// Position on the plane of a triangle at the centroid of its covered samples, for a pixel with four. The centre of the
+// pixel can lie beyond the edge of the triangle, above or below the surface there.
 float3 coveredPosition(uint covered,float2 pixel,float3 position,float3 plane) {
-    // Both backends place four samples alike.
+    // The standard 4x sample pattern of every backend.
     static const float2 places[4]={float2(-.125,-.375),float2(.375,-.125),float2(-.375,.125),float2(.125,.375)};
     float2 middle=0.;
     float many=0.;
@@ -26,7 +26,7 @@ float3 coveredPosition(uint covered,float2 pixel,float3 position,float3 plane) {
         ray=cross(right-ndc.x*w,up-ndc.y*w);
     }
     float3 moved=from+ray*(dot(plane,position-from)/dot(plane,ray));
-    // A plane seen from its edge has no such place close by.
+    // The plane of a triangle seen edge-on has no such position close by.
     float3 far=position-frame.eyeTime.xyz,shift=moved-position;
     return dot(shift,shift)<.01*dot(far,far)?moved:position;
 }

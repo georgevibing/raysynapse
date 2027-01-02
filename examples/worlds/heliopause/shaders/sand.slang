@@ -185,8 +185,8 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
         sand = lerp(sand, lerp(deep, light * .8, slide), .45 * mask.g);
     }
     sand *= (1 + clamp(grain.x, -.8, .4) * .95 * coarse) * (.62 + .76 * grit);
-    // Coarse dark grains lie in the troughs, the crests are clean. The side that faces the bright sky above
-    // the sun or the ring is lighter, also where neither of them shines.
+    // Coarse dark grains gather in the troughs, the crests are clean. The side that faces the bright sky above the
+    // sun or the ring is lighter, also where neither of them shines.
     float relief = saturate(strength * 1.3) * (1 - track.z);
     sand *= lerp(1, lerp(.93, 1.02, smoothstep(.12, .80, crest)) + .06 * smoothstep(.80, .95, crest), relief);
     sand *= lerp(1, clamp(1 - lerp(.46, 1.3, dark) * slope.y, .65, 1.5), 1 - track.z);

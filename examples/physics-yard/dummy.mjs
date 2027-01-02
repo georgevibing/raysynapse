@@ -193,8 +193,8 @@ function clip(name, seconds, at, frames = Math.max(12, Math.round(seconds * 30))
 }
 const wave = (t, shift = 0) => Math.sin((t + shift) * 2 * Math.PI);
 
-// A foot on the ground goes back as fast as the body goes forwards, then swings to the front. `ball` is how far the
-// toes are before the ankle: the heel rises around them.
+// A foot on the ground moves back at the walking speed, then swings forward. `ball` is the distance from the ankle
+// to the toes: the heel rises around them.
 function step(t, { speed, seconds, stance, lift, heel, strike }) {
   const reach = speed * seconds * stance / 2, ball = .115;
   t = ((t % 1) + 1) % 1;

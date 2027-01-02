@@ -36,23 +36,24 @@ struct ResolvedTexture {
 [[nodiscard]] std::pair<render::Format, std::uint64_t>
 plannedTextureFormat(const render::Texture& source, render::CompressionSupport support, std::string_view path);
 
-// Validate every image in `plan` under `support`, sum their resolved padded GPU byte
-// sizes, and reject totals above MapSet::limit naming the map set and `path`.
+// Validates every image in `plan` under `support` and returns the sum of their padded GPU sizes in bytes. Errors name
+// `path`.
 [[nodiscard]] std::uint64_t measureResolvedMapSet(const MapSet& plan, render::CompressionSupport support,
                                                   std::string_view path);
 
-// The textures of a scene for a caller who uploads one after the other. Threads transcode the universal ones a
-// few ahead of it, so that it rarely waits. Where there are no threads, or nothing to transcode, take() does the
-// work itself. `textures` and `path` have to outlive this.
+// Transcodes the textures of a scene for a caller that uploads them in sequence. Worker threads process the
+// universal ones a few ahead of it, which reduces its waiting time. Without threads, or with nothing to
+// transcode, take() does the work itself. `textures` and `path` must outlive this.
 class TexturesAhead {
   public:
-    // What is ready and not yet taken holds at most `waiting` bytes, or a single texture that is larger.
+    // Transcoded textures not yet taken use at most `waiting` bytes, or are a single larger texture.
     TexturesAhead(std::span<const render::Texture> textures, render::CompressionSupport support, std::string_view path,
                   std::size_t waiting = std::size_t(256) << 20);
     ~TexturesAhead();
     TexturesAhead(const TexturesAhead&) = delete;
     TexturesAhead& operator=(const TexturesAhead&) = delete;
-    // The same as resolveTexture() for this one, errors included. Any order works, a rising one is fastest.
+    // Same result and errors as resolveTexture() for this texture. Any order is valid, ascending is
+    // fastest.
     [[nodiscard]] ResolvedTexture take(std::size_t index);
 
   private:

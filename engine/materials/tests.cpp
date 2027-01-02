@@ -104,7 +104,7 @@ void lobePolicy() {
                 packed.materials[0].lobes.anisotropyMap == -1 && imported.read(0).anisotropy == .4f,
             "The brush replaces glTF anisotropy, its rotation and its direction map");
 
-    // Hair keeps the direction of its strands, which the renderer writes in the place of the brush.
+    // Hair keeps its strand direction, which the renderer stores in place of the brush.
     auto wig = studio();
     wig.materials[0].lobes = {.ior = 1.55f, .hair = .004f};
     engine::render::DrawStyle strands{};
@@ -481,7 +481,7 @@ void sidecar() {
     require(optParsed.resolve("Cover") == decoded.resolve("Cover"),
             "Optional additive material extensions broke v2 reader");
 
-    // Non-canonical version spelling (v01, v0) must be rejected (M11), and damaged JSON names file (M2).
+    // Non-canonical version numbers (v01, v0) are rejected, and errors in damaged JSON name the file.
     auto nonCanon = Json::parse(json);
     nonCanon["format"] = "engine.materials.v01";
     nonCanon.erase("version");

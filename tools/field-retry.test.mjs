@@ -126,7 +126,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
       'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'pool->submitted(p.shared(), pool->store);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ',
       'p.finishing->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
-      'upscale->submitted(std::exchange(sharpened.ticket, 0));', // It wants the ticket of its frame, so it is not in the list.
+      'upscale->submitted(std::exchange(sharpened.ticket, 0));', // It needs the ticket of its frame, so it is not in the list.
     ]) {
       assert.ok(accept.includes(statement), statement);
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
@@ -241,7 +241,8 @@ test('WebGPU draws the stock resolve until the window has its finer history, and
     const detail = body('bool windowDetail() {'), ask = body('void askHistory(std::uint64_t each) {'), take = body('void takeNext() {');
     // `checkEdits` throws for good after a refusal that `windowImages` saw. Only Config::repeatable uses a history at once.
     assert.deepEqual([...detail.matchAll(/^.*\bmakeHistory\(.*$/gm)].map(([line]) => line.trim()), ['windowImages.observe(gpu, [&] { next.buffers = makeHistory(size, planned); });']);
-    assert.match(detail, /if \(repeatable\) \{\s*if \(!planned\)\s*return false;\s*windowImages\.observe\([^;]+;[^;]+;\s*\} else if \(!next\.grant\.asked\(\)\) \{\s*each = historyWait\.next\(planned, extent\);/);
+    assert.match(detail, /if \(!planned && !next\.grant\.asked\(\)\)\s*return false;/, 'A profile without a finer history is no refusal');
+    assert.match(detail, /if \(repeatable\) \{\s*windowImages\.observe\([^;]+;[^;]+;\s*\} else if \(!next\.grant\.asked\(\)\) \{\s*each = historyWait\.next\(planned, extent\);/);
     assert.match(ask, /try \{\s*nextHistory\.grant\.ask\(gpu, \[&\] \{ nextHistory\.buffers = makeHistory\(size, each\); \}\);\s*\} catch/);
     assert.match(detail, /if \(next\.grant\.pending\(\) \|\| \(!next\.grant\.asked\(\) && \(nextWindow\.grant\.asked\(\) \|\| leaving\)\)\)\s*return false;/, 'The stock resolve draws until the answer is there');
     assert.match(detail, /else if \(next\.grant\.refused\(\)\) \{\s*each = historyWait\.refuse\(next\.buffers\.bytes \/ 2, extent\);\s*if \(!each\)\s*webgpu::explain\(historyReason,[^;]+;\s*dropHistory\(\);/, 'A refused pair goes away, and no refusal stays without a reason');
@@ -260,7 +261,8 @@ test('WebGPU draws the stock resolve until the window has its finer history, and
   check(source);
   for (const [from, to] of [
     ['nextHistory.grant.ask(gpu, [&] { nextHistory.buffers = makeHistory(size, each); });', 'windowImages.observe(gpu, [&] { nextHistory.buffers = makeHistory(size, each); });'],
-    ['if (repeatable) {\n            if (!planned)', 'if (true) {\n            if (!planned)'],
+    ['if (!planned && !next.grant.asked())', 'if (false)'],
+    ['if (repeatable) {\n            windowImages.observe', 'if (true) {\n            windowImages.observe'],
     ['next.grant.pending() || (!next', '(!next'],
     ['historyStarts = true;', ''],
     ['.picture = target || !historyStarts', '.picture = true'],

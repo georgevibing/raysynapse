@@ -1,5 +1,5 @@
-// Marks, reports and messages of a graphics card that fails. Draws nothing, and needs no graphics card:
-// it uses the software adapter of Windows. With --hardware the checks of the queue alone run on the graphics card.
+// Pass marks, reports and messages after a device failure, and the upload paths of a scene. Draws nothing and uses the
+// software adapter (WARP). With --hardware only the queue checks run, on the GPU.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -52,33 +52,33 @@ void frame(Context& context, PassTimer& timer, ID3D12CommandAllocator& allocator
         context.wait(serial);
 }
 
-// Every staged program goes through this reader. A folder that lacks one is refused by name before any work of the device.
+// Shader reads every staged program. A missing or damaged file is reported by name before any device work.
 void missingPrograms() {
-    // Another copy of this test can run at the same time.
+    // The process ID keeps parallel runs of this test apart.
     const auto file = std::filesystem::temp_directory_path() / ("engine-absent-" + std::to_string(GetCurrentProcessId()) + "-ps.dxil");
-    const auto refused = [&](std::string_view why = "Missing or invalid") {
+    const auto refused = [&](std::string_view how = " is missing") {
         try {
             const Shader program(file);
             return program.code().BytecodeLength == 0;
         } catch (const std::runtime_error& error) {
-            return std::string_view(error.what()).starts_with(std::string(why) + " DXIL file: " + file.filename().string());
+            return std::string_view(error.what()).starts_with("The shader file " + file.filename().string() + std::string(how));
         }
     };
     const auto write = [&](std::string bytes) { std::ofstream(file, std::ios::binary) << bytes; };
-    std::string whole = "DXBC" + std::string(28, '\0'); // A mark, a digest, a version, a length and no parts.
+    std::string whole = "DXBC" + std::string(28, '\0'); // Magic, digest, version, size and a part count of 0.
     whole[24] = char(whole.size());
     std::filesystem::remove(file);
     require(refused(), "a program that was not staged is refused by name");
     write("");
-    require(refused(), "an empty program is refused by name");
+    require(refused(" has 0 bytes"), "an empty program is refused by name");
     write(whole.substr(0, 31));
-    require(refused("Damaged"), "a program that was cut is refused by name");
+    require(refused(" has 31 bytes"), "a program that was cut is refused by name");
     write("DXBC");
-    require(refused("Damaged"), "a program without a length is refused by name");
+    require(refused(" has 4 bytes"), "a program without a length is refused by name");
     write("text" + whole.substr(4));
-    require(refused("Damaged"), "another kind of file is refused by name");
+    require(refused(" has 32 bytes"), "another kind of file is refused by name");
     write(whole);
-    require(!refused() && !refused("Damaged"), "the folder works once it is repaired");
+    require(!refused() && !refused(" has "), "the folder works once it is repaired");
     std::filesystem::remove(file);
     require(refused(), "nothing is kept from an earlier read");
 }
@@ -96,7 +96,7 @@ void lose(bool software) {
     context.marks.tell(all);
     require(all.located && all.finished.size() == 2 && all.running.empty() && all.waiting.empty(), "a frame that has ended is marked as such");
 
-    // The queue waits for what never comes, so this frame cannot begin.
+    // The fence is never signalled, so this frame cannot begin on the queue.
     ComPtr<ID3D12Fence> never;
     check(context.gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&never)), "Create fence");
     check(context.queue->Wait(never.Get(), 1), "Wait for the fence");
@@ -104,7 +104,7 @@ void lose(bool software) {
     gpu::LostDevice stuck;
     context.marks.tell(stuck);
     require(stuck.finished.empty() && stuck.running.empty() && stuck.waiting == std::vector<std::string>{"First", "Second"}, "it says what has not begun");
-    // This lets the queue go, so what the marks say afterwards depends on who is faster.
+    // Removal releases the queue, so the marks read afterwards depend on timing.
     context.gpu->RemoveDevice();
     const auto about = context.lost();
     require(about.has_value(), "it is lost");
@@ -129,8 +129,8 @@ void lose(bool software) {
     }
 }
 
-// A device can go while its queue has work, and the software adapter does that work all the same. What the commands write
-// into has to be there until the queue has gone.
+// A device can be removed while its queue has work, and the software adapter still executes that work. The resources that
+// the commands write have to outlive the queue.
 void loseBusy() {
     constexpr UINT frames = 6;
     std::array<ComPtr<ID3D12CommandAllocator>, frames> allocators;
@@ -151,8 +151,8 @@ void loseBusy() {
     require(context.lost().has_value(), "a busy device is lost");
 }
 
-// The next frame of a lost device begins as any other. Until it finds out, it must not free what the frames on their way read,
-// and must not fill that memory again.
+// The next frame after a device loss begins normally. Until the loss is detected, it must not free or overwrite memory that
+// frames in flight read.
 void loseRead() {
     Context context({.software = true, .follow = true});
     EffectContext effects(context, {});
@@ -179,7 +179,7 @@ void loseRead() {
     const auto next = context.stage(bytes.size());
     bool said = false;
     try {
-        context.end(); // The queue goes before what its commands use.
+        context.end(); // Releases the queue before the resources of its commands.
     } catch (const gpu::DeviceLost&) {
         said = true;
     }
@@ -189,8 +189,8 @@ void loseRead() {
     require(next.buffer != edit.buffer || next.offset != edit.offset, "a scene edit fills memory that a frame on its way reads");
 }
 
-// Windows gives a program one device for each card, and no new one while somebody holds one that was lost. Another card
-// must not take its place without a word.
+// D3D12 returns one device per adapter and process, and no new one while a reference to a lost one is held. In that case
+// device creation has to fail with a message and must not select another adapter.
 void loseShared() {
     const Context::Choice choice{.software = true};
     auto first = std::make_unique<Context>(choice), second = std::make_unique<Context>(choice);
@@ -208,7 +208,7 @@ void loseShared() {
     require(!Context(choice).lost(), "a new device works once the lost one is gone");
 }
 
-// What a device draws into goes before its context, so the queue has to be gone by then. A window holds it as well.
+// Render targets are destroyed before the context, so the queue has to be released first. A swap chain also holds the queue.
 void loseShown(bool window) {
     constexpr UINT size = 64;
     struct Close {
@@ -241,7 +241,7 @@ void loseShown(bool window) {
     require(refused([&] { context.drain(); }) && refused([&] { context.end(); }), "what comes later says so too");
 }
 
-// Copies that the next submission takes along.
+// Copies that Context::ahead() records for the next submission.
 void ahead(bool software) {
     const auto run = [&](bool validate) {
         Context context({.validate = validate, .software = software, .follow = true});
@@ -259,7 +259,8 @@ void ahead(bool software) {
         const auto allocator = context.allocator();
         const auto list = context.commandList(*allocator.Get());
         check(list->Close(), "Close");
-        // What a frame reads when it copies the buffer, and writes into it afterwards, as an animated character does.
+        // Copies the buffer in a frame and returns its first and last value. With `writes` the frame overwrites the first value
+        // before the copy, as skinning does.
         const auto frame = [&](bool writes) {
             check(allocator->Reset(), "Reset"), check(list->Reset(allocator.Get(), nullptr), "Reset");
             if (writes) {
@@ -352,7 +353,20 @@ void memory() {
             after.transfers->peakUpload > 0 && after.transfers->peakReadback > 0, "retiring both copies preserves their peaks");
 }
 
-// Charge a pending pair to the target budget without reporting it as resident.
+// Config::reservedMiB is reported as used memory. The software adapter can report no budget, so the output names the case.
+void reservedMemory() {
+    const Context context({.software = true, .reservedMiB = 1u << 20});
+    if (const auto local = context.localMemory()) {
+        require(local->used >= UINT64(1) << 40 && !local->free(), "Config::reservedMiB counts as used memory");
+        require(context.optionalRoom() == UINT64(0), "no optional resource takes reserved memory");
+        std::puts("Reserved memory: the adapter reports a budget, and the reserved part counts as used");
+    } else {
+        require(!context.optionalRoom(), "without a report the free memory is unknown");
+        std::puts("Reserved memory: the adapter reports no budget, so the reserved part was not checked");
+    }
+}
+
+// A pending pair counts towards the target budget but is not reported as resident.
 void targetDetail() {
     Context context({.software = true, .follow = true});
     constexpr auto flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -361,11 +375,15 @@ void targetDetail() {
     target.shape.width = 64;
     target.shape.height = 32;
     target.write = 1;
+    const auto pairBytes = [&](UINT64 each) {
+        const auto desc = bufferDesc(each, flags);
+        return 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+    };
+    const auto pixels = [&] { return UINT64(target.shape.width) * target.shape.height; };
     const auto plan = [&](UINT64 stride) {
-        const auto bytes = UINT64(target.shape.width) * target.shape.height * stride;
-        const auto desc = bufferDesc(bytes, flags);
-        const auto charge = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+        const auto bytes = pixels() * stride, charge = pairBytes(bytes);
         target.temporal = {};
+        target.historyWait = {};
         target.temporal.plan = {bytes, charge};
         target.imageBytes = base + charge;
         require(!context.memory().bytes && !target.temporal.bytes && target.residentBytes() == base,
@@ -383,41 +401,56 @@ void targetDetail() {
         pair.allocationBytes = context.memory().bytes;
         return pair;
     };
+    // The same steps as the pipeline takes before each temporal view. `share`: bytes per buffer in the current plan.
+    const auto prepare = [&](UINT64 share, auto&& create) {
+        const auto put = [&](UINT64 bytes) {
+            target.setHistory(bytes ? create(bytes) : TemporalPair{});
+            return target.temporal.bytes != 0;
+        };
+        return target.temporal.bytes || target.historyWait.reserve(share, {target.shape.width, target.shape.height}, put) || put(0);
+    };
     for (const UINT64 stride : {8u, 40u}) {
         const auto charge = plan(stride);
         const auto before = calls;
-        require(target.prepareDetail(charge, make) && target.prepareDetail(0, make) && calls == before + 1,
+        require(prepare(pixels() * stride, make) && prepare(0, make) && calls == before + 1,
                 "one pair across repeated temporal views");
         require(target.imageBytes == base + charge && context.memory().bytes == charge && target.write == 1 &&
                     finer() == (stride == 40) && !target.temporal.plan.perBuffer,
                 "the first draw keeps the chosen history, budget and colour index");
     }
-    const auto minimum = minimumHistory(target.shape.width, target.shape.height);
+    const auto compact = pixels() * 8, large = pixels() * 40;
     plan(40);
-    require(target.prepareDetail(minimum, make) && !finer() && target.residentBytes() == base + minimum,
+    require(prepare(compact, make) && !finer() && target.residentBytes() == base + pairBytes(compact),
             "reduced headroom still fits the output pair");
     plan(40);
-    require(!target.prepareDetail(minimum - 1, make) && target.imageBytes == base && !context.memory().bytes,
+    require(prepare(large, [&](UINT64 bytes) { return bytes > compact ? TemporalPair{} : make(bytes); }) && !finer() &&
+                target.residentBytes() == base + pairBytes(compact),
+            "the compact pair follows a larger one that the device refused");
+    plan(40);
+    require(!prepare(0, make) && target.imageBytes == base && !context.memory().bytes,
             "without room even for output, leave the budget to other views");
     const auto charge = plan(40);
     try {
-        target.prepareDetail(charge, [](UINT64) -> TemporalPair { throw std::runtime_error("interrupted"); });
+        (void)prepare(large, [](UINT64) -> TemporalPair { throw std::runtime_error("interrupted"); });
         require(false, "history creation exception was swallowed");
     } catch (const std::runtime_error& error) {
         require(std::string_view(error.what()) == "interrupted", "unexpected history creation error");
     }
     require(target.imageBytes == base + charge && target.temporal.plan.perBuffer, "an exception preserves the plan");
-    require(!target.prepareDetail(charge, [](UINT64) { return TemporalPair{}; }) && !target.prepareDetail(charge, make) &&
-                target.imageBytes == base && !context.memory().bytes,
-            "a refusal releases only the reservation and keeps stock until a reset");
+    require(!prepare(large, [](UINT64) { return TemporalPair{}; }) && target.imageBytes == base && !context.memory().bytes,
+            "a refusal releases only the reservation");
+    for (unsigned i = 1; i < engine::gpu::passes::visibility::MemoryWait::pause; ++i)
+        require(!prepare(large, make) && target.imageBytes == base && !context.memory().bytes, "a refused history keeps the stock resolve for a while");
+    require(prepare(large, make) && finer() && target.imageBytes == base + charge && context.memory().bytes == charge,
+            "a refused history returns with its own charge");
     target.shape.width *= 2;
-    const auto resized = plan(8);
-    require(target.prepareDetail(resized, make) && target.temporal.bytes == UINT64(128) * 32 * 16,
+    plan(8);
+    require(prepare(pixels() * 8, make) && target.temporal.bytes == UINT64(128) * 32 * 16,
             "a replacement has a fresh plan at the new size");
 }
 
-// Deferred scene colour keeps a tiny 1x1 placeholder until first use, grows cleanly,
-// and rolls back without mutating the live image or descriptors when allocation fails.
+// Deferred scene colour uses a 1x1 placeholder until first use. A failed allocation leaves the current image and its
+// descriptors unchanged.
 void sceneColour() {
     for (const bool seeing : {false, true}) {
         Context context({.software = true, .follow = true});
@@ -490,9 +523,9 @@ void sceneColour() {
     }
 }
 
-// Read the first and last indices and both sides of the break between two copies.
+// Reads the first and last indices and both sides of the boundary between two copies.
 void sceneUpload() {
-    constexpr size_t limit = gpu::detail::MapSet::limit;
+    constexpr size_t limit = uploadPiece;
     for (const bool large : {false, true}) {
         Context context({.software = true, .follow = true});
         Descriptors heap;
@@ -547,8 +580,8 @@ void sceneUpload() {
     }
 }
 
-// Compare every light, including the neutral suffix and the holes between
-// published edits. An unlisted change in Scene::baked must stay on the CPU.
+// Compares every light, including the neutral suffix and the gaps between published edits. A change in Scene::baked that no
+// range lists must not be uploaded.
 void bakedLamps() {
     using Light = render::BakedLight;
     using Range = render::SceneEdit::Range;
@@ -642,7 +675,7 @@ void bakedLamps() {
         verify(Storage::constant);
 
         scene.baked[1].lamps = {1, 2, 3, 4};
-        scene.baked[127].lamps = {5, 6, 7, 8}; // Pending in the gap.
+        scene.baked[127].lamps = {5, 6, 7, 8}; // Changed, but outside the edited ranges.
         scene.baked.back() = {.bounce = 77, .lamps = {9, 10, 11, 12}, .sky = .5f};
         edit(std::array{Range{1, 2}, Range{count - 4, 4}});
         verify(Storage::stream);
@@ -659,7 +692,7 @@ void bakedLamps() {
     }
 }
 
-// A game may start with nothing to draw and add its first mesh later.
+// A scene may start empty and get its first mesh later.
 void emptyScene(bool validate) {
     using Range = render::SceneEdit::Range;
     Context context({.validate = validate, .software = true, .follow = true});
@@ -672,7 +705,7 @@ void emptyScene(bool validate) {
         geometry.upload(context, heap, scene, maps, {.bakedLight = more, .lobed = more, .lobes = lobes});
         require(!geometry.vbv.SizeInBytes && !geometry.ibv.SizeInBytes && geometry.draws.empty() && geometry.materialOffset.empty(),
                 "an empty scene shows nothing");
-        const auto bind = [&] { // As every pass does, also one that only clears.
+        const auto bind = [&] { // Every pass binds the geometry, also one that only clears.
             const auto allocator = context.allocator();
             const auto list = context.commandList(*allocator.Get());
             geometry.bind(*list.Get());
@@ -709,8 +742,8 @@ void emptyScene(bool validate) {
     }
 }
 
-// Recreating a device's resources reads the original source again. A failed
-// read leaves the same scene available for the retry.
+// Recreating the resources of a device reads the texture source again. After a failed read the same scene can be uploaded
+// again.
 void deferredImage() {
     struct Image final : render::TextureSource {
         std::array<uint8_t, 4> pixel{12, 86, 145, 255};
@@ -770,7 +803,7 @@ void deferredImage() {
     }
 }
 
-// More goes into two buffers before their first frame than one turn of a load may take.
+// Loads more than rhi::loadedAtOnce bytes into two buffers before their first frame.
 void longLoad() {
     Context context({.software = true, .follow = true});
     constexpr UINT64 row = 48;
@@ -808,7 +841,7 @@ void longLoad() {
     std::array<EffectContext::Buffer, 2> buffers;
     const auto start = context.latest();
     for (unsigned i = 0; i < 2; ++i) {
-        buffers[i] = effects.buffer({.bytes = bytes + row, .label = "Rows"}); // With room for one more.
+        buffers[i] = effects.buffer({.bytes = bytes + row, .label = "Rows"}); // One spare row.
         effects.load(buffers[i], std::span(&pieces[i], 1), "Rows");
     }
     require(context.latest() == start + 4 && context.finished(context.latest()), "each load takes two turns and waits for them");
@@ -935,7 +968,7 @@ void textureSharing() {
         return s;
     };
 
-    // Pure helper checks: eligibility, stillShared bounds, collision verification and bucket saturation skip.
+    // Helpers without a device: eligibility, bounds of stillShared, collision checks and a full bucket.
     {
         const render::Texture placeholder{"white", 1, 1, 1, render::Format::rgba8, {255, 255, 255, 255}};
         render::Texture streamed{"stream", 4, 4, 1, render::Format::rgba8, std::vector<std::uint8_t>(64, 1)};
@@ -950,13 +983,13 @@ void textureSharing() {
         require(!texture_share::stillShared({}, 0) && !texture_share::stillShared({}, 5),
                 "stillShared guards out-of-range slot indices");
 
-        // Extra collisions beyond MAX_BUCKET cleanly skip sharing instead of false-matching or growing unboundedly.
+        // Colliding textures beyond MAX_BUCKET are not shared.
         const auto base = makeChain(64, 11);
         std::vector<render::Texture> colliding;
         texture_share::Index index;
         for (size_t k = 0; k <= texture_share::MAX_BUCKET; ++k) {
             auto bytes = base;
-            bytes[64] = std::uint8_t(bytes[64] ^ (k + 1)); // Between sample windows [0..64) and [1452..1516).
+            bytes[64] = std::uint8_t(bytes[64] ^ (k + 1)); // Between the sampled ranges [0, 64) and [1452, 1516).
             colliding.push_back({"c" + std::to_string(k), 64, 64, 7, render::Format::rgba8, std::move(bytes)});
             const auto key = texture_share::fingerprint(colliding.back(), render::Format::rgba8);
             require(!index.find(key, colliding.back(), colliding), "distinct colliding texture never false-matches");
@@ -977,7 +1010,7 @@ void textureSharing() {
 
         const auto chainA = makeChain(64, 17);
         auto chainCollide = chainA;
-        chainCollide[64] ^= 0x5Au; // Between sample windows [0..64) and [1452..1516) on 64x64 full mip chain.
+        chainCollide[64] ^= 0x5Au; // Between the sampled ranges [0, 64) and [1452, 1516) of the mip chain.
         const auto chainB = makeChain(64, 91);
         const auto chainC = makeChain(64, 143);
         const auto chainD = makeChain(64, 189);
@@ -1025,7 +1058,7 @@ void textureSharing() {
         scene.materials.push_back({.name = "m0", .albedo = 0, .normal = 1, .orm = 2});
         scene.materials.push_back({.name = "m1", .albedo = 13, .normal = 14, .orm = 15});
         scene.materials.push_back({.name = "m2", .albedo = 16, .normal = 17, .orm = 18});
-        const auto maps = render::bindMaterials(scene); // Appends "flat" placeholder.
+        const auto maps = render::bindMaterials(scene); // Appends the "flat" placeholder.
         const std::array<Volume, 1> volumes{{{11u, 4, 2, volBytes}}};
 
         Descriptors heap;
@@ -1118,7 +1151,8 @@ void textureSharing() {
                     readTexel(geometry.textures[1].Get(), 6, 0, 0) == at(chainA, chainA.size() - 4),
                 "GPU texels match across mip 0, collision offset, and mip tail");
 
-        // Split shared pair {0, 1} via levelsOnly placed heap, recycle it, then return to committed and reclaim spareImages.
+        // Splits the shared pair {0, 1} with a levelsOnly edit into a placed heap, recycles that heap, then returns to a
+        // committed resource and releases spareImages.
         auto* const orig0 = geometry.textures[0].Get();
         const auto desc0 = orig0->GetDesc();
         const auto alloc64 = context.gpu->GetResourceAllocationInfo(0, 1, &desc0).SizeInBytes;
@@ -1132,7 +1166,7 @@ void textureSharing() {
                 "levelsOnly split moves only edited slot to a placed heap with zero retirement on sibling");
         auto* const firstPlace = geometry.places[0].Get();
         context.drain();
-        // collect moves completed staging into the pool. Read its size only after the move.
+        // collect() moves completed staging into the pool, so its size is read afterwards.
         const auto heldAfterSplit = geometry.collect(context);
         require(heldAfterSplit == geometry.spareImages.held() &&
                     textureMemory() == std::pair{initialCount + 1, initialBytes + alloc64},
@@ -1158,7 +1192,7 @@ void textureSharing() {
                     textureMemory() == std::pair{initialCount + 1, initialBytes + alloc64},
                 "returning to committed reclaims all spareImages while sibling remains live");
 
-        // Replace last remaining slot of {0, 1}: retires orig0 once and keeps live byte count constant.
+        // Replacing the last slot of {0, 1} retires orig0 once and keeps the number of live bytes.
         scene.textures[1].bytes = makeChain(64, 222);
         const std::array<std::uint32_t, 1> edit1{1u};
         (void)geometry.edit(context, heap, scene, {.textures = edit1});
@@ -1169,7 +1203,7 @@ void textureSharing() {
                     textureMemory() == std::pair{initialCount + 1, initialBytes + alloc64},
                 "retired shared resource frees its backing bytes after completion");
 
-        // Partial multi-id edit {13, 14} followed back-to-back (no drain) by {15} on 3-way group {13, 14, 15}.
+        // Edits {13, 14} and then {15} of the group {13, 14, 15}, without a drain in between.
         auto* const orig13 = geometry.textures[13].Get();
         const auto serialBefore = context.latest();
         scene.textures[13].bytes = makeChain(64, 31);
@@ -1193,7 +1227,7 @@ void textureSharing() {
                     textureMemory() == std::pair{initialCount + 3, initialBytes + 3 * alloc64},
                 "back-to-back split and final retirement account for exact backing bytes");
 
-        // Failed mid-multi-id edit on 3-way group {16, 17, 18} rolls back cleanly, then all-3 edit retires once.
+        // An edit of {16, 17, 18} that fails halfway changes nothing. A later edit of all three retires the resource once.
         auto* const orig16 = geometry.textures[16].Get();
         const auto memBeforeFail = textureMemory();
         const auto totalBeforeFail = context.memory().bytes;
@@ -1202,7 +1236,7 @@ void textureSharing() {
         const auto mapsBeforeFail = geometry.maps;
         scene.textures[16].bytes = makeChain(64, 51);
         scene.textures[17].bytes.clear();
-        scene.textures[17].source = makeSource(chainD, 0); // Fails on first read mid-edit.
+        scene.textures[17].source = makeSource(chainD, 0); // Fails on the first read, in the middle of the edit.
         scene.textures[18].bytes = makeChain(64, 53);
         const std::array<std::uint32_t, 3> editTri{16u, 17u, 18u};
         bool editFailed = false;
@@ -1233,7 +1267,7 @@ void textureSharing() {
                     readTexel(geometry.textures[18].Get(), 0, 0, 0) == at(scene.textures[18].bytes, 0),
                 "all three replacements carry distinct GPU texels");
 
-        // Forced uncompressed UASTC sharing stays lossless and preserves per-slot transcoded metadata.
+        // UASTC textures that are uploaded uncompressed are shared and keep the transcoding data of each slot.
         if (gpu::detail::hasBasisTranscoder()) {
             render::Scene uScene;
             uScene.vertices.resize(3);
@@ -1281,7 +1315,7 @@ void messages() {
             const auto allocator = context.allocator();
             const auto list = context.commandList(*allocator.Get());
             (void)list->Close();
-            (void)list->Close(); // Once is right.
+            (void)list->Close(); // Invalid: the list is already closed.
             try {
                 context.diagnostics();
             } catch (const std::runtime_error& problem) {
@@ -1301,7 +1335,7 @@ void messages() {
     }
     require(told >= 1 && counted >= 1, "it is told once and counted");
 }
-// The culling pass for a game's own draws. No player builds it, so this keeps the header compiling.
+// The culling pass for a host's own draws. No player builds it, so this test is the only one that compiles the header.
 void ownCulling() {
     Context context({.software = true});
     VisibilityPass pass;
@@ -1336,6 +1370,7 @@ int main(int argc, char** argv) {
             loseShown(window);
         ownCulling();
         memory();
+        reservedMemory();
         targetDetail();
         sceneColour();
         sceneColourResizeRetry();

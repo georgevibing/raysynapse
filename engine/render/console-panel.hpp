@@ -12,18 +12,18 @@
 #include <vector>
 
 namespace engine::render {
-// The console on the screen: the log and the answers above, the line that you write below, and what it could
-// become. engine/input/console-keys.hpp gives it the keyboard. See docs/console.md.
+// On-screen console with the log, the input line and its completions. engine/input/console-keys.hpp connects
+// the keyboard. See docs/console.md.
 class ConsolePanel {
   public:
     enum class Key : std::uint8_t { up, down, left, right, begin, end, remove, complete, back, forward };
 
     explicit ConsolePanel(Console& console) : console(&console) {}
     bool open = false;
-    float size = 9;     // Height of a capital in pixels.
-    float share = .45f; // Of the height of the picture.
+    float size = 9;     // Cap height in pixels.
+    float share = .45f; // Of the output height.
 
-    // What the player writes, in UTF-8. "\n" runs the line and "\b" takes a letter away.
+    // UTF-8 text input. "\n" runs the line and "\b" deletes a character.
     void type(std::string_view text) {
         for (std::size_t i = 0; i < text.size(); ++i) {
             const char c = text[i];
@@ -44,7 +44,7 @@ class ConsolePanel {
         case Key::begin: at = 0; break;
         case Key::end: at = line.size(); break;
         case Key::remove: line.erase(at, after(at) - at); break;
-        case Key::up: // Lines from before, newest first.
+        case Key::up: // History, newest first.
             if (recalled < past.size())
                 line = past[past.size() - ++recalled], at = line.size();
             break;
@@ -65,7 +65,7 @@ class ConsolePanel {
         }
         chosen = 0;
     }
-    // Adds words of your own.
+    // Appends text to the panel.
     void print(std::string_view text, LogLevel level = LogLevel::info) {
         while (true) {
             const auto end = text.find('\n');
@@ -77,7 +77,7 @@ class ConsolePanel {
             text.remove_prefix(end + 1);
         }
     }
-    // Once a frame, also while it is closed: it then only keeps up with the log.
+    // Call once per frame, also while closed, so that the panel follows the log.
     void draw(DebugDraw& draws, glm::vec2 picture) {
         follow();
         if (!open || picture.x < 1 || picture.y < 1)
@@ -86,11 +86,11 @@ class ConsolePanel {
         const auto columns = std::size_t(std::max(8.f, picture.x / size - 2));
         draws.screenBox({0, 0}, {picture.x, high}, {.color = {.04f, .05f, .06f, 1}, .width = 0, .fill = .88f});
         const float base = high - step - size * .5f;
-        const auto from = at >= columns - 3 ? at - (columns - 3) : 0; // A long line slides.
+        const auto from = at >= columns - 3 ? at - (columns - 3) : 0; // Scrolls long lines horizontally.
         draws.screenText({left, base}, "> " + line.substr(from, columns - 3), {.color = {1, 1, 1, 1}}, size);
         const float mark = left + size * float(2 + letters(std::string_view(line).substr(from, at - from)));
         draws.screenLine({mark, base + step * .9f}, {mark + size * .8f, base + step * .9f}, {.color = {1, .8f, .3f, 1}, .width = 2});
-        // From the newest line up.
+        // From the newest line upward.
         float y = base - step * 1.2f;
         scroll = std::min(scroll, shown.empty() ? 0 : shown.size() - 1);
         for (auto each = shown.rbegin() + std::ptrdiff_t(scroll); each != shown.rend() && y > 0; ++each) {
@@ -120,7 +120,7 @@ class ConsolePanel {
                : level == LogLevel::info    ? glm::vec4(.9f, .91f, .93f, 1)
                                             : glm::vec4(.62f, .65f, .7f, 1);
     }
-    static bool inside(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; } // Of a letter of several bytes.
+    static bool inside(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; } // UTF-8 continuation byte.
     static std::size_t letters(std::string_view text) { return std::size_t(std::ranges::count_if(text, [](char c) { return !inside(c); })); }
     [[nodiscard]] std::size_t before(std::size_t from) const {
         while (from > 0 && inside(line[--from])) {}
@@ -147,7 +147,7 @@ class ConsolePanel {
         print("> " + words, LogLevel::detail);
         bool good = true;
         const auto answer = console->run(words, &good);
-        follow(); // What the command wrote comes before its answer.
+        follow(); // Log output of the command precedes its reply.
         if (!answer.empty())
             print(answer, good ? LogLevel::info : LogLevel::error);
     }

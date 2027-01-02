@@ -6,10 +6,10 @@
 #include <cmath>
 #include <utility>
 
-// Ways through a volume. A stop is a free cube, or the free cells of a block of 4 that hang together, so nothing that is
-// open is missed and a search never looks at single cells. Each one remembers the last corner of its way, from where one
-// sees the place where the way comes in, as in Lazy Theta* (Nash, Koenig and Tovey 2010). What comes out has few corners
-// but not yet the best ones. pull() moves them until the way is tight around what it passes.
+// Route search through a volume. A node is a free cube, or the connected free cells of a block of 4, so that no gap is
+// missed and single cells are not searched. Each node stores the last corner with a line of sight to its point of entry, as
+// in Lazy Theta* (Nash, Koenig and Tovey 2010). The result has few corners, and pull() moves them until the route is tight
+// around the obstacles.
 namespace engine::navigation {
 namespace detail {
 namespace {
@@ -165,7 +165,7 @@ glm::vec3 Air::slide(glm::vec3 from, glm::vec3 to, bool bare) const {
     auto a = local(from), b = local(to);
     if (!free(cellOf(a), bare))
         return from;
-    const auto end = [&](glm::dvec3 p) { // What it says is free, also when it is asked again.
+    const auto end = [&](glm::dvec3 p) { // The result is checked again after rounding, so that it is surely free.
         for (const double back : {0., .01, .1})
             if (const auto out = global(p + (a - p) * back); free(cellOf(local(out)), bare))
                 return out;
@@ -210,7 +210,7 @@ FlightScratch::Best& FlightScratch::best(std::uint64_t key) {
 namespace {
 constexpr std::uint64_t otherEnd = 1ull << 63;
 std::uint64_t nameOf(const Stop& s) { return (s.end ? otherEnd : 0) | std::uint64_t(s.low.x >> 2) << 42 | std::uint64_t(s.low.y >> 2) << 24 | std::uint64_t(s.low.z >> 2) << 6 | std::uint64_t(std::countr_zero(s.part)); }
-void stand(const Air& air, Stop& stop, glm::ivec3 v) { // In what is around a free cell.
+void stand(const Air& air, Stop& stop, glm::ivec3 v) { // Sets the cube or the block around a free cell.
     const auto seen = air.see(v);
     stop.low = seen.low, stop.size = seen.size, stop.part = seen.free == whole ? whole : flood(1ull << within4(v), seen.free);
 }
@@ -270,7 +270,8 @@ bool Air::search(Flight& flight, unsigned most) const {
     };
     const auto enough = flight.out.searched + std::uint64_t(most);
     for (;;) {
-        // The side with fewer open ends goes on, so whoever is in a house gets out of it before the other one looks for a way in.
+        // Expands the side with the smaller heap. From inside a building that side leaves it before
+        // the other looks for an entrance.
         const std::uint8_t which = s.heaps[1].size() < s.heaps[0].size();
         auto& heap = s.heaps[which];
         if (heap.empty() || -heap.front().first >= s.met) {
@@ -286,7 +287,7 @@ bool Air::search(Flight& flight, unsigned most) const {
         const auto key = nameOf(n);
         if (const double best = s.best(key).f; best < 0 || n.f > best)
             continue;
-        if (!n.seen) { // Only now, since most of them never get here.
+        if (!n.seen) { // Tested late, since most nodes are never expanded.
             n.seen = true;
             if (trace(s.stops[n.root].at, n.at).wall) {
                 n.root = n.via, n.g = s.stops[n.via].g + length3(n.at - s.stops[n.via].at);
@@ -308,7 +309,7 @@ bool Air::search(Flight& flight, unsigned most) const {
             const int axis = side >> 1, u = (axis + 1) % 3, w = (axis + 2) % 3;
             const double plane = n.low[axis] + (side & 1 ? n.size : 0);
             const double before = std::abs(root.at[axis] - plane), after = std::abs(goal[axis] - plane), t = before + after > 0 ? before / (before + after) : .5;
-            // Straight from the last corner to the goal, as if the border were a fold in paper.
+            // On the straight line from the last corner to the goal, with both sides of the border unfolded into one plane.
             const double wantU = root.at[u] + (goal[u] - root.at[u]) * t, wantW = root.at[w] + (goal[w] - root.at[w]) * t;
             const auto enter = [&](const Seen& seen, std::uint64_t part, double lowU, double lowW, double wide) {
                 Stop m;
@@ -317,7 +318,7 @@ bool Air::search(Flight& flight, unsigned most) const {
                 m.g = root.g + length3(m.at - root.at);
                 push(m, nameOf(m));
             };
-            // Cells of a block that both sides have. The nearest of them to where the way wants to go.
+            // Cells of a block that both sides share. The one nearest to that point is used.
             const auto squares = [&](const Seen& seen, std::uint64_t part, std::uint32_t shared) {
                 const glm::ivec3 low(n.low.x & ~3, n.low.y & ~3, n.low.z & ~3);
                 double best = 1e300;
@@ -374,7 +375,7 @@ bool Air::search(Flight& flight, unsigned most) const {
                 }
         }
     }
-    flight.out.is = Is::none; // Not with islands that are right.
+    flight.out.is = Is::none; // Does not happen while the islands are right.
     flight.out.corners.resize(1);
     return true;
 }
@@ -386,7 +387,7 @@ glm::ivec3 inside_(const Stop& in, glm::dvec3 p) { // The cell of a stop at a pl
         v[k] = std::clamp(v[k], in.low[k], in.low[k] + in.size - 1);
     return v;
 }
-// From cell to cell inside of one stop. Between the middles of neighbours there is a free line.
+// From cell to cell inside one node. The line between the middles of adjacent cells is free.
 void go(const Air& air, const Stop& in, glm::ivec3& cell, glm::ivec3 to, std::vector<glm::vec3>& line) {
     if (in.part != whole && cell != to) {
         std::array<std::int8_t, 64> back;
@@ -417,7 +418,7 @@ void Air::lay(const FlightScratch& s, std::uint32_t last, glm::vec3 from, std::v
     line = {from};
     for (std::size_t i = 1; i < way.size(); ++i) {
         const auto next = global(stops[way[i]].at);
-        // As it will be flown, since a place on a border counts to one side.
+        // In the direction of flight, since a place on a border counts to one side.
         if (!(stops[last].end ? clear(next, line.back()) : clear(line.back(), next))) { // From stop to stop instead.
             std::vector<std::uint32_t> through;
             for (auto at = way[i]; at != way[i - 1]; at = stops[at].via)
@@ -452,7 +453,7 @@ void Air::lay(Flight& flight) const {
 }
 void Air::pull(std::vector<glm::vec3>& line) const {
     const auto between = [](glm::vec3 a, glm::vec3 b) { return length3(glm::dvec3(b) - glm::dvec3(a)); };
-    // First without all that one can see past.
+    // First removes the corners that a line of sight can skip.
     for (std::size_t i = 0; i + 2 < line.size(); ++i) {
         std::size_t to = i + 1;
         for (std::size_t leap = 1; to + leap < line.size();)
@@ -511,7 +512,7 @@ void Air::pull(std::vector<glm::vec3>& line) const {
             }
             auto& p = line[i];
             gain += fold(a, p, b);
-            // Around something wide it takes two.
+            // A wide obstacle needs two corners.
             const double now = between(a, p) + between(p, b);
             auto one = p + (a - p) * .5f, two = p + (b - p) * .5f;
             if (now - between(a, one) - between(one, two) - between(two, b) > all * 1e-3 && clear(a, one) && clear(two, b)) {
@@ -562,7 +563,7 @@ bool Air::missing(glm::vec3 to, std::uint32_t island) const {
     glm::ivec3 key(0);
     const auto v = local(to) / double(cubeSide);
     for (int k = 0; k < 3; ++k)
-        if (v[k] > 0) // And no number at all is nowhere.
+        if (v[k] > 0) // NaN stays at 0.
             key[k] = int(std::min(v[k], count[k] - 1.));
     if (!ends(island))
         return false;
@@ -600,14 +601,14 @@ void Air::forget(std::uint32_t number_) {
     std::erase_if(asked, [&](const auto& one) { return one.number == number_; });
     std::erase_if(running, [&](const auto& one) { return one->number == number_ && (done(*one), true); });
 }
-// A search that ends early, and the way to where it would have gone on. Such a stretch takes a twentieth of the work of a
-// whole way across a town, and the rest from its end makes both of them 0.3% longer than that way.
+// A short search that gives a partial route, to the node that it would expand next. The agent can set out at once, and the
+// rest is searched from the end of that route.
 void Air::hurry(Asked& one) {
     Flight flight;
     flight.from = one.from, flight.wish = one.to, flight.within = one.within;
     one.quick = Asked::no;
     const bool there = search(flight, 32);
-    searched += 20; // As much work as that, since the first places of a search are the quick ones.
+    searched += 20; // Estimated work. Less than 32, since the first nodes of a search are the fastest.
     if (there) {
         done(flight), answers[one.number] = std::move(flight.out);
         std::erase_if(asked, [number_ = one.number](const auto& other) { return other.number == number_; });
@@ -634,13 +635,14 @@ void Air::serve() {
             flight.begun = false, ++flight.again;
         const auto before = flight.out.searched;
         const bool there = search(flight, most << std::min(flight.again, 10u));
-        searched += flight.out.searched - before + (there && flight.out.corners.size() > 2 ? 60 : 10); // Corners cost something too,
-        if (there && !flight.whole && !flight.out.corners.empty()) // and so does a look at all cubes for the nearest place.
+        searched += flight.out.searched - before + (there && flight.out.corners.size() > 2 ? 60 : 10); // With an estimate for the corners,
+        if (there && !flight.whole && !flight.out.corners.empty()) // and for the nearest point, which visits all cubes.
             searched += unsigned(cubes.size() / 100);
         if (there)
             done(flight), answers[flight.number] = std::move(flight.out), running.erase(running.begin() + std::ptrdiff_t(at));
     };
-    // Half of it is for the oldest, and the rest for whoever had least so far. So short ones do not wait for long ones.
+    // Half of the work goes to the oldest search, and the rest to the one with the least work so far, so that short searches do
+    // not wait for long ones.
     if (running.empty() && !asked.empty()) {
         const auto patient = std::ranges::find(asked, Asked::no, &Asked::quick);
         begin_(patient == asked.end() ? asked.begin() : patient);
@@ -648,7 +650,7 @@ void Air::serve() {
     if (!running.empty())
         run(0, std::max(settings.searched / 2, 1u));
     while (searched < settings.searched && (!running.empty() || !asked.empty())) {
-        if (asked.size() > 4) // If many wait, all of them get a first stretch before anybody gets the whole way.
+        if (asked.size() > 4) // When many wait, each gets a partial route before any of them gets the whole one.
             if (const auto quick = std::ranges::max_element(asked, {}, &Asked::quick); quick->quick != Asked::no) {
                 hurry(*quick);
                 continue;

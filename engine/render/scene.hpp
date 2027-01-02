@@ -51,13 +51,13 @@ struct MeshLevel {
     std::uint32_t firstIndex, indexCount;
     float error;
 };
-// The first mip levels of an image that a .pages file keeps. A Stage reads them when a view needs them.
+// The finest mip levels of a streamed image, stored in a .pages file. A Stage loads them on demand.
 struct FinerLevels {
     std::uint32_t width = 0, height = 0, levels = 0; // Of the whole image.
     Format format = Format::rgba8;
     std::shared_ptr<clusters::Source> source;
     std::vector<clusters::Away> away; // Level 0 first.
-    std::vector<clusters::Away> bc7;  // The same levels in BC7 blocks. Only for universal blocks, and not always.
+    std::vector<clusters::Away> bc7;  // The same levels in BC7 blocks. Optional, and only for universal blocks.
 };
 // An immutable, complete mip chain. A pipeline may read different images in parallel,
 // again after device loss. Fill the entire destination or throw. Never keep the span.
@@ -318,8 +318,8 @@ struct SceneEdit {
     // Scene::levelIndices were rewritten. Their motion history restarts and cached shadows
     // of them are drawn again. Appended draws are included automatically.
     std::span<const Range> draws;
-    // Nothing changed but `textures`, and those show the same as before with more or fewer mip levels. A device then
-    // keeps everything that does not depend on them.
+    // Only `textures` changed, and only in their number of mip levels, not in their content. A device then keeps
+    // everything that does not depend on the mip levels.
     bool levelsOnly = false;
 };
 // Throws std::invalid_argument when the animated part of the scene is posed by a GPU

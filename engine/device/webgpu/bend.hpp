@@ -8,8 +8,8 @@
 #include <stdexcept>
 
 namespace engine::webgpu {
-// Compute pass over a bounded immutable bind stream, for a host that records its own commands. Copies of a pass share its
-// buffers.
+// Compute pass over a bounded, immutable bind-pose stream, for a host that records its own
+// commands. Copies of a pass share its buffers.
 class BendPass {
     struct Shared;
     std::shared_ptr<Shared> shared;

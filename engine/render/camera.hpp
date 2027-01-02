@@ -177,11 +177,11 @@ struct Perspective {
 }
 // Focus and motion blur in the units of the renderer, for gpu::Finish::blur.
 struct LensBlur {
-    static constexpr float widest = 128, longest = 8; // What gpu::Finish takes.
+    static constexpr float widest = 128; // Limit of gpu::Finish::maxBlurPixels. The layered blur has up to five rings of samples.
     float focusDistance = 1; // Depth in metres that stays sharp.
-    float defocus = 0;       // Radius in pixels at an endless distance.
-    float shutter = 0;       // How many frames of motion one streak covers.
+    float defocus = 0;       // Blur radius in pixels at infinite distance.
+    float shutter = 0;       // Streak length in frames of motion.
     float maxBlurPixels = 12;
-    bool limited = false; // The lens asked for a wider blur than the renderer draws.
+    bool limited = false; // The radius at infinite distance exceeds maxBlurPixels.
 };
 } // namespace engine::render

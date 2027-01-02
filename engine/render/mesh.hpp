@@ -15,7 +15,8 @@
 
 namespace engine::render {
 namespace mesh_detail {
-// Match the scene pack's storage limits. The device may impose smaller caps.
+// Limits of a scene that is built or extended in code: by MeshBuilder, MeshStream, splitDraw and the detail levels. They
+// refuse a larger one. A scene pack can hold more. The device may impose smaller caps.
 inline constexpr std::size_t vertexLimit = 16'000'000, indexLimit = 96'000'000, drawLimit = 65'536;
 inline void check(bool valid, const char* message) {
     if (!valid)
@@ -58,8 +59,7 @@ inline void texture(const Texture& t) {
         const std::uint64_t w = (std::max)(1u, t.width >> i), h = (std::max)(1u, t.height >> i);
         bytes += bc ? ((w + 3) / 4) * ((h + 3) / 4) * 16 : w * h * (t.format == Format::rgba16f ? 8 : 4);
     }
-    check(bytes == t.bytes.size() && bytes <= 512ull * 1024 * 1024,
-          "Invalid texture data, expected tightly packed mips up to 512 MiB");
+    check(bytes == t.bytes.size(), "Invalid texture data, expected tightly packed mips");
 }
 inline void transform(const glm::mat4& m) {
     for (int i = 0; i < 4; ++i)

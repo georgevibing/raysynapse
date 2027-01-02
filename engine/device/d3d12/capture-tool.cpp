@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PIX, looked for in the folder of its installer and called as its makers describe:
+// PIX programmatic capture. The library is found in the installation folder:
 //   https://devblogs.microsoft.com/pix/programmatic-capture/
 #include "../capture-recorder.hpp"
 #include "context.hpp"
@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 
 HMODULE pix() noexcept { return GetModuleHandleW(L"WinPixGpuCapturer.dll"); }
 
-// The library in the newest version that is installed.
+// The capture library of the newest installed version.
 fs::path installedPix() {
     PWSTR programs = nullptr;
     const auto found = SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &programs);
@@ -53,7 +53,7 @@ const CaptureRecorder* captureRecorder() noexcept {
         .extension = L".wpix",
         .frames = [](const fs::path& file, unsigned count) { ask<PCWSTR, UINT32>("CaptureNextFrame", file.c_str(), count); },
         .begin = [](const fs::path& file) {
-            // Only the name counts for the graphics card. The rest is for other kinds of recording.
+            // GPU captures use only the file name. The other fields belong to timing captures.
             struct {
                 PCWSTR file;
                 std::array<std::uint64_t, 15> others{};
@@ -73,7 +73,7 @@ void loadCaptureRecorder() {
 }
 
 std::string captureAdvice() {
-    return installedPix().empty() ? "No tool can record. Start the game from RenderDoc, or install PIX"
-                                  : "No tool can record. Start the game from RenderDoc, or call prepareCapture() before the first Pipeline for PIX";
+    return installedPix().empty() ? "No capture tool is available. Start the game from RenderDoc, or install PIX"
+                                  : "No capture tool is available. Start the game from RenderDoc, or call prepareCapture() before the first Pipeline for PIX";
 }
 } // namespace engine::gpu::detail

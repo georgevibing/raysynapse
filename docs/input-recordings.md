@@ -49,7 +49,7 @@ Up to 500 kB a minute for a gamepad with both sticks in motion, and about 2 MB f
 - **Typed text.** Keys that no action uses are left out. Letters that your actions use are written, so stop recording while the player types into a field of your own.
 - **The pointer and single fingers** of `pointer()` and `contacts()` are not in it. Taps, sticks and buttons on the screen are.
 - **What was held before the start** is not known. Start before the player does.
-- It stops growing at 256 MB.
+- **Size.** A recording ends by itself at 256 MiB, and `devices.recordingFull()` is true then. What was recorded plays. Another limit is the second value of `record`, in bytes.
 
 ## When it fails
 

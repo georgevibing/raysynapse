@@ -2,6 +2,8 @@
 // A roof shelters one half of a matte floor without casting a sun shadow.
 // A fixed precipitation clock lets a cut repeat the same streaks.
 #include "../../../materials/environment.hpp"
+#include "../../../render/terrain-layers.hpp"
+#include "../../../render/terrain.hpp"
 #include "../../../render/weather-sky.hpp"
 #include "test-sky.hpp"
 #include <algorithm>
@@ -154,6 +156,75 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     effects.weatherLook = {.brightness = 2, .detail = .5f};
     view.cut = true;
     settle(2.5f, "rain-moved");
+}
+
+// Ground of four layers that differ only in their Material::wetting, seen from above. Beside it lies a surface whose shader
+// sets how it takes water and its height.
+void layers(const gpu::Config& config, const fs::path& output) {
+    using engine::render::Wetting;
+    const auto plane = [](float x) { return glm::mat4({1, 0, 0, 0}, {0, 0, -1.4f, 0}, {0, 1, 0, 0}, {x, 0, 0, 1}); };
+    auto scene = gpu::test::receiverAndBlocker();
+    const engine::render::Material grey{.base = {.4f, .4f, .4f, 1}, .roughness = .55f};
+    scene.materials = {grey, grey};
+    for (int i = 0; i < 2; ++i) {
+        scene.materials[i].shader = i;
+        scene.nodes[i].local = plane(i ? 1.f : -1.f);
+    }
+    scene.updateWorld();
+    // Each layer alone covers a quarter metre, and a quarter metre later the next one does.
+    std::vector<float> metres(9 * 2);
+    std::vector<std::uint8_t> weights(9 * 2 * 4);
+    for (std::size_t i = 0; i < metres.size(); ++i)
+        weights[4 * i + std::min<std::size_t>(i % 9 / 2, 3)] = 255;
+    const engine::render::Terrain ground(
+        {.columns = 9, .rows = 2, .spacing = .25f, .origin = {-2, 0, -1}, .metres = metres, .weights = weights});
+    engine::render::TerrainLayers stated, unstated;
+    for (const auto wetting : {Wetting::automatic, Wetting::sealed, Wetting::porous, Wetting::foliage}) {
+        unstated.layers.push_back({grey});
+        stated.layers.push_back({grey});
+        stated.layers.back().material.wetting = wetting;
+    }
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .weather = true,
+                            .shaders = {gpu::terrainLayersShader, "wetting"},
+                            .outputPass = true,
+                            .sunCache = false});
+    pipeline.setTerrainLayers(0, stated, ground);
+    auto view = gpu::test::camera(config);
+    view.camera.eye = {0, 3, 0};
+    view.camera.forward = {0, -1, 0};
+    view.camera.up = {0, 0, -1};
+    view.camera.orthoHeight = 8.f / 3;
+    const glm::vec3 low{0, 1, 1.2f}; // No water on level ground reflects it into the camera.
+    gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(.08f), .direction = low, .radiance = glm::vec3(3)};
+    gpu::Effects effects{.extent = 8, .indirect = 0, .reflections = 0, .shadows = false};
+    const auto draw = [&](const char* name) {
+        pipeline.draw(view, light, effects);
+        if (pipeline.weatherState().sheltered != effects.groundWater.any())
+            throw std::runtime_error(std::string("Incorrect weather state for weather-layers-") + name);
+        pipeline.capture(output / (std::string("weather-layers-") + name + ".png"));
+    };
+    std::printf("Layers in the rain on %s\n", pipeline.adapter().c_str());
+    draw("dry");
+    effects.groundWater.wetness = 1;
+    draw("wet");
+    light.direction = {0, 1, 0}; // All water on level ground does, because the rays of this camera are parallel.
+    draw("shine");
+    light.direction = low;
+    pipeline.setTerrainLayers(0, unstated, ground);
+    draw("unstated");
+    effects.groundWater = {};
+    draw("drained");
+    effects.weather.temperature = -5;
+    effects.groundWater.snowWater = .9f;
+    scene.materials[1].base = {.05f, .05f, .05f, 1};
+    draw("low");
+    scene.materials[1].parameters.x = 1;
+    draw("high");
 }
 
 // Rain in the window beside a target with heavier rain or with mist. The two
@@ -427,6 +498,7 @@ int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     for (const auto samples : {1u, 4u})
         check(config, argv[2], samples);
+    layers(config, argv[2]);
     pair(config, argv[2]);
     mistUnderPicture(config, argv[2]);
     underSky(config, argv[2]);

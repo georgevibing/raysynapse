@@ -8,12 +8,13 @@
 #include "light-points.hpp"
 #include "scene-view.hpp"
 
-// The steps of frame-order.hpp that read the depth of the camera: what it hides, and the light that comes before the solid
-// surfaces. The view gives each effect its images, and `work` refuses one that comes before the depth is whole.
+// The steps of frame-order.hpp that read the camera depth: occlusion culling, and the lighting passes before the solid
+// surfaces. The view provides the images of each effect, and `work` rejects one that runs before the depth is complete.
 namespace engine::gpu::passes::scene {
 
-// The depth of what should stand in front, what that hides, and the depth of the rest. `depth(before)` draws one of the two,
-// and `before` says that it goes on with the first. `picks` is only asked where clusters can hide, and can be null elsewhere.
+// Draws the depth of predicted occluders, tests the rest against it, and draws the depth of what is visible.
+// `depth(before)` draws one of the two, and `before` selects the second. `picks` is used only for clusters with occlusion,
+// and can be null.
 template<RunsEffects View, class Clusters, class Depth>
 void visibleParts(View& view, mixed::Recording& work, visibility::Rounds& rounds, visibility::DepthPyramid<typename View::Gpu>& farthest,
                   Clusters* picks, visibility::HiddenObjects<typename View::Gpu>& hiding, Depth&& depth) {
@@ -29,12 +30,12 @@ void visibleParts(View& view, mixed::Recording& work, visibility::Rounds& rounds
     }, [&](bool missing) {
         if (missing)
             depth(true);
-        if (rounds.reloads()) // Otherwise the depth has the first round alone, and the camera starts again.
+        if (rounds.reloads()) // Otherwise the depth has the first round only, and the camera pass starts again.
             work.stored(view.inputs(), mixed::Producer::visibility);
     });
 }
 
-// The shade of small things over the depth, in the light buffer.
+// Contact shadows from the camera depth, into the light buffer.
 template<RunsEffects View>
 void contactShadows(View& view, mixed::Recording& work, mixed::ContactPass<typename View::Gpu>& marches) {
     work.shade(view.binding(), [&](const mixed::Contacts& plan) {
@@ -43,7 +44,8 @@ void contactShadows(View& view, mixed::Recording& work, mixed::ContactPass<typen
     });
 }
 
-// The shade of the sun and of lamps by rays from the depth, in the same buffer, where the card traces. `trace` records them.
+// Ray-traced shadows of the sun and lamps from the camera depth, into the same buffer, if the device supports them. `trace`
+// records them.
 template<RunsEffects View, class Trace>
 void shadowRays(View& view, mixed::Recording& work, Trace&& trace) {
     work.sample(view.inputs(), mixed::Reader::rays, [&] {
@@ -54,7 +56,7 @@ void shadowRays(View& view, mixed::Recording& work, Trace&& trace) {
     });
 }
 
-// The light of the probes at points on the depth, in the same buffer.
+// Probe lighting at light points on the camera depth, into the same buffer.
 template<RunsEffects View>
 void lightPoints(View& view, mixed::Recording& work, lighting::PointPass<typename View::Gpu>& points, const detail::PointFrame& frame,
                  const lighting::Points& plan) {
@@ -64,14 +66,14 @@ void lightPoints(View& view, mixed::Recording& work, lighting::PointPass<typenam
     });
 }
 
-// Darkness in corners: before the solid surfaces for this view, or after everything for the next one. `lens` comes from
+// Ambient occlusion: before the solid surfaces for this view, or after all draws for the next one. `lens` comes from
 // pending(), and `trees` are those of FieldPass::Loans.
 template<RunsEffects View>
 void ambientOcclusion(View& view, mixed::Recording& work, occlusion::FieldPass<typename View::Gpu>& field, const detail::OcclusionFrame& lens,
                       std::span<const typename View::Gpu::Source> trees = {}) {
     const auto record = [&] {
         auto clouds = cloudMap(view);
-        if (!given(clouds)) // The program does not look there, and any buffer serves.
+        if (!given(clouds)) // The program does not read it, so any buffer can be bound.
             clouds = view.lent(Image::light);
         auto recorder = view.recorder();
         field.record(view.gpu(), recorder, view.slot(),

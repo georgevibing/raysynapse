@@ -15,7 +15,7 @@ using Sampler = Handle<struct SamplerTag>;
 
 // Binding slots are in shader order. The format is the portable image format
 // identifier (zero for a buffer or sampler). Inline constants belong to the
-// layout, never to an invented resource.
+// layout, not to a resource.
 enum class BindingAccess { uniform, storageRead, storageWrite, storageReadWrite, sample, store, sampler };
 struct BindingSlot {
     unsigned slot;

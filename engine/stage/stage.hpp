@@ -79,7 +79,7 @@ enum class Motion { continuous, teleport };
 
 enum class UpdateError { none, invalidTime, invalidPlayer, invalidPose };
 
-// A bad copy keeps its last complete pose. Unrelated copies still advance.
+// A copy that fails keeps its last valid pose. The other copies still advance.
 struct UpdateReport {
     UpdateError error = UpdateError::none;
     Object first{}; // First failing copy. Empty for an invalid frame time.
@@ -100,8 +100,8 @@ struct UpdateReport {
     }
 };
 
-// Which texture of a material: its colour, its normal map, occlusion, roughness and metal, or what
-// light does below its skin (render::MaterialLobes::scatterMap).
+// Texture slot of a material: colour, normal map, occlusion with roughness and metalness, or subsurface
+// scattering (render::MaterialLobes::scatterMap).
 enum class Map { colour, normal, surface, scatter };
 
 // Where animated copies are posed. On the CPU every vertex is computed and sent each frame.
@@ -139,9 +139,9 @@ struct ObjectInfo {
 struct PartInfo {
     std::uint32_t parts = 0;     // Of the model.
     std::uint32_t triangles = 0; // At its finest.
-    std::uint32_t drawn = 0;     // In the last frame of the window, with the level below. As triangles for an animated copy.
-    std::uint32_t level = 0, levels = 0; // 0 is the finest. How many simpler versions there are.
-    bool clusters = false;       // Virtual geometry chooses its triangles by itself.
+    std::uint32_t drawn = 0;     // In the last frame of the window, at `level`. Equal to `triangles` for an animated copy.
+    std::uint32_t level = 0, levels = 0; // Level of detail in the last frame, 0 is the finest, and the number of simpler levels.
+    bool clusters = false;       // Drawn as virtual geometry, which selects its own triangles.
     const render::Material* material = nullptr;
     const render::Texture* colour = nullptr; // Null without one, as the next two.
     const render::Texture* normal = nullptr;
@@ -240,7 +240,7 @@ class Stage {
         std::vector<render::MeshLevel> simpler;
         std::uint32_t clusters = render::clusters::NONE; // Its mesh in Scene::clusters.
         bool shaped = false;              // Shape keys move it, so it has none.
-        // Its images that stream, as ImageLevels numbers them, and how densely the part wears them.
+        // Its streamed images, as numbered by ImageLevels, and their texel density on this part.
         std::vector<std::uint32_t> images;
         float density = 0;
     };
@@ -266,7 +266,7 @@ class Stage {
         bool shapes = false;                      // Some shape key moves vertices,
         std::vector<render::SkinRun> shapeRuns;   // namely these.
         std::vector<animation::Limb> limbs;       // Capsules of fitBodyShade().
-        // Swinging parts of the last swing() and what they keep out of. Its copies mostly wear the same.
+        // Parts and capsules of the last swing(), reused by later copies with the same parts.
         std::vector<animation::SwingPart> swingParts;
         std::shared_ptr<const animation::SwingSetup> swing;
     };
@@ -284,8 +284,8 @@ class Stage {
         Range vertices, indices, draws;
         float restExtent = 1; // GPU only. Largest absolute rest coordinate, at least one.
         bool rested = false; // Time passed while it was hidden, so its last pose is old.
-        bool jumped = true;  // It is new or was put somewhere else.
-        std::shared_ptr<animation::Finish> own; // Of finish(), before the face and what swings.
+        bool jumped = true;  // New or teleported, so it has no motion history.
+        std::shared_ptr<animation::Finish> own; // Of finish(). Runs before the face and the swinging parts.
         std::unique_ptr<animation::Finish> face, swing;
         std::uint32_t actor = none; // With GPU skinning.
         std::vector<float> shaped;  // Shape key weights its rest vertices were made with.
@@ -301,7 +301,7 @@ class Stage {
         std::vector<std::uint32_t> slots; // One scene draw for each part of a static model.
         std::vector<std::uint8_t> hidden; // Parts hidden by show(object, part, false). Empty: none.
         std::unique_ptr<Pose> pose;
-        bool mirrored = false; // Its transform turns space inside out, so its triangles are reversed.
+        bool mirrored = false; // Its transform has a negative determinant, so its triangles are reversed.
     };
     struct Shown {
         glm::vec3 tint{1};
@@ -313,7 +313,7 @@ class Stage {
         std::optional<glm::vec4> parameters;
     };
 
-    // Like game::World, issue one identity at construction. Zero is reserved for empty handles.
+    // Each stage issues its own identity at construction. Zero is reserved for empty handles.
     static std::uint64_t nextOwner() noexcept {
         static std::atomic<std::uint64_t> counter{0};
         return counter.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -359,18 +359,19 @@ class Stage {
         std::uint32_t model = none, part = 0;
     };
     std::vector<Shows> shows;
-    mutable detail::ImageLevels images_; // The policy notes what the views need.
+    mutable detail::ImageLevels images_; // The policy records what the views need.
     mutable std::vector<render::ErrorScale> viewed; // By FrameView::picture, as each was drawn last.
-    // The version each scene draw had last in the window. A render target has a memory of its own from the first time it
-    // draws, so a model that it shows from far away stays as it is in the window. Shadow pages use neither, whichever
-    // picture draws first: each measures by its own texels and remembers nothing.
+    // Level of each scene draw in the last frame of the window, for the hysteresis. Each render target has
+    // levels of its own, so a distant view does not change the window. Shadow pages select by their own texel
+    // size, without hysteresis.
     mutable std::vector<std::uint8_t> drawn;
     mutable std::vector<std::vector<std::uint8_t>> drawnBeside; // By FrameView::picture - 1. Empty before it draws.
     mutable unsigned besideSet = 0;                             // The FrameView::pictureSet they belong to.
     mutable std::uint32_t simplified = 0;
     float detailError = 1;
 
-    // Note how large the images of a draw show in this view. Each draw takes its turn once in a few frames.
+    // Records how large the images of a draw are in this view. Visits each draw once every ImageLevels::ROUND
+    // frames.
     void look(std::uint32_t id, const render::ErrorScale& scale, glm::vec3 eye, const render::Frustum& view) const {
         if (images_.empty())
             return;
@@ -390,7 +391,7 @@ class Stage {
         for (const auto image : part.images)
             images_.ask(image, texels, inView);
     }
-    // Images that stream give way to a new model or a new image, in the next sync.
+    // Memory that streamed images can release for a new model or image in the next sync.
     [[nodiscard]] std::uint64_t spareImageBytes() const {
         return images_.empty() ? 0 : images_.used(textureSupport_) - images_.least(textureSupport_);
     }
@@ -399,7 +400,7 @@ class Stage {
             return device.editable();
         return true;
     }
-    // `edit` is what Budget::editBytes leaves for them in this one.
+    // `edit` is the rest of Budget::editBytes that is available to them.
     template <class Device> void streamImages(const Device& device, std::uint64_t edit) {
         const auto first = editTextures.size();
         constexpr bool converts = requires(const render::Texture& t) { device.prepareTexture(t); };
@@ -415,14 +416,14 @@ class Stage {
             if (const auto side = device.limits().texture)
                 limits.side = side;
         images_.turn(scene_.textures, limits, textureSupport_, converts, prepare, editTextures);
-        // An edit that was refused may still have some of them.
+        // The list can still hold some of them from a refused edit.
         const auto again = std::ranges::remove_if(std::span(editTextures).subspan(first), [&](std::uint32_t id) {
             return std::ranges::find(std::span(editTextures).first(first), id) != std::span(editTextures).first(first).end();
         });
         editTextures.resize(editTextures.size() - again.size());
         countImages();
     }
-    // The bytes of the images in the next edit, whatever levels they have now.
+    // Updates the memory in use by the images of the next edit, at their current levels.
     void countImages() {
         for (std::size_t i = 0; i < editTextures.size(); ++i)
             if (const auto image = std::ranges::find(shared_, editTextures[i], &SharedImage::texture); image != shared_.end()) {
@@ -455,7 +456,7 @@ class Stage {
         std::size_t best = 0;
         while (best < part.simpler.size() && fits(best, detailError))
             ++best;
-        // Refine at once. Coarsen a little later, so a small move back and forth changes nothing.
+        // Hysteresis: refine at the limit, coarsen at 75 % of it.
         auto& last = (picture ? drawnBeside[picture - 1] : drawn)[id];
         std::size_t level = std::min<std::size_t>(last, best);
         while (level < best && fits(level, .75 * detailError))
@@ -463,7 +464,7 @@ class Stage {
         last = std::uint8_t(level);
         return level ? &part.simpler[level - 1] : nullptr;
     }
-    // What devices have not been told yet.
+    // Changes that the device has not received yet.
     std::vector<Range> editVertices, editIndices, editDraws;
     std::vector<std::uint32_t> editTextures;
     std::uint64_t spawnedSkinBytes = 0;
@@ -481,19 +482,19 @@ class Stage {
         std::uint32_t texture, uses; // Scene index, and how many model textures point there.
     };
     std::vector<SharedImage> shared_;
-    // Images given later with retexture(), shared the same way. Hash 0 is one that was painted over in place: it may
-    // change every frame, so nothing looks for it.
+    // Images set later with retexture(), shared the same way. Hash 0 marks one that was overwritten in place.
+    // It may change every frame, so it is not shared.
     std::vector<SharedImage> given_;
 
     [[nodiscard]] SharedImage& given(std::uint32_t texture) noexcept { return *std::ranges::find(given_, texture, &SharedImage::texture); }
-    // One use less. The last one frees the texture.
+    // Releases one use. The last one frees the texture.
     void takeBack(std::uint32_t texture) noexcept {
         const auto image = std::ranges::find(given_, texture, &SharedImage::texture);
         if (--image->uses)
             return;
         usedTextures -= image->bytes;
         given_.erase(image);
-        scene_.textures[texture] = blank(); // Devices drop the image when they see the small one.
+        scene_.textures[texture] = blank(); // The blank texture makes devices release the image.
         editTextures.push_back(texture);
         textureSlots.give({texture, 1});
     }
@@ -630,7 +631,7 @@ class Stage {
         touchDraws(r);
     }
 
-    // Room opened below the animated part grows with the stage, so it is rarely moved.
+    // Geometric growth of the room below the animated part, so that it is rarely moved.
     static std::uint32_t growth(std::uint32_t count, std::uint32_t split) {
         return std::max({count, split / 2, std::uint32_t(256)});
     }
@@ -649,7 +650,7 @@ class Stage {
         movingVertices.shift(by);
         firstMovingVertex = scene_.deform.firstVertex = old + by;
         if (gpu_)
-            gpu_->follow(); // The device skins the moved part again itself.
+            gpu_->follow(); // The device skins the moved vertices again.
         else
             editVertices.push_back({old + by, end - old});
         fixedVertices.give({old, by});
@@ -791,13 +792,13 @@ class Stage {
         editIndices.push_back(asset.flipped);
         usedIndices += std::uint64_t(count) * sizeof(std::uint32_t);
     }
-    // A scene draw for one copy of a part. Copies sit next to each other, so a device can draw a
-    // run of them at once. Mirrored copies have runs of their own.
+    // A scene draw for one copy of a part. Copies are adjacent, so a device can draw a run of them at once.
+    // Mirrored copies have runs of their own.
     std::uint32_t takeSlot(const Asset& asset, Part& part, bool mirrored) {
         auto& spare = mirrored ? part.flippedSpare : part.spare;
         auto& chunks = mirrored ? part.flippedChunks : part.chunks;
         if (spare.empty()) {
-            // A few at first and more as copies arrive.
+            // Run lengths, which grow with the number of copies.
             constexpr std::uint32_t sizes[] = {1, 3, 4, 8, 16};
             const auto count = chunks.size() < std::size(sizes) ? sizes[chunks.size()] : 32u;
             const Range chunk{takeFixedDraws(count), count};
@@ -818,7 +819,7 @@ class Stage {
         spare.pop_back();
         return id;
     }
-    // Reverse the triangles of an animated copy in place, after its transform changed side.
+    // Reverse the triangles of an animated copy in place, after the sign of its determinant changed.
     void turnOver(Pose& pose) {
         pose.jumped = true;
         for (std::uint32_t i = 0; i + 2 < pose.indices.count; i += 3)
@@ -828,7 +829,7 @@ class Stage {
     static bool finite(const glm::vec3& value) {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
-    // How large the views of the last frame showed what stands there. Everything is near before the first one.
+    // Largest scale at the position of a copy in the views of the last frame. Infinite before the first one.
     [[nodiscard]] float pixelsPerMetre(const Thing& thing) const {
         if (viewed.empty())
             return std::numeric_limits<float>::infinity();
@@ -962,9 +963,9 @@ class Stage {
 
   public:
     explicit Stage(Budget budget = {}, Skin skin = Skin::cpu) : budget_(budget) {
-        // A scene a device can be created from before any model arrives: one hidden triangle,
-        // one plain material and the maps devices fall back to. A second device made from the scene
-        // then adds none of its own, which the first one would not know about.
+        // Minimal scene for a device that is created before any model arrives: one hidden triangle, one plain
+        // material and the fallback maps of the devices. A second device made from the scene then adds no
+        // maps that the first one does not have.
         scene_.instanceRuns = true;
         scene_.nodes.push_back({"stage", -1});
         scene_.vertices.resize(3);
@@ -989,9 +990,9 @@ class Stage {
     [[nodiscard]] render::Scene& scene() noexcept { return scene_; }
     [[nodiscard]] const render::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] Policy policy() const noexcept { return Policy(*this); }
-    // Far away, draw the simpler versions the importer made of a static model. The surface moves by
-    // at most `pixels` on screen, one by default. A shadow page picks its own version by the size of
-    // its texels, with the same number. Zero always draws every triangle.
+    // Level of detail: distant models use the simpler versions made by the importer. The surface moves by at
+    // most `pixels` on screen, one by default. A shadow page selects its version by the size of its texels,
+    // with the same number. Zero always draws every triangle.
     void detail(float pixels) {
         if (!std::isfinite(pixels) || pixels < 0)
             throw std::invalid_argument("Stage::detail takes a finite error of zero pixels or more");
@@ -1012,12 +1013,11 @@ class Stage {
         recountTextures();
     }
 
-    // Make room now for models without a skeleton that are loaded later. While animated copies
-    // are on the stage, a model that needs more room than is spare has every one of their
-    // vertices moved up first, and with a crowd that is a long frame. Call this before the
-    // crowd comes, with the most vertex bytes and parts such models hold at one time. The room
-    // counts against no budget until a model uses it. Past a budget it throws Full and
-    // changes nothing.
+    // Reserve storage for models without a skeleton that are loaded later. While animated copies are on the
+    // stage, a model that needs more than the free storage moves all of their vertices first, which takes
+    // long with many copies. Call this before they are spawned, with the most vertex bytes and parts such
+    // models hold at one time. The reservation counts against no budget until a model uses it. Past a budget
+    // it throws Full and changes nothing.
     void reserve(std::uint64_t vertexBytes, std::uint32_t draws = 0) {
         fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
         fits("draws", "draw", budget_.draws, usedDraws, draws, "draws");
@@ -1031,10 +1031,9 @@ class Stage {
         }
     }
 
-    // Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and
-    // clips. The bytes are not kept. A file that cannot be read or does not fit a budget
-    // throws and leaves the stage as it was. A model that was imported with --stream also needs its other
-    // file, from assets::openPages().
+    // Load a model compiled by the build: a scene pack, or a rigged pack with a skeleton and clips. The bytes
+    // are not kept. A file that cannot be read or does not fit a budget throws and leaves the stage as it
+    // was. A model that was imported with --stream also needs its other file, from assets::openPages().
     [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {},
                              std::shared_ptr<render::clusters::Source> pages = {}) {
         const render::Zone zone("Load a model");
@@ -1061,7 +1060,7 @@ class Stage {
         auto scene = assets::loadScene(pack, {.sourceName = name, .pages = std::move(pages)});
         return admit(std::move(scene), nullptr, std::move(name));
     }
-    // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
+    // Load a mesh made in code, for example with render::MeshBuilder. It must not deform.
     [[nodiscard]] Model load(render::Scene&& mesh, std::string name = {}) {
         const render::Zone zone("Load a model");
         if (mesh.deform.firstDraw != UINT32_MAX || mesh.deform.firstVertex != UINT32_MAX)
@@ -1083,7 +1082,7 @@ class Stage {
     }
 
   private:
-    // The images of a material that stream, and how densely these triangles wear them.
+    // Streamed images of a material, and their texel density on these triangles.
     void measureImages(Part& part, const render::Material& material, std::span<const render::Vertex> vertices,
                        std::span<const std::uint32_t> indices) const {
         const auto add = [&](int map) {
@@ -1099,7 +1098,7 @@ class Stage {
         for (const int map : {material.albedo, material.normal, material.orm})
             add(map);
         if (!(part.density > 0))
-            part.images.clear(); // One colour of the image everywhere.
+            part.images.clear(); // All vertices sample the same texel.
     }
     Model admit(render::Scene&& source, std::unique_ptr<animation::Rig> rig, std::string name) {
         // Stage compares, shares and sometimes edits image bytes. Do this before
@@ -1127,7 +1126,7 @@ class Stage {
         }
         const std::uint64_t vertexBytes = animated ? 0 : source.vertices.size() * sizeof(render::Vertex);
         std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
-        // Simpler versions are worth their memory but not a refusal.
+        // Simpler versions are optional: without room for them the model draws at full detail.
         const std::uint64_t levelBytes = animated ? 0 : source.levelIndices.size() * sizeof(std::uint32_t);
         const bool levels = levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
                             source.indices.size() + source.levelIndices.size() <= UINT32_MAX;
@@ -1138,7 +1137,7 @@ class Stage {
         fits("textureBytes", "texture", budget_.textureBytes, usedTextures - spareImageBytes(), images, "MiB");
         fits("materials", "material", budget_.materials, usedMaterials, source.materials.size(), "materials");
 
-        // Nothing below fails except for memory.
+        // From here on only an allocation can fail.
         next.materials = {takeEnd(materialSlots, scene_.materials, std::uint32_t(source.materials.size()), {}),
                           std::uint32_t(source.materials.size())};
         next.textures.reserve(source.textures.size());
@@ -1176,7 +1175,7 @@ class Stage {
         std::uint32_t firstIndex = 0;
         if (animated) {
             next.triangles = std::move(source.indices);
-            next.simplerTriangles = std::move(source.levelIndices); // Every copy pays for its own, see spawn().
+            next.simplerTriangles = std::move(source.levelIndices); // Each copy stores its own, see spawn().
             if (gpu_)
                 next.weights = animation::skinWeights(*next.rig);
             next.shapeRuns = animation::morphRuns(*next.rig);
@@ -1283,7 +1282,7 @@ class Stage {
             usedTextures -= image->bytes;
             shared_.erase(image);
             images_.remove(slot);
-            scene_.textures[slot] = blank(); // Devices drop the image when they see the small one.
+            scene_.textures[slot] = blank(); // The blank texture makes devices release the image.
             editTextures.push_back(slot);
             textureSlots.give({slot, 1});
         }
@@ -1292,7 +1291,7 @@ class Stage {
         for (auto i = asset->materials.first; i < asset->materials.first + asset->materials.count; ++i)
             scene_.materials[i] = {.name = "free"};
         for (const auto mesh : asset->clusters)
-            scene_.clusters.meshes[mesh].reset(); // Devices free its room when they see the gap.
+            scene_.clusters.meshes[mesh].reset(); // Devices release its storage when the entry is empty.
         fixedVertices.give(asset->vertices);
         triangles.give(asset->indices);
         triangles.give(asset->flipped);
@@ -1358,7 +1357,7 @@ class Stage {
                 scene_.packedMotion = true;
                 firstMovingDraw = scene_.deform.firstDraw = std::uint32_t(scene_.draws.size());
             }
-            // As for a static model, simpler versions are worth their memory but not a refusal.
+            // Optional, as for a static model.
             const std::uint64_t levelBytes = asset->simplerTriangles.size() * sizeof(std::uint32_t);
             if (levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
                 indices + asset->simplerTriangles.size() <= UINT32_MAX) {
@@ -1517,7 +1516,7 @@ class Stage {
             return false;
         checkPlace(at);
         if (const bool mirrored = mirrors(at); mirrored != thing->mirrored) {
-            // Through a mirror: the copy's triangles change order, and its motion starts again.
+            // The sign of the determinant changed: reverse the triangles and restart the motion history.
             auto& asset = assets[thing->model];
             if (thing->pose) {
                 turnOver(*thing->pose);
@@ -1547,7 +1546,8 @@ class Stage {
         const auto* thing = find(object);
         return thing ? thing->at : glm::mat4(1);
     }
-    // Multiplies the model's colour. {1, 1, 1} shows it as authored.
+    // Multiplies the model's colour. {1, 1, 1} shows it as authored. Each channel is limited to 0 to 1, because a larger
+    // factor could reflect more light than arrives. glow() adds light.
     bool tint(Object object, glm::vec3 colour) {
         auto* thing = find(object);
         if (!thing)
@@ -1590,8 +1590,8 @@ class Stage {
         restyle(*thing);
         return true;
     }
-    // Whether it opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above
-    // a hero. Its shadow stays whole. Set it once for a roof and leave it. See docs/cutaways.md.
+    // Whether it is cut open where it hides one of gpu::Effects::cutaways from the camera, for example a
+    // roof. Its shadow stays whole. The setting stays until it is changed. See docs/cutaways.md.
     bool cutaway(Object object, bool opens) {
         auto* thing = find(object);
         if (!thing)
@@ -1600,8 +1600,9 @@ class Stage {
         restyle(*thing);
         return true;
     }
-    // Whether rain wets it and snow lies on it with gpu::Effects::weather. True by default. Roofs keep them off by
-    // themselves. Clear it for somebody indoors and for water. See docs/rain-and-snow.md.
+    // Whether gpu::Effects::weather makes it wet and covers it with snow. True by default. Surfaces below a
+    // roof are sheltered automatically. Clear it for an object indoors and for water. See
+    // docs/rain-and-snow.md.
     bool weathers(Object object, bool takes) {
         auto* thing = find(object);
         if (!thing)
@@ -1610,8 +1611,9 @@ class Stage {
         restyle(*thing);
         return true;
     }
-    // The four numbers that a surface shader of yours reads, for this copy alone, such as how far it has dissolved.
-    // Every copy starts with Material::parameters, and std::nullopt goes back to them. See docs/shaders.md.
+    // Four values that a custom surface shader reads, for this copy alone, for example the progress of a
+    // dissolve. Every copy starts with Material::parameters, and std::nullopt goes back to them. See
+    // docs/shaders.md.
     bool parameters(Object object, std::optional<glm::vec4> numbers) {
         auto* thing = find(object);
         if (!thing)
@@ -1721,13 +1723,12 @@ class Stage {
         return nullptr;
     }
 
-    // Give one material of a model another texture while the game runs, for example a change
-    // of clothes. Every copy of the model shows it after the next sync, and the model keeps
-    // it until it is unloaded or the map is replaced again. Models that get the same image share one, so one
-    // cloth for many models costs its memory once. Use an sRGB image for Map::colour
-    // and a linear one for the others. Map::scatter needs lobes.scatter above 0 first. An image that cannot be used throws
-    // std::invalid_argument and a full texture budget throws Full. Neither changes anything.
-    // False for a model that is gone or a material it does not have.
+    // Give one material of a model another texture at run time. Every copy of the model shows it after the
+    // next sync, and the model keeps it until it is unloaded or the map is replaced again. Models that get
+    // the same image share one. Use an sRGB image for Map::colour and a linear one for the others.
+    // Map::scatter needs lobes.scatter above 0 first. An image that cannot be used throws
+    // std::invalid_argument and a full texture budget throws Full. Neither changes anything. False for a
+    // model that is gone or a material it does not have.
     bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour) {
         auto* asset = find(model);
         if (!asset)
@@ -1747,7 +1748,7 @@ class Stage {
         const auto known = std::ranges::find_if(
             asset->repaints, [&](const auto& paint) { return paint.material == index && paint.map == map; });
         const bool again = known != asset->repaints.end();
-        // Only this material shows its texture: paint over it. Else take one that has the same image, or a new one.
+        // Overwrite a texture that only this material uses. Otherwise share an equal image or add a new one.
         if (auto* own = again ? &given(known->texture) : nullptr; own && own->uses == 1) {
             const auto bytes = gpuTextureBytes(image);
             fits("textureBytes", "texture", budget_.textureBytes, usedTextures - own->bytes - spareImageBytes(), bytes, "MiB");
@@ -1796,7 +1797,7 @@ class Stage {
                             std::erase(part.images, id);
             }
         }
-        // Devices look at the draws again, for shadows cut out by the new image.
+        // Submit the draws again, because shadows of cutout materials depend on the image.
         for (std::size_t part = 0; part < asset->parts.size(); ++part) {
             if (asset->parts[part].material != index)
                 continue;
@@ -1811,13 +1812,12 @@ class Stage {
         return true;
     }
 
-    // Let light through the thin parts of one scattering material, such as the ears of a face: works out
-    // how thick the resting model is below each texel and gives it to the material as its scatter map
-    // and lobes.thickness, in place of what was there. `most` is the thickest that counts, in the units
-    // of the placed model. 0 takes twenty times the widest lobes.scatterDistance, in metres. Runs
-    // on the CPU for about a second, so call it while a level loads. Its texture coordinates must not
-    // overlap. Throws as retexture() and render::thicknessMap() do, and then changes nothing. False for
-    // a model that is gone or a material it does not have.
+    // Transmission through the thin parts of a scattering material, such as ears: computes the thickness of
+    // the resting model below each texel and sets it as the scatter map and lobes.thickness of the material.
+    // `most` is the largest thickness, in the units of the placed model. 0 takes twenty times the widest
+    // lobes.scatterDistance, in metres. Runs on the CPU for about a second, so call it while a level loads.
+    // Its texture coordinates must not overlap. Throws as retexture() and render::thicknessMap() do, and then
+    // changes nothing. False for a model that is gone or a material it does not have.
     bool bakeThickness(Model model, std::string_view material, float most = 0, unsigned size = 256) {
         const auto* asset = find(model);
         auto* target = this->material(model, material);
@@ -1941,9 +1941,9 @@ class Stage {
         (void)animation::shareClips(*asset->rig, *from->rig, travelScale);
         return true;
     }
-    // Wrap an animated model in at most `most` capsules, 1 to 16, so that its copies dim the
-    // light around them. Takes some milliseconds, so call it after loading, and again when a
-    // reload replaced the model. False for other models. See docs/body-shade.md.
+    // Fit at most `most` capsules, 1 to 16, to an animated model. Its copies then occlude the ambient light
+    // around them. Takes some milliseconds, so call it after loading, and again when a reload replaced the
+    // model. False for other models. See docs/body-shade.md.
     bool fitBodyShade(Model model, unsigned most = 15) {
         auto* asset = find(model);
         if (!asset || !asset->rig)
@@ -1997,10 +1997,10 @@ class Stage {
         auto* thing = find(object);
         return thing && thing->pose ? &thing->pose->player : nullptr;
     }
-    // The face of an animated copy: expressions, blinks, gaze and speech over whatever its clips do. The first call
-    // gives it one, set up from the names in its model or as you say, and from then on it blinks. Null for a copy
-    // without joints. The address stays valid until the copy is removed or another setup replaces it. See
-    // docs/faces.md.
+    // Facial animation of an animated copy: expressions, blinks, gaze and speech, applied over its clips. The
+    // first call creates it from the names in the model or from the given setup, and starts the blinks. Null
+    // for a copy without joints. The address stays valid until the copy is removed or another setup replaces
+    // it. See docs/faces.md.
     [[nodiscard]] animation::Face* face(Object object) {
         auto* thing = find(object);
         if (!thing || !thing->pose)
@@ -2016,10 +2016,11 @@ class Stage {
         thing->pose->face = std::make_unique<animation::Face>(*assets[thing->model].rig, std::move(setup));
         return static_cast<animation::Face*>(thing->pose->face.get());
     }
-    // The parts of an animated copy that swing behind it, such as hair, ears or a strap. Name the first joint of each.
-    // They keep out of the body, which takes some milliseconds to fit for the first copy of a model. Without parts it
-    // takes what the model file sets up, as VRM avatars do. An empty list stops them. Null for a copy without joints.
-    // Throws std::invalid_argument for a joint that does not exist. See docs/swinging-parts.md.
+    // Secondary motion for parts of an animated copy, such as hair, ears or a strap. Name the first joint of
+    // each. They collide with capsules fitted to the body, which takes some milliseconds for the first copy
+    // of a model. Without parts it uses the setup of the model file, for example of a VRM avatar. An empty
+    // list turns it off. Null for a copy without joints. Throws std::invalid_argument for a joint that does
+    // not exist. See docs/swinging-parts.md.
     animation::Swing* swing(Object object, std::span<const animation::SwingPart> parts) {
         auto* thing = find(object);
         if (!thing || !thing->pose)
@@ -2037,7 +2038,7 @@ class Stage {
     animation::Swing* swing(Object object, std::initializer_list<animation::SwingPart> parts) {
         return swing(object, std::span(parts.begin(), parts.size()));
     }
-    // The same with chains and bodies of your own.
+    // The same with custom chains and colliders.
     animation::Swing* swing(Object object, const animation::SwingSetup& setup) {
         auto* thing = find(object);
         if (!thing || !thing->pose)
@@ -2051,8 +2052,8 @@ class Stage {
             return nullptr;
         return thing->pose->swing ? static_cast<animation::Swing*>(thing->pose->swing.get()) : swing(object, assets[thing->model].rig->swing);
     }
-    // Your own last touch to every pose of an animated copy, after its clips and before its face, what swings and the
-    // picture. The copy shares it with you. Null takes it off. False for a copy without joints.
+    // Custom change to every pose of an animated copy, applied after its clips and before its face and its
+    // swinging parts. Ownership is shared. Null removes it. False for a copy without joints.
     bool finish(Object object, std::shared_ptr<animation::Finish> touch) {
         auto* thing = find(object);
         if (!thing || !thing->pose)
@@ -2128,16 +2129,16 @@ class Stage {
     [[nodiscard]] std::optional<Hit> pick(const render::Ray& ray) {
         return pick(ray, [](Object) { return true; });
     }
-    // The same among the copies for which `among(object)` is true. Leave the player out to ask what stands
-    // between it and the camera, or name only walls. A copy left out costs nothing more.
+    // The same among the copies for which `among(object)` is true, for example all but the player for a
+    // camera collision test. A copy that is left out is not tested.
     template <std::predicate<Object> Among>
     [[nodiscard]] std::optional<Hit> pick(const render::Ray& ray, Among&& among) {
         const auto frame = render::mesh_detail::rayFrame(ray);
         double limit = ray.distance;
         std::optional<render::MeshHit> nearest;
         std::optional<Hit> hit;
-        // Stage draws share node 0 and are placed by the policy. The shared triangle test reads a
-        // draw's node, so lend it each copy's transform and put the node back.
+        // Stage draws share node 0 and are placed by the policy. The shared triangle test reads a draw's
+        // node, so it is set to the transform of each copy and restored afterwards.
         struct Lend {
             glm::mat4& node;
             const glm::mat4 kept;
@@ -2164,7 +2165,7 @@ class Stage {
             auto& pose = *thing.pose;
             const auto rest = std::span(scene_.vertices).subspan(pose.vertices.first, pose.vertices.count);
             if (gpu_) {
-                // Only the device holds this pose. Work it out here when the ray crosses the box.
+                // The device holds this pose. Skin it here when the ray crosses the box.
                 const auto& box = scene_.draws[pose.draws.first];
                 if (!crosses(frame, worlds[pose.draws.first], box.minimum, box.maximum, limit))
                     continue;
@@ -2355,14 +2356,14 @@ class Stage {
         try {
             result = device.edit(render::SceneEdit{editVertices, editIndices, editTextures, editDraws, levelsOnly});
         } catch (const std::exception& error) {
-            // The images that stream need not be this sharp. What the host asked for is offered again as it is.
+            // Streamed images retry with fewer levels. The edits of the caller stay queued unchanged.
             if (images_.empty())
                 throw;
             images_.refused(scene_.textures, editTextures, error.what());
             countImages();
             if (!levelsOnly)
                 throw;
-            return std::nullopt; // The last picture stays, and images() tells why.
+            return std::nullopt; // The last frame stays valid, and images() holds the reason.
         }
         editVertices.clear();
         editIndices.clear();
@@ -2422,7 +2423,7 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     if (simplifies) {
         style.clusters = part.clusters;
         style.clusterError = style.levelError = stage->detailError;
-        // Shadows know the transform of a draw and not what its joints do.
+        // The shadow scale has the transform of a draw but not the stretch of its joints.
         if (source.pose && source.stretch > 0)
             style.levelError /= source.stretch;
         if (source.pose && part.clusters != render::clusters::NONE)
@@ -2432,7 +2433,7 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     }
     if (part.simpler.empty() || (source.pose && !source.pose->levelled))
         return;
-    // A mirrored copy has the same triangles, turned round, in a place of their own.
+    // A mirrored copy uses the reversed triangles, which are stored separately.
     const std::uint32_t shift = source.pose       ? source.first
                                 : source.mirrored ? asset.flipped.first - asset.indices.first
                                                   : 0;
@@ -2452,7 +2453,7 @@ inline void Policy::begin(const render::FrameView& frame, const render::Frustum&
     auto& beside = stage->drawnBeside;
     auto& viewed = stage->viewed;
     if (std::exchange(stage->besideSet, frame.pictureSet) != frame.pictureSet) {
-        beside.clear(); // Those targets are gone. A new one in the same place starts without what they drew.
+        beside.clear(); // The targets were replaced. New ones start without a history.
         viewed.clear();
     }
     if (viewed.size() <= picture)

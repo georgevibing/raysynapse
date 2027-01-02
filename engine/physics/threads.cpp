@@ -1,4 +1,4 @@
-// Settings::urgent. In a file of its own, because windows.h takes common words away.
+// Settings::urgent. In a separate file because windows.h defines macros with common names.
 #include "threads.hpp"
 
 #ifdef _WIN32
@@ -8,12 +8,12 @@
 #endif
 
 namespace engine::physics::detail {
-// Highest, and not time critical: input, sound and the desktop still come first.
+// THREAD_PRIORITY_HIGHEST instead of TIME_CRITICAL, which would also preempt input, sound and the desktop.
 bool goFirst() {
 #ifdef _WIN32
     return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0;
 #else
-    return false; // Linux asks for rights that a game does not have.
+    return false; // Raising the priority on Linux needs privileges that applications usually lack.
 #endif
 }
 First::First([[maybe_unused]] bool wanted) {
@@ -21,7 +21,7 @@ First::First([[maybe_unused]] bool wanted) {
     if (!wanted)
         return;
     was = GetThreadPriority(GetCurrentThread());
-    raised = was < THREAD_PRIORITY_HIGHEST && goFirst(); // A game may have put it higher already.
+    raised = was < THREAD_PRIORITY_HIGHEST && goFirst(); // Keeps a higher priority that the application set.
 #endif
 }
 First::~First() {

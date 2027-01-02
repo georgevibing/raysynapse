@@ -107,7 +107,8 @@ void clipping() {
     check(hud.size() == 1, "clear resets the clip");
 }
 
-// A turn, a sweep and round corners. The shader draws the shape, so the whole box and the clip reach it.
+// Rotation, angular sweep and rounded corners. The shader evaluates the shape, so the whole box and the
+// clip reach it.
 void styles() {
     const glm::vec4 box{20, 30, 40, 10}, uv{.25f, .5f, .5f, .25f}, all{0, 0, 1, 1}, white(1);
     Hud hud;
@@ -121,7 +122,7 @@ void styles() {
               "the default style changes nothing");
     }
     hud.clear();
-    // Adding light alone keeps the quad on the ordinary path, clipped by the CPU.
+    // Additive blending alone keeps the quad on the ordinary path, clipped by the CPU.
     hud.clip({30, 0, 1000, 1000}).sprite(1, box, uv, white, {.add = .25f});
     check(hud.quads()[0].add == .25f && !(hud.quads()[0].mode & HudQuad::shaped) &&
               hud.quads()[0].rect == glm::vec4(30, 30, 30, 10),
@@ -240,8 +241,30 @@ void targets() {
             validateTargets(std::vector<RenderTarget>{{9000, 8}}, 1, 8192);
         },
         "device extent");
-    const std::vector<RenderTarget> heavy{{8192, 4096}, {8192, 4096}};
-    rejects<std::length_error>([&] { validateTargets(heavy, 1, 16384); }, "pixel budget");
+    // The list has no pixel limit of its own. The images are charged in bytes against the memory of the device.
+    validateTargets(std::vector<RenderTarget>{{8192, 4096}, {8192, 4096}}, 1, 16384);
+    using gpu::detail::requireTargets;
+    using gpu::detail::targetBudget;
+    requireTargets(targetBudget, {});
+    requireTargets(targetBudget, 0);
+    requireTargets(targetBudget + 1, targetBudget + 1);
+    rejects<std::length_error>([&] { requireTargets(targetBudget + 1, {}); }, "fixed budget without a report");
+    rejects<std::length_error>([&] { requireTargets(targetBudget + 2, targetBudget + 1); }, "free memory");
+    try {
+        requireTargets(targetBudget + 1, {});
+    } catch (const std::length_error& error) {
+        check(std::string(error.what()).starts_with("The render targets need 769 MiB of GPU memory and 768 MiB are available. "),
+              "the refusal names both sizes");
+        check(!std::string(error.what()).contains("window"), "the refusal names a window that holds nothing");
+    }
+    try {
+        requireTargets(targetBudget + 1, {}, (633u << 20) - 5);
+    } catch (const std::length_error& error) {
+        const std::string text = error.what();
+        check(text.contains("of the window use 633 MiB") && text.contains("Config::reservedMiB") && text.ends_with("stay in use"),
+              "the refusal names the memory of the window and how to free it");
+    }
+    check(gpu::detail::optionalShare(4096) == 3072 && !gpu::detail::optionalShare(3), "optional images leave a quarter free");
     rejects<std::invalid_argument>(
         [&] {
             validateTargets(std::vector<RenderTarget>{{8, 8, 3}}, 3, 16384);
@@ -349,12 +372,12 @@ void frames() {
     check(batch && batch.drawn(0) && batch.frame() != refused, "a refused window keeps its targets but not their pose");
     check(batch.end() == 1u, "the retry closes the same targets");
 
-    // The menu is closed for a frame and shows its last picture again.
+    // The menu is closed for a frame and shows its last image again.
     batch.require(1u << 0 | 1u << 1);
     check(batch.end() == 0, "a frame without targets restarts all of them");
     batch.require(1u << 0);
 
-    // A view that is still being prepared holds the window. One that nobody draws stays a mistake.
+    // A view that is still being prepared holds the window. Omitting a required view remains an error.
     batch.configure(2);
     check(!batch.holds(0) && !batch.holds(1), "nothing waits before renderTo");
     batch.wait(0);
@@ -371,7 +394,7 @@ void frames() {
     check(!batch.holds(1), "a target with a picture never holds the window");
     (void)batch.end();
 
-    // Another set has no pictures, and a smaller one no longer has the target.
+    // Another set has no images, and a smaller one no longer has the target.
     batch.configure(1);
     rejects<std::logic_error>([&] { batch.require(1); }, "a new set starts without pictures");
     rejects<std::invalid_argument>([&] { batch.require(1u << 1); }, "a target that the new set does not have");
@@ -384,14 +407,14 @@ void frames() {
     check(batch.end() == 1u << (gpu::maxTargets - 1), "the last target");
 }
 
-// What the pass asks of a graphics card, on a device that only records it.
+// The GPU work of the pass, on a device that only records it.
 struct Screen {
     using Gpu = gpu::test::Recorded;
     using Work = Gpu::Recorder::Work;
     Gpu card;
     gpu::passes::output::HudPass<Gpu> pass;
     std::vector<render::Format> formats = std::vector<render::Format>(100, render::Format::rgba8);
-    int generation = 0; // Of the pictures that the adapter lends.
+    int generation = 0; // Generation of the images supplied by the adapter.
     unsigned asked = 0;
     static constexpr int window = -1;
 
@@ -460,14 +483,14 @@ void draws() {
     check(held.size() >= hud.quads().size_bytes() && std::ranges::equal(std::span(held).first(hud.quads().size_bytes()), std::as_bytes(hud.quads())),
           "the quads go there as they are");
 
-    // A steady HUD costs its quads and draws alone, and each source is looked up once.
+    // An unchanged HUD uploads only its quads and draws, and looks up each source once.
     for (unsigned i = 0; i < Screen::Gpu::flights; ++i)
         (void)screen.frame(hud);
     const auto fills = card.fills, alive = int(card.alive());
     screen.asked = 0;
     const auto steady = screen.frame(hud);
     check(steady.size() == 6 && steady[0].kernel == "open" && card.fills == fills && int(card.alive()) == alive && screen.asked == 3, "a steady HUD fills nothing");
-    // Another order of the same sources, and a rectangle alone.
+    // Another order of the same sources, and a rectangle without a source.
     Hud turned;
     turned.target(2, box).sprite(0, box);
     check(screen.frame(turned).size() == 3 && card.fills == fills, "a source keeps its place");
@@ -476,7 +499,7 @@ void draws() {
     const auto lone = screen.frame(plain);
     check(lone.size() == 2 && lone[1].reads[1] != first[1].writes[0] && lone[1].reads[1] > 0, "quads without a picture need no sheet");
 
-    // An HDR window gets linear light. Another place that shows a HUD has quads and tables of its own.
+    // An HDR window requires linear output. A second view that shows a HUD has separate quads and tables.
     const auto bright = screen.frame(plain, 1, 2.5f);
     check(bright.size() == 2 && Screen::constants(bright[1]).white == 2.5f && bright[1].reads[0] != lone[1].reads[0], "an HDR window has its white");
     check(!card.waits, "a HUD waits for the graphics card");
@@ -489,7 +512,7 @@ void glyphRows() {
     const auto sheet = glyphSheet(256);
     Hud hud;
     hud.glyphs(sheet, letter, {0, 0});
-    // Nothing of a list that never ran has arrived, not even the picture.
+    // Nothing from a command list that was not executed is valid, including the image.
     check(screen.frame(hud, 0, 0, true)[0].kernel == "zero" && screen.frame(hud)[0].kernel == "zero", "a lost first frame comes again");
     check(screen.frame(hud).size() == 2, "a steady sheet sends nothing");
     sheet->writes.push_back({0, 40, 8, 8});
@@ -505,7 +528,7 @@ void glyphRows() {
     grown.glyphs(larger, letter, {0, 0});
     const auto work = screen.frame(grown, 1);
     check(work.size() == 4 && work[0].kernel == "zero" && work[1].areas.at(0) == gpu::rhi::Area{0, 0, 512, 512}, "a larger sheet has a picture of its own");
-    // The first sheet again: its picture is gone, so all of it comes once more.
+    // The first sheet again. Its image was released, so it is uploaded again.
     check(screen.frame(hud)[1].areas.at(0) == gpu::rhi::Area{0, 0, 256, 256}, "a sheet that returns comes whole");
     const auto other = glyphSheet(256);
     Hud same;
@@ -514,7 +537,7 @@ void glyphRows() {
     screen.pass.forget();
     for (unsigned i = 0; i <= Screen::Gpu::flights; ++i)
         card.next();
-    check(card.alive() == old + 1 && !card.waits, "the pictures of older sheets stay"); // The second place has its quads.
+    check(card.alive() == old + 1 && !card.waits, "the pictures of older sheets stay"); // The second view has its own quads.
 }
 
 void growth() {
@@ -524,12 +547,12 @@ void growth() {
     Hud hud;
     hud.sprite(0, box);
     const auto small = screen.frame(hud).back().reads[0];
-    for (unsigned i = 0; i < 90; ++i) // More sources than one part of the tables takes, and more quads than the first buffer.
+    for (unsigned i = 0; i < 90; ++i) // More sources than one table block holds, and more quads than the first buffer.
         hud.sprite(i, box);
     const auto many = screen.frame(hud);
     check(many.size() == 91 && many.back().reads[0] != small && many.back().reads[1] == screen.picture(89), "many sources and quads");
     check(!card.waits && screen.frame(hud).size() == 91, "a larger HUD waits for the graphics card");
-    // Sources that come and go share the tables that are there.
+    // Changing sources reuse the existing tables.
     const auto made = card.places;
     for (unsigned i = 0; i < 300; ++i) {
         Hud one;
@@ -538,7 +561,7 @@ void growth() {
         check(work.size() == 3 && work[1].reads[1] == screen.picture(i % 98) && work[2].reads[1] == screen.picture((i + 1) % 98), "a source gets the table of another");
     }
     check(card.places == made, "tables grow with all that a HUD ever showed");
-    // Other pictures, as after an edit of the scene. Nothing holds the old ones.
+    // Other images, as after a scene edit. The old ones are not retained.
     ++screen.generation;
     screen.pass.forget();
     check(screen.frame(hud).back().reads[1] == screen.picture(89), "a HUD shows pictures that are gone");
@@ -549,7 +572,8 @@ void growth() {
         screen.pass.prepare(card, 0, one, {200, 100}, false, 0.f, screen.formats, [&](uint32_t) { return lent; });
     }, [&] { screen.pass.forget(); }), "a HUD holds a picture that its owner gave up");
 
-    // Nothing to show costs nothing. A present without a HUD still opens its target, for the background, and needs no program.
+    // An empty HUD does no work. A present without a HUD still opens its target for the background and
+    // needs no program.
     Screen::Gpu bare;
     gpu::passes::output::HudPass<Screen::Gpu> none;
     none.prepare(bare, 0, Hud{}, {200, 100}, false, 0.f, screen.formats, [](uint32_t) { return Screen::Gpu::Source{}; });
@@ -559,7 +583,7 @@ void growth() {
     check(!none.ready() && recorder.work.size() == 1 && recorder.work[0].kernel == "open" && !bare.kernels && !bare.alive(), "an empty HUD makes something");
 }
 
-// A frame can fail while it prepares or records its HUD. The next one draws all of it.
+// A frame can fail while it prepares or records its HUD. The next one uploads everything again.
 void refusals() {
     const glm::vec4 box{0, 0, 4, 4};
     const std::array letter{render::GlyphQuad{{0, 0, 8, 8}, {0, 0, .1f, .1f}}};
@@ -586,7 +610,7 @@ void refusals() {
     const auto after = screen.frame(hud);
     check(after.size() == 1 + 2 + 93 && after.back().reads[1] == screen.picture(97), "a HUD recovers from every refusal");
 
-    // The list itself fails between the pass and its submission, for example in a panel of the game.
+    // The command list fails between the pass and its submission, for example in a panel of the host.
     sheet->writes.push_back({0, 100, 8, 8});
     (void)screen.frame(hud, 0, 0, true);
     check(screen.frame(hud)[0].areas.at(0) == gpu::rhi::Area{0, 99, 256, 10}, "the rows of an abandoned list come again");

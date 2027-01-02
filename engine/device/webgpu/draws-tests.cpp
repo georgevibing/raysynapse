@@ -3,7 +3,7 @@
 #include <array>
 #include <iostream>
 
-// Counts the calls of SceneRecorder without a browser. The header of the stand-in takes the place of the browser's.
+// Counts the calls of SceneRecorder without a browser. A stub header replaces the WebGPU header.
 namespace {
 using namespace engine::gpu;
 using engine::webgpu::SceneRecorder;
@@ -20,7 +20,7 @@ const engine::webgpu::DrawSources buffers{&made[wgpu::vertices], &made[wgpu::tri
                                           &made[wgpu::expected], &made[wgpu::counted], &made[wgpu::tested],
                                           &made[wgpu::collected], &made[wgpu::gathered], &ends};
 
-bool dressed = false; // Something stands beside the maps.
+bool dressed = false; // A bind group in addition to the maps is required.
 
 rhi::Surface<SceneRecorder> surface(unsigned material, bool gathers) {
     using test::DrawLists;
@@ -93,7 +93,7 @@ int main() try {
     require(together.now.calls.tables == 3, "A group that is bound already was bound again");
     now = count(lists, {}, false, false);
     require(now.calls == test::Calls{} && !now.meshes, "An empty list costs nothing");
-    // Terrain between surfaces of a game that read its pictures.
+    // Terrain between surfaces that read the host pictures.
     dressed = true;
     const wgpu::RenderPassEncoder each{.lists = lists, .dressed = true}, whole{.lists = lists, .dressed = true};
     for (const auto& run : lists.runs) {

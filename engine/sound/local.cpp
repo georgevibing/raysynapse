@@ -17,7 +17,7 @@ class Buffer final : public Offline {
     std::vector<Loaded> done;
     std::vector<Spoken> parts;
     std::vector<std::uint32_t> attach;
-    unsigned at = core::BLOCK; // Samples of the current block that were handed out.
+    unsigned at = core::BLOCK; // Samples of the current block that were returned.
     const float* block = nullptr;
     std::uint32_t opened = 1;
 
@@ -25,7 +25,7 @@ class Buffer final : public Offline {
     Buffer(const core::Limits& limits, unsigned channels) : core(limits) { core.speakers(channels); }
     void load(std::uint32_t sound, std::uint32_t version, Source file) override {
         Loaded l{sound, version, file.path.empty() ? std::string() : readFile(file.path, file.bytes)};
-        const auto track = std::make_shared<Track>(std::move(file.bytes), file.whole);
+        const auto track = std::make_shared<Track>(std::move(file.bytes), file.whole, file.most);
         if (l.problem.empty()) {
             while (track->step()) {
             }
@@ -39,7 +39,7 @@ class Buffer final : public Offline {
             if (pcm.head) {
                 shelf.put(sound, version, track);
                 if (pool.empty())
-                    pool.resize(core::POOL), core::put(attach, core::Op::pool, poolAt(pool.data()));
+                    pool.resize(core::poolSize(core.limits().streams)), core::put(attach, core::Op::pool, poolAt(pool.data()));
             }
             core::put(attach, core::Op::attach, attachOf(sound, version, pcm));
             core.take(attach);
@@ -65,8 +65,8 @@ class Buffer final : public Offline {
         words.clear();
     }
     std::uint32_t live() const override { return opened; }
-    void restart() override { ++opened; } // The mixer is told everything again, as in a browser that opens its sound.
-    void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) override {
+    void restart() override { ++opened; } // Starts a new session: the Mixer sends its full state again.
+    void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Report& report) override {
         for (auto& l : done)
             loaded.push_back(std::move(l));
         done.clear();
@@ -75,7 +75,7 @@ class Buffer final : public Offline {
                 samples.erase(e.voice), shelf.drop(e.voice, e.version);
             events.push_back(e);
         }
-        snapshot = core.snapshot();
+        report.read(core.report().subspan(1));
     }
     OutputState state() const override { return {.status = Status::offline, .reason = "The host mixes into a buffer", .channels = core.channels()}; }
     void mix(std::span<float> out) override {

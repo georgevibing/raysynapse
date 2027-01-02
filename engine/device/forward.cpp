@@ -189,7 +189,8 @@ void View::check(Commands commands) const {
         throw std::logic_error("Stale or changed forward indirect arguments");
 }
 
-Targets Display::targets(std::span<const RenderTarget> list, size_t materials, unsigned limit, bool maps) {
+Targets Display::targets(std::span<const RenderTarget> list, size_t materials, unsigned limit, bool maps,
+                         std::optional<std::uint64_t> free) {
     if (maps)
         throw std::logic_error("Display targets require Config::materialMaps = false");
     detail::validateTargets(list, materials, limit);
@@ -199,6 +200,15 @@ Targets Display::targets(std::span<const RenderTarget> list, size_t materials, u
     Targets next;
     if (std::ranges::equal(list, std::span(active.shapes).first(active.count)))
         return next;
+    const auto bytes = [](std::span<const RenderTarget> shapes) {
+        std::uint64_t sum = 0;
+        for (const auto& target : shapes)
+            sum += 8ull * target.width * target.height; // Colour and depth.
+        return sum;
+    };
+    if (free)
+        *free += bytes(std::span(active.shapes).first(active.count)); // Released after the change.
+    detail::requireTargets(bytes(list), free);
 
     next.changed = true;
     next.owner = session.domain();

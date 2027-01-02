@@ -1,5 +1,5 @@
-// Draws a bolt of lightning over the scene with additive blending, after the clouds. The depth test hides what stands
-// behind surfaces, and the picture of the clouds what lies in them or behind rain.
+// Draws a bolt of lightning over the scene with additive blending, after the clouds. The depth test removes what lies
+// behind surfaces, and the picture of the clouds attenuates what lies in them or behind rain.
 #define SKY_SECOND 1
 #include "types.slang"
 #include "constants.slang"
@@ -23,7 +23,7 @@ BoltCorner vsOpenBolts(uint id:SV_VertexID,uint number:SV_InstanceID) {
     BoltPiece p=pieces[number];
     float4 a=frame.vp.apply(float4(p.from.xyz+sky.eye.xyz,1)), b=frame.vp.apply(float4(p.to.xyz+sky.eye.xyz,1));
     BoltCorner o=boltCorner(p,id,a,b,frame.screen.xy,2.*length(sky.up.xyz)*frame.screen.w);
-    // A storm may stand beyond the far plane. The bolt lies on it then, where the sky is.
+    // A storm can be beyond the far plane. The bolt is clamped to it, where the sky is.
     o.position.z=clamp(o.position.z,0.,o.position.w);
     return o;
 }

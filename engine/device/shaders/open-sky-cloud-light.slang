@@ -1,4 +1,4 @@
-// How the sun, the moon, the sky and the ground light a cloud, and the volumes that make it cheap.
+// Lighting of a cloud by the sun, the moon, the sky and the ground, and the volumes that cache it.
 //   SKYLIGHT  csCloudSky     light from above and from below at eight heights
 //   DEPTHS    csCloudDepths  a block of the light volume: how deep a place lies in cloud toward the light and the sky
 //   SHADOW    csCloudShadow  what the clouds leave of the light, for the ground and the haze
@@ -38,10 +38,11 @@ struct CloudLamp {
 [[vk::binding(10,0)]] ConstantBuffer<CloudLamp> lamp : register(b2);
 
 static const int DEPTHS_WIDE=128, DEPTHS_HIGH=32, DEPTHS_LEVELS=3, DEPTHS_BLOCK=32;
-static const float OWN_WINDOW=1.6; // Cloud farther than this along the light shades as another cloud does.
+static const float OWN_WINDOW=1.6; // Cloud farther than this along the light counts as another cloud, kilometres.
 
-// Half of what droplets scatter goes on within two degrees, as if nothing had happened. So only the other half counts
-// as loss, for the light on its way in and for the picture behind on its way out. All depths here leave it out.
+// Half of the light that droplets scatter stays within two degrees of its direction (delta scaling). Only the other
+// half counts as loss, for incoming light and for the picture behind a cloud. All depths here leave out the narrow
+// half.
 static const float CLOUD_TURNED=.498;
 // The narrow half, seen around the light through thin cloud. c is 1 looking at the light. Per steradian.
 float cloudPeak(float c) {
@@ -49,8 +50,9 @@ float cloudPeak(float c) {
     float k=1.+g*g-2.*g*c;
     return (1.-g*g)/(4.*SKY_PI*k*sqrt(k));
 }
-// What a view direction fixes: the other half for droplets 20 micrometres wide, after Jendersie and d'Eon, "An
-// approximate Mie scattering function for fog and cloud rendering", 2023, then the wider one after a second and a third turn.
+// Phase terms of a view direction. Single scattering: the wide half for droplets 20 micrometres wide, after Jendersie
+// and d'Eon, "An approximate Mie scattering function for fog and cloud rendering", 2023. Then the wider lobe after a
+// second and a third scattering event.
 struct CloudLook { float once, twice, along; };
 CloudLook cloudLook(float c) {
     const float g=.5938, a=27.1, q=.476;
@@ -61,18 +63,18 @@ CloudLook cloudLook(float c) {
     o.along=.5+.5*c;
     return o;
 }
-static const float CLOUD_AUREOLE=1.05; // The bright sky close around the sun enters a cloud as its beam does.
-// Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
-// `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
-// straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once to
-// three times. The second one has turned many times and has nearly lost where it came from: it fades slowly inside and is
-// brighter around the light. Fitted to paths of light traced at 19000 places in heaps and sheets of every kind.
-// `share`: what other clouds leave of the beam. Light that has turned many times finds a way around them.
+static const float CLOUD_AUREOLE=1.05; // Includes the bright sky close around the sun.
+// Light that a place in a cloud scatters toward the eye, for a unit of illuminance. `deep`: depth toward the light,
+// `all`: through the whole cloud on the same line, `slope`: orientation of the surface near by to the light, 1 for
+// facing it and below zero for the far side, `rise`: sine of the height of the light. The first term covers one to
+// three scattering events. The second covers many, is nearly isotropic, fades slowly inside and is brighter around the
+// light. Fitted to paths of light traced at 19000 places in heaps and sheets of every kind. `share`: what other clouds
+// leave of the beam. Light of high scattering order passes around them.
 float cloudGlow(CloudLook look,float deep,float all,float slope,float rise,float share) {
     all=max(all,deep);
     float near=exp(-deep)*look.once+1.06*deep*exp(-.733*deep)*look.twice;
     float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204);
-    // A thick cloud sends back nearly all of what falls on its lit side, as a white wall does.
+    // A thick cloud reflects nearly all light on its lit side diffusely.
     float body=all/(all+104.), wall=.214*body*body*(max(0.,slope)+.66)*exp(-.014*deep);
     return near*share+many*pow(max(share,1e-6),.2)+wall*sqrt(share);
 }
@@ -82,8 +84,8 @@ float cloudOpen(float up,float down) { return (down+5.9)/(up+down+11.8); }
 #if defined(MARCH) || defined(WHOLE) || defined(SHAFTS)
 #include "open-sky-flash.slang"
 bool flashes() { return lamp.flash[0].w+lamp.flash[4].w>0.; }
-// What a place on a cloud sends toward the eye of the light of a flash of one unit. fold: as CloudHere. What lies between
-// the place and the channel holds it back, so folds and layers in front stay dark, and thin places glow.
+// Light of a flash of one unit that a place on a cloud sends toward the eye. fold: as CloudHere. Cloud between the
+// place and the channel attenuates it, so folds and layers in front stay dark, and thin places glow.
 float cloudFlash(float3 q,float fold) {
     FlashFall f=flashFall(q,lamp.flash,.02);
     const int steps=6; float far=min(f.away,4.), deep=0.;
@@ -91,18 +93,18 @@ float cloudFlash(float3 q,float fold) {
         float a=float(i)/steps, b=float(i+1)/steps; a*=a*far; b*=b*far;
         deep+=cloudCoarse(q+f.to*(.5*(a+b)))*(b-a);
     }
-    // Light that has turned very often gets through by one over the depth. Yet nothing is lost in a cloud: what does not
-    // come out here comes out where less lies in between. So the depth counts beside that of ordinary cloud.
+    // Transmission of light of high scattering order falls with one over the depth. Scattering is conservative, so the
+    // depth counts relative to that of ordinary cloud.
     float turned=min(1.3,(1.+5.*f.away)/(1.+.11*deep)), within=saturate(.05*deep);
     return f.light*turned*lerp(1.,lerp(.95,.35,fold),within)*exp(-f.away/8.)*(.5/SKY_PI)*lamp.flash[3].w;
 }
 #endif
 
 // The light volume: x own depth toward the light, y own depth on the whole line, z cloudOpen, w what other clouds leave.
-// The whole depth stays the same across a lit side, so a wide texel that lies half in clear air still knows it.
-// A byte holds each. The steps of a depth grow with it. Toward the light they go from .12 to .63 at 96, where no light is
-// left, and they grow slowly enough that a mix of two texels is still nearly the mix of their depths. The whole depth goes
-// on to 480, since only a wall that thick sends back nearly all light.
+// The whole depth is constant across a lit side, so a wide texel that lies half in clear air still holds it. Each is a
+// byte with steps that grow with the depth. Toward the light they go from .12 to .63 at 96, where no light is left, and
+// grow slowly enough for linear filtering. The whole depth goes on to 480, the depth at which a wall reflects nearly
+// all light.
 static const float2 DEPTHS_GROW=float2(66.,450.);
 float4 depthsPack(float4 v) { return float4((sqrt(225.+DEPTHS_GROW*min(v.xy,30.+DEPTHS_GROW))-15.)/DEPTHS_GROW,v.z,sqrt(v.w)); }
 float4 depthsRead(float4 v) { return float4(v.xy*(30.+DEPTHS_GROW*v.xy),v.z,v.w*v.w); }
@@ -127,9 +129,10 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
     return sum;
 }
 
-// What the clouds leave of the light at a place, from the map of csCloudShadow. It looks along the light onto the level
-// lamp.shadow.w. Its width is a whole number of CLOUD_UNITs, the texels along a side a power of two. A texel: height in kilometres where the shadow begins, mean extinction from there on, optical depth of
-// all, share of the light that is left below.
+// Transmittance of the clouds toward the light at a place, from the map of csCloudShadow. The map is a projection along
+// the light onto the level lamp.shadow.w. Its width is a whole number of CLOUD_UNITs, the texels along a side a power
+// of two. A texel: height in kilometres where the shadow begins, mean extinction from there on, optical depth of all,
+// share of the light that is left below.
 #if defined(SKYLIGHT) || defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(SHAFTS) || defined(CLOUD_SHADE)
 #ifndef FOG_PASS
 #define FOG_PASS 1
@@ -138,12 +141,12 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
 #endif
 #if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE) || defined(SHAFTS) || defined(CLOUD_SHADE)
 [[vk::binding(16,0)]] StructuredBuffer<uint2> cloudShadow : register(t11);
-float cloudShade(float3 p,float outside) { // `outside`: what to say beyond the map, the mean of csCloudSky.
+float cloudShade(float3 p,float outside) { // `outside`: value beyond the map, the mean of csCloudSky.
     float3 way=lamp.toLight.xyz/max(.03,lamp.toLight.y);
     float2 q=p.xz+way.xz*(lamp.shadow.w-p.y), off=abs(q+cloudAnchor().xz-lamp.part.zw)/lamp.shadow.z;
     float edge=saturate(12.*(.485-max(off.x,off.y)));
     if(edge<=0.) return outside;
-    // The texels stay in the air, and what leaves the map on one side comes in on the other.
+    // Toroidal addressing: the texels are fixed to the air, and what leaves the map on one side comes in on the other.
     int n=int(lamp.part.y);
     float2 at=(q+cloudAnchor().xz+lamp.shadow.xy)/lamp.shadow.z*n-.5, low=floor(at), f=at-low;
     int2 a=int2(low)&(n-1), b=(a+1)&(n-1);
@@ -155,7 +158,7 @@ float cloudShade(float3 p,float outside) { // `outside`: what to say beyond the 
 }
 #endif
 
-// Width of the texels of the light volume at a place. What is finer has to be looked up in the clouds.
+// Width of the texels of the light volume at a place. Finer detail has to be sampled in the clouds.
 float cloudDepthsWidth(float3 p) {
     float2 off=abs(p.xz+cloudAnchor().xz-lamp.part.zw); float far=max(off.x,off.y);
     int k=far<.45*lamp.place[0].z ? 0 : far<.45*lamp.place[1].z ? 1 : 2;
@@ -163,8 +166,8 @@ float cloudDepthsWidth(float3 p) {
 }
 
 #if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE)
-// Light that finds its way behind and between clouds. None are there in a clear sky, and a closed one lets none in.
-// pass: the share that all clouds around let through.
+// Light that passes behind and between clouds. Zero in a clear sky and below a closed one. pass: the share that all
+// clouds around let through.
 float3 cloudWhite(float h,float pass) {
     return .21*CLOUD_AUREOLE*cloud.rain.w*pass*(1.-pass)*max(0.,lamp.toLight.y)*lamp.power.rgb*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
 }
@@ -178,23 +181,23 @@ float3 landSky() { return sky.sunLight.rgb*againGround(sky.sun.y)+sky.moonLight.
 #endif
 
 #ifdef SKYLIGHT
-static const float CLOUDS_WHITE=.2; // Share of what clouds stop that lights the clear air above and beside them.
+static const float CLOUDS_WHITE=.2; // Share of the light stopped by clouds that lights the clear air around them.
 [[vk::binding(30,0)]] RWStructuredBuffer<float4> skylightOut : register(u0);
-// For each of eight heights the light from above, then for each the light from below, under and between the clouds that
-// are there now. Then two values for what lies under and above them. Under: light that falls out of clouds, over pi, and
-// the share of the clear sky that is seen past them. Above: skyGrey, and the mean share of the beam that they leave. Then
-// for the eight heights how much more of the light from above comes from the side of sun or moon than from the other one, and
-// one value for the base of closed layers.
+// For each of eight heights the light from above, then for each the light from below, under and between the clouds.
+// Then two values for the air under and above them. Under: light that leaves the clouds downward, over pi, and the
+// share of the clear sky that is visible past them. Above: skyGrey, and the mean share of the beam that they leave.
+// Then for the eight heights how much more of the light from above comes from the side of sun or moon than from the
+// other one, and one value for the base of closed layers.
 // All light is radiance at the three wavelengths.
-// One group does it all. Each of 64 threads takes six directions of a height and a part of the map of shade, and the first
-// eight add up.
+// One group computes all of it. Each of 64 threads takes six directions of a height and a part of the map of shade, and
+// the first eight add up.
 groupshared float4 skyAbove[64], skyBelow[64]; // Light, and the sum of its weights.
 groupshared float3 skyLean[64], skyLand[64];
 groupshared float4 skyOpen[64];
 groupshared float skyBase[64];
 [numthreads(64,1,1)]
 void csCloudSky(uint member:SV_GroupIndex) {
-    // What all clouds around let through: straight, and with what finds its way after many turns.
+    // Transmittance of all clouds around: direct, and with light of high scattering order.
     float open=0., pass=0., gaps=0., down=0., base=0.; uint side=uint(lamp.part.y)/32u, height=member&7u;
     float slant=max(.03,lamp.toLight.y);
     [loop] for(uint i=16u*member;i<16u*member+16u;++i) {
@@ -202,9 +205,9 @@ void csCloudSky(uint member:SV_GroupIndex) {
         float thick=s.z*slant, holds=.72*pow(thick,.8);
         // Fitted to light traced through closed layers with depths from 10 to 300, under a sun 6 to 60 degrees high.
         open+=s.w/1024.; pass+=1./(1.+.5*holds)/1024.; gaps+=exp(-1.5*thick)/1024.;
-        // cloudOpen where a base is seen. Between two heights of the volume that is a little inside already.
+        // cloudOpen at a visible base. Between two heights of the volume that is slightly inside already.
         float inside=.4/DEPTHS_HIGH*thick; base+=cloudOpen(thick-inside,inside)/1024.;
-        down+=((1.+1.5*slant)+(1.-1.5*slant)*s.w)/(2.+holds)/1024.; // Of a beam, straight and turned.
+        down+=((1.+1.5*slant)+(1.-1.5*slant)*s.w)/(2.+holds)/1024.; // Of a beam, direct and scattered.
     }
     skyOpen[member]=float4(open,pass,gaps,down); skyBase[member]=base;
     float2 l=cloudLevels();
@@ -212,9 +215,9 @@ void csCloudSky(uint member:SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     open=0.; pass=0.; gaps=0.; down=0.; base=0.;
     [loop] for(uint j=0u;j<64u;++j) { open+=skyOpen[j].x; pass+=skyOpen[j].y; gaps+=skyOpen[j].z; down+=skyOpen[j].w; base+=skyBase[j]; }
-    float seen=lerp(min(gaps,pass),pass,cloud.rain.w); // Between heaps the sky itself is seen. A layer hides it.
-    // On land under them: the beam in gaps, what the air above sends through them and light that has turned inside them and
-    // comes down evenly. Land and clouds throw it back and forth, over snow most of it several times.
+    float seen=lerp(min(gaps,pass),pass,cloud.rain.w); // The sky is visible between heaps. A layer hides it.
+    // On land under them: the beam in gaps, the light of the air above through the gaps, and scattered light that
+    // leaves the clouds evenly. Interreflection between land and clouds is included, which matters most over snow.
     float3 white=cloudWhite(h,pass), lit=lamp.power.rgb*max(0.,lamp.toLight.y);
     lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
     float3 straight=landBeam()*open+landSky()*seen;
@@ -224,7 +227,7 @@ void csCloudSky(uint member:SV_GroupIndex) {
         float y=1.-2.*(n+.5)/rays, a=2.39996323*n, s=sqrt(1.-y*y);
         float3 d=float3(s*cos(a),y,s*sin(a));
         float ground=skyGround(h,y), end=ground>0. ? ground : skyTop(h,y);
-        AirPhases p; // So few directions want the smooth lobe. It holds as much light.
+        AirPhases p; // A smooth lobe of the same energy, because there are few directions.
         p.sun=phaseWide(dot(d,sky.sun.xyz),sky.hazeLoss.w); p.moon=phaseWide(dot(d,sky.moon.xyz),sky.hazeLoss.w);
         float3 left=1., light=0;
         [loop] for(int i=0;i<steps;++i) {
@@ -232,7 +235,7 @@ void csCloudSky(uint member:SV_GroupIndex) {
             airOnward(h,d,p,u*u*end,v*v*end,light,left);
         }
         light*=skyBand(h,d);
-        // A level sheet gets the sky by the cosine. The sides of heaps see the bright horizon too.
+        // A level sheet receives the sky by the cosine. The sides of heaps also face the bright horizon.
         float w=pow(abs(y),lerp(1.,.5,cloud.rain.w));
         if(y>0.) { light+=nightAir(through,smooth,d,h); above+=w*light; lean+=2.*w*dot(d.xz,across)*light; sumUp+=w; }
         else {
@@ -244,7 +247,7 @@ void csCloudSky(uint member:SV_GroupIndex) {
     skyAbove[member]=float4(above,sumUp); skyBelow[member]=float4(below,sumDown); skyLean[member]=lean; skyLand[member]=land;
     GroupMemoryBarrierWithGroupSync();
     if(member>7u) return;
-    // A layer hides the air below it, so only the sky above its top comes through.
+    // A layer hides the air below it, so only the sky above its top contributes.
     float4 top=0; [loop] for(uint m=7u;m<64u;m+=8u) top+=skyAbove[m];
     float3 blue=lerp(SKY_PI*top.rgb/top.w,landSky(),cloud.rain.w);
     float3 falls=(straight+blue*(pass-seen)+SKY_PI*lit*max(0.,down-open))/(1.-min(.95,sky.ground.rgb*(1.-pass)));
@@ -255,29 +258,29 @@ void csCloudSky(uint member:SV_GroupIndex) {
     skylightOut[8u+member]=float4(low.rgb/low.w+white,0);
     skylightOut[18u+member]=float4(lean/up.w,pass);
     if(member!=7u) return;
-    // What comes through a closed layer, for each part of cloudOpen at its base: the beam that has turned in it, and the
-    // share of the sky.
+    // Transmission of a closed layer, for each part of cloudOpen at its base: the scattered beam, and the share of the
+    // sky.
     skylightOut[26]=float4((1.-cloud.rain.w)*lit*max(0.,down-open),pass)/base;
     skylightOut[16]=float4((falls-straight)/SKY_PI,seen);
-    skylightOut[17]=float4(lit*CLOUDS_WHITE*(1.-pass),open); // Their tops send light back up into the clear air.
+    skylightOut[17]=float4(lit*CLOUDS_WHITE*(1.-pass),open); // Their tops reflect light up into the clear air.
 }
 #endif
 
 #ifdef DEPTHS
 [[vk::binding(30,0)]] [format("rgba8")] WTexture3D<float4> depthsOut : register(u0);
-// One group makes two columns of a block, and every texel of them has a thread of its own: a thread that walked a whole
-// column would take as long as the pass, and most of the graphics card would wait for it.
+// One group computes two columns of a block with one thread for each texel. A thread for a whole column would take as
+// long as the pass and leave most of the GPU idle.
 groupshared float columnOwn[2][DEPTHS_HIGH];
 groupshared float columnBeside[2][4][DEPTHS_HIGH];
 [numthreads(2,1,DEPTHS_HIGH)]
 void csCloudDepths(uint3 id:SV_DispatchThreadID,uint3 member:SV_GroupThreadID) {
     int level=int(lamp.block.w); float4 grid=lamp.place[level];
     float voxel=grid.z/DEPTHS_WIDE; float2 l=cloud.maps.yz; float tall=(l.y-l.x)/DEPTHS_HIGH;
-    // The texel holds the place nearest to the camera that falls on it.
+    // Toroidal addressing: the texel holds the nearest place to the camera that maps to it.
     float2 air=(lamp.block.xy+id.xy+.5)*voxel-grid.xy;
     air+=grid.z*round((lamp.part.zw-air)/grid.z);
     float3 base=float3(air.x,0,air.y)-cloudAnchor(); base.y=l.x;
-    // Light that turns in a layer wanders as far to the sides as the layer is thick, so the columns around count too. The
+    // Light in a layer diffuses sideways by about the thickness of the layer, so the columns around count too. The
     // light in a heap is fitted with its own column.
     float layer=.8*(1.-cloud.rain.w), side=min(1.,.5*(l.y-l.x));
     float3 p=base+float3(0,(id.z+.5)*tall,0);
@@ -298,9 +301,9 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID,uint3 member:SV_GroupThreadID) {
         open=lerp(open,around,layer);
     }
     float3 way=lamp.toLight.xyz;
-    float own=0., away=0., other=0., joined=1.; // joined: 1 as long as the cloud goes on without a gap.
+    float own=0., away=0., other=0., joined=1.; // joined: 1 while the cloud continues without a gap.
     // Sections that grow with the distance.
-    const int steps=9; float2 free=0.; // How far the last look says that the air is clear, toward the light and away.
+    const int steps=9; float2 free=0.; // Clear distance known from the last sample, toward the light and away.
     [loop] for(int i=0;i<steps;++i) {
         float a=float(i)/steps, b=float(i+1)/steps; a*=a*OWN_WINDOW; b*=b*OWN_WINDOW;
         float s=.5*(a+b), near=smoothstep(OWN_WINDOW,.5*OWN_WINDOW,s);
@@ -314,14 +317,14 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID,uint3 member:SV_GroupThreadID) {
             away+=d*max(near,joined); free.y=s+.9*clear;
         } else if(away>2.) joined=0.;
     }
-    // A storm goes on for kilometres.
+    // A storm extends over kilometres.
     [branch] if(joined*away>40.) [loop] for(int i=0;i<4;++i) {
         float clear, d=cloudCoarse(p-way*(OWN_WINDOW+.4+.8*i),clear)*CLOUD_TURNED*.8;
         if(clear>0.) break;
         away+=d;
     }
-    // Then all the way out of the layer, or a low sun would shine through a cloud far off. Below ten degrees a section
-    // is no wider than a cloud, or the light would slip through between two looks. A higher sun leaves the layer soon.
+    // Then all the way out of the layer, because a distant cloud can block a low sun. Below ten degrees a section is no
+    // wider than a cloud, so none is missed between two samples. The path under a higher sun is short.
     float b=OWN_WINDOW, widest=lerp(1.,5.,smoothstep(.12,.19,way.y));
     [loop] for(int i=0;i<32;++i) {
         float a=b; b=a+min(.153*(2*i+1),widest);
@@ -340,11 +343,11 @@ void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     float n=lamp.part.y; uint2 at=uint2(id.x,id.y+uint(lamp.part.x));
     if(any(float2(at)>=n)) return;
     float2 l=cloudLevels(); float3 way=lamp.toLight.xyz; way/=max(.03,way.y);
-    // The texel holds the place nearest to the camera that falls on it.
+    // Toroidal addressing: the texel holds the nearest place to the camera that maps to it.
     float2 q=(at+.5)/n*lamp.shadow.z-lamp.shadow.xy-cloudAnchor().xz, eye=float2(sky.eye.x,sky.eye.z)*.001;
     q+=lamp.shadow.z*round((eye-q)/lamp.shadow.z);
     const int steps=32;
-    float dy=(l.y-l.x)/steps, longer=length(way)*dy, sum=0., first=0., second=0., free=-1.; // How far the air is clear.
+    float dy=(l.y-l.x)/steps, longer=length(way)*dy, sum=0., first=0., second=0., free=-1.; // Distance over which the air is clear.
     [loop] for(int i=0;i<steps;++i) {
         float y=l.y-(i+.5)*dy;
         float3 p=float3(q.x,y,q.y); p.xz+=way.xz*(y-lamp.shadow.w);

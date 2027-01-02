@@ -16,7 +16,7 @@ import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels, modelsOf, refreshModels, requireActions, settingsOf } from './publish.mjs';
 import { importLevelForGame } from './import.mjs';
 import { buildYard } from './yard.mjs';
-import { check, largeBuffers, suggest, tuner } from './template/host/web/support.js';
+import { check, largeLimits, suggest, tuner } from './template/host/web/support.js';
 import { basisTestSkipReason } from '../../engine/assets/basis.mjs';
 import { bundledTools, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
@@ -539,21 +539,23 @@ test('an unsupported browser is told what to do before anything downloads', asyn
   assert(host.indexOf('await check(') < host.indexOf("import('./game.js')") && host.indexOf('await check(') < host.indexOf("download('game.data'"));
 });
 
-test('the page asks for large buffers and starts without them where the device refuses', async () => {
+test('the page asks for the limits of the adapter and starts without them where the device refuses', async () => {
   const mega = 2 ** 20, giga = 2 ** 30;
-  const limits = (maxBufferSize, maxStorageBufferBindingSize) => ({ maxBufferSize, maxStorageBufferBindingSize });
-  assert.deepEqual(largeBuffers(limits(4 * giga, 2 * giga)), limits(giga, giga), 'Never more than 1 GB');
-  assert.deepEqual(largeBuffers(limits(512 * mega, 128 * mega)), limits(512 * mega, 128 * mega), 'Never more than the adapter has');
-  assert.deepEqual([largeBuffers(undefined), largeBuffers({})], [{}, {}]);
+  const limits = (maxBufferSize, maxStorageBufferBindingSize, maxTextureDimension2D = 8192) => ({ maxBufferSize, maxStorageBufferBindingSize, maxTextureDimension2D });
+  assert.deepEqual(largeLimits(limits(4 * giga, 2 * giga)), limits(4 * giga, 2 * giga), 'All that the adapter has');
+  assert.deepEqual(largeLimits(limits(512 * mega, 128 * mega)), limits(512 * mega, 128 * mega));
+  for (const [adapter, asked] of [[8192, 8192], [16384, 16384], [32768, 16384]])
+    assert.equal(largeLimits(limits(giga, giga, adapter)).maxTextureDimension2D, asked, `Texture side on an adapter with ${adapter}`);
+  assert.deepEqual([largeLimits(undefined), largeLimits({})], [{}, {}]);
   const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
   const start = async (refuse) => {
     const asked = [], device = {};
-    const adapter = { info: {}, limits: limits(2 * giga, 2 * giga), features: new Set(['texture-compression-bc']),
+    const adapter = { info: {}, limits: limits(2 * giga, 2 * giga, 32768), features: new Set(['texture-compression-bc']),
       requestDevice: async (wanted) => { asked.push(wanted); if (refuse(wanted)) throw Error('refused'); return device; } };
     const result = await check({ gpu: { requestAdapter: async () => adapter }, secure: true, agent: chrome });
     return { ok: result.ok, asked };
   };
-  const requiredFeatures = ['texture-compression-bc'], requiredLimits = limits(giga, giga);
+  const requiredFeatures = ['texture-compression-bc'], requiredLimits = limits(2 * giga, 2 * giga, 16384);
   assert.deepEqual(await start(() => false), { ok: true, asked: [{ requiredFeatures, requiredLimits }] });
   assert.deepEqual(await start((wanted) => wanted.requiredLimits), { ok: true, asked: [{ requiredFeatures, requiredLimits }, { requiredFeatures }] });
   assert.deepEqual(await start((wanted) => wanted.requiredFeatures), { ok: true, asked: [{ requiredFeatures, requiredLimits }, { requiredFeatures }, {}] });
@@ -734,12 +736,12 @@ test('game.json describes the scene, and a wrong value says what belongs there',
   const read = (rest) => (writeFileSync(join(project, 'game.json'), JSON.stringify({ player, ...rest })), readGame(project));
   const game = read({
     scene: { sky: [0, 0.5, 1], sun: { toward: [0, 1, 0], light: [9, 8, 7] }, objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 90, size: 0.5 }, { model: 'crate.glb' }] },
-    materials: { 'robot.glb': { Shell: { colour: [1, 0, 0], roughness: 0.2 }, Eye: { glow: [0, 4, 0], metallic: 1 } } },
+    materials: { 'robot.glb': { Shell: { colour: [1, 0, 0], roughness: 0.2 }, Eye: { glow: [0, 4, 0], metallic: 1, wetting: 'sealed' } } },
     text: [{ words: 'Score 0', at: [20, 30] }, { words: 'Tap to move', at: [20, 60], size: 28, when: 'narrow' }],
   });
   assert.deepEqual(game.scene, { sky: [0, 0.5, 1], sun: { toward: [0, 1, 0], light: [9, 8, 7] },
     objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 90, size: 0.5 }, { model: 'crate.glb', at: [0, 0, 0], turn: 0, size: 1.6 }] });
-  assert.deepEqual(game.materials, [{ model: 'robot.glb', name: 'Shell', colour: [1, 0, 0], roughness: 0.2 }, { model: 'robot.glb', name: 'Eye', glow: [0, 4, 0], metallic: 1 }]);
+  assert.deepEqual(game.materials, [{ model: 'robot.glb', name: 'Shell', colour: [1, 0, 0], roughness: 0.2 }, { model: 'robot.glb', name: 'Eye', glow: [0, 4, 0], metallic: 1, wetting: 'sealed' }]);
   assert.deepEqual(game.text, [{ words: 'Score 0', at: [20, 30], size: 20, when: 'always' }, { words: 'Tap to move', at: [20, 60], size: 28, when: 'narrow' }]);
 
   // A misspelt setting is named with what the group can hold. A silent default would hide it.
@@ -756,6 +758,7 @@ test('game.json describes the scene, and a wrong value says what belongs there',
     [{ scene: { objects: [{ model: 'crate.glb', size: 0 }] } }, /"size" must be a length in metres/],
     [{ materials: { 'robot.glb': { Shell: { color: [1, 0, 0] } } } }, /the material "Shell" of robot\.glb has no setting named "color"/],
     [{ materials: { 'robot.glb': { Shell: { roughness: 2 } } } }, /"roughness" must be a number from 0 to 1/],
+    [{ materials: { 'robot.glb': { Shell: { wetting: 'wet' } } } }, /"wetting" must be "automatic", "sealed", "porous" or "foliage"/],
     [{ materials: { robot: {} } }, /"materials" key "robot" must be the file name/],
     [{ text: [{ words: 'two\nlines', at: [0, 0] }] }, /entry 1 "words" must be one line of text/],
     [{ text: [{ words: 'Hi' }] }, /entry 1 "at" must be two numbers/],
@@ -778,14 +781,14 @@ test('the scene file places every model and carries material values and text', (
   // One file can stand in several places. Models nobody placed keep a default seat.
   const full = scene({
     scene: { sky: [0, 0.5, 1], sun: { light: [9, 8, 7] }, objects: [{ model: 'crate.glb', at: [1, 0, -2], turn: 180, size: 0.5 }, { model: 'crate.glb', at: [3, 0, 0] }, { model: 'well.glb' }] },
-    materials: { 'robot.glb': { Shell: { colour: [1, 0, 0], roughness: 0.25 }, Eye: { glow: [0, 4, 0], metallic: 1 } }, 'crate.glb': { Wood: { colour: [0, 0, 1, 0.5] } } },
+    materials: { 'robot.glb': { Shell: { colour: [1, 0, 0], roughness: 0.25 }, Eye: { glow: [0, 4, 0], metallic: 1, wetting: 'sealed' } }, 'crate.glb': { Wood: { colour: [0, 0, 1, 0.5], wetting: 'automatic' } } },
     text: [{ words: 'Score 0\u2603', at: [20, 30] }, { words: 'Tap to move', at: [20, 60], size: 28, when: 'narrow' }],
   }).split('\n');
   assert.deepEqual(full.slice(1, 3), ['sky\t0 0.5 1', 'sun\t0.5 1 0.45 9 8 7']);
   assert.deepEqual(full.filter((line) => line.startsWith('model')), ['model\t2 0 0 0 0\trobot.pack\tidle=0\twalk=1', 'model\t0.5 1 0 -2 3.141593\tcrate.pack',
     'model\t1.6 3 0 0 0\tcrate.pack', 'model\t1.6 0 0 0 0\twell.pack', 'model\t1.6 2.4 0 -2 0\ttree.pack']);
   assert.deepEqual(full.filter((line) => line.startsWith('material')), ['material\t3 1 0 0 1 0.25 0 0 0 0\trobot.pack\tShell',
-    'material\t12 1 1 1 1 0 1 0 4 0\trobot.pack\tEye', 'material\t1 0 0 1 0.5 0 0 0 0 0\tcrate.pack\tWood']);
+    'material\t12 1 1 1 1 0 1 0 4 0\trobot.pack\tEye\t1', 'material\t1 0 0 1 0.5 0 0 0 0 0\tcrate.pack\tWood\t0']);
   assert.deepEqual(full.filter((line) => line.startsWith('text')), ['text\t0 20 30 20\tScore 0\u2603', 'text\t2 20 60 28\tTap to move']);
 
   assert.throws(() => scene({ scene: { objects: [{ model: 'Crate.glb' }] } }), (error) => error instanceof ImportError &&
@@ -1847,7 +1850,7 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
     return m ? m[1].trim() : null;
   };
 
-  // Order 1: fast (empty cache -> OFF), then compressed (full cache -> ON) in the SAME folder.
+  // Order 1: fast (empty cache -> OFF), then compressed (full cache -> ON) in the same folder.
   const b1 = join(work, 'build-fast-then-comp');
   let r = configure(b1, ['-DGAME_TEXTURES=fast', '-DENGINE_BASIS_CACHE_DIR='], emptyCache);
   assert.equal(r.status, 0, r.stderr || r.stdout);
@@ -1859,7 +1862,7 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
   assert.equal(cacheValue(b1, 'GAME_TEXTURES'), 'compressed');
   assert.equal(cacheValue(b1, 'ENGINE_BASIS_TRANSCODER'), 'ON');
 
-  // Order 2: compressed (full cache -> ON), then fast (empty cache -> OFF) in the SAME folder.
+  // Order 2: compressed (full cache -> ON), then fast (empty cache -> OFF) in the same folder.
   const b2 = join(work, 'build-comp-then-fast');
   r = configure(b2, ['-DGAME_TEXTURES=compressed', `-DENGINE_BASIS_CACHE_DIR=${fullCache.replaceAll('\\', '/')}`], fullCache);
   assert.equal(r.status, 0, r.stderr || r.stdout);

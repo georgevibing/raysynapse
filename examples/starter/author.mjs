@@ -91,7 +91,7 @@ for (const x of [-0.15, 0.15]) {
 turned('Antenna', [[0.015, 0], [0.015, 0.26]], dark, { position: [0.1, 1.74, 0], sides: 12, on: head });
 turned('Beacon', pill(0.05, 0.001, 8), eye, { position: [0.1, 2.02, 0], sides: 20, on: head });
 
-// Sample a curve over a loop. Both ends match, so the clip repeats without a jump.
+// Sample a curve over a loop. Both ends match, so the clip repeats seamlessly.
 const about = (axis) => (angle) => [0, 1, 2].map((i) => axis === i ? Math.sin(angle / 2) : 0).concat(Math.cos(angle / 2));
 const [pitch, yaw, roll] = [0, 1, 2].map(about);
 function clip(name, seconds, keys, tracks) {

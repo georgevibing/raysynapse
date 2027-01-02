@@ -36,7 +36,8 @@ export interface NativeDevices {
   rumble(device: number): void;
   stopRumble(): void;
   pressed(): number;
-  record(on: boolean): void;
+  record(on: boolean, limit: number): void;
+  recordingFull(): boolean;
   recording(): string;
   play(recording: string): boolean;
   stop(): void;
@@ -101,7 +102,7 @@ interface Module extends DeskModule {
   addAction(name: string, type: number, bindings: string, set: number, toggle: boolean): void;
 }
 
-/** Everything a player can press, move or touch, by the name it has in saved controls. */
+/** Every input of a device, by the name it has in saved controls. */
 export type Control = Key | MouseControl | PadControl | TouchControl | `Joystick.button${number}` | `Joystick.axis${number}`;
 declare const combined: unique symbol;
 /** One way to use an action: a control, or what `cross`, `pair` and `chord` make of several. */
@@ -112,17 +113,17 @@ export const cross = (up: Control, left: Control, down: Control, right: Control)
 export const pair = (negative: Control, positive: Control): Binding => `${negative}/${positive}` as Binding;
 /** The last one goes down while the others are held: `chord('ControlLeft', 'KeyS')`. */
 export const chord = (held: Control, ...then: readonly [pressed: Control] | readonly [alsoHeld: Control, pressed: Control]): Binding => [held, ...then].join('+') as Binding;
-/** Multiply a turn by this while the camera is zoomed in, and a thing on the screen passes at the same pace. Both are fields of view in radians. */
+/** Factor for look input while the camera is zoomed in, so that targets cross the screen at the same rate. Both arguments are fields of view in radians. */
 export const zoomScale = (now: number, usual: number): number => Math.tan(now / 2) / Math.tan(usual / 2);
 
-/** What a player can do, and with what at first. */
+/** An action and its default controls. */
 export interface ActionInput {
   /** `button` is for jump and fire, `axis` for a throttle or zoom, `stick` for walking, and `look` turns a camera. @defaultValue 'button' */
   readonly type?: ActionType;
   readonly bindings: readonly Binding[];
-  /** Sets can be turned on and off together. The one of actions that name none is `'game'`, and it is on from the start. */
+  /** Sets are enabled and disabled together. Actions without a set belong to `'game'`, which is enabled from the start. */
   readonly set?: string;
-  /** One press starts it and the next one ends it. Offer this for everything that is held. */
+  /** One press starts the action and the next one ends it. Recommended as an accessibility option for every held action. */
   readonly toggle?: boolean;
 }
 export type ActionList = Readonly<Record<string, ActionInput>>;
@@ -134,13 +135,13 @@ export type Of<List extends ActionList, T extends ActionType> = string extends k
 export type SetOf<List extends ActionList> = string extends keyof List ? string
   : 'game' | { [K in Names<List>]: List[K] extends { readonly set: infer Own extends string } ? Own : never }[Names<List>];
 
-/** One device. Compare it with `===`, or use it as a key of a Map. It stays invalid after the device was unplugged. */
+/** One device. Compare it with `===`, or use it as a key of a Map. The handle stays invalid after the device was unplugged. */
 export type Device = number & { readonly device: unique symbol };
 /** A device that is connected. */
 export interface Connected extends DeviceInfo { readonly id: Device }
-/** Something that happened. Actions answer most questions better. */
+/** A raw input event. Actions are usually the better interface. */
 export interface Happening {
-  /** `focusLost` means that the player looks at another window, and everything is let go. */
+  /** `focusLost`: the page lost the focus, and every control is released. */
   readonly type: 'control' | 'connected' | 'lost' | 'focusLost';
   /** Seconds on the clock of the devices. */
   readonly time: number;
@@ -161,7 +162,7 @@ export interface Prompt {
 /** A new control that a player chose. See {@link Actions.listen}. */
 export interface Change<List extends ActionList = any> {
   readonly action: Names<List>;
-  /** Which control gave way. Null when one is added. */
+  /** The replaced control. Null when one is added. */
   readonly from: Control | null;
   readonly to: Control;
   readonly before: Binding | null;
@@ -171,7 +172,7 @@ export interface Change<List extends ActionList = any> {
 }
 
 export interface InputOptions {
-  /** The picture of the game, which gets the mouse and the fingers. */
+  /** The element that receives mouse and touch input. */
   readonly canvas: HTMLElement;
   /** The address of the `dist` folder, when your bundler or server puts `raysynapse-input.wasm` somewhere else. */
   readonly assetBase?: string | URL;
@@ -182,7 +183,7 @@ const none = -1 as Device;
 const known = (device: number): Device | null => (device < 0 ? null : device as Device);
 const finite = (value: number, name: string): number => (Number.isFinite(value) ? value : fail('option', `${name} takes a finite number, not ${String(value)}`));
 
-/** Listen to the keyboard, the mouse, gamepads and fingers. */
+/** Opens the keyboard, mouse, gamepad and touch devices of the page. */
 export async function createDevices(options: InputOptions): Promise<Devices> {
   if (typeof document === 'undefined') fail('unsupported', 'Input comes from a browser. Call createDevices there, not on a server');
   const { canvas, assetBase } = options ?? {};
@@ -209,7 +210,7 @@ export class Devices {
     delete module.specialHTMLTargets['#raysynapse-input'];
   }
 
-  /** The actions of one player. For several, make one each and share the devices out with `own`. */
+  /** The actions of one player. For several players, create one each and assign devices with `own`. */
   actions<const List extends ActionList>(list: List, settings?: Input<Settings>): Actions<List> {
     const player: Actions<List> = new Actions(this.#desk, this.#own(), list, settings, () => this.#players.delete(player));
     this.#players.add(player);
@@ -218,7 +219,7 @@ export class Devices {
 
   /** Call it once a frame, before `update` of the players. */
   poll(): void { this.#run('poll'); }
-  /** In place of `poll`, for tests and replays that bring their own time. */
+  /** Replaces `poll` in tests and replays that supply their own time. */
   advance(seconds: number): void { this.#run('advance', finite(seconds, 'advance')); }
   /** Seconds, at the last `poll`. */
   get now(): number { return this.#run('now'); }
@@ -241,12 +242,12 @@ export class Devices {
   get mouse(): Device { return this.#run('at', 1) as Device; }
   get touch(): Device { return this.#run('at', 2) as Device; }
 
-  /** Add a device of your own, for a test or for buttons that your page draws in its own way. */
+  /** Add a virtual device, for a test or for custom on-screen buttons. */
   connect({ kind = 'pad', family = 'generic', name = '' }: { readonly kind?: DeviceKind; readonly family?: Family; readonly name?: string } = {}): Device {
     return this.#run('connect', numberOf(this.#desk, 'DeviceKind', kind, 'connect.kind'), numberOf(this.#desk, 'Family', family, 'connect.family'), name) as Device;
   }
   disconnect(device: Device): void { this.#run('disconnect', device); }
-  /** Say what a device does. A button is 1 or 0, and a stick has two numbers. Without a time it happened now. */
+  /** Post input of a virtual device. A button is 1 or 0, and a stick has two numbers. Without a time the event happens now. */
   post(device: Device, control: Control, value: number | Vec2, at?: number): void {
     const [x, y] = typeof value === 'number' ? [finite(value, 'post'), 0] : components(value, 2, 'post') as [number, number];
     this.#run('post', device, control, x, y, at ?? -1);
@@ -254,7 +255,7 @@ export class Devices {
   /** Let go of everything. */
   focusLost(): void { this.#run('focusLost'); }
 
-  /** Hold the mouse for a camera that turns with it. The browser does so at the next click. Escape or another window ends it at any time, so show your menu when `captured` turns false. */
+  /** Capture the mouse for a camera. The browser does so at the next click. Escape or a focus change ends the capture at any time, so show the menu when `captured` turns false. */
   capture(on: boolean): void { this.#run('capture', on); }
   get captured(): boolean { return this.#run('captured'); }
   /** Where the pointer is, in pixels from the left and the top of the picture. Null while it is held or elsewhere. */
@@ -262,28 +263,30 @@ export class Devices {
   /** The fingers and pens on the picture. */
   get contacts(): readonly Contact[] { return Array.from({ length: this.#run('contacts') }, (_, i) => copyOf(this.#desk, 'Contact', this.#run('contact', i)) as Contact); }
 
-  /** Effects add up to the strongest. They stop by themselves, and when the player looks at another window. */
+  /** Overlapping effects use the strongest one. They stop by themselves and when the page loses the focus. */
   rumble(device: Device, effect: Input<Rumble>): void {
     this.#desk.give('Rumble', effect, 'rumble');
     this.#run('rumble', device);
   }
   stopRumble(): void { this.#run('stopRumble'); }
 
-  /** The device whose button or key went down since the last frame. Let a new player join with it. */
+  /** The device whose button or key was pressed since the last frame, for example to let a new player join. */
   get pressed(): Device | null { return known(this.#run('pressed')); }
 
-  /** Write down all that happens, as text: for a test, a demo or a report of a mistake. Keys that no action uses are left out. */
-  record(on: boolean): void { this.#run('record', on); }
+  /** Record all input as text, for a test, a demo or a bug report. Keys that no action uses are left out. The recording ends by itself when it is longer than `limit` bytes. */
+  record(on: boolean, limit = 2 ** 28): void { this.#run('record', on, Number.isNaN(limit) ? fail('option', 'record takes a number of bytes as its limit, not NaN') : limit); }
+  /** True when the last recording ended at its limit. What was recorded can be played. */
+  get recordingFull(): boolean { return this.#run('recordingFull'); }
   get recording(): string { return this.#run('recording'); }
-  /** Play a recording back. The real devices are not heard until it ends. False when the text is none. */
+  /** Play a recording back. Real devices are ignored until it ends. False when the text is not a recording. */
   play(recording: string): boolean { return this.#run('play', recording); }
-  /** End it. */
+  /** End the playback. */
   stop(): void { this.#run('stop'); }
   get playing(): boolean { return this.#run('playing'); }
-  /** The real device whose button went down while a recording plays. End a demo with `stop`. */
+  /** The real device whose button was pressed during playback. End a demo with `stop`. */
   get interrupted(): Device | null { return known(this.#run('interrupted')); }
 
-  /** What the player's own keyboard shows on this key, as far as the browser tells. `KeyW` is "Z" in France. */
+  /** The label of this key on the keyboard layout of the player, where the browser reports it. `KeyW` is "Z" in France. */
   label(key: Key): string { return this.#run('label', key); }
 
   /** Stop listening to the page. The actions end with it. */
@@ -306,7 +309,7 @@ const call = <K extends keyof NativeActions>(player: Player, name: K, ...values:
   const native = player.native ?? fail('disposed', 'These actions were disposed. Make new ones with devices.actions');
   return guard(player.module, 'The input', () => (native[name] as (...all: unknown[]) => ReturnType<NativeActions[K]>)(...values));
 };
-/** The number of an action, or null after saying once that there is none. */
+/** The index of an action, or null after reporting an unknown name once. */
 const numberOfAction = (player: Player, action: string): number | null => {
   const number = player.numbers.get(action);
   if (number !== undefined) return number;
@@ -330,17 +333,17 @@ export class State<List extends ActionList = any> {
     this.#stepped = stepped;
   }
 
-  /** It went down since the last update. */
+  /** Pressed since the last update. */
   pressed(action: Of<List, 'button'>): boolean { return this.presses(action) > 0; }
-  /** How often. A slow frame can hold two. */
+  /** Number of presses since the last update. A slow frame can contain two. */
   presses(action: Of<List, 'button'>): number { return this.#ask('presses', action, 0); }
-  /** It is held, or was for a moment since the last update. */
+  /** Held now, or pressed at any time since the last update. */
   down(action: Of<List, 'button'>): boolean { return this.#ask('down', action, false); }
-  /** The player let go. */
+  /** Released by the player since the last update. */
   released(action: Of<List, 'button'>): boolean { return this.#ask('released', action, false); }
-  /** It ended without the player: a menu opened or the gamepad is gone. */
+  /** Ended without a release by the player: a menu opened or the gamepad was disconnected. */
   cancelled(action: Of<List, 'button'>): boolean { return this.#ask('cancelled', action, false); }
-  /** Seconds. 0 when it is up. */
+  /** Seconds that the action has been held, or 0. */
   heldFor(action: Of<List, 'button'>): number { return this.#ask('heldFor', action, 0); }
   /** True once, when it has been held for `settings.hold`. */
   longPressed(action: Of<List, 'button'>): boolean { return this.#ask('longPressed', action, false); }
@@ -352,7 +355,7 @@ export class State<List extends ActionList = any> {
   doubleTapped(action: Of<List, 'button'>): boolean { return this.#ask('doubleTapped', action, false); }
   /** On the press and then again and again while it is held. */
   repeated(action: Of<List, 'button'>): boolean { return this.#ask('repeated', action, false); }
-  /** True once for a press up to `seconds` ago. Ask while the character can jump, and a jump that was pressed just before landing still counts. */
+  /** True once for a press up to `seconds` ago (input buffering). Query it while the character can jump, so that a jump pressed just before landing still counts. */
   take(action: Of<List, 'button'>, seconds = 0.1): boolean {
     const number = numberOfAction(this.#player, action);
     return number !== null && call(this.#player, 'take', this.#stepped, number, finite(seconds, 'take'));
@@ -381,7 +384,7 @@ export class State<List extends ActionList = any> {
   }
 }
 
-/** The actions of one player. The questions are answered for the last `update`. For a function of your own write `Actions<typeof list>`, or `Actions` for any list. */
+/** The actions of one player. Queries refer to the last `update`. To pass them to a function use `Actions<typeof list>`, or `Actions` for any list. */
 export class Actions<List extends ActionList = any> extends State<List> {
   readonly #desk: Desk<Module>;
   readonly #player: Player;
@@ -413,13 +416,13 @@ export class Actions<List extends ActionList = any> extends State<List> {
 
   /** Once a frame, after `devices.poll()`. */
   update(): void { this.#run('update'); }
-  /** For a game that moves in steps of the same length: call it for each step and ask what it returns. Every press reaches exactly one step, at any frame rate. */
+  /** For a fixed time step: call it for each step and query what it returns. Every press reaches exactly one step, at any frame rate. */
   step(seconds: number): State<List> {
     this.#run('step', finite(seconds, 'step'));
     return this.#steps;
   }
 
-  /** A set that is turned on later is asked first. What it uses, the sets below it do not see. With `only` they see nothing at all, as under a menu. */
+  /** The set enabled last has priority. Lower sets do not see the controls that it uses. With `only` they receive no input, as under a menu. */
   enable(set: SetOf<List>, only = false): void { this.#run('enable', this.#set(set), only); }
   disable(set: SetOf<List>): void { this.#run('disable', this.#set(set)); }
   enabled(set: SetOf<List>): boolean { return this.#run('enabled', this.#set(set)); }
@@ -431,7 +434,7 @@ export class Actions<List extends ActionList = any> extends State<List> {
       return [name, { type, bindings: this.#run('bindingsOf', i), set, toggle: this.#run('toggles', i) }];
     })) as unknown as Record<Names<List>, Required<ActionInput>>;
   }
-  /** What the player can tune. To change one, write `player.settings = { ...player.settings, invertLookY: true }`. What you leave out goes back to its default. */
+  /** Settings that the player can change. To change one, write `player.settings = { ...player.settings, invertLookY: true }`. Omitted fields return to their defaults. */
   get settings(): Settings { return copyOf(this.#desk, 'Settings', this.#run('settings')) as Settings; }
   set settings(settings: Input<Settings>) {
     this.#desk.give('Settings', settings, 'settings');
@@ -439,10 +442,10 @@ export class Actions<List extends ActionList = any> extends State<List> {
   }
   /** Whether one press starts an action and the next one ends it. */
   toggle(action: Of<List, 'button'>, on: boolean): void { this.#with(action, (number) => this.#run('toggle', number, on)); }
-  /** Questions about actions that are not there or of another type, each once. */
+  /** Queries of unknown actions or of actions with another type, each reported once. */
   get problems(): readonly string[] { return [...this.#player.strange, ...this.#run('problems')]; }
 
-  /** What the player used last. Show the buttons of this one. */
+  /** The input source used last. Show prompts for this one. */
   get source(): Source { return this.#name('Source', this.#run('source')) as Source; }
   /** What to show for an action: for the device in use, or for the one you name. */
   prompt(action: Names<List>, source?: Source): Prompt {
@@ -464,14 +467,14 @@ export class Actions<List extends ActionList = any> extends State<List> {
   stopListening(): void { this.#run('stopListening'); }
   /** Seconds that are left. 0 when it is over. */
   get listening(): number { return this.#run('listening'); }
-  /** The control that the player chose, once. Look at `others`, ask the player and call `bind`. */
+  /** The control that the player chose, returned once. Check `others`, confirm with the player and call `bind`. */
   heard(): Change<List> | null {
     const change = this.#run('heard');
     if (!change) return null;
     const { action, from, to, before, after, others } = change, name = (number: number) => this.#player.names[number] as Names<List>;
     return { action: name(action), from: (from || null) as Control | null, to: to as Control, before: (before || null) as Binding | null, after: after as Binding, others: others.map(name) };
   }
-  /** Take what `heard` gave. The others get the control that became free, or with `share` both use the new one. False when the action has changed since. */
+  /** Apply the result of `heard`. Conflicting actions get the control that became free, or with `share` both use the new one. False when the action has changed since. */
   bind(change: Change<List>, share?: boolean): boolean;
   /** Set all controls of an action. */
   bind(action: Names<List>, bindings: readonly Binding[]): boolean;
@@ -483,7 +486,7 @@ export class Actions<List extends ActionList = any> extends State<List> {
     if (!Array.isArray(how)) fail('option', `bind takes a list of controls for "${what}"`);
     return this.#with(what, (number) => (this.#run('rebind', number, what, (how as readonly Binding[]).join('\n')), true)) ?? false;
   }
-  /** Go back to what the game made: one action, or all controls and toggles. The settings stay. */
+  /** Restore the defaults of the game: one action, or all controls and toggles. The settings stay. */
   reset(action?: Names<List>): void {
     if (action === undefined) this.#run('reset', -1);
     else this.#with(action, (number) => this.#run('reset', number));
@@ -491,22 +494,22 @@ export class Actions<List extends ActionList = any> extends State<List> {
   /** Actions that this source cannot reach. */
   without(source: Source): readonly Names<List>[] { return this.#run('without', numberOf(this.#desk, 'Source', source, 'without')).map((number) => this.#player.names[number] as Names<List>); }
 
-  /** The player's changes and settings as text, for example for `localStorage`. */
+  /** The changed controls and settings as text, for example for `localStorage`. */
   save(): string { return this.#run('save'); }
-  /** Start from what the game made and take these changes. Returns what could not be used. When the text is no saved controls, nothing changes. */
+  /** Reset to the defaults of the game and apply these changes. Returns the entries that could not be used. An invalid text changes nothing. */
   load(saved: string): readonly string[] { return this.#run('load', saved); }
 
-  /** On the gamepad that the player uses, as strong as the settings allow. */
+  /** On the active gamepad, scaled by the rumble setting. */
   rumble(effect: Input<Rumble>): void {
     this.#desk.give('Rumble', effect, 'rumble');
     this.#run('rumble');
   }
 
-  /** For several players. The first call limits this one to the devices that it owns. */
+  /** For several players. The first call restricts this one to the devices that it owns. */
   own(device: Device): void { this.#run('own', device); }
   disown(device: Device): void { this.#run('disown', device); }
 
-  /** For a player who leaves. */
+  /** Remove the player. */
   dispose(): void {
     this.#player.native?.delete();
     this.#player.native = null;

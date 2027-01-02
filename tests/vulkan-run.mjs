@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Compare one feature during development or all prepared executables together.
-// Building and reserving the GPU stay separate from running this command.
+// Runs one image profile or all of them and compares the captures of the backends. The executables have to be built
+// first, and the GPU must be free of other work.
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, realpathSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
@@ -16,11 +16,12 @@ const rayProfiles = ['ray-shadows', 'ray-transport', 'upscale-rays'];
 const selectable = [...profiles, ...rayProfiles];
 // Programs that draw with a native batch and no Pipeline. The browser page has no profile for them.
 const nativeOnly = ['sprites'];
-// On a device without independentBlend the first ones draw the same pictures, in more passes. The others say what they need.
-// Lobes and an open sky need the feature. So clusters and weather draw only a part of their pictures.
+// Without the Vulkan feature independentBlend, the profiles in `alike` draw the same images in more passes, and those
+// in `refusedAlike` refuse with the name of the feature. Lobes and an open sky need it, so clusters and weather draw
+// only a part of their images.
 const alike = ['pipeline', 'temporal', 'fog', 'material', 'terrain', 'clusters'], refusedAlike = ['lobes', 'volumes', 'weather'];
 const partAlike = ['clusters', 'weather'];
-// Programs that end without a picture to compare. The same sources build for Direct3D 12.
+// Fault injection programs. They have no images to compare. The same sources build for Direct3D 12.
 const faults = {workers: 'engine-vulkan-workers', memory: 'engine-vulkan-memory', calls: 'engine-fault-tests'};
 const usage = `node tests/vulkan-run.mjs <vulkan-device-dir> <new-output-dir> [--d3d12 <device-dir>]
   [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--alike] [--faults] [--keep-going] [--json]
@@ -32,10 +33,10 @@ Supply directories containing engine-vulkan-* and shaders/. Build the selected t
 The window check needs Windows. The D3D12 reference is optional. No builds or downloads.
 Use --webgpu with the folder of the engine-web-profiles target to draw the same profiles in a browser
 and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH. Native only are ${nativeOnly.join(', ')}.
-Use --alike to draw ${alike.join(', ')} once more on Vulkan as on a device without independentBlend and compare
-the pictures. ${refusedAlike.join(', ')} have to name that feature there. ${partAlike.join(' and ')} draw the pictures without it.
+Use --alike to draw ${alike.join(', ')} again on Vulkan without the feature independentBlend and compare the
+images. ${refusedAlike.join(', ')} must refuse there and name the feature. ${partAlike.join(' and ')} draw the images that do not need it.
 Use --faults alone or with --d3d12 to run ${Object.values(faults).join(', ')} and no profile.
-They close a device while it works, fill its memory and refuse its calls. They need Windows and a graphics card.
+They close a device during use, exhaust its memory and let its calls fail. They need Windows and a GPU.
 Use --software for an offscreen Vulkan CPU diagnostic. Use --timing to check Vulkan profiler counters.`;
 const tool = file => join(import.meta.dirname, file);
 const target = name => faults[name] ?? 'engine-vulkan-' + name;
@@ -79,7 +80,7 @@ function main() {
   if (builds.length === 2 && canonical(device) === canonical(builds[1][1]))
     throw new Error('Use separate build trees for the Vulkan and D3D12 executables.');
   if (values.webgpu !== undefined && (!values.webgpu || values.software))
-    throw new Error('Name the folder of the browser page. The browser check needs a graphics card.');
+    throw new Error('Use --webgpu with the folder of the browser page and without --software. The browser check needs a GPU.');
   if (values.software && values.window)
     throw new Error('Use --software for offscreen Vulkan checks without --window.');
   const adapter = values.software ? ['--software'] : [];
@@ -105,7 +106,7 @@ function main() {
   const page = values.webgpu && resolve(values.webgpu);
   for (const file of page ? ['profiles.wasm', ...names.filter(name => !nativeOnly.includes(name)).map(name => join(name, 'shaders.json'))] : [])
     if (!existsSync(join(page, file))) throw new Error(`Build the missing engine-web-profiles target. No ${join(page, file)}.`);
-  if (existsSync(output)) throw new Error(`Choose a fresh capture folder. Keeping ${output}.`);
+  if (existsSync(output)) throw new Error(`The capture folder ${output} already exists. Choose a new one.`);
   mkdirSync(dirname(output), {recursive: true});
   mkdirSync(output);
   const jobs = [{name: 'shaders', setup: true, check: () => run(output, 'shaders', process.execPath,
@@ -114,7 +115,7 @@ function main() {
     const id = api + '-' + name;
     jobs.push({name: id, check() {
       const lines = run(output, id, exe(dir, name), [join(dir, 'shaders'), join(output, api, name)]).split(/\r?\n/);
-      return lines.find(line => line.includes('cases passed')) ?? lines.at(-1); // What the program has proved.
+      return lines.find(line => line.includes('cases passed')) ?? lines.at(-1); // The summary of the program.
     }});
   }
   for (const name of values.faults ? [] : names) {
@@ -132,7 +133,7 @@ function main() {
       else if (page) {
         const folder = join(output, 'webgpu', name);
         run(output, 'webgpu-' + name, process.execPath, [tool('webgpu-profile.mjs'), page, name, folder]);
-        // The first folder is Vulkan's, whose pictures the line above compares with Direct3D 12.
+        // captures[0] holds the Vulkan images, which were compared with Direct3D 12 above.
         lines.push('WebGPU and Vulkan. ' + run(output, 'check-webgpu-' + name, process.execPath,
           [tool('vulkan-images.mjs'), folder, captures[0], '--browser']).split('\n').at(-1));
       }
@@ -141,7 +142,7 @@ function main() {
         const log = run(output, 'alike-' + name, exe(device, name), [join(device, 'shaders'), folder, '--alike']);
         const passes = Number(/^Blends alike: (\d+) passes over one target$/m.exec(log)?.[1] ?? NaN);
         if (!(passes >= 0) || (!passes && !['terrain', 'clusters'].includes(name)))
-          throw new Error(`${name} never drew as without independentBlend. See ${join(output, `alike-${name}.log`)}`);
+          throw new Error(`${name} did not use the path for devices without independentBlend. See ${join(output, `alike-${name}.log`)}`);
         lines.push(`Without independentBlend, ${passes} more passes. ` + run(output, 'check-alike-' + name, process.execPath,
           [tool('vulkan-images.mjs'), folder, captures[0], ...(partAlike.includes(name) ? ['--part'] : [])]).split('\n').at(-1));
       } else if (values.alike && refusedAlike.includes(name)) {

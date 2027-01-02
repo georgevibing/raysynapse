@@ -119,9 +119,31 @@ void layout() {
           "missing and malformed characters use U+FFFD");
     check(fonts.layout(japanese, "Z", twenty).quads.size() == 1, "box without U+FFFD");
     check(fonts.layout(latin, "A\xD7\x90", twenty).unshaped == 1, "script that needs shaping");
-    for (const text::Style& bad : {text::Style{.size = 3}, text::Style{.size = NAN}, text::Style{.width = -1},
-                                   text::Style{.lineHeight = -1}, text::Style{.spacing = INFINITY}})
-        rejects<std::invalid_argument>([&] { (void)fonts.layout(latin, "A", bad); }, "style range");
+    for (const auto& [bad, name] : {std::pair{text::Style{.size = 0}, "Style::size is 0."}, {text::Style{.size = NAN}, "Style::size"},
+                                    {text::Style{.size = 4095}, "Style::size is 4095. It has to be above 0 and at most 4094"},
+                                    {text::Style{.width = -1}, "Style::width is -1."}, {text::Style{.lineHeight = -1}, "Style::lineHeight is -1."},
+                                    {text::Style{.spacing = INFINITY}, "Style::spacing"}, {text::Style{.align = Align(9)}, "Style::align is 9."}}) {
+        std::string said;
+        try {
+            (void)fonts.layout(latin, "A", bad);
+        } catch (const std::invalid_argument& error) {
+            said = error.what();
+        }
+        check(said.starts_with(name), (std::string(name) + " is named: " + said).c_str());
+    }
+    const auto tiny = fonts.layout(latin, "A", {.size = .01f});
+    check(tiny.size.x > 0 && tiny.size.x < 1 && tiny.size.y >= 1, "text of any size above 0");
+}
+// A title that is larger than the first sheets.
+void large() {
+    Fonts fonts(256);
+    const auto id = fonts.add(makeFont({U'A'}));
+    text::Layout title;
+    for (unsigned i = 0; i < 12 && title.quads.empty(); ++i) {
+        (void)fonts.beginFrame();
+        title = fonts.layout(id, "A", {.size = 2000});
+    }
+    check(title.quads.size() == 1 && !title.deferred && title.quads[0].rect.w > 1000, "a title of 2,000 pixels");
 }
 
 void sheets() {
@@ -154,8 +176,8 @@ void sheets() {
     rows = uploads.take(first);
     check(rows.first == 16 && rows.count == 72, "rows of a lost frame come again");
 
-    // One frame with more sizes than a small sheet can hold. Nothing is overwritten,
-    // the rest is reported, and the next frames grow the sheet until all of it fits.
+    // One frame with more sizes than a small sheet can hold. Nothing is overwritten, the missing glyphs are reported,
+    // and the sheet grows over the next frames until all of them fit.
     (void)fonts.beginFrame();
     unsigned frames = 0, deferred = 1;
     for (; deferred && frames < 12; ++frames) {
@@ -241,6 +263,7 @@ void damaged() {
 int main() {
     decoding();
     layout();
+    large();
     sheets();
     damaged();
     if (!failures)

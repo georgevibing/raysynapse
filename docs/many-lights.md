@@ -61,7 +61,7 @@ Budget light selection for every active view. Rebuild the list when the view or 
 
 - **Many tiles overflow.** `lightStats().overflow` counts them, and those tiles check every light in source order. Remove distant lamps or reduce overlap before raising `maxPerTile`.
 - **No photometric pipeline.** `setLights` throws `std::logic_error`: `Local light lists require the photometric pipeline`. Create the pipeline with `Quality::photometric`.
-- **Options are rejected.** `setLights` throws `std::invalid_argument` with `Invalid light set or grid options` for an unknown method, a tile size that is not a power of two from 16 to 256, a `maxPerTile` of zero or over 4096, or more than 4096 lights. The lights and options you set before stay in use.
+- **Options are rejected.** `setLights` throws `std::invalid_argument`. The message names the option and its range, such as `lights::Options::tileSize must be a power of two from 16 to 256, not 45`, or the number of lights: `The light set has 5000 lights. The limit is 4096`. The lights and options you set before stay in use.
 - **A light is rejected.** `Invalid light, radius, range or intensity` names a non-finite position, a negative intensity or a range or radius out of bounds. `Invalid spotlight axis or unresolved cone angle` means `inner` is not below `outer`, `outer` is over 90° or the direction is zero.
 - **A layer is refused.** `Light layers are the lowest 16 bits` names a light, and `DrawStyle::layers` or `Stage::layers` an object. Use `~2u` for every layer but the second.
 - **Lighting changes at spot edges.** `reconstructSpots` changes cone boundaries. Use the same setting on the exhaustive reference.

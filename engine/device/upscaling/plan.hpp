@@ -17,7 +17,10 @@ struct Extent {
 // Host validation ceiling, not an FSR limit. Actual enabled-device limits and
 // the view budget determine which sizes can draw.
 inline constexpr unsigned minRenderEdge = 64, maxOutputEdge = 16384;
-inline constexpr std::uint64_t mib = 1024 * 1024, viewBudget = 768 * mib, combinedBudget = 1024 * mib;
+inline constexpr std::uint64_t mib = 1024 * 1024;
+// Memory for one upscaled view and for all of them together where the driver does not report free memory. See
+// UpscalePolicy::replacementRoom for the other devices.
+inline constexpr std::uint64_t viewBudget = 768 * mib, combinedBudget = 1024 * mib;
 
 void validate(Upscale request); // Invalid enum -> invalid_argument; never changes caller state.
 // Empty means both dimensions zero. A partially empty or >16384 view is invalid.
@@ -65,9 +68,10 @@ struct LimitFailure {
 // allocate or infer vendor support from the platform/GPU name.
 [[nodiscard]] UpscaleReason portableReason(Extent render, Extent output, UpscaleFormatTier tier,
                                            const Limits& limits) noexcept;
+// The same for every mode. One that needs more than `budget` bytes is unavailable.
 [[nodiscard]] UpscaleAvailability portableSupport(Extent output, UpscaleFormatTier tier,
                                                  const Limits& limits, bool prepared = true,
-                                                 bool compositeSnapshot = true);
+                                                 bool compositeSnapshot = true, std::uint64_t budget = viewBudget);
 
 // The scene sizes of the temporal technique, in the order of TemporalScale from
 // native on. Pipeline draws at these sizes, and support reports the same ones.
@@ -100,9 +104,8 @@ struct PlanInput {
     // A real allocation/dispatch failure overrides eligibility for this device
     // generation. Indices DLSS, AMD runtime, portable. No retry loop is implied.
     std::array<UpscaleReason, 3> refused{};
-    // Remaining room including retirement overlap, already capped by whole-game
-    // memory accounting. A future allocator may still refuse this estimate.
-    std::uint64_t availableBytes = combinedBudget;
+    // Memory that the view may use, with what it releases first. An allocation within it can still be refused.
+    std::uint64_t availableBytes = viewBudget;
 };
 
 struct Rejection {

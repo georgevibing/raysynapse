@@ -938,7 +938,7 @@ void history() {
             whole[i].position.x += by;
         auto partial = whole;
         for (std::uint32_t i = 1; i + 1 < size; ++i)
-            partial[i].position = glm::vec3(std::numeric_limits<float>::quiet_NaN()); // Nobody reads those.
+            partial[i].position = glm::vec3(std::numeric_limits<float>::quiet_NaN()); // These are not read.
         Fixture h;
         render::Skinning reference(h.scene, h.actors());
         const auto since = other.layout();
@@ -982,7 +982,7 @@ void hiding() {
             "Only the second actor is posed, from its own last output");
     history.committed();
 
-    // Whoever comes back has no usable output and no motion.
+    // A body that returns has no usable output and no motion.
     pose[1] = translation({0, 1, 0});
     require(skinning.setPalette(0, pose) && skinning.show(0), "Move and show it again");
     plan = history.plan(skinning, motion, false, true);
@@ -992,7 +992,7 @@ void hiding() {
             "A shown actor starts without motion");
     history.committed();
 
-    // Nobody to pose: nothing to record, and the next pose is not lost.
+    // No body to pose: nothing to record, and the next pose is not lost.
     require(skinning.show(0, false) && skinning.show(1, false), "Hide everybody");
     require(!history.plan(skinning, motion, false, true).dispatch, "Nothing to pose");
     history.committed();
@@ -1059,7 +1059,7 @@ void parts(render::Skinning::Output destination) {
     plan = history.plan(skinning, motion, false, true, &need);
     require(plan.readPosed && plan.kept == 2 && plan.prior.empty(), "All of it was posed");
     history.committed();
-    // Nobody looks for a frame. The pose still counts as the last one.
+    // No body is visible for a frame. The pose still counts as the last one.
     move(3);
     need.runs.clear();
     require(!history.plan(skinning, motion, false, true, &need).dispatch, "Nothing is read");
@@ -1138,7 +1138,7 @@ void shapes() {
     kept("Everything of a body that ever had another shape is posed", {}, false, &few);
     shape(1);
     kept("So all of it is there", body, false, &few);
-    // Everybody's last vertices count in this frame, until somebody arrives.
+    // The last vertices of all bodies count in this frame, until a new body arrives.
     shape(1);
     require(skinning.restart(0), "Somebody else appears");
     const auto all = history.plan(skinning, motion, false, true, nullptr, true);

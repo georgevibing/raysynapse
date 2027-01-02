@@ -1,27 +1,26 @@
 import { MeshoptClusterizer, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
-// Split a mesh into clusters of up to 128 triangles that each choose their own detail. Neighbouring
-// clusters are simplified in groups whose borders stay as they are, and the result is split again,
-// until little is left. A cluster draws while its own error is small enough on screen and that of its
-// group, once simplified, is not. All clusters made from a group carry the group's number, so the two
-// versions change over together and always meet their neighbours without a gap.
+// Split a mesh into clusters of up to 128 triangles with independent levels of detail. Adjacent clusters are simplified
+// in groups with fixed borders, and the result is split again, until little is left. A cluster draws while its own
+// error is small enough on screen and that of its group, once simplified, is not. All clusters made from a group carry
+// its number, so both versions switch together and the surface stays without cracks.
 export const CLUSTER_TRIANGLES = 128;
 const CORNERS = 128, GROUP = 16, GROUP_LIMIT = 24, SKIN_LIMIT = 20, STUCK = 0.85;
-// What else changes counts as distance too. A surface that turns by an angle over the length of a triangle
-// ends up that angle times that length away, so directions and colours weigh by the size of the triangles.
-// Texture coordinates weigh by the length they cover.
+// Attribute changes count as distance. A surface that turns by an angle over the length of a triangle moves by about
+// that angle times the length, so normals and colours are weighted by the size of the triangles, and texture
+// coordinates by the length they cover.
 const TURN = 2, SLIDE = 0.5;
-// The simplifier reports the mean error of what it moved, and only of its last step. A picture shows the largest,
-// and light shows it before the outline does. With this factor one pixel looks as one pixel of the detail levels.
+// The simplifier reports the mean error of its last step only. This factor relates it to the largest visible error, so
+// that one pixel here matches one pixel of the detail levels.
 const SEEN = 8;
-// A group is leaves rather than a surface when its separate pieces are this small on average, in triangles.
-const LEAF = 24, MOST_GROWTH = 2, SEEN_LEAF = 4; // A crowd of leaves hides what each of them loses.
+// A group counts as foliage when its separate pieces are this small on average, in triangles.
+const LEAF = 24, MOST_GROWTH = 2, SEEN_LEAF = 4; // Foliage hides the loss of single leaves.
 
 export const clustersReady = Promise.all([MeshoptClusterizer.ready, MeshoptSimplifier.ready, MeshoptEncoder.ready]);
 
-// The vertices of the mesh and those that simplifying adds. `at` has one number for every place.
-// Vertices apart only in normal, UV or colour share it. `extra` has the mean normal of what a vertex stands
-// for, which is shorter than one on a rough surface, and `normals` the one that draws.
+// The vertices of the mesh and those added by the simplification. `at` has one number for each position. Vertices that
+// differ only in normal, UV or colour share it. `extra` has the mean normal of the vertices that one represents, which
+// is shorter than one on a rough surface, and `normals` the one that is drawn.
 class Vertices {
   constructor(vertex) {
     this.count = 0;
@@ -64,7 +63,7 @@ class Vertices {
   ids = new Map();
 }
 
-// A sphere around spheres, rounded so that it still holds them as 32-bit numbers.
+// Bounding sphere of spheres, rounded outwards to 32-bit floats.
 function around(spheres) {
   const centers = new Float32Array(spheres.length * 3), radii = new Float32Array(spheres.length);
   spheres.forEach(([x, y, z, r], i) => { centers.set([x, y, z], 3 * i); radii[i] = r; });
@@ -90,7 +89,7 @@ const surface = (index, positions) => {
   return sum;
 };
 
-// Which separate piece each vertex belongs to, and how many the triangles make. `at` is a number for every place.
+// Connected component of each vertex, and its triangle count. `at` is a number for each position.
 function pieces(index, at) {
   const parent = new Map(), root = (a) => { let r = a; while (parent.get(r) !== r) r = parent.get(r); while (parent.get(a) !== r) { const up = parent.get(a); parent.set(a, r); a = up; } return r; };
   for (const v of index) if (!parent.has(at(v))) parent.set(at(v), at(v));
@@ -100,8 +99,8 @@ function pieces(index, at) {
   return { of, count: new Set(of.values()).size };
 }
 
-// Leaves and blades of grass vanish one by one when they are simplified, and a tree would grow thin in the distance.
-// Those that stay grow about their middle until they cover as much as before. Returns how far that moved a vertex.
+// Simplification removes leaves and blades of grass one by one, which thins foliage out at a distance. The remaining
+// ones are scaled about their centre until they cover the former area. Returns the largest displacement of a vertex.
 function fill(simpler, moved, lock, at, before) {
   const now = surface(simpler, moved.positions), grow = Math.min(MOST_GROWTH, Math.sqrt(before / now));
   if (!(now > 0) || !(grow > 1.01)) return 0;
@@ -124,8 +123,8 @@ function fill(simpler, moved, lock, at, before) {
   return far;
 }
 
-// Whether clusters pay for the room they take when nobody asks for them. Below these numbers of triangles the detail
-// levels look and cost the same, except for loose leaves and grass, which lose more in them.
+// Whether clusters are worth their memory in automatic mode. Below these triangle counts the detail levels have the
+// same quality and cost. Loose foliage has a lower threshold, because it loses more in them.
 const DENSE = 10000, DENSE_LEAVES = 1000;
 export function dense(vertex, indices, first = 0) {
   const triangles = indices.length / 3;
@@ -140,7 +139,7 @@ export function dense(vertex, indices, first = 0) {
   return triangles <= LEAF * pieces(indices, (i) => at.get(i)).count;
 }
 
-// The part of the mesh that some triangles use, with vertices of its own.
+// The part of the mesh that some triangles use, with its own vertices.
 function part(mesh, index) {
   const own = new Map(), vertices = [];
   const local = Uint32Array.from(index, (i) => {
@@ -156,7 +155,7 @@ function part(mesh, index) {
   return { vertices, local, positions, extra };
 }
 
-// The length of a usual triangle, and how far a step of one in UV goes on the surface.
+// Typical edge length of the triangles, and the surface length of one unit in UV.
 function spread(index, positions, extra) {
   let area = 0, flat = 0;
   for (let t = 0; t < index.length; t += 3) {
@@ -174,7 +173,7 @@ function split(mesh, index, skin) {
   const buffers = MeshoptClusterizer.buildMeshletsFlex(local, positions, 3, CORNERS, 40, CLUSTER_TRIANGLES, 0, 2), out = [];
   for (let i = 0; i < buffers.meshletCount; ++i) {
     const { vertices: corners, triangles } = MeshoptClusterizer.extractMeshlet(buffers, i);
-    // In an order that reuses the corners a GPU has just transformed.
+    // Ordered for the post-transform vertex cache.
     const own = Uint32Array.from(triangles), [remap] = MeshoptEncoder.reorderMesh(own, true, false), from = new Uint32Array(remap.length);
     remap.forEach((to, old) => { if (to < from.length) from[to] = old; });
     const made = Uint32Array.from(own, (corner) => vertices[corners[from[corner]]]);
@@ -183,7 +182,7 @@ function split(mesh, index, skin) {
   return out;
 }
 
-// Join clusters that share edges into groups of about GROUP. What touches nothing joins what is near.
+// Join clusters that share edges into groups of about GROUP. Clusters without shared edges join near ones.
 function gather(clusters, at, limit) {
   const edges = new Map(), touching = clusters.map(() => new Map());
   clusters.forEach(({ index }, id) => {
@@ -198,7 +197,7 @@ function gather(clusters, at, limit) {
   for (const users of edges.values())
     for (const a of users) for (const b of users) if (a !== b) touching[a].set(b, (touching[a].get(b) ?? 0) + 1);
   const groups = clusters.map((_, id) => ({ members: [id], near: touching[id] })), home = clusters.map((_, id) => id);
-  const waiting = Array.from({ length: GROUP }, () => []); // By size, so the smallest always grows first.
+  const waiting = Array.from({ length: GROUP }, () => []); // By size, so that the smallest group grows first.
   groups.forEach((_, id) => waiting[1].push(id));
   const done = [];
   for (let size = 1; size < GROUP;) {
@@ -231,7 +230,7 @@ function gather(clusters, at, limit) {
       size = Math.min(size, length);
     }
   }
-  // Loose pieces: walk them along a curve through space and fill groups in that order.
+  // Loose pieces: sort them along a space-filling curve and fill groups in that order.
   const loose = done.filter((id) => groups[id] && groups[id].members.length < GROUP / 2);
   if (loose.length > 1) {
     const middle = (id) => clusters[groups[id].members[0]].sphere, low = [0, 1, 2].map((k) => Math.min(...loose.map((id) => middle(id)[k])));
@@ -254,7 +253,7 @@ function gather(clusters, at, limit) {
   return groups.filter(Boolean).map(({ members }) => members.sort((a, b) => a - b));
 }
 
-// How far each vertex faces which way, from the triangles around it.
+// Area-weighted normal of each vertex, from the triangles around it.
 function facing(index, positions) {
   const out = new Float64Array(positions.length);
   for (let t = 0; t < index.length; t += 3) {
@@ -265,9 +264,9 @@ function facing(index, positions) {
   return out;
 }
 
-// A vertex that moved: a unit normal, a tangent across it and a colour in range. Where a surface is rough the
-// mean of its normals is short. Made longer as it is, it would lean more than the surface does on average, and
-// fine relief would gain contrast in the distance. What it lacks is added along the surface it lies on instead.
+// Repairs the attributes of a moved vertex: a unit normal, a tangent orthogonal to it and a colour in range. The mean
+// of the normals is short on a rough surface. Plain normalization would exaggerate its tilt and raise the contrast of
+// fine relief at a distance, so the missing length is added along the geometric normal instead.
 function mend(v, face) {
   const length = Math.hypot(v[3], v[4], v[5]), reach = Math.hypot(...face);
   if (length < 1 && reach > 0) {
@@ -303,7 +302,7 @@ function mend(v, face) {
 export function clusterMesh(vertex, indices, first = 0, held = null, skin = null) {
   if (!indices.length) return { vertex, index: new Uint32Array(0), clusters: [], groups: [], levels: [], ...(skin && { skin }) };
   const mesh = new Vertices(vertex), clusters = [], groups = [], levels = [], stays = new Set();
-  const limit = skin ? SKIN_LIMIT : GROUP_LIMIT; // So that a group with its joints fits a page.
+  const limit = skin ? SKIN_LIMIT : GROUP_LIMIT; // A group with its joints has to fit a page.
   if (held) for (let i = 0; i < vertex.length / 16; ++i) if (held[i]) stays.add(mesh.at[i]);
   const bounds = (index) => {
     const own = new Float32Array(index.length * 3);
@@ -375,7 +374,7 @@ export function clusterMesh(vertex, indices, first = 0, held = null, skin = null
         for (const piece of split(mesh, index, skin)) next.push(add(piece, sphere, error, group));
       }
     }
-    // Nothing simpler replaces these.
+    // Roots of the hierarchy.
     const last = ends.flat();
     for (let i = 0; i < last.length; i += limit) {
       const members = last.slice(i, i + limit);
@@ -395,7 +394,7 @@ export function clusterMesh(vertex, indices, first = 0, held = null, skin = null
   return { vertex: all, index, clusters: table, groups, levels, ...(skin && { skin }) };
 }
 
-// The triangles of the mesh with one error everywhere. The whole mesh for 0.
+// Triangles of the mesh at one uniform error. The whole mesh for 0.
 export function cutClusters({ index, clusters, groups }, error) {
   const parts = clusters.filter((c) => c.error <= error && groups[c.group].error > error), out = new Uint32Array(parts.reduce((n, c) => n + c.count, 0));
   let next = 0;
@@ -403,8 +402,8 @@ export function cutClusters({ index, clusters, groups }, error) {
   return out;
 }
 
-// What the graphics card picks, for tests and tools: the clusters to draw for an eye in the mesh's own
-// space, where a unit at distance one covers `focal` pixels and `limit` pixels of error are allowed.
+// CPU reference of the GPU selection, for tests and tools: the clusters to draw for an eye in mesh space, where a unit
+// at distance one covers `focal` pixels and `limit` pixels of error are allowed.
 export function pickClusters({ clusters, groups }, eye, focal, limit) {
   const fits = ({ sphere: [x, y, z, r], error }) => {
     if (error === 0) return true;

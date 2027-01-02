@@ -5,9 +5,9 @@
 #include <filesystem>
 #include <string>
 
-// What an adapter adds to the requests for a recording. The calls of RenderDoc are the same for all of them, and it is asked first.
+// Backend-specific part of frame capture. RenderDoc is shared by all backends and is tried first.
 namespace engine::gpu::detail {
-// A tool that only one graphics API has. Each call throws when the tool refuses.
+// A capture tool that supports only one graphics API. Each call throws when the tool fails.
 struct CaptureRecorder {
     CaptureTool tool;
     const wchar_t* extension;
@@ -15,11 +15,12 @@ struct CaptureRecorder {
     void (*begin)(const std::filesystem::path& file);
     void (*end)();
 };
-// Where RenderDoc hands out its functions, or null while it is not in the program that runs. Its makers ask not to load it from
-// here: https://renderdoc.org/docs/in_application_api.html
+// RenderDoc's API entry point, or null when RenderDoc is not loaded in this process. The RenderDoc
+// documentation advises against loading its library from the application:
+// https://renderdoc.org/docs/in_application_api.html
 using RenderDocEntry = int (*)(int version, void** functions);
 [[nodiscard]] RenderDocEntry renderDocEntry() noexcept;
-[[nodiscard]] const CaptureRecorder* captureRecorder() noexcept; // Null while none is loaded.
-void loadCaptureRecorder();                                      // Before the first device.
-[[nodiscard]] std::string captureAdvice();                       // For a person, when nothing can record.
+[[nodiscard]] const CaptureRecorder* captureRecorder() noexcept; // Null while no tool is loaded.
+void loadCaptureRecorder();                                      // Call before the first device is created.
+[[nodiscard]] std::string captureAdvice();                       // Message shown when no tool is available.
 } // namespace engine::gpu::detail

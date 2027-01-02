@@ -14,7 +14,7 @@ namespace detail {
 Asked::Asked(const WorldData& world, const Filter& filter) : world(world), layers(filter.layers.bits), ignore(UINT32_MAX), group(0), triggers(filter.triggers) {
     if (const auto* slot = world.find(filter.ignore)) {
         ignore = filter.ignore.slot;
-        group = slot->group; // A character does not hit its own limbs.
+        group = slot->group; // Excludes the limbs of the character that asks.
     }
 }
 bool Asked::ShouldCollide(const JPH::BodyID& body) const {
@@ -46,7 +46,7 @@ void WorldData::note(Question question) const {
 } // namespace detail
 using namespace detail;
 
-// Each question has its answer here. The public ones below also note it for draw().
+// Implementations of the queries. The public functions below also record them for draw().
 static std::optional<Hit> askRay(const WorldData* data, glm::vec3 from, glm::vec3 way, const Filter& filter) {
     const std::shared_lock lock(data->guard);
     if (!asked(from, way))
@@ -59,7 +59,7 @@ static std::optional<Hit> askRay(const WorldData* data, glm::vec3 from, glm::vec
     const auto at = ray.GetPointOnRay(found.mFraction);
     const auto& body = *data->slots[found.mBodyID.GetIndex()].body;
     auto normal = to(body.GetWorldSpaceSurfaceNormal(found.mSubShapeID2, at));
-    if (glm::dot(normal, way) > 0) // The back of a triangle, or from inside of the shape.
+    if (glm::dot(normal, way) > 0) // Back face of a triangle, or a start inside the shape.
         normal = -normal;
     return hit(*data, found.mBodyID, found.mSubShapeID2, to(JPH::Vec3(at)), normal, found.mFraction * to(way).Length());
 }
@@ -77,7 +77,7 @@ static std::vector<Hit> askThrough(const WorldData* data, glm::vec3 from, glm::v
     });
     for (const auto& one : found.mHits) {
         const auto body = data->handle(one.mBodyID.GetIndex());
-        if (std::ranges::contains(out, body, &Hit::body)) // The nearest place of each body.
+        if (std::ranges::contains(out, body, &Hit::body)) // Keeps the nearest hit of each body.
             continue;
         const auto at = ray.GetPointOnRay(one.mFraction);
         auto normal = to(data->slots[body.slot].body->GetWorldSpaceSurfaceNormal(one.mSubShapeID2, at));
@@ -155,7 +155,7 @@ std::optional<Hit> World::sweep(const Shape& shape, const Pose& from, glm::vec3 
         WorldData::Question question{.from = from.at, .way = way, .turn = from.turn, .shape = shape};
         if (found) {
             question.found.push_back({found->at, found->normal});
-            question.way *= found->distance / glm::length(way); // As far as it came.
+            question.way *= found->distance / glm::length(way); // Shortened to the hit.
         }
         data->note(std::move(question));
     }

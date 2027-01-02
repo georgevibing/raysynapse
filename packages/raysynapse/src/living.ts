@@ -1,4 +1,5 @@
-// Faces and swinging parts of an animated copy. The same calls as in C++, in docs/faces.md and docs/swinging-parts.md.
+// Facial animation and secondary motion of an animated copy. The same calls as in C++, in docs/faces.md and
+// docs/swinging-parts.md.
 import { fail } from './errors.js';
 import { components } from './math.js';
 import type { Native } from './native.js';
@@ -13,9 +14,9 @@ export type MouthShape = (typeof mouthShapes)[number];
 export type ShapeKeys = Readonly<Record<string, number>>;
 /** Shape keys that turn an eye, or only move its lids. */
 export interface EyeKeys { readonly inward?: ShapeKeys; readonly outward?: ShapeKeys; readonly up?: ShapeKeys; readonly down?: ShapeKeys }
-/** An expression of your own, with what is left of blinks, gaze and speech while it shows. */
+/** A custom expression, with the remaining weight of blinks, gaze and speech while it is active. */
 export interface ExpressionKeys { readonly keys: ShapeKeys; readonly blink?: number; readonly gaze?: number; readonly speech?: number }
-/** What {@link SceneObject.setFace} takes. What you leave out comes from the names in the model. Left is the character's own left. */
+/** What {@link SceneObject.setFace} takes. Omitted fields are derived from the names in the model. Left is the character's own left. */
 export interface FaceOptions extends Input<FaceSetup> {
   /** Expressions to add or replace, for {@link Face.set}. */
   readonly expressions?: Readonly<Record<string, ShapeKeys | ExpressionKeys>>;
@@ -40,7 +41,7 @@ const whole = (value: number, name: string): number => (Number.isFinite(value) ?
 export class Face {
   /** How often it blinks, and how fast. Change it at any time. */
   readonly blinking: Blinking;
-  /** How eyes and head share a look, and how restless the eyes are. Change it at any time. */
+  /** How a look is shared between eyes and head, and the amount of eye motion at rest. Change it at any time. */
   readonly gaze: Gaze;
   readonly #native: Native;
   readonly #id: () => number;
@@ -54,7 +55,7 @@ export class Face {
   /** What {@link set} knows: the expressions of the file, then its shape keys. */
   get names(): readonly string[] { return Object.freeze(this.#native.run('faceNames', this.#id())); }
   has(name: string): boolean { return this.#native.run('faceHas', this.#id(), name); }
-  /** Show an expression or a shape key this much, from 0 to 1. It takes `seconds` to get there and stays. A name without its side, such as `mouthSmile`, moves left and right. */
+  /** Blend an expression or a shape key to this weight, from 0 to 1, within `seconds`. The weight persists. A name without its side, such as `mouthSmile`, moves left and right. */
   set(name: string, amount: number, seconds = 0.25): this {
     if (!this.has(name)) fail('option', `This face has no expression or shape key ${name}.${nearest(name, this.names) || among(this.names)}`);
     this.#native.run('faceSet', this.#id(), name, whole(amount, 'set'), whole(seconds, 'set'));
@@ -62,28 +63,28 @@ export class Face {
   }
   /** All of them back to 0. */
   clear(seconds = 0.25): this { this.#native.run('faceClear', this.#id(), whole(seconds, 'clear')); return this; }
-  /** How much of it shows now. */
+  /** The current weight. */
   amount(name: string): number { return round(this.#native.run('faceAmount', this.#id(), name)); }
-  /** Look at a place in the scene. Call it every frame for something that moves. The eyes go first and the head follows. */
+  /** Look at a place in the scene. Call it every frame for a moving target. The eyes lead and the head follows. */
   look(at: Vec3): this { this.#native.run('faceLook', this.#id(), ...(components(at, 3, 'look') as [number, number, number])); return this; }
-  /** Look at nothing. The eyes wander a little. */
+  /** Clear the gaze target. The eyes make small idle movements. */
   lookAhead(): this { this.#native.run('faceAhead', this.#id()); return this; }
   get looking(): boolean { return this.#native.run('faceLooks', this.#id()); }
   /** Blink now, besides the blinks that come by themselves. */
   blink(): this { this.#native.run('faceBlink', this.#id()); return this; }
-  /** Speak: how much of each of {@link mouthShapes}. Call it every frame with `sounds.mouth(voice)`. The mouth closes when the calls end. */
+  /** Lip sync: the weight of each of {@link mouthShapes}. Call it every frame with `sounds.mouth(voice)`. The mouth closes when the calls end. */
   mouth(shapes: ArrayLike<number>): this {
     if (shapes.length !== mouthShapes.length) fail('option', `mouth takes ${mouthShapes.length} numbers, one for each of mouthShapes, not ${shapes.length}`);
     this.#native.memory.HEAPF32.set(shapes, this.#native.run('faceMouth') >> 2);
     this.#native.run('faceSpeak', this.#id());
     return this;
   }
-  /** How far the mouth moves for the same words. 0.7 mumbles, 1.3 is clear from far away. */
+  /** Scale of the mouth movement. 1 is the default, lower values mumble and higher values articulate more clearly. */
   get speech(): number { return round(this.#native.run('faceSpeech', this.#id())); }
   set speech(value: number) { this.#native.run('setFaceSpeech', this.#id(), whole(value, 'speech')); }
 }
 
-/** @internal Everything that the names of a model do not say. */
+/** @internal Every part of a face that the names of a model do not define. */
 export function useFace(native: Native, id: number, name: string, bones: readonly string[], options: FaceOptions): void {
   const { expressions = {}, head, neck, leftEye, rightEye, jaw, blinkLeft, blinkRight, lookLeft, lookRight, mouth = {}, ...plain } = options;
   const at = native.run('draftFace', id);
@@ -117,7 +118,7 @@ export function useFace(native: Native, id: number, name: string, bones: readonl
   native.run('useFace', id);
 }
 
-/** What swings behind one copy. Get it from {@link SceneObject.swing}. */
+/** The swinging parts of one copy. Get it from {@link SceneObject.swing}. */
 export class Swing {
   /** How many parts swing. */
   readonly chains: number;
@@ -134,12 +135,15 @@ export class Swing {
     }
     this.chains = native.run('swing', id(), parts !== undefined);
   }
-  /** Moving air, in metres a second along the axes of the scene. Vary it a little for gusts. */
+  /** Wind in metres a second along the axes of the scene. Vary it for gusts. */
   get wind(): Vector3Tuple {
     const at = this.#native.run('swingWind', this.#id()) >> 2;
     return Object.freeze(Array.from(this.#native.memory.HEAPF32.subarray(at, at + 3), round)) as unknown as Vector3Tuple;
   }
   set wind(value: Vec3) { this.#native.run('setSwingWind', this.#id(), ...(components(value, 3, 'wind') as [number, number, number])); }
-  /** Forget all motion. The parts go on from their own pose. */
+  /** Drag of the air, in 1/s. 0 is no air, and no wind either. 1.6 at first. */
+  get air(): number { return round(this.#native.run('swingAir', this.#id())); }
+  set air(value: number) { this.#native.run('setSwingAir', this.#id(), whole(value, 'air')); }
+  /** Reset all velocities. The parts restart from the animated pose. */
   rest(): void { this.#native.run('swingRest', this.#id()); }
 }

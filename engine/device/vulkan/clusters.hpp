@@ -10,11 +10,12 @@
 #include "../pipeline.hpp"
 
 namespace engine::gpu::vk {
-// Quality::virtualGeometry on Vulkan. What picks the clusters of a frame: ../passes/clusters.hpp.
+// Quality::virtualGeometry on Vulkan: the descriptor sets and buffers for drawing collected clusters.
+// ../passes/clusters.hpp selects the clusters of a frame.
 class ClusterPass : public passes::selection::ClusterPass<EffectContext> {
     const Context& context;
     EffectContext& effects;
-    passes::visibility::MemoryWait programs; // They take memory of the card as well.
+    passes::visibility::MemoryWait programs; // Pipelines also need device memory.
     SetLayout layout;
     Pool descriptors;
     struct Corners {
@@ -26,10 +27,11 @@ class ClusterPass : public passes::selection::ClusterPass<EffectContext> {
   public:
     ClusterPass(const Context&, EffectContext&, const Quality&);
     clusters::Store store;
-    // Makes the programs for the first view that needs them. False without memory for that. The views rest as in reserve().
+    // Creates the programs for the first view that needs them. Returns false if memory is exhausted. The views then retry
+    // after the same delay as in reserve().
     [[nodiscard]] bool create();
     void edited(passes::visibility::DepthPyramid<EffectContext>&);
-    // The commands for the collected triangles, and the buffers that the draws read.
+    // Sets the draw commands and the buffers that the draws read.
     void lend(DrawSources&);
 };
 

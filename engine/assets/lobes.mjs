@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// glTF material lobes (render::MaterialLobes) and clear coat from extension JSON, and their
-// optional LOBE and COAT pack chunks. No dependencies, so a browser importer can share the rules.
+// glTF material lobes (render::MaterialLobes) and clear coat from extension JSON, how a material gets wet from its custom
+// properties, and their optional LOBE, COAT and WETS pack chunks. No dependencies, so a browser importer can share the
+// rules.
 //
 // Factors, and the lobe textures an importer resolves to pack textures (LOBE_MAPS). The
 // thickness texture is not drawn: lobeTextures() names it, and any map an importer could not
@@ -46,6 +47,13 @@ export const COAT_MAPS = [
   { field: 'coatNormalMap', ext: 'KHR_materials_clearcoat', slot: 'clearcoatNormalTexture', kind: 'linear' },
 ];
 export const COAT_RECORD_BYTES = 4 + 3 * 4 + 3 * 4;
+// The optional WETS chunk, version 1: the materials with a render::Wetting other than the first. A reader without it
+// draws them as `automatic`.
+export const WETTING_TAG = 'WETS';
+export const WETTING_VERSION = 1;
+export const WETTING_RECORD_BYTES = 8;
+export const WETTING_PROPERTY = 'raysynapseWetting'; // The custom property, in the extras of a glTF material.
+export const WETTINGS = ['automatic', 'sealed', 'porous', 'foliage']; // In the order of render::Wetting.
 // Every map an importer resolves for a material.
 export const MATERIAL_MAPS = [...LOBE_MAPS, ...COAT_MAPS];
 
@@ -62,7 +70,7 @@ const mapOf = (l, field) => l[field] ?? -1;
 // A lobe record carries a clear coat as coat (0-1), coatRoughness, coatNormalScale and its maps,
 // only when the material has one.
 export const coatActive = (l) => (l?.coat ?? 0) > 0;
-// Mirrors MaterialLobes::active() in engine/render/lobes.hpp, the coat apart.
+// Mirrors MaterialLobes::active() in engine/render/lobes.hpp, without the coat.
 export function lobesActive(l) {
   return l.transmission > 0 || l.ior !== 1.5 || l.sheenColour.some((x) => x !== 0) || l.specular !== 1 ||
     l.specularColour.some((x) => x !== 1) || l.anisotropy > 0 || mapOf(l, 'specularMap') >= 0 ||
@@ -259,6 +267,53 @@ export function coatSection(materials, textureCount = Infinity) {
     COAT_MAPS.forEach(({ field }, k) => view.setInt32(at + 16 + k * 4, mapOf(l, field), true));
   });
   return { tag: COAT_TAG, version: COAT_VERSION, flags: 0, bytes };
+}
+
+// What a glTF material says about water: one of WETTINGS, or undefined when it says nothing.
+export function gltfWetting(extras, material, file) {
+  const stated = extras?.[WETTING_PROPERTY];
+  if (stated === undefined || stated === WETTINGS[0]) return undefined;
+  if (!WETTINGS.includes(stated))
+    throw new Error(`${file ? `${file}: ` : ''}Material '${material}': the custom property ${WETTING_PROPERTY} is ${JSON.stringify(stated)}. Use ${WETTINGS.slice(0, -1).join(', ')} or ${WETTINGS.at(-1)}.`);
+  return stated;
+}
+
+// The WETS extension chunk from the `wetting` of materials, or null when none has one. Optional (flags 0). Payload,
+// version 1: uint32 record count, then per record the uint32 material index and the uint32 render::Wetting, 1 to 3.
+export function wettingSection(materials) {
+  const records = materials.flatMap(({ name, wetting = WETTINGS[0] }, i) => {
+    const value = WETTINGS.indexOf(wetting);
+    if (value < 0) throw new Error(`Material '${name}': invalid Material::wetting`);
+    return value ? [[i, value]] : [];
+  });
+  if (!records.length) return null;
+  const bytes = new Uint8Array(4 + records.length * WETTING_RECORD_BYTES);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, records.length, true);
+  records.flat().forEach((x, i) => view.setUint32(4 + i * 4, x, true));
+  return { tag: WETTING_TAG, version: WETTING_VERSION, flags: 0, bytes };
+}
+
+// Reads a WETS chunk payload of version 1 into [{ material, wetting }], as the C++ reader does.
+export function readWettingChunk(bytes, materialCount) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const fail = (why) => {
+    throw new Error(`${WETTING_TAG} v${WETTING_VERSION}: ${why}`);
+  };
+  if (bytes.byteLength < 4) fail('the chunk is shorter than its record count');
+  const count = view.getUint32(0, true);
+  if (count < 1 || count > materialCount) fail('invalid record count');
+  if (bytes.byteLength !== 4 + count * WETTING_RECORD_BYTES) fail('the chunk length does not match its records');
+  const seen = new Set();
+  return Array.from({ length: count }, (_, r) => {
+    const material = view.getUint32(4 + r * WETTING_RECORD_BYTES, true);
+    const value = view.getUint32(8 + r * WETTING_RECORD_BYTES, true);
+    if (material >= materialCount) fail('material index past the material count');
+    if (seen.has(material)) fail('repeated material');
+    seen.add(material);
+    if (value < 1 || value >= WETTINGS.length) fail('invalid Material::wetting');
+    return { material, wetting: WETTINGS[value] };
+  });
 }
 
 // Reads a LOBE chunk payload of version 1 into [{ material, lobes }], validated as the C++

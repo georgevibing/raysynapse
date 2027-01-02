@@ -1,6 +1,6 @@
-// What a view's compute passes know about its depth, and the search for the horizon around a place
-// (ground-truth ambient occlusion, Jimenez et al. 2016). ambient-occlusion.slang runs it at every
-// pixel and light-points.slang at a few points. ambient-occlusion.hpp holds the CPU twin.
+// Depth access of a view's compute passes, and the horizon search around a place (ground-truth ambient occlusion,
+// Jimenez et al. 2016). ambient-occlusion.slang runs it at every pixel and light-points.slang at a few points.
+// ambient-occlusion.hpp holds the CPU twin.
 static const float OCCLUSION_PI=3.14159265358979;
 static const float OCCLUSION_FALLOFF=.2; // ambient-occlusion.hpp, occlusionFalloff
 
@@ -22,7 +22,7 @@ struct OcclusionFrame {
 #ifdef FOUR_SAMPLES
 [[vk::binding(1,0)]] Texture2DMS<float> depthImage : register(t0);
 #ifdef LIGHT_POINTS
-// The first sample that a surface covers, so a block that a surface only touches has a point too.
+// The first sample that a surface covers, so a block that a surface only partly covers has a point too.
 float depthAt(int2 p) {
     float z=depthImage.Load(p,0);
     [loop] for(int i=1;i<4 && z==occlusion.depth.z;++i) z=depthImage.Load(p,i);
@@ -116,7 +116,7 @@ float2 noiseAt(int2 p) {
     return r;
 }
 
-// The open share of the half circle above a surface at p, seen from the pixel position centre.
+// The open share of the half circle above a surface at p, as seen from the pixel position centre.
 float horizonOpen(float2 centre,float3 p,float3 n,float3 v,float2 noise) {
     float3 f=occlusion.forward.xyz;
     float depth=dot(p,f), radius=occlusion.right.w;

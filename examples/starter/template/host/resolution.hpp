@@ -11,8 +11,9 @@
 #include <utility>
 
 namespace host {
-// The starter's policy, independent of GPU name. A cap cannot raise a small window's resolution.
-// An empty selection means Auto. A fixed preset controls both resolution and the game's own effects.
+// Resolution policy of the starter. It does not depend on the name of the GPU and never raises the
+// resolution of a small window. An empty selection means Auto. A fixed preset controls both the
+// resolution and the effects of the game.
 inline constexpr std::optional<Preset> parseQuality(std::wstring_view name) {
     if (name == L"auto")
         return std::nullopt;

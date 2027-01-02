@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Tangents for normal maps, by MikkTSpace. Its library stops when every triangle has two equal
-// corners. Tools leave such meshes behind, and nobody sees them, so any direction will do.
+// Tangents for normal maps, by MikkTSpace. Its library fails on a mesh whose triangles are all degenerate. Such
+// triangles are not visible, so any tangent is valid.
 import { generateTangents as generate } from 'mikktspace';
 
 export function generateTangents(positions, normals, uvs) {

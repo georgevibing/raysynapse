@@ -99,7 +99,7 @@ dvec3 reference(const Inputs& in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
     const dvec3 dielectricF = f0 * (1 - w) + o.specular * w;
     dvec3 metalF = in.pigment * (1 - w) + w;
     if (in.coat > 0 && o.coatRoughness >= 0) {
-        // What a rough metal loses to a second bounce comes back, tinted by that bounce.
+        // Multiple-scattering compensation for rough metal, tinted by the additional bounce.
         const double q = std::min(ax, ay), t = q / (q + nv);
         const double lost = 1.917 * q * q - .8962 * q * q * q - .1391 * q * nv + .1714 * t - 1.171 * q * t * t;
         const double kept = 1 - std::clamp(lost, 0.0, .75);
@@ -591,7 +591,7 @@ void validation() {
     lobes::validate(fine, "glass");
 }
 
-// Skin, wax and marble: the values the shader gets, and light that is neither made nor lost.
+// Subsurface scattering: packed values and energy conservation.
 void scattering() {
     MaterialLobes skin;
     require(!skin.active(), "Default lobes are inactive");
@@ -606,7 +606,7 @@ void scattering() {
     require(near(d.scatter, .8) && d.transmission == 0 && near(d.scatterDistance.x, .0037) && near(d.scatterDistance.y, .0014) &&
                 near(d.scatterDistance.z, .0007) && near(d.thickness, .004) && d.sigma == dvec3(0) && d.coatNormalMapped,
             "Scattering packs in the place of transmission");
-    // The number of the profile travels with the share, and a full list falls back to the closest.
+    // The profile index is packed with the scattered share, and a full list falls back to the closest entry.
     std::vector<vec3> list;
     for (unsigned i = 0; i < lobes::scatterProfiles; ++i) {
         MaterialLobes wax;
@@ -637,7 +637,7 @@ void scattering() {
     require(near(mapped.scatter, .4) && near(mapped.thickness, .001) && mapped.scatterMap == -1,
             "The map scales the share by red and the thickness by green");
 
-    // The softened shadow edge gives back what it takes: the integral over the cosine is the same.
+    // The widened terminator conserves energy: the integral over the cosine is unchanged.
     for (double width : {.02, .3, 1.0}) {
         double sum = 0;
         constexpr int n = 200000;
@@ -648,7 +648,7 @@ void scattering() {
                 "The soft edge meets the cosine and the shadow");
     }
     require(lobes::scatterCosine(.4, 0) == .4 && lobes::scatterCosine(-.4, 0) == 0, "No width is Lambert's cosine");
-    // Nothing is lost through no thickness, less light passes through more of it, and red goes furthest.
+    // Transmittance is 1 at zero thickness, decreases with thickness and is highest for red.
     require(lobes::scatterThrough(d.scatterDistance, 0) == dvec3(1), "All light crosses nothing");
     const auto thin = lobes::scatterThrough(d.scatterDistance, .002), thick = lobes::scatterThrough(d.scatterDistance, .02);
     require(thin.x > thin.y && thin.y > thin.z && thick.x < thin.x && thick.x > 0, "Thickness holds back light, blue first");
@@ -665,7 +665,7 @@ void scattering() {
     require(near(lobes::brdf(dvec3(1), .5, 0, ear, up, -up, 0, 0, d).x,
                  .8 / lobes::pi * lobes::scatterThrough(d.scatterDistance, .001).x),
             "A lamp right behind a thin body shines through");
-    // What a thin body lets through is missing in front, and the two never add up to more than came in.
+    // Transmitted light reduces the reflection, and their sum never exceeds the incident light.
     const auto ahead = [&](const lobes::Frame& f) { return lobes::brdf(dvec3(.6), 1, 0, f, up, up, 0, 0, d); };
     const auto lost = ahead(frame) - ahead(ear);
     require(lost.x > lost.y && lost.y > lost.z && lost.z >= 0 && ahead(ear).x > 0, "A thin body sends back less light, red least");
@@ -677,7 +677,7 @@ void scattering() {
             const auto through = lobes::scatterThrough(d.scatterDistance, metres);
             for (int c = 0; c < 3; ++c) {
                 require(kept[c] >= 0 && kept[c] <= 1, "A thin body keeps a share of the light");
-                // All of the light that enters a colourless body leaves on one side or the other.
+                // For a body without absorption, reflection and transmission add up to one.
                 if (albedo == 1 && metres > 0)
                     require(std::abs(kept[c] + through[c] - 1) < 1e-6, "Light is lost in a body without colour");
             }
@@ -778,7 +778,7 @@ void eyes() {
     require(lobes::decode(lobes::pack(MaterialLobes{})).iris == 0, "Other surfaces have no iris");
     MaterialLobes cloth{.thickness = -0.f, .sheenColour = {1, 0, 0}, .sheenRoughness = .5f};
     require(lobes::decode(lobes::pack(cloth)).iris == 0 && lobes::decode(lobes::pack(cloth)).sheen.x == 1, "A thickness of minus zero is no eye");
-    // The ends of what is allowed still give numbers: a pupil that fills the iris, and a cornea that bends nothing.
+    // Limits of the valid range: a pupil that fills the iris, and a cornea without refraction.
     auto extreme = eyeLobes();
     extreme.pupil = std::nextafter(1.f, 0.f);
     const auto filled = lobes::decode(lobes::pack(extreme));
@@ -864,8 +864,8 @@ void eyes() {
     require(throws(wide, eyeLobes()) && throws(few, eyeLobes()) && throws(human, MaterialLobes{}), "An iris that is not round, or not there, is refused");
     require(throws(bent, eyeLobes()) && throws(slant, eyeLobes()) && throws(half, eyeLobes()), "So are a dome that leans over and half a triangle");
 
-    // The edges of the iris and the pupil, against rays followed through the same triangles. One pixel is
-    // a 1080th of the ball's height.
+    // Outlines of iris and pupil against rays traced through the same triangles. One pixel is 1/1080 of the
+    // height of the eyeball.
     auto lens = eyeLobes();
     lens.corneaShape = shape;
     const auto eye = lobes::decode(lobes::pack(lens));
@@ -908,7 +908,7 @@ void eyes() {
                     continue;
                 const double fall = (eyeHeight(r + 1e-4) - eyeHeight(r - 1e-4)) / 2e-4;
                 const auto n = glm::normalize(dvec3(r > 1e-9 ? -fall * dvec3(p.x, p.y, 0) / r : dvec3(0)) + dvec3(0, 0, 1));
-                // Truth: refract and go down to the plane of the iris.
+                // Reference: refract the ray and intersect the iris plane.
                 const auto way = lobes::refract(-v, n, 1 / 1.336);
                 const auto below = p - way * (p.z / way.z);
                 const double truth = std::hypot(below.x, below.y) / irisRadius;
@@ -968,7 +968,7 @@ void eyes() {
                 "A texture with v downwards shows the same iris");
     }
 
-    // The light on the iris, against a million rays sent through the cornea.
+    // Irradiance on the iris against one million rays traced through the cornea.
     for (const double degrees : {0., 30., 50., 65., 75.}) {
         const double a = degrees * pi / 180;
         const dvec3 sun(std::sin(a), 0, std::cos(a));
@@ -1124,7 +1124,8 @@ void hair() {
     std::cout << "hair sends back at most " << worst << ", the two ways to light it differ by at most " << off << '\n';
     require(worst < 1.02 && off < .25, "Hair does not make light");
 
-    // The same seen along the strands: a flat bed, a head of thirty units and a lock of five, traced strand by strand.
+    // The same viewed along the strands against a strand-level path tracer: a flat layer, a volume of thirty
+    // units and a lock of five.
     struct Traced {
         double colour, bend;
         std::array<double, 4> even; // Seen from straight above, then at 45, 60 and 75 degrees along the strands.
@@ -1146,7 +1147,7 @@ void hair() {
     std::cout << "hair seen along its strands under even light: at most " << far << " from the traced hair, dark hair at most " << glow << " times as bright\n";
     require(far < .15 && glow < 1.35, "Dark hair stays dark when it is seen along its strands");
 
-    // Where the first highlight lies says which way the scales point.
+    // The position of the primary highlight gives the direction of the cuticle tilt.
     h = {.colour = dvec3(.001), .along = .2, .strand = {0, -1, 0}, .n = {0, 0, 1}};
     const auto peak = [&](double tilt) {
         h.tilt = tilt;
@@ -1184,7 +1185,7 @@ void hair() {
     require(std::isfinite(hairLight(h, {0, 0, 1}, {0, 0, 1}, 0).x), "A black occlusion map still gives numbers");
 }
 
-// The baked thickness of a slab is its own, whatever its size and scale, and a thick body gives white.
+// The baked thickness of a slab equals its actual thickness at any size and scale. Thick bodies saturate.
 void thickness() {
     const auto green = [](const engine::render::Texture& t, float u, float v) {
         const auto x = unsigned(u * float(t.width)), y = unsigned(v * float(t.height));
@@ -1203,7 +1204,7 @@ void thickness() {
         for (float u : {.2f, .5f, .8f})
             require(std::abs(green(map, u, .5f) - int(std::lround(thick / most * 255))) <= 1, "A slab is as thick as it is");
     }
-    // The map repeats, so it does not matter how far out the coordinates lie. Broken ones draw nothing.
+    // Texture coordinates repeat, so integer offsets have no effect. Invalid ones are ignored.
     auto far = engine::render::box(1, 1, .01f);
     const auto here = engine::render::thicknessMap(far.vertices, far.indices, .04f, 32);
     for (auto& v : far.vertices)
@@ -1277,7 +1278,7 @@ void scatterBlur() {
         }
     }
     require(reach < .035, "The blur of a shadow edge follows the glow");
-    // Every colour goes equally far in wax, whatever its scale.
+    // All channels scatter equally relative to their own distance.
     const auto wax = lobes::scatterKernel(glm::vec3(.02f)), small = lobes::scatterKernel(glm::vec3(.0002f));
     for (unsigned i = 0; i <= lobes::scatterTaps; ++i)
         require(wax[i].x == wax[i].z && near(wax[i].x, small[i].x, 1e-6) && near(wax[i].w, small[i].w * 100, 1e-6),

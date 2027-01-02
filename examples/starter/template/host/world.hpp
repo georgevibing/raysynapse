@@ -1,5 +1,5 @@
 #pragma once
-// Loading, placement and the free camera. Change these when your game needs more.
+// Loading, placement and the free camera. Change them when the game needs more.
 
 #include "game.hpp"
 
@@ -51,12 +51,14 @@ struct PackStamp {
     bool operator==(const PackStamp&) const = default;
 };
 
-// The detail that GAME_STREAM_MODELS in CMakeLists.txt leaves in a file beside a model or a level. Null when it has none.
+// Opens the streamed detail that GAME_STREAM_MODELS in CMakeLists.txt stores beside a model or level. Null when it has
+// none.
 inline std::shared_ptr<engine::render::clusters::Source> openPages([[maybe_unused]] std::filesystem::path file, [[maybe_unused]] const PackStamp& stamp) {
 #ifdef GAME_STREAM_MODELS
     file.extension() == ".level" ? file += ".pages" : file.replace_extension(".pages");
 #ifdef __EMSCRIPTEN__
-    // From the web host, not from game.data. The address changes with the model, so a browser never keeps an old one.
+    // Fetched from the web host, not from game.data. The address changes with the model, so the browser cache never
+    // serves an outdated file.
     std::string address;
     for (const char c : file.relative_path().string())
         address += c == '%' ? "%25" : c == '#' ? "%23" : c == '?' ? "%3F" : std::string(1, c);
@@ -75,14 +77,14 @@ struct Model {
     PackStamp stamp;
     engine::stage::Model model;   // The file. world.stage.spawn(model.model) adds another copy at any time.
     engine::stage::Object object; // The copy game.json placed. Move, tint, hide or remove it through world.stage.
-    float size = 1.6f;   // Metres along its longest side.
+    float size = 1.6f;   // Size of the longest side in metres.
     float scale = 1;     // Metres in the world for each unit in the file.
-    glm::vec3 at{0};     // Where game.json puts scenery. The player moves itself.
+    glm::vec3 at{0};     // Position of scenery from game.json. Unused for the player.
     float turn = 0;      // Radians around the vertical.
     glm::vec3 foot{0};   // Resting foot origin in model units, used to recover world placement.
     glm::mat4 fit{1};    // From the file's units to metres, standing on the origin.
     bool animated = false;
-    // The actions game.json gives the player, each with its clip number. The build checked them.
+    // Actions that game.json gives the player, each with its clip index, validated by the build.
     std::vector<std::pair<std::string, int>> actions;
     std::vector<engine::render::Material> authored; // Materials as the file has them.
 
@@ -116,6 +118,7 @@ struct Description {
         glm::vec4 colour{1};
         float roughness = 0, metallic = 0;
         glm::vec3 glow{0};
+        std::optional<engine::render::Wetting> wetting{};
     };
     glm::vec3 sky{.3f, .45f, .7f}, sunToward{.5f, 1, .45f}, sunLight{3.4f, 3.1f, 2.7f};
     std::vector<Placed> models;
@@ -164,6 +167,11 @@ inline Description readDescription(const std::filesystem::path& content) {
         } else if (part[0] == "material") {
             need(10, 2);
             out.finishes.push_back({part[2], part[3], unsigned(n[0]), {n[1], n[2], n[3], n[4]}, n[5], n[6], {n[7], n[8], n[9]}});
+            if (part.size() > 4) { // One digit, a value of engine::render::Wetting.
+                if (part[4].size() != 1 || part[4][0] < '0' || part[4][0] > '3')
+                    throw std::runtime_error("The scene file is damaged. Build the project again.");
+                out.finishes.back().wetting = engine::render::Wetting(part[4][0] - '0');
+            }
         } else if (part[0] == "level") {
             need(0, 1);
             out.level = part[2];
@@ -175,7 +183,7 @@ inline Description readDescription(const std::filesystem::path& content) {
     return out;
 }
 
-// A soft sky over a grey floor. It lights shadows and gives metal something to reflect.
+// Synthetic environment: a soft sky over a grey floor, for ambient light and reflections.
 inline engine::materials::Environment makeSky() {
     constexpr unsigned width = 64, height = 32;
     std::vector<glm::vec3> pixels(width * height);
@@ -188,7 +196,7 @@ inline engine::materials::Environment makeSky() {
     return engine::materials::bakeEnvironment(width, height, pixels, 32, 64);
 }
 
-// Square tiles in two tones, so movement is visible.
+// Checkerboard tiles that make movement visible.
 inline engine::render::Scene makeGround() {
     using namespace engine::render;
     constexpr int half = 10;
@@ -227,8 +235,8 @@ inline Fit fit(glm::vec3 low, glm::vec3 high) {
     return {{(low.x + high.x) / 2, low.y, (low.z + high.z) / 2}, std::max({size.x, size.y, size.z})};
 }
 
-// Everything on screen. The stage loads, places and removes models while the game runs and
-// nothing is sized ahead. See docs/stage.md in the RaySynapse repository.
+// The content of the scene. The stage loads, places and removes models while the game runs; no capacity is set in
+// advance. See docs/stage.md in the RaySynapse repository.
 struct World {
     engine::stage::Stage stage;
     std::vector<Model> models; // The player first, then the scenery.
@@ -259,13 +267,14 @@ struct World {
                 return;
             }
     }
-    // The level's point and spot lights. Unchanged lists cost a comparison.
+    // Sends the point and spot lights of the level. Unchanged lists cost a comparison.
     void light(engine::gpu::Pipeline& pipeline) const {
         pipeline.setLights(level ? level->lights() : std::span<const engine::render::lights::Light>{});
     }
     // C cycles from the player's camera through the cameras of the level and back.
     void nextView() { view = level && level->cameras() ? (view + 1) % (level->cameras() + 1) : 0; }
-    // Once a frame, after a reload or a new renderer: C picks the next camera, and the lamps go to the renderer.
+    // Call once per frame and after a reload or a new renderer. C selects the next camera, and the level lights go to
+    // the renderer.
     void update(const Input& input, engine::gpu::Pipeline& pipeline) {
         if (input.pressed(Key::c))
             nextView();
@@ -294,12 +303,12 @@ struct World {
     void place(const Model& model, glm::vec3 position, float heading) {
         (void)stage.move(model.object, placed(model, position, heading));
     }
-    // Loop the clip of an action and blend into it. Call every frame with the action you want.
-    // Only a change has an effect. Add new actions under "player.actions" in game.json.
+    // Blends into the clip of an action and loops it. Call it every frame with the current action; only a change has an
+    // effect. New actions are added under "player.actions" in game.json.
     void play(const Model& model, std::string_view action, float fadeSeconds = .2f) {
         auto* player = stage.player(model.object);
         if (!player)
-            return; // No animation in this model.
+            return; // The model has no animation.
         const int clip = model.clipOf(action);
         if (clip < 0)
             throw std::runtime_error("No action \"" + std::string(action) + "\" for " + model.name +
@@ -317,9 +326,8 @@ struct World {
     // Shared by every copy of the model.
     std::span<engine::render::Material> materials(const Model& model) { return stage.materials(model.model); }
 
-    // ./dev saved a model or game.json. With files false only values in game.json changed. New
-    // models are loaded beside the old ones first, so a file that cannot be used throws before
-    // anything changed and the game goes on with what it had.
+    // Applies a saved model or game.json. With files false only values in game.json changed. New models are loaded
+    // beside the old ones first, so an unusable file throws before anything changes.
     void reload(const std::filesystem::path& content, bool files) {
         const auto description = readDescription(content);
         if (!files && restyle(description))
@@ -406,11 +414,12 @@ struct World {
                 glm::vec3 low, high;
                 (void)stage.bounds(model.model, low, high);
                 Fit space = fit(low, high);
-                // Stand on the first frame of the resting clip. Take the largest pose, so a model that grows still fits.
+                // Place the feet by the first frame of the idle clip. Scale by the largest of eight poses of that clip,
+                // so that a model that grows in it still fits.
                 const int rest = std::max(model.clipOf("idle"), 0);
                 for (int i = 7; i >= 0 && clips; --i) {
                     if (!stage.bounds(model.model, rest, stage.duration(model.model, rest) * i / 8, low, high))
-                        throw std::runtime_error("The animation of " + model.name + " cannot be played");
+                        throw std::runtime_error("The idle clip of " + model.name + " does not fit its skeleton. Export the model again.");
                     const auto now = fit(low, high);
                     space = {now.foot, i == 7 ? now.size : std::max(space.size, now.size)};
                 }
@@ -439,7 +448,7 @@ struct World {
             if (d.models[i].name != models[i].name || d.models[i].size != models[i].size || d.models[i].actions != models[i].actions)
                 return false;
         sky = d.sky, sunToward = d.sunToward, sunLight = d.sunLight, text = d.text;
-        if (level && level->sun()) // The level's first directional light, in lux.
+        if (level && level->sun()) // First directional light of the level, in lux.
             sunToward = level->sun()->toward, sunLight = level->sun()->light;
         for (std::size_t i = 0; i < models.size(); ++i)
             models[i].at = d.models[i].at, models[i].turn = d.models[i].turn;
@@ -449,7 +458,7 @@ struct World {
                 auto& material = materials[m];
                 const auto& from = model.authored[m];
                 material.base = from.base, material.roughness = from.roughness, material.metallic = from.metallic,
-                material.emissive = from.emissive;
+                material.emissive = from.emissive, material.wetting = from.wetting;
                 for (const auto& finish : d.finishes) {
                     if (finish.model != model.name || finish.name != material.name)
                         continue;
@@ -461,6 +470,8 @@ struct World {
                         material.metallic = finish.metallic;
                     if (finish.mask & 8)
                         material.emissive = finish.glow;
+                    if (finish.wetting)
+                        material.wetting = *finish.wetting;
                 }
             }
         }
@@ -468,8 +479,8 @@ struct World {
     }
 };
 
-// A saved shader is compiled into the renderer, so the renderer starts again on the same
-// stage. One window holds one renderer, so the old one goes first.
+// A saved shader is compiled into the renderer, so the renderer is recreated for the same stage. A window supports one
+// renderer at a time, so the old one is destroyed first.
 template <class MakeQuality>
 void restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config,
                      MakeQuality&& quality) {
@@ -477,11 +488,12 @@ void restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& wo
     try {
         pipeline = std::make_unique<engine::gpu::Pipeline>(world.stage.scene(), config, quality());
     } catch (const std::exception& error) {
-        throw Lost(error.what()); // Nothing left to draw with. The game closes with this message.
+        throw Lost(error.what()); // No renderer is left. The game closes with this message.
     }
 }
 
-// Backtick flies from the current view and back. WASD moves, Q and E change height, dragging looks.
+// Free flight. Backtick toggles it from the current view, WASD moves, Q and E change the height and dragging looks
+// around.
 class FreeFlight {
     bool on = false;
     glm::vec3 eye{0};

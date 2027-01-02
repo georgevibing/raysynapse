@@ -8,24 +8,24 @@
 #include <utility>
 #include <vector>
 
-// What the graphics card may read until a submission is over. Each view counts its frames in flight for itself, so two of
-// them can have the same number at once. The number of a submission says when it is over, and `finished` below asks that.
+// Resources that submitted work may still read. Each view counts its own frames in flight, so two views can have the same
+// frame index at once. Completion is tracked by submission serial, which `finished` below checks.
 namespace engine::gpu::rhi {
 
 template<class Thing>
 class Pending {
   public:
-    // Before anything of a frame. If the one before was given up, whatever went out of it is over with `latest`.
+    // Call at the start of a frame. What an abandoned frame retired is done with submission `latest`.
     void begin(std::uint64_t latest) { settle(latest), recording = false; }
-    // The list of that frame opens.
+    // Call when the command list of the frame opens.
     void open() { recording = true; }
-    // After it was sent.
+    // Call after the frame is submitted.
     void submitted(std::uint64_t serial) { settle(serial), recording = false; }
-    // Something goes away. A frame that is being recorded may have used it. Without one it goes with what was sent up to `latest`.
+    // Retires a resource. A frame that is being recorded may use it. Without one it is done with submission `latest`.
     void retire(Thing&& thing, std::uint64_t latest) { all.push_back({std::move(thing), latest, recording}); }
-    // The frame that is being recorded uses this.
+    // Registers a resource that the frame being recorded uses.
     Thing& use(Thing&& thing) { return all.emplace_back(Entry{std::move(thing), 0, true}).thing; }
-    // The smallest that nothing uses any more, for that frame. `size` is zero for one that does not suit.
+    // The smallest free resource, or null, for the frame being recorded. `size` returns zero for an unsuitable one.
     [[nodiscard]] Thing* again(auto&& finished, auto&& size) {
         Entry* best = nullptr;
         for (auto& each : all)
@@ -39,7 +39,7 @@ class Pending {
     void free(auto&& finished) {
         free(finished, [](const Thing&, std::uint64_t) { return true; });
     }
-    // Only what `spare` names, by the thing and its last submission.
+    // Releases only what `spare` selects, given the resource and its last submission.
     void free(auto&& finished, auto&& spare) {
         std::erase_if(all, [&](const Entry& each) { return !each.recorded && finished(each.serial) && spare(each.thing, each.serial); });
     }
@@ -52,8 +52,8 @@ class Pending {
   private:
     struct Entry {
         Thing thing;
-        std::uint64_t serial; // Of the last submission that can use it.
-        bool recorded;        // By a frame that is not sent yet.
+        std::uint64_t serial; // Last submission that can use it.
+        bool recorded;        // Used by a frame that is not submitted yet.
     };
     void settle(std::uint64_t serial) {
         for (auto& each : all)
@@ -61,28 +61,28 @@ class Pending {
                 each.serial = serial;
     }
     std::vector<Entry> all;
-    bool recording = true; // The first frame may have begun before this was made.
+    bool recording = true; // The first frame can begin before this object exists.
 };
 
-// Memory that the processor fills and one submission reads. The first frames find out how much that is. A crowd that arrives
-// needs far more than the frames after it, so what no frame took for a while goes back. A large part goes sooner. Vulkan
-// limits what frames in flight add, and one that nothing needs makes each of them wait until then.
+// Upload memory that the CPU fills and one submission reads. Loading needs far more of it than steady frames, so a part is
+// released after a number of submissions without use. Large parts are released sooner, because Vulkan limits the memory
+// that frames in flight add and waits for them above that limit.
 template<class Memory>
 class Staging {
   public:
     static constexpr std::uint64_t REST = 300;          // Submissions.
-    static constexpr std::uint64_t LARGE = 16ull << 20; // Bytes. Above this a part stays for fewer of them.
-    // A world that streams takes the same few parts in turn, one more than there are frames in flight. With three of them, a
-    // window and 16 render targets that is every 4 * 17 submissions, with one submission a view. One with DLSS or AMD's
-    // upscaler sends three, so there it holds for five views.
+    static constexpr std::uint64_t LARGE = 16ull << 20; // Bytes. Larger parts are kept for LARGE_REST only.
+    // Submissions. Streaming cycles through one part more than there are frames in flight. With three of them, a window and
+    // 16 render targets that is 4 * 17 submissions, at one submission per view. A view with DLSS or FSR takes three, which
+    // leaves room for five views.
     static constexpr std::uint64_t LARGE_REST = 68;
     void begin(std::uint64_t latest, auto&& finished) {
         parts.begin(latest);
         parts.free(finished, [&](const Part& part, std::uint64_t serial) { return serial + (part.bytes > LARGE ? LARGE_REST : REST) < latest; });
     }
     void submitted(std::uint64_t serial) { parts.submitted(serial); }
-    // At least this many bytes. `make` returns new memory of a size. A large part serves large loads alone, because a few
-    // bytes in every frame would keep it for good.
+    // At least this many bytes. `make` allocates memory of a size. Large parts serve large requests only, because small
+    // requests in every frame would keep them alive.
     [[nodiscard]] Memory& take(std::uint64_t bytes, auto&& finished, auto&& make) {
         const auto suits = [&](const Part& each) { return each.bytes >= bytes && (each.bytes <= LARGE || bytes > LARGE); };
         if (auto* part = parts.again(finished, [&](const Part& each) { return suits(each) ? each.bytes : 0; }))
@@ -92,7 +92,7 @@ class Staging {
         return parts.use({make(room), room}).memory;
     }
 
-    // What frames in flight add to the memory of a single one.
+    // Bytes beyond the largest part, which is what frames in flight add.
     [[nodiscard]] std::uint64_t extra() const noexcept {
         std::uint64_t sum = 0, most = 0;
         parts.each([&](const Part& each) { sum += each.bytes, most = std::max(most, each.bytes); });

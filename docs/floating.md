@@ -72,21 +72,22 @@ world.update(seconds, [&](float tick) {
 
 ## Cost
 
-About 0.1 ms a step for 1,000 things that float, and 0.2 ms with waves. In a browser it is 0.2 and 0.3 ms, and 6 kB more to download. Your function for the waves runs five times for each thing in each step, so keep it short. What sleeps on calm water costs almost nothing.
+About 0.1 ms a step for 1,000 things that float, and 0.2 ms with waves. In a browser it is 0.2 and 0.3 ms, and 6 kB more to download. Your function for the waves runs five times in a step for each thing that is awake and once for one that sleeps, so keep it short. What sleeps on calm water costs almost nothing.
 
 ## Limits
 
 - **Water moves things, things do not move water.** A ship makes no waves.
 - **Water is a box.** Use several for a river with a bend. They may overlap only where one ends, because both carry.
 - **A body floats as if it were solid.** A boat with room inside floats by the `mass` that you give it. Water does not run in.
+- **A light thing gives way slowly to the side** when another body or a joint pushes it, the more so the longer the step. `push` and `force` act in full.
+- **Capsules and cylinders float like boxes** when a shape has several parts, so their corners resist a roll. On their own they roll freely.
 - **Waves are flat below one body.** A ship much longer than a wave rides on the average.
-- **Waves up to 50 metres** above the surface.
 - **The same run on every platform** needs a wave function that gives the same numbers there. `std::sin` does not. A curve of plain sums and products does.
 
 ## When it fails
 
 - **It sinks.** Its mass is above 1,000 kg for each cubic metre. Give it a lighter material or a `mass`.
-- **It floats too high or shakes.** It weighs almost nothing. Give it more `mass`.
+- **It floats too high.** It weighs too little. Give it more `mass`.
 - **A ship turns over.** Its weight is too high. Lower it with `balanced`.
 - **It floats beside the waves you draw.** Use `sea.seconds()` for the picture, not a clock of your own.
 - **WaterSettings::minimum is not below its maximum.** Swap the corners.

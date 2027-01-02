@@ -1,6 +1,6 @@
 #pragma once
-// The device side of render::OpenSky: what Pipeline reports and the constants both devices upload. GPU-free, so the
-// portable tests check them. See docs/open-sky.md.
+// Device side of render::OpenSky: the state that Pipeline reports and the constants that every backend uploads.
+// GPU-free, so the portable tests check them. See docs/open-sky.md.
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include <algorithm>
@@ -10,21 +10,21 @@
 #include <vector>
 
 namespace engine::gpu {
-// What Effects::openSky drew in the last view.
+// State of Effects::openSky in the last view.
 struct OpenSkyState {
-    render::SkyTier asked = render::SkyTier::off, tier = render::SkyTier::off; // `tier` is what ran.
-    std::string reason;        // Why it is not what was asked. Empty when it is.
-    render::SkyLight light{};  // What Lighting::direction and radiance were set to.
-    float lightAge = 0;        // Frames since the light from the sky was last complete.
+    render::SkyTier asked = render::SkyTier::off, tier = render::SkyTier::off; // Requested tier, and the tier that ran.
+    std::string reason;        // Why `tier` differs from `asked`. Empty when it does not.
+    render::SkyLight light{};  // The values used for Lighting::direction and radiance.
+    float lightAge = 0;        // Frames since the sky light was last complete.
     std::uint64_t bytes = 0;   // Graphics memory of the sky.
-    bool cloudsComing = false; // Clouds are wanted, and what draws them is still being made.
+    bool cloudsComing = false; // Clouds are requested, and their resources are not complete yet.
 };
 
 namespace detail {
 namespace sky = render::detail;
-inline constexpr double skyHour = 3600; // The clock of the shaders starts again after so many seconds.
-inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
-inline constexpr unsigned skyAgainParts = 32; // One for each height in the table of repeated scattering.
+inline constexpr double skyHour = 3600; // Period in seconds of the shader clock.
+inline constexpr float skyFarKm = 200; // Minimum range in kilometres of the aerial perspective.
+inline constexpr unsigned skyAgainParts = 32; // One for each height in the multiple scattering table.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
 struct SkyFrame {
     glm::vec4 eye;                                                       // Metres. w: kilometres above the sea.
@@ -36,24 +36,24 @@ struct SkyFrame {
     glm::vec4 clock;                                                     // Seconds, step, frame, exposure.
     glm::vec4 sun, sunLight, moon, moonLight;
     glm::vec4 molecules, haze, hazeLoss, ozone, ground, shell;
-    std::array<glm::vec4, 3> stars;  // w: a star of magnitude 0, the glow of the night, the milky way.
+    std::array<glm::vec4, 3> stars;  // w: illuminance of a star of magnitude 0, night glow, milky way.
     glm::vec4 droplets, layers;      // See open-sky.slang.
-    std::array<glm::vec4, 3> colour; // Rows from the three wavelengths to the colours of the scene.
-    glm::vec4 work;                  // Strip of the milky way, first part of repeated scattering, how many of them.
-    // render::SkyLook. All colours in here are scales for light at the three wavelengths.
-    std::array<glm::vec4, 3> own;    // As colour, for what keeps its colour at night. w of the first: 1 if they differ.
+    std::array<glm::vec4, 3> colour; // Rows from the three wavelengths to scene colour.
+    glm::vec4 work;                  // Strip of the milky way, first part of multiple scattering, number of parts.
+    // render::SkyLook. All colours here are scales for light at the three wavelengths.
+    std::array<glm::vec4, 3> own;    // As `colour`, without night desaturation. w of the first: 1 if they differ.
     glm::vec4 airTint;               // Less 1. w: 1 / airReach.
     glm::vec4 glow;                  // horizonGlow less 1, twinkle.
     glm::vec4 cloudColor;            // w: cloudContrast.
     glm::vec4 cloudShade;            // w: silver.
-    glm::vec4 optics;                // halo, rainbow, how much of the faintest stars the picture of the sky holds.
+    glm::vec4 optics;                // halo, rainbow, fraction of the faintest stars that are part of the sky image.
     glm::vec4 starLook;              // faintStars, starSize, starColor, starGlow.
     glm::vec4 galaxyLook;            // w: galaxyContrast.
     glm::vec4 nightLook;             // nebulae, aureole, sunEdge, OpenSky::shootingStars.
 };
 static_assert(sizeof(SkyFrame) == 656);
 
-// The part that follows from the sky alone, for an eye at a height in kilometres above the sea.
+// The part that depends on the sky alone, for an eye at a height in kilometres above the sea.
 inline SkyFrame skyFrame(const render::OpenSky& s, double h = 0) {
     SkyFrame f{};
     const auto& a = s.air;
@@ -85,12 +85,13 @@ inline SkyFrame skyFrame(const render::OpenSky& s, double h = 0) {
     f.starLook = {look.faintStars, look.starSize, look.starColor, look.starGlow};
     f.galaxyLook = {glm::vec3(sky::tintWaves(look.galaxyColor)), look.galaxyContrast};
     f.nightLook = {look.nebulae, look.aureole, look.sunEdge, s.shootingStars};
-    // Rows of the turn from the scene to the stars, whose z is the pole.
+    // Rows of the rotation from the scene to the stars. z is the pole.
     const glm::vec3 pole = glm::normalize(s.pole);
     const glm::vec3 west = glm::normalize(glm::cross(std::abs(pole.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, -1), pole));
-    const glm::vec3 south = glm::cross(pole, west); // Where the equator of the stars crosses the meridian.
+    const glm::vec3 south = glm::cross(pole, west); // Where the celestial equator crosses the meridian.
     const float c = std::cos(s.starTurn), n = std::sin(s.starTurn);
-    // Nobody sees them while the sun is up, except from high above. Nothing of the night is drawn then.
+    // Stars are invisible in daylight, except from high altitude. Otherwise nothing of the night sky is
+    // drawn.
     const float dark = sun.y < -.035f ? s.sunlight : 0.f, faint = dark * s.stars;
     f.stars[0] = {south * c + west * n, float(sky::starShare) * faint};
     f.stars[1] = {south * n - west * c, float(sky::glowShare) * dark * (1 + (look.nightLight - 1) * float(rows.night))};
@@ -100,7 +101,7 @@ inline SkyFrame skyFrame(const render::OpenSky& s, double h = 0) {
 inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view, const FogBasis* previous, glm::uvec2 screen,
                     glm::vec2 jitter, glm::vec2 lastJitter, float step, std::uint64_t frame, float exposure) {
     f.eye = {view.eye, float(sky::skyHeight(s.air, view.eye.y))};
-    // From high above the horizon is farther away.
+    // The distance to the horizon grows with altitude.
     f.shell.z = std::max(skyFarKm, float(1.1 * std::sqrt(double(f.eye.w) * (2. * f.ground.w + f.eye.w))));
     f.forward = {view.forward, view.orthographic ? 1.f : 0.f};
     f.right = {view.right, 0};
@@ -112,27 +113,29 @@ inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view,
     f.previousRight = {p.right, 0};
     f.previousUp = {p.up, 0};
     f.screen = {float(screen.x), float(screen.y), 1.f / float(screen.x), 1.f / float(screen.y)};
-    // A cell of the faintest stars needs some pixels, from 2.4 across for none of them to 3.15 for all.
+    // The faintest stars fade in with the size of their grid cells on screen: none at 2.4 pixels
+    // across, all at 3.15.
     const float cell = 1.5708f / 264, pixel = 4 * glm::length(view.right) * glm::length(view.up) * f.screen.z * f.screen.w;
-    // A parallel view has none, for all its pixels look the same way.
+    // None in an orthographic view, whose pixels all have the same direction.
     f.optics.z *= view.orthographic ? 0.f : std::clamp((cell * cell / std::max(pixel, 1e-12f) - 5.8f) / 4.1f, 0.f, 1.f);
     f.jitter = {jitter, lastJitter};
     f.clock = {float(s.time - std::floor(s.time / skyHour) * skyHour), step, float(frame % 65536), exposure};
 }
-// The picture of the milky way, 4 bytes each. A dark cloud needs a tenth of a degree to have an edge.
+// Size of the milky way image, 4 bytes a texel. The edges of dark clouds need about 0.1 degree a
+// texel.
 inline glm::uvec2 skyGalaxySize(render::SkyTier tier) {
     return tier <= render::SkyTier::low ? glm::uvec2(2048, 256) : tier == render::SkyTier::medium ? glm::uvec2(3072, 384) : glm::uvec2(4096, 512);
 }
-inline constexpr unsigned skyGalaxyStrip = 32; // Rows that one dispatch of 4 groups down works out.
-// How many stars to draw one by one, the brightest first. Nine thousand is what an eye sees around the whole earth. The
-// many fainter ones are a part of the sky, see starCarpet. A shooting star comes before them.
+inline constexpr unsigned skyGalaxyStrip = 32; // Rows that one dispatch of 4 groups down covers.
+// Number of stars drawn individually, brightest first. About 9000 are visible to the naked eye over the whole sphere.
+// Fainter ones are part of the sky image, see starCarpet. A shooting star precedes them.
 inline unsigned skyStarCount(const SkyFrame& f, render::SkyTier tier) {
     if (f.stars[0].w <= 0 || f.forward.w > 0)
         return 0;
     const unsigned most = tier <= render::SkyTier::medium ? 12000u : 30000u;
-    return (f.nightLook.w > 0 ? 1u : 0u) + (f.starLook.x > 0 ? most : 700u); // Without faint ones the others are black.
+    return (f.nightLook.w > 0 ? 1u : 0u) + (f.starLook.x > 0 ? most : 700u); // With faintStars at 0 the others are black.
 }
-// Whether the tables that belong to the air alone have to be worked out again.
+// Whether the tables that depend on the air alone are still valid.
 inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
     return a.molecules == b.molecules && a.haze == b.haze && a.hazeLoss == b.hazeLoss && a.ozone == b.ozone && a.ground == b.ground &&
            glm::vec2(a.shell) == glm::vec2(b.shell) && a.droplets == b.droplets && a.layers == b.layers;
@@ -148,10 +151,10 @@ inline AirFarFrame airFarFrame(const AirTable& table) { return {table.at[std::si
 
 // Sizes of the tables, as the shaders have them.
 inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 192}, skyViewSize{256, 144};
-inline constexpr glm::uvec3 skyAgainGroups{32, 32, 1}; // One for each place in the first block of that table.
-inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the whole sky and its levels, down to 4.
-// Texels along the side of a tile of the environment atlas. An odd number, so that the middle of a texel lies on the folds of
-// the octahedron. Between two texels a mirror shows a fold as a line toward each of the four main directions.
+inline constexpr glm::uvec3 skyAgainGroups{32, 32, 1}; // One for each texel in the first block of that table.
+inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the cube of the whole sky, and its levels down to 4.
+// Texels along the side of a tile of the environment atlas. Odd, so that texel centres lie on the folds of the
+// octahedral map. Otherwise reflections show the folds as lines along the four main directions.
 inline constexpr unsigned skyTile = 129;
 static_assert(skyTile % 2 == 1);
 // Constants of open-sky-light.slang.
@@ -161,7 +164,7 @@ struct SkyLightStep {
 };
 static_assert(sizeof(SkyLightStep) == 176);
 
-// How bright the sky straight above is, only to compare two moments: light scattered once on the way down.
+// Approximate zenith luminance from single scattering, only for comparing two moments.
 inline double skyGlow(const render::OpenSky& s, double h) {
     const auto& a = s.air;
     const auto ball = sky::skyBall(a);
@@ -183,27 +186,27 @@ inline double skyGlow(const render::OpenSky& s, double h) {
     return std::max(1e-30, glm::dot(sum, glm::dvec3(.3548, .5837, .0616)));
 }
 
-// Whether both make the same colours and the same glow of light that has not changed.
+// Whether both give the same colours and the same glow for unchanged light.
 inline bool sameLook(const SkyFrame& a, const SkyFrame& b) {
-    const bool dark = a.stars[0].w > 0 || a.stars[1].w > 0 || a.stars[2].w > 0; // Else their place and their look change nothing.
+    const bool dark = a.stars[0].w > 0 || a.stars[1].w > 0 || a.stars[2].w > 0; // Otherwise the stars have no effect.
     return a.colour == b.colour && a.own == b.own && a.glow == b.glow && a.stars[1].w == b.stars[1].w && a.nightLook.y == b.nightLook.y &&
            (!dark || (a.stars == b.stars && a.starLook == b.starLook && a.galaxyLook == b.galaxyLook && a.nightLook.x == b.nightLook.x));
 }
 
-// What the light of the sky depends on.
+// Inputs of the sky light.
 struct SkyKey {
-    SkyFrame light{}; // Without the camera.
-    float height = 0; // Of the view that the light belongs to, in kilometres.
+    SkyFrame light{}; // Camera fields excluded.
+    float height = 0; // Camera height of the view that the light belongs to, in kilometres.
     double glow = 0;
-    bool clouds = false; // They change all the time.
-    unsigned rows = 0;   // Of the milky way that are drawn.
-    bool settled = true; // Repeated scattering is worked out to the end.
-    // A few metres up or down change nothing that shows.
+    bool clouds = false; // Clouds change in every frame.
+    unsigned rows = 0;   // Rows of the milky way that are complete.
+    bool settled = true; // The multiple scattering table has converged.
+    // Small changes of height are not visible.
     [[nodiscard]] bool same(const SkyKey& o) const {
         return !clouds && !o.clouds && rows == o.rows && settled == o.settled && sameAir(light, o.light) && sameLook(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
                light.moonLight == o.light.moonLight && std::abs(height - o.height) <= .02f * o.height + .005f;
     }
-    // Too much for one frame to be the day going on.
+    // Whether the change exceeds the continuous motion of a day in one frame.
     [[nodiscard]] bool jumps(const SkyKey& o) const {
         const double ratio = glow / std::max(1e-30, o.glow);
         const bool night = std::max(glow, o.glow) < 1e-9 * double(light.sunLight.y);
@@ -215,20 +218,20 @@ inline SkyKey skyKey(const render::OpenSky& s, float y) {
     return {skyFrame(s, h), float(h), skyGlow(s, h), s.clouds.any() || s.highClouds.any()};
 }
 
-// One frame of work on the light of the sky. Three atlases take turns: surfaces see a blend of the older and the
-// newer one while the next is worked out a few tiles at a time. Each holds light times the exposure it was made at,
-// which keeps a night exact in half floats.
+// One frame of the sky light update. Three atlases rotate: surfaces use a blend of the older and the newer one
+// while the next is computed a few tiles at a time. Each stores light times the exposure at its creation, which
+// keeps night values in the range of half floats.
 inline constexpr unsigned skySlices = 10, skyTiles = 11;
 struct SkyShine {
-    bool whole = false;              // Work out the cube of the whole sky and the lobes of `next`.
+    bool whole = false;              // Render the cube of the whole sky and the lobes of `next`.
     unsigned first = 0, count = 0;   // Tiles of `next`.
     bool blend = false;              // Write the atlas and lobes that surfaces read.
     unsigned next = 0, older = 0, newer = 0;
     float olderShare = 0, newerShare = 1;
-    float scale = 1;                 // What surfaces read is light times this.
+    float scale = 1;                 // Surfaces read light times this.
 };
-// One block of constants for each tile, then one for everything else. `stored`: what surfaces read is light times
-// this. `dim` is Effects::environmentScale, `ambient` other light from everywhere and `fog` Fog::ambientScale.
+// One block of constants for each tile, then one for everything else. `stored`: surfaces read light times this.
+// `dim` is Effects::environmentScale, `ambient` the other ambient light and `fog` Fog::ambientScale.
 inline std::array<SkyLightStep, skyTiles + 1> skyLightSteps(const SkyShine& s, unsigned side, float stored, float dim, glm::vec3 ambient,
                                                             float fog) {
     std::array<SkyLightStep, skyTiles + 1> steps{};
@@ -246,7 +249,7 @@ class SkyPace {
         gain = std::clamp(gain, 1e-12f, 1e12f);
         SkyShine out;
         if (!valid || (cut && !key.same(last)) || key.jumps(last)) {
-            // All at once. What was there says nothing about this sky.
+            // Update everything at once. The previous atlases belong to a different sky.
             out.next = next;
             made[next] = {gain, key.glow};
             older = newer = next;
@@ -268,7 +271,7 @@ class SkyPace {
             const float drift = gain / made[newer].gain;
             working = !key.same(now) || drift > 64 || drift < 1 / 64.f;
             if (!working && older == newer) {
-                // Nothing to do, but for an exposure that has moved far away from the one of the atlas.
+                // Idle, except when the exposure has moved far from the one of the atlas.
                 out.next = next;
                 age = 0;
                 const bool away = gain > 8 * scale || scale > 8 * gain;
@@ -287,7 +290,7 @@ class SkyPace {
                 out.whole = true;
                 made[next] = {gain, key.glow};
             } else {
-                // The first tile takes a single look at the cube. Then two, and one for each frame after that.
+                // The first step renders the cube alone. Two steps of two tiles follow, then one tile a step.
                 constexpr std::array<unsigned, skySlices + 1> begins{0, 0, 2, 4, 5, 6, 7, 8, 9, 10, 11};
                 out.first = begins[slice];
                 out.count = begins[slice + 1] - out.first;
@@ -309,7 +312,8 @@ class SkyPace {
         }
         return out;
     }
-    // For a view that renews nothing: what the last step() gave to surfaces, haze and smoke.
+    // For a view that does not update the light: the result of the last step() for surfaces, haze
+    // and smoke.
     [[nodiscard]] SkyShine rest() const { return kept; }
     [[nodiscard]] bool begun() const { return valid; }
     [[nodiscard]] unsigned frames() const { return age; }
@@ -323,7 +327,7 @@ class SkyPace {
     void finish(SkyShine& out, const SkyKey& key, float t) {
         out.blend = true;
         out.older = older, out.newer = newer, out.scale = scale;
-        // An atlas is a little older than the sun. It follows how bright the sky is by now.
+        // Compensates the age of an atlas by the change of sky brightness since its creation.
         const auto share = [&](unsigned i) {
             return scale / made[i].gain * float(std::clamp(key.glow / std::max(1e-30, made[i].glow), .25, 4.));
         };
@@ -339,12 +343,12 @@ class SkyPace {
     bool valid = false, working = false;
 };
 
-// The views of a pipeline share the pictures and maps of the sky, whose sizes follow from the tier. So all of them have one:
-// that of the window, or of a target while no window draws. A frame that has recorded a view keeps it to the end, because
-// those commands still read what is there.
+// All views of a pipeline share the images and maps of the sky, whose sizes depend on the tier. So all of them use one
+// tier: that of the window, or of a target while no window draws. It does not change within a frame that has recorded a
+// view, whose commands still read these resources.
 class SkyTiers {
   public:
-    // slot: 0 for the window and 1 more than its number for a target. recorded: a view of this frame is.
+    // slot: 0 for the window, 1 + i for target i. recorded: a view of this frame has been recorded.
     render::SkyTier choose(unsigned slot, render::SkyTier asked, bool recorded) {
         if (asked == render::SkyTier::off)
             return asked;
@@ -362,25 +366,26 @@ class SkyTiers {
     unsigned owner = 0, idle = 65; // Views since the owner drew.
 };
 
-// What a pipeline remembers of the sky from frame to frame, the same on both backends.
+// Per-pipeline state of the sky between frames, the same on every backend.
 class SkyTrack {
   public:
     struct Step {
         SkyFrame frame{};
-        bool air = false;    // Work out how much light the air lets through.
-        unsigned turns = 0;  // How often to work out repeated scattering, each from the last result. See work.yz.
-        // Strips of the milky way to draw, first and count, and the size of its picture, which may be new. All of them in
-        // a first frame, else one in each.
+        bool air = false;    // Compute the transmittance table.
+        unsigned turns = 0;  // Iterations of multiple scattering, each from the last result. See work.yz.
+        // Strips of the milky way to draw, first and count, and the size of its image, which can change. All of them in
+        // a first frame, otherwise one in each.
         unsigned strip = 0, strips = 0;
         glm::uvec2 galaxy{0};
-        bool drives = false; // This view renews the light.
+        bool drives = false; // This view updates the light.
         SkyShine shine{};
     };
     explicit SkyTrack(unsigned slots = 1) : views(slots) {}
-    // The light belongs to the window. A target lights the scene only while no window draws, or before the first one does: a game
-    // may draw a portrait once and for all before anything else.
+    // The light belongs to the window. A target updates it only while no window draws, or before the first one does,
+    // because a game may draw a static target before any window frame.
     [[nodiscard]] bool drives(unsigned slot) const { return slot == 0 || slot == owner || !pace.begun() || idle > 4 * views.size(); }
-    // `cloudy`: the picture has clouds that the game took away. The light follows until the last one is gone.
+    // `cloudy`: the view still shows clouds that the host has removed. The light is updated until they are
+    // gone.
     Step step(unsigned slot, const render::OpenSky& s, const render::Perspective& camera, glm::uvec2 screen, glm::vec2 jitter, float gain,
               bool cut, bool cloudy = false) {
         Step out;
@@ -391,8 +396,8 @@ class SkyTrack {
         out.frame = key.light;
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air) {
-            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh:
-            // three turns at once come within a few percent, and the parts of the next frames do the rest.
+            // Weather changes the air gradually, and the table follows it a part at a time. Different air restarts it:
+            // three iterations at once are accurate to a few percent, and the parts of the next frames converge.
             const auto alike = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
             const bool jump = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
                               !alike(out.frame.haze.w, air.haze.w);
@@ -424,7 +429,7 @@ class SkyTrack {
         out.drives = drives(slot);
         if (out.drives) {
             owner = slot, idle = 0;
-            // The first light comes from a table that is a few percent off. A sky that stands still would keep it for good.
+            // The first light uses a table with a few percent of error. Without this a static sky would keep it.
             key.settled = owed == 0;
             out.shine = pace.step(key, gain, cut);
         } else {
@@ -435,7 +440,7 @@ class SkyTrack {
         return out;
     }
     void release(unsigned slot) { views.at(slot) = {}; }
-    // The programs or textures are new, or the sky was off.
+    // For new programs or textures, or after the sky was off.
     void forget() {
         tables = false;
         owed = drawn = 0, galaxy = {};
@@ -458,7 +463,7 @@ class SkyTrack {
     SkyFrame air{};
     std::size_t idle = 0;
     unsigned owner = 0;
-    unsigned owed = 0, part = 0, drawn = 0; // Turns that are still to come, the part in turn, strips of the milky way that are done.
+    unsigned owed = 0, part = 0, drawn = 0; // Remaining iterations, the current part, completed strips of the milky way.
     glm::uvec2 galaxy{0};                   // Texels of its picture.
     bool tables = false;
 };

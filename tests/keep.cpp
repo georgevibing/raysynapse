@@ -1,4 +1,4 @@
-// What a new game keeps on the player's computer, on Windows: settings, where saves go, and the small picture.
+// Tests host/keep.hpp of the starter on Windows: the settings, the folder of saved games and the thumbnail.
 #include <cstdio>
 #include <string>
 #define GAME_TITLE "Kept: \"a test\"?"
@@ -15,7 +15,7 @@ int main() {
         if (!good)
             std::fprintf(stderr, "FAILED: %s\n", what), ++failures;
     };
-    // A scripted run keeps nothing.
+    // A scripted run writes nothing to disk.
     host::quiet = true;
     host::settings().set("volume", .5f);
     check(host::settings().write() && host::settings().get("volume", 1.f) == .5f, "a scripted run has settings");
@@ -24,7 +24,7 @@ int main() {
     check(host::saveOptions().memory && host::picture().pixels.empty(), "it saves nowhere and has no picture");
     host::detail::chosen.reset();
     host::quiet = false;
-    // The player's folder.
+    // A normal run stores its settings in the folder of the player.
     host::settings().set("volume", .25f);
     check(host::settings().write(), "the settings are written");
     host::detail::chosen.reset();
@@ -39,7 +39,7 @@ int main() {
         std::filesystem::remove(folder / file, error);
     std::filesystem::remove(folder, error); // Only when it is empty.
 
-    // A window with a red left and a blue right half. The picture is wider, so it loses the top and the bottom.
+    // A window with a red left and a blue right half. The thumbnail is wider, so the top and the bottom are cropped.
     WNDCLASSW type{};
     type.hInstance = GetModuleHandleW(nullptr), type.lpszClassName = L"KeepTest";
     type.lpfnWndProc = [](HWND window, UINT message, WPARAM w, LPARAM l) -> LRESULT {
@@ -66,7 +66,7 @@ int main() {
         DispatchMessageW(&message);
     host::detail::window = window;
     auto picture = host::picture(32, 18);
-    // Windows shows a new window a few frames later, and until then its picture is black.
+    // Windows presents a new window after a few frames, and a capture before that is black.
     for (int i = 0; i < 100 && picture.pixels.size() > 2 && !picture.pixels[0]; ++i)
         Sleep(20), picture = host::picture(32, 18);
     check(picture.width == 32 && picture.height == 18 && picture.pixels.size() == 32 * 18 * 4, "a small picture");
@@ -78,6 +78,6 @@ int main() {
     }
     DestroyWindow(window);
     if (!failures)
-        std::puts("Kept things passed");
+        std::puts("Settings, saves and thumbnail passed");
     return failures;
 }

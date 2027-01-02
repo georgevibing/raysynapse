@@ -7,7 +7,7 @@
 #include <string>
 
 namespace engine::sound {
-// Every playing sound that has a place: its file, how loud it is and how far away, or why nobody hears it.
+// Draws every voice with a position: its file, level and distance, or why it is silent.
 inline void drawVoices(render::DebugDraw& draws, const Mixer& mixer, const render::DebugStyle& style = {.depth = render::DebugDepth::always}) {
     for (const auto& voice : mixer.voices()) {
         if (!voice.at)

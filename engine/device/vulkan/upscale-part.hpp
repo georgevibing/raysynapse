@@ -9,31 +9,32 @@
 #include <type_traits>
 
 namespace engine::gpu::vk {
-// Into which formats FSR 3.1 can store on this device, or none, and what a device allows one of its programs.
+// The FSR 3.1 format tier that this device supports, or none, and the device limits for its shaders.
 [[nodiscard]] UpscaleFormatTier upscaleTier(const Context&) noexcept;
 [[nodiscard]] upscaling::Limits upscaleLimits(const Context&) noexcept;
 
 struct UpscaleFrame {
-    bool fsr{}; // Otherwise the spatial filter.
+    bool fsr{}; // False selects the spatial filter.
     upscaling::Extent render{};
     unsigned phase{};
     glm::vec2 clipPlanes{};
 };
 
-// The pass of blended surfaces that also mark what they cover, in a third image. All of its images keep what they have.
+// Render pass for blended surfaces that also write the upscaler mask as the third colour attachment. Loads all
+// attachments.
 [[nodiscard]] Pass maskPass(Context&);
 
-// What Vulkan adds to passes/upscale-view.hpp: the framebuffers of one camera. The queue is idle whenever a view changes, so
-// nothing of an earlier size is left.
+// Vulkan parts of passes/upscale-view.hpp: the framebuffers of one camera. The queue is idle whenever a view changes, so
+// no resource of a previous size is in use.
 struct UpscaleLoans {
     using Commands = VkCommandBuffer;
     using Lent = EffectContext::Lent;
     using Picture = passes::upscale::Picture;
-    static constexpr bool overlaps = false; // The next size is there at once.
+    static constexpr bool overlaps = false; // A new size takes effect immediately.
     struct Camera {
         const Image &color, &motion, &depth;
-        const Image& shown; // Without an output pass the view ends in this one.
-        VkImageLayout rest; // Of that image.
+        const Image& shown; // Final target without an output pass.
+        VkImageLayout rest; // Resting layout of `shown`.
     };
 
     UpscaleLoans(Context& owner, EffectContext& shared, const Camera& camera, VkRenderPass marking, PassTimer& timer)
@@ -47,7 +48,7 @@ struct UpscaleLoans {
         const bool stores = use.access == graph::Access::storageWrite;
         return {effects->source(image), stores, stores ? image.image : VK_NULL_HANDLE};
     }
-    // Over what is there. begin() clears the mask through its own pass.
+    // Loads the content. begin() clears the mask in a separate pass.
     [[nodiscard]] EffectContext::Target target(Picture one) const {
         return one == Picture::mask ? EffectContext::Target{effects->over(VK_FORMAT_R8G8_UNORM), marked} : EffectContext::Target{effects->over(hdr), kept};
     }
@@ -60,7 +61,7 @@ struct UpscaleLoans {
         if (own.compares)
             kept = over(Picture::before);
     }
-    // As the plan of a view counts it.
+    // Same estimate as the memory plan of a view.
     [[nodiscard]] std::uint64_t cost(UpscaleFormatTier tier, passes::upscale::Extent render, passes::upscale::Extent full, bool compares) const {
         return upscaling::memory(render, full, tier, compares).totalBytes;
     }
@@ -70,7 +71,7 @@ struct UpscaleLoans {
     EffectContext* effects;
     PassTimer* timing;
     VkRenderPass masks;
-    Framebuffer blended; // The camera with its mask, for that pass.
+    Framebuffer blended; // The camera and its mask, for `masks`.
 
   private:
     std::array<VkImageView, 3> scene;

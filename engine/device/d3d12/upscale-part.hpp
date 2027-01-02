@@ -19,9 +19,9 @@ class UpscalePart {
     virtual ~UpscalePart() = default;
     virtual void prepareSpatial(const Inputs&) = 0;
     virtual void prepare(Extent, Extent, std::uint64_t budgetBytes, bool compositeSnapshot = false) = 0;
-    // What the frame records around the scene, for the upscaler that draws. The spatial filter goes through spatial() below.
+    // Steps that the frame records around the scene for the active upscaler. The spatial filter uses spatial() below.
     [[nodiscard]] virtual UpscaleSteps& steps() = 0;
-    // Once before the scene, which draws into its colour, its motion and the mask until the upscaler reads them.
+    // Call once before the scene, which renders into its colour, its motion and the mask until the upscaler reads them.
     void begin(List& list) {
         static constexpr glm::vec4 nothing{};
         auto& around = steps();
@@ -29,7 +29,7 @@ class UpscalePart {
         around.at.scene = D3D12_RESOURCE_STATE_RENDER_TARGET;
         around.begin(list, {.view = maskView(), .background = &nothing});
     }
-    // Nothing while no upscaler draws. The transport keeps the motion of mirrors there until the upscaler replaces it.
+    // Null while no upscaler is active. The transport stores mirror motion there until the upscaler overwrites it.
     [[nodiscard]] ID3D12Resource* result() {
         const auto* const found = steps().picture(Picture::result);
         return found ? found->resource.Get() : nullptr;
@@ -59,7 +59,7 @@ class UpscalePart {
                           D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) = 0;
     virtual void spatial(List&, Extent render, Extent output, const EffectContext::Source& frame,
                          D3D12_CPU_DESCRIPTOR_HANDLE target, bool linear, const EffectContext::Source& exposure) = 0;
-    // One of these two for each list that holds an encode, before the next one. A stale ticket throws.
+    // Call one of these for each list that contains an encode, before the next encode. A stale ticket throws.
     virtual void submitted(Ticket) = 0;
     virtual void discarded(Ticket) = 0;
     virtual void release() = 0;

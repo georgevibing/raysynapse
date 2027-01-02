@@ -270,7 +270,7 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
         const auto point = status_.step == Step::findKey ? layout::key + glm::vec3(0, .014f, .004f) : objective();
         const auto p = lens.project(point);
         if (p && p->inside) {
-            // A glint that belongs to the thing itself. It wakes every two seconds and turns a little.
+            // A small flash on the object itself. It repeats every 2.1 seconds and rotates slightly.
             const float beat = std::fmod(time, 2.1f), wake = glm::smoothstep(0.f, .28f, beat) * (1 - glm::smoothstep(.34f, 1.15f, beat));
             const float size = (15 + 17 * wake) * s, x = p->uv.x * width, y = p->uv.y * height;
             icon(icons::glint, x, y, size, {1.f, .90f, .66f, .30f + .70f * wake});

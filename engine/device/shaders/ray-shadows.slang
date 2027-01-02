@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Ray-traced shadows, between the depth of a view and its colour. After a copy of the depth, three passes over the picture:
-// FIRST sends one ray from every pixel to a point of each light, a different one for each of 16 neighbours.
-// EDGE sends more where neighbours disagree, from different places of the pixel to different points of the light.
-// The last smooths what is left of the pattern, as wide as the shadow is soft there, and writes the shade where
-// contact-shadows.slang would. ray-shadows.hpp has the constants.
+// Ray-traced shadows, between the depth of a view and its colour. After a copy of the depth, three passes over the
+// picture:
+// FIRST traces one ray from every pixel to a point of each light, with a different point for each of 16 neighbours.
+// EDGE traces more where neighbours disagree, from several positions in the pixel to several points of the light.
+// The last pass filters the remaining pattern over the width of the penumbra and writes the shade in the format of
+// contact-shadows.slang. ray-shadows.hpp has the constants.
 struct RayLight {
     float4 place; // To the sun, or the lamp from the eye. w: 1 for a lamp.
     float4 shape; // Radius over the distance for the sun, radius of a lamp, its range, its slot from 1.
@@ -16,7 +17,7 @@ struct RayFrame {
     RayLight lights[5];
 };
 [[vk::binding(0,0)]] ConstantBuffer<RayFrame> rays : register(b0);
-// Two words a pixel: how much of each light arrives, and how soft the edge is. Then the depth of every pixel.
+// Two words per pixel: the visibility of each light and the width of its penumbra. Then the depth of every pixel.
 [[vk::binding(2,0)]] RWStructuredBuffer<uint> work : register(u1);
 #ifdef COPY
 #ifdef FOUR_SAMPLES
@@ -46,7 +47,7 @@ Corner corner(uint index) {
 struct Corner { float3 p,n; float2 uv; float4 t,c; };
 StructuredBuffer<Corner> corners : register(t2);
 #endif
-struct Cut { uint first,map; float least; uint packed; }; // One for each object. Its triangles, its texture and the least alpha that stops light.
+struct Cut { uint first,map; float least; uint packed; }; // For each object: triangles, texture and the smallest alpha that blocks light.
 [[vk::binding(1,1)]] StructuredBuffer<uint> triangles : register(t3);
 [[vk::binding(2,1)]] StructuredBuffer<Cut> cuts : register(t4);
 [[vk::binding(4,1)]] Texture2D<float4> maps[] : register(t0,space1);
@@ -61,7 +62,7 @@ bool stops(uint object,uint tri,float2 b) {
 #endif
     float3 share=float3(1.-b.x-b.y,b);
     float2 uv=share.x*x.uv+share.y*y.uv+share.z*z.uv;
-    // An animated body keeps its last place in the colour.
+    // The colour of an animated body holds its previous position.
     float alpha=cut.packed!=0u?1.:dot(share,float3(x.c.a,y.c.a,z.c.a));
     return maps[NonUniformResourceIndex(cut.map)].SampleLevel(wrap,uv,0.).a*alpha>=cut.least;
 }
@@ -75,7 +76,7 @@ float axialOf(float z) {
     float key=rays.centre.w*z+rays.across.w;
     return rays.forward.w>0.?key:1./key;
 }
-// From the eye.
+// Relative to the eye.
 float3 placeOf(float2 p,float axial) {
     float2 clip=(p/float2(rays.layout.yz)*2.-1.)*float2(1,-1);
     float3 way=rays.centre.xyz+rays.across.xyz*clip.x+rays.down.xyz*clip.y;
@@ -83,15 +84,15 @@ float3 placeOf(float2 p,float axial) {
 }
 float3 pixelPlace(int2 p,float z) { return placeOf(float2(p)+.5,axialOf(z)); }
 float3 toEye(float3 p) { return rays.forward.w>0.?-rays.forward.xyz:-p; }
-float across(float3 place) { return rays.eye.w*(rays.forward.w>0.?1.:abs(dot(place,rays.forward.xyz))); } // Metres of a pixel.
-// The distance of the neighbour on an axis that lies closer, most likely on the same surface, and on which side it is.
+float across(float3 place) { return rays.eye.w*(rays.forward.w>0.?1.:abs(dot(place,rays.forward.xyz))); } // Size of a pixel in metres.
+// Depth of the neighbour on an axis that is closer in depth, most likely on the same surface, and its side.
 float stepAt(int2 p,int2 axis,float own,out bool after) {
     float a=depthAt(p+axis),b=depthAt(p-axis);
     float farA=a==rays.down.w?1e30:axialOf(a),farB=b==rays.down.w?1e30:axialOf(b);
     after=abs(farA-own)<=abs(farB-own);
     return after?farA:farB;
 }
-// One step across and one down on the surface.
+// The steps on the surface for one pixel across and one down.
 void surfaceAt(int2 p,float z,float3 place,out float3 right,out float3 low) {
     float own=axialOf(z);
     bool east,south;
@@ -105,12 +106,12 @@ float3 facing(float3 right,float3 low,float3 place) {
     float3 n=normalize(cross(right,low));
     return dot(n,toEye(place))<0.?-n:n;
 }
-// How far above the surface a ray starts: past what a simpler version of the mesh and the depth get wrong.
+// Offset of a ray's origin from the surface: above the error of a simplified mesh and of the depth.
 float lift(float3 place,float z) {
     float key=abs(rays.centre.w*z)+abs(rays.across.w), axial=abs(axialOf(z));
     return rays.settle.x+across(place)+4e-7*key*(rays.forward.w>0.?1.:axial*axial);
 }
-// A number for each of 16 neighbours.
+// Index within a pattern of 4 x 4 pixels.
 uint cellOf(int2 p) {
     uint x=uint(p.x)&3u,y=uint(p.y)&3u,both=x^y;
     return (both&1u)<<3u|(y&1u)<<2u|(both>>1u&1u)<<1u|(y>>1u&1u);
@@ -148,14 +149,14 @@ float trace(RayDesc ray,uint flags) {
 #endif
     return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT?q.CommittedRayT():-1.;
 }
-// A flat triangle can be turned away from a light that the round surface it stands for still sees. Such a pixel sends
-// its rays from inside the body, and they may leave it again before they are a pixel deep: about as much as the outline
-// of the body may show its triangles. The colour asks the smooth normal (transport.slang, turned).
+// A flat triangle can face away from a light that the smooth surface it approximates still faces. Rays of such a pixel
+// start inside the body and may leave it within about a pixel, the tolerance for a visible silhouette of the triangles.
+// The shading uses the smooth normal (transport.slang, turned).
 float leaving(float3 place,float turn) { return rays.settle.w*across(place)/max(-turn,.02); }
-// Sine of how far below a face a light may stand. Further down the smooth surface is dark as well.
+// Sine of the largest angle of a light below a face. Below that the smooth surface is unlit as well.
 static const float TURNED=.25;
-// How far a ray goes before something stops it, or -1. Up to `leave` it passes the back of a face. What lies beyond is
-// asked first: on the dark side of a body the body itself stops nearly every ray there.
+// Distance to the first blocker, or -1. Up to `leave` the ray ignores back faces. The part beyond is traced first,
+// because on the unlit side of a body the body itself blocks nearly every ray there.
 float blocked(float3 from,float3 way,float leave,float reach) {
     RayDesc ray={from+rays.eye.xyz,min(leave,reach),way,reach};
     float hit=trace(ray,RAY_FLAG_NONE);
@@ -164,8 +165,8 @@ float blocked(float3 from,float3 way,float leave,float reach) {
     ray.TMin=0.;
     return trace(ray,RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
 }
-// To a point of a light, as seen from a surface that faces `n`. False inside a lamp. Next to a large lamp a part of it lies
-// behind the surface. The point across from such a one is in front.
+// Direction and distance to a point of a light, for a surface with the normal `n`. False inside a lamp. Part of a large
+// lamp close by is behind the surface. A point there is mirrored to the other side of the light.
 bool aim(RayLight light,float3 from,float3 n,float2 spot,out float3 way,out float reach) {
     bool lamp=light.place.w>0.;
     float3 to=lamp?light.place.xyz-from:light.place.xyz;
@@ -180,7 +181,7 @@ bool aim(RayLight light,float3 from,float3 n,float2 spot,out float3 way,out floa
     reach=lamp?whole-light.shape.y:1e5;
     return !lamp || away>light.shape.y;
 }
-// Whether a light can reach a place at all, which saves the rays where it cannot.
+// Whether the place is in the range and the cone of a light. Otherwise no ray is traced.
 bool reaches(RayLight light,float3 from) {
     if(light.place.w<=0.) return true;
     float3 away=from-light.place.xyz;
@@ -203,7 +204,8 @@ void rayPass(uint3 id:SV_DispatchThreadID) {
         for(uint i=0u;i<rays.layout.w;++i) {
             float3 way; float reach;
             if(!reaches(rays.lights[i],from)) continue;
-            // Which lights sent a ray, and above them which arrived. Nothing stands between a lamp and a place inside it.
+            // Low byte: lights that a ray was traced to. High byte: those it reached. A place inside a lamp is lit by
+            // it.
             if(!aim(rays.lights[i],from,n,spot,way,reach)) { result|=0x101u<<i; continue; }
             float turn=dot(n,way);
             bool under=turn<=0.;
@@ -258,13 +260,13 @@ void rayPass(uint3 id:SV_DispatchThreadID) {
                 far+=light.place.w>0.?light.shape.y*t/max(reach-t,1e-3):light.shape.x*t;
             }
             value=uint(round(float(arrived)/float(count)*63.));
-            // How wide the edge is, in halves of a pixel.
+            // Width of the penumbra, in half pixels.
             if(arrived<count) width=uint(clamp(round(4.*far/float(count-arrived)/pixel),0.,62.))+1u;
         }
         values|=value<<(6u*i);
         widths|=width<<(6u*i);
     }
-    // The bits above say which edges to smooth.
+    // The bits above select the edges to filter.
     uint at=2u*word(p);
     work[at]=values;
     work[at+1u]=widths;
@@ -298,7 +300,7 @@ void rayPass(uint3 id:SV_DispatchThreadID) {
             if((split>>i&1u)==0u) continue;
             float width=0.,known=0.;
             for(int j=0;j<25;++j) { float w=float(soft[j]>>(6u*i)&63u); if(w>0.) { width+=w-1.; known+=1.; } }
-            float reach=clamp(known>0.?.25*width/known-.5:0.,0.,1.5); // A narrow edge stays as it is.
+            float reach=clamp(known>0.?.25*width/known-.5:0.,0.,1.5); // A narrow edge is not filtered.
             float sum=0.,weight=0.;
             for(int j=0;j<25;++j) {
                 if(seen[j]==0u) continue;

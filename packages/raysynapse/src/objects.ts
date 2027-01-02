@@ -34,10 +34,10 @@ export interface SpawnOptions {
   readonly parameters?: Vec4 | null;
   readonly visible?: boolean;
   readonly pickable?: boolean;
-  /** Clip to start with. */
+  /** Initial clip. */
   readonly play?: string | number;
 }
-/** Which picture of a material: its colour, its normal map, occlusion, roughness and metal in red, green and blue, or what light does below its skin: scatter in red and thickness in green. */
+/** The texture slots of a material: colour, normal map, occlusion-roughness-metallic in red, green and blue, or subsurface: scatter in red and thickness in green. */
 export type TextureSlot = 'colour' | 'normal' | 'surface' | 'scatter';
 const slots: readonly TextureSlot[] = ['colour', 'normal', 'surface', 'scatter'];
 
@@ -86,15 +86,15 @@ export class Model {
     this.material(material);
     const map = slots.indexOf(slot);
     if (map < 0) fail('option', `setTexture takes ${slots.map((s) => `'${s}'`).join(', ')}, not '${slot}'`);
-    const { width, height, data } = await readImage(image, slot === 'colour');
+    const { width, height, data } = await readImage(image, slot === 'colour', this.#owner._inside.textureLimit);
     const { native, touch } = this.#owner._inside;
     native.lend([data], (at) => native.run('setTexture', this._id, material, map, width, height, at!));
     touch();
   }
   /**
-   * Let light through the thin parts of a material that scatters light, such as the ears of a face. Set
-   * `lobes.scatter` first. `most` is the thickest that counts, in metres, and `size` the pixels of the map.
-   * Takes about a second, so call it while the scene loads. Its texture coordinates must not overlap.
+   * Bake a thickness map for transmission through thin parts of a scattering material, such as the ears of a face. Set
+   * `lobes.scatter` first. `most` is the largest thickness that counts, in metres, and `size` the pixels of the map. Takes
+   * about a second, so call it while the scene loads. Its texture coordinates must not overlap.
    */
   bakeThickness(material: string, { most = 0, size = 256 }: { most?: number; size?: number } = {}): void {
     this.material(material);
@@ -113,7 +113,7 @@ export class Model {
     if (!native.run('fitCornea', this._id, material)) fail('option', `${this.name} has no triangles with the material ${material}`);
     touch();
   }
-  /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
+  /** The bounding box of the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
   bounds(clip?: string | number, seconds = 0): Box | null {
     const { native } = this.#owner._inside;
     return readBox(native, native.run('bounds', this._id, clip === undefined ? (this.animated && this.clips.length ? 0 : -1) : this._clip(clip), seconds));
@@ -123,13 +123,13 @@ export class Model {
     if (!this.#owner._inside.native.run('shareClips', this._id, library._id, scale)) fail('option', `${library.name} has no clips that fit the joints of ${this.name}`);
     (this as { clips: readonly Clip[] }).clips = library.clips;
   }
-  /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
+  /** Prepare the character occlusion that `renderer.bodyShadeDistance` draws. False when the model has no limbs. */
   fitBodyShade(most = 16): boolean { return this.#owner._inside.native.run('fitBodyShade', this._id, most); }
   /** Every triangle of a model that is not animated, nine numbers each, in its own space. For `map.add` of `raysynapse/navigation` and for `raysynapse/physics`. */
   triangles(): Float32Array { return this.#owner._inside.native.run('triangles', this._id) ?? fail('option', `${this.name} is animated. Its triangles have no fixed place`); }
   /** The joints, clips and limbs of an animated model as bytes, for a ragdoll of `raysynapse/physics` or an animator of `raysynapse/animation`. Those ask for it by themselves. */
   skeleton(): Uint8Array { return this.#owner._inside.native.run('skeleton', this._id) ?? fail('option', `${this.name} has no joints`); }
-  /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. What is left out stays as it was made. */
+  /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. Omitted attributes return to the values that the model was made with. */
   reshape(positions: Float32Array, { normals, uvs, colours, first = 0 }: { normals?: Float32Array; uvs?: Float32Array; colours?: Float32Array; first?: number } = {}): void {
     const count = positions.length / 3;
     if (!Number.isInteger(count) || (normals && normals.length !== count * 3) || (uvs && uvs.length !== count * 2) || (colours && colours.length !== count * 4)) fail('option', 'reshape takes three numbers for each vertex, and for as many vertices three a normal, two a texture coordinate and four a colour');
@@ -155,7 +155,7 @@ export class Model {
 /** One copy of a model in the scene. */
 export class SceneObject {
   readonly model: Model;
-  /** For your own data. The library never reads it. */
+  /** Custom data. The library never reads it. */
   userData: unknown;
   readonly #owner: Renderer;
   readonly #id: number;
@@ -208,7 +208,7 @@ export class SceneObject {
   set rotation(value: Quat) { this.#rotation.set(value); }
   get scale(): Vector3 { return this.#scale; }
   set scale(value: Vec3 | number) { this.#scale.set(typeof value === 'number' ? [value, value, value] : value); }
-  /** Move without a trail, for example to a new level. Motion blur and image history start again. */
+  /** Move without motion vectors, for example to a new level. Motion blur and temporal history restart. */
   teleport(position?: Vec3): this {
     if (position) this.#position.set(position);
     else this.#position.set(this.#position.toArray());
@@ -223,7 +223,7 @@ export class SceneObject {
     this.#owner._inside.native.run('tint', this._id, r, g, b);
     this.#tint = Object.freeze([r, g, b] as const);
   }
-  /** Light that it gives off, in linear light. */
+  /** Emitted light, in linear units. */
   get glow(): Vector3Tuple { return this.#glow; }
   set glow(value: Vec3) {
     const [r, g, b] = components(value, 3, 'glow') as [number, number, number];
@@ -237,7 +237,7 @@ export class SceneObject {
     this.#owner._inside.native.run('layers', this._id, value);
     this.#layers = value;
   }
-  /** Whether `renderer.pick` and `renderer.raycast` can find it. Set it to false for the player, to ask what stands behind them. */
+  /** Whether `renderer.pick` and `renderer.raycast` can hit it. Set it to false for the player, to query what is behind it. */
   get pickable(): boolean { return this.#pickable; }
   set pickable(value: boolean) { this.#owner._inside.native.run('pickable', this._id, value); this.#pickable = value; }
   /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
@@ -247,14 +247,14 @@ export class SceneObject {
     this.#owner._inside.native.run('outline', this._id, value);
     this.#outline = value;
   }
-  /** Opens where it hides one of `renderer.effects.cutaways` from the camera, such as a roof above a hero. Its shadow stays whole. */
+  /** Cuts the object open where it hides one of `renderer.effects.cutaways` from the camera, such as a roof above a character. Its shadow is unchanged. */
   get cutaway(): boolean { return this.#cutaway; }
   set cutaway(value: boolean) {
     if (typeof value !== 'boolean') fail('option', `cutaway takes true or false, not ${String(value)}`);
     this.#owner._inside.native.run('cutaway', this._id, value);
     this.#cutaway = value;
   }
-  /** Whether rain wets it and snow lies on it with `renderer.effects.weather`. Roofs keep them off by themselves. Set false for somebody indoors and for water. */
+  /** Whether rain wets it and snow settles on it with `renderer.effects.weather`. Objects below a roof are sheltered automatically. Set false for characters indoors and for water. */
   get weathers(): boolean { return this.#weathers; }
   set weathers(value: boolean) {
     if (typeof value !== 'boolean') fail('option', `weathers takes true or false, not ${String(value)}`);
@@ -324,14 +324,14 @@ export class SceneObject {
   }
 
   /**
-   * Its face: `hero.face.set('happy', 0.7)`, `hero.face.look(camera.position)`. The first use sets it up from the names in
-   * the model, and from then on it blinks. A model without shape keys can still turn its eyes and head.
+   * Its face: `hero.face.set('happy', 0.7)`, `hero.face.look(camera.position)`. The first access sets it up from the names
+   * in the model and enables automatic blinking. A model without shape keys can still turn its eyes and head.
    */
   get face(): Face {
     if (!this.#face) this.#jointed('a face'), this.#face = new Face(this.#owner._inside.native, () => this._id);
     return this.#face;
   }
-  /** Say what the face is made of, where the names in the model do not. Call it once, before you use {@link face}. */
+  /** Define the parts of the face that the names in the model do not. Call it once, before {@link face} is used. */
   setFace(options: FaceOptions): Face {
     this.#jointed('a face');
     useFace(this.#owner._inside.native, this._id, this.model.name, this.model.joints, options);
@@ -370,7 +370,7 @@ export class SceneObject {
 
 /** A lamp. A light with `outer` above 0 is a spot light, and `direction` is where it points. */
 export type Light = LightSettings & {
-  /** Switch it off for good. */
+  /** Remove the light. */
   remove(): void;
   readonly alive: boolean;
 };
@@ -407,7 +407,7 @@ export class Lights {
   }
   #remove(light: object, size: number): void {
     const { native } = this.#owner._inside, index = this.#all.indexOf(light), last = this.#all.length - 1;
-    // The others stay in order, so the picture does not change with it.
+    // The others stay in order, so the result does not change.
     native.memory.HEAPU8.copyWithin(this.#base + index * size, this.#base + (index + 1) * size, this.#base + (last + 1) * size);
     this.#all.splice(index, 1);
     this.#base = native.run('lightsAt', last);

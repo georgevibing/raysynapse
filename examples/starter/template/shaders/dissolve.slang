@@ -1,4 +1,4 @@
-// Burn a mesh away along a noise pattern with a glowing edge. Its shadow dissolves too.
+// Dissolves a mesh along a noise pattern with a glowing edge. Its shadow dissolves too.
 // parameters: x = amount from 0 (whole) to 1 (gone), y = pattern cells per metre, z = edge glow.
 float hash(float3 p) {
     p = frac(p * .1031);

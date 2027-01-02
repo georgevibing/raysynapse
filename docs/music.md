@@ -51,14 +51,14 @@ sounds.play("hit", {.when = sound::When::beat});
 
 ## Cost
 
-- **Memory.** A file longer than 20 seconds stays compressed. It takes its own size and 64 kB, and the first one 2 MB more. `Config::stream` changes the 20 seconds.
+- **Memory.** A file longer than 20 seconds stays compressed. It takes its own size and 64 kB. The first one takes 2 MB more, which is 128 kB for each of `Config::streams`. `Config::stream` changes the 20 seconds.
 - **Processor.** Reading Ogg Vorbis or MP3 takes about 0.1% of one core for each stereo file that is heard. It runs beside the game and beside the mixer.
 - **Loading.** A long file is read once from start to end before it plays, to know how loud it is. Three minutes take about 0.2 seconds in the background.
 - **Silent layers** cost nothing until you turn them up.
 
 ## Limits
 
-- **16 long files** can be heard at once. More of them stay silent and are named in `problems()`.
+- **16 long files** can be heard at once. `Config::streams` changes it. More of them stay silent, and `problems()` says so. A browser has room for about 4,000, and the `Mixer` throws `std::invalid_argument` above that.
 - **One piece at a time.** For a second one, `play` a file in `groups::music`.
 - **Tempo.** A piece has one tempo. For a change of tempo use two pieces.
 - **Turning up a silent layer** of a long file takes a moment to read, about 0.05 seconds. It comes in at the right place.

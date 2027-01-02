@@ -1,5 +1,5 @@
-// Textures made in code: no files, no licences, and they repeat without a seam. They are almost white, because the colour
-// comes from what a Build painted and from the base colour of the material.
+// Procedural textures that tile without a seam. They are almost white, because the colour comes from the vertex colours
+// of a Build and the base colour of the material.
 import type { Model } from 'raysynapse';
 import { random } from './build';
 
@@ -27,7 +27,7 @@ export function noise(size: number, cells: number, seed: number, octaves = 4): F
   return out.map((value) => Math.min(1, Math.max(0, (value / total - 0.5) * 1.6 + 0.5)));
 }
 
-/** Work out the three pictures of a material. `metres` is the side of the texture in the world: the `tile` of the Build. */
+/** Bake the three pictures of a material. `metres` is the side of the texture in the world: the `tile` of the Build. */
 export function bake(size: number, metres: number, texel: (i: number, x: number, y: number) => Texel): Maps {
   const [colour, normal, surface] = [new ImageData(size, size), new ImageData(size, size), new ImageData(size, size)], heights = new Float32Array(size * size), steep = size / metres / 2;
   for (let y = 0; y < size; ++y) for (let x = 0; x < size; ++x) {
@@ -42,7 +42,7 @@ export function bake(size: number, metres: number, texel: (i: number, x: number,
   }
   return { colour, normal, surface };
 }
-/** Put the pictures on a model. Set its roughness to 1 first, because the picture multiplies it. */
+/** Assign the pictures to a model. Set its roughness to 1 first, because the picture multiplies it. */
 export async function dress(model: Model, maps: Maps, material = model.materials[0]!): Promise<Model> {
   model.material(material).roughness = 1;
   await Promise.all([model.setTexture(material, maps.colour), model.setTexture(material, maps.normal, 'normal'), model.setTexture(material, maps.surface, 'surface')]);

@@ -15,7 +15,7 @@ namespace engine::gpu::passes::programs {
 struct Traits;
 }
 namespace engine::gpu::detail {
-// The ending of a program file, which says for which API the build made it.
+// File extension of a program, by the API that the build targets.
 #ifdef __EMSCRIPTEN__
 inline constexpr const char* programEnding = ".wgsl";
 #elif defined(ENGINE_VULKAN) || defined(ENGINE_EXPERIMENTAL_VULKAN)
@@ -44,11 +44,11 @@ struct alignas(16) Constants {
     glm::vec4 fog, optics;
     materials::Probes probes;
     glm::vec4 occlusion{}; // Ambient occlusion: x strength or 0, zw field size. Zero while off.
-    std::array<CutawayData, maxCutaways> cutaways{}; // The turn of the grain is in shape.w.
-    glm::vec4 contact{}; // Contact shadows: first word, width of the view, strength of the sun's, height with those of lamps.
-    glm::vec4 contactLamps{-1}, contactStrengths{0}; // The lamps that have them, by their place in the list.
-    glm::vec4 rays{0}; // Whether rays shade the sun, whether they shade those lamps, whether the maps still count too.
-    glm::vec4 scene{1, 0, 0, 0}; // Samples in a pixel of the scene.
+    std::array<CutawayData, maxCutaways> cutaways{}; // shape.w has the rotation of the dither pattern.
+    glm::vec4 contact{}; // Contact shadows: first word, width of the view, strength for the sun, height when lamps have them.
+    glm::vec4 contactLamps{-1}, contactStrengths{0}; // The lamps with contact shadows, by index in the list.
+    glm::vec4 rays{0}; // Whether rays shade the sun, whether they shade those lamps, whether the maps still apply as well.
+    glm::vec4 scene{1, 0, 0, 0}; // Samples per pixel of the scene.
     glm::vec4 spare[3]{};
 };
 static_assert(sizeof(Constants) == 1024 && sizeof(Constants) % 256 == 0 &&
@@ -86,8 +86,8 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m, const Reflect
     frame.screen = {size, 1.f / size};
     frame.occlusion = {0, -2, ratio};
     frame.clear = m.equation();
-    frame.cutaways = {}; // A mirror shows the whole roof.
-    frame.contact = {};  // The shade belongs to the pixels of the view itself.
+    frame.cutaways = {}; // Reflections show the draws without openings.
+    frame.contact = {};  // Contact shadows are valid only for the pixels of the camera view.
     frame.rays = {};
     return frame;
 }
@@ -129,12 +129,12 @@ EnvironmentUpload environmentUpload(const Quality& quality, std::vector<uint16_t
 void validateResolve(bool staged, const Effects& effects);
 Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 ambient);
 
-// What keeps Quality::virtualGeometry from drawing, or null.
+// Reason why Quality::virtualGeometry cannot draw, or null.
 const char* geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders,
                              const passes::programs::Traits& traits);
-// What keeps Quality::occlusionCulling from drawing, or null.
+// Reason why Quality::occlusionCulling cannot draw, or null.
 const char* cullingObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders);
-// Both backends run this before Impl creates a context, a surface or a queue.
+// Every backend runs this before Impl creates a context, a surface or a queue.
 Quality& prepareQuality(Quality& quality, bool rasterPair = true);
 // After prepareQuality, save the effective off profile and put an initial-on
 // single-sample profile first. No device work and no replacement of the pair.
@@ -154,7 +154,6 @@ inline const char* pageProgram(const Quality& quality) {
            : quality.pageFilter == PageFilter::hard  ? "hard-pages"
            : quality.directionalRefinement ? "pages" : "center-pages";
 }
-inline constexpr size_t maxShaders = 16;
 // Vertex programs of a host shader staged with VERTEX. Their presence turns materialVertex on.
 inline std::string materialVertexProgram(const std::string& name, const char* pass) {
     return "material-" + name + "-" + pass + "-vs";
@@ -186,8 +185,8 @@ inline std::vector<uint8_t> seeingShaders(const std::filesystem::path& directory
         seeing.clear();
     return seeing;
 }
-// Host shaders staged with LOBES, whose surfaces keep their MaterialLobes. One entry per Quality::shaders entry, or
-// empty when none does or without Quality::lobes.
+// Host shaders staged with LOBES, which support MaterialLobes. One entry per Quality::shaders entry, or empty when
+// none does or without Quality::lobes.
 inline std::vector<uint8_t> lobedShaders(const std::filesystem::path& directory, const Quality& quality) {
     std::vector<uint8_t> lobed;
     if (quality.lobes)
@@ -200,9 +199,10 @@ inline std::vector<uint8_t> lobedShaders(const std::filesystem::path& directory,
 inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
     return hasProgram(directory, materialVertexProgram(name, "scene"));
 }
-// Whether such a shader can also move what Quality::virtualGeometry draws, with or without Quality::bakedLight. It takes
-// every program for that, or none: without one of them its surfaces draw from their triangles. `staged(name)` tells of a
-// program without its ending. `layers`: a program of its own gives each cluster a colour.
+// Whether such a shader can also displace the clusters of Quality::virtualGeometry, with or without
+// Quality::bakedLight. Requires all of the vertex programs for that: without one of them its surfaces draw from
+// triangles. `staged(name)` tests for a program without its extension. `layers`: a separate program colours each
+// cluster.
 template <class Staged>
 bool movesClusters(const std::string& name, bool baked, bool layers, const Staged& staged) {
     const std::string camera = baked ? "baked-" : "";
@@ -252,9 +252,9 @@ void checkForwardLobes(const render::Scene& scene);
 // layout no device accepts. Byte counts are checked by the device that uploads them.
 void checkImages(const render::Scene& scene, std::span<const std::uint32_t> ids);
 
-// Appends the lobes of every such material to the words of the lights, seven for each as render::lobes::pack gives them,
-// and tells its draws where: in the first lane of the normal transform, which a host shader has free. See hostLobes in
-// material.slang. Returns where they begin, or 0 when no draw has any.
+// Appends the lobes of every such material to the words of the lights, seven for each as render::lobes::pack gives
+// them, and stores the index in its draws: in the first lane of the normal transform, which host shaders do not use.
+// See hostLobes in material.slang. Returns the first word, or 0 when no draw has any.
 template <class Keeps>
 unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& scene, std::span<render::Instance> instances, Keeps&& keeps) {
     std::vector<unsigned> places(scene.materials.size());
@@ -270,7 +270,7 @@ unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& sce
             words.insert(words.end(), packed.words.begin(), packed.words.end());
         }
         auto& lanes = instances[id].inverseTranspose;
-        lanes[0][3] = float(places[material]); // A float holds every place within the 4 MiB of the lights.
+        lanes[0][3] = float(places[material]); // Exact in a float for every index within the 4 MiB of the lights.
         lanes[1][3] = lanes[2][3] = 0;
     }
     if (words.size() > render::lights::MAX_BYTES / 4)
@@ -278,20 +278,21 @@ unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& sce
                                 "lights::Options::tileSize");
     return words.size() > begin ? begin : 0;
 }
-// The light of Quality::environment for everything that reads it as a few numbers. Black where nothing does.
+// Low-order representation of Quality::environment for passes that do not sample its maps. Black where none
+// reads it.
 [[nodiscard]] inline DistantLight distantLight(const Quality& quality) {
     if (!quality.environment || !(quality.diffuseGrid || quality.fogTile || quality.volumes || quality.weather))
         return {};
     return {environmentMean(*quality.environment), environmentLobes(*quality.environment)};
 }
-// What the volumes of a frame need to know of a view. After reverseDepth and configurePhotometry.
+// View inputs of the volumes of a frame. After reverseDepth and configurePhotometry.
 inline VolumePlan::Scene volumeScene(const Constants& frame, const render::Perspective& camera, glm::uvec2 size, unsigned samples,
                                      glm::vec3 ambient, bool fogged, bool shown, bool reduced) {
     return {.vp = frame.vp, .eye = glm::vec3(frame.eyeTime), .ambient = ambient, .size = size, .gain = frame.reserved[1].x,
             .samples = samples, .orthographic = camera.orthographic(), .fog = fogged, .shown = shown,
             .layerScale = reduced ? 2u : 1u, .stepScale = reduced ? 1.6f : 1.f};
 }
-// Without a route only those whose light can be blurred. A host shader gets the softer edge alone.
+// Without a route only those with blurred light. A host shader gets the softened edge alone.
 inline bool anyScattering(std::span<const unsigned> ids, const render::Scene& scene, const LobeRoute& route = {}) {
     return std::ranges::any_of(ids, [&](unsigned id) {
         const auto& m = scene.materials[scene.draws.at(id).material];
@@ -301,7 +302,7 @@ inline bool anyScattering(std::span<const unsigned> ids, const render::Scene& sc
 inline bool anyHair(const render::Scene& scene, const LobeRoute& route = {}) {
     return std::ranges::any_of(scene.materials, [&](const auto& m) { return route.keeps(m.shader) && m.lobes.hair > 0; });
 }
-// Whether the view shows its scattering surfaces as they are, so that their light may be blurred.
+// Whether the view shows shaded scattering surfaces, so that their light can be blurred.
 inline bool scatterShown(const Effects& effects) {
     return effects.scatterBlur && !effects.disableLobes && effects.measurement != Measurement::illuminance &&
            !effects.finish.inspectsSurface();
@@ -321,14 +322,15 @@ template<class Fits>
                : ScatterMode::none;
 }
 void reverseDepth(Constants& frame, glm::vec2 planes);
-// Whether a view wants contact shadows, and which lights with shadows it has that they can add to.
+// Whether a view has contact shadows, and which of its shadowed lights they apply to.
 inline ContactLights contactShown(const Effects& effects, const Constants& frame, std::span<const uint32_t> pages) {
     const auto& c = effects.contactShadows;
     if (!c.enabled || !(c.strength > 0) || effects.jointFiltering || effects.finish.debug == Finish::layers || frame.filter.w < 0)
         return {};
     return {glm::any(glm::greaterThan(glm::vec3(frame.radiance), glm::vec3(0))), c.lamps > 0 && contactPages(pages)};
 }
-// Fills the constants of the camera and returns what the pass draws. `first` is the first word of the shade.
+// Fills the constants of the camera and returns the work of the pass. `first`: first word of the shadow
+// data.
 inline ContactPlan contactView(Constants& frame, const Effects& effects, ContactLights shown, std::span<const uint32_t> lights,
                                std::span<const uint32_t> pages, unsigned width, unsigned height, bool reverse, unsigned first) {
     const auto& settings = effects.contactShadows;
@@ -341,7 +343,7 @@ inline ContactPlan contactView(Constants& frame, const Effects& effects, Contact
     }
     return contactPlan(frame.vp, eye, width, height, reverse, first, glm::vec3(frame.direction), shown.sun, lamps, shown.lamps, settings);
 }
-// The same for ray-traced shadows, which lie in the same words.
+// The same for ray-traced shadows, which use the same words.
 inline ContactLights raysShown(const Effects& effects, const Constants& frame, std::span<const uint32_t> pages) {
     const auto& r = effects.rayShadows;
     if (!r.enabled || effects.jointFiltering || effects.finish.debug == Finish::layers || frame.filter.w < 0)
@@ -356,7 +358,7 @@ inline RayFrame rayView(Constants& frame, const Effects& effects, ContactLights 
     auto f = rayFrame(frame.vp, eye, width, height, reverse, first);
     f.settle = {rayStray(eye), float(settings.rays), settings.rays > 32 ? 0.f : 1.f, 1};
     auto& n = f.layout.w;
-    if (shown.sun) // The width of the sun is that of the soft filter.
+    if (shown.sun) // The angular radius of the sun is that of the soft filter.
         f.lights[n++] = {{glm::normalize(glm::vec3(frame.direction)), 0}, {frame.filter.w / frame.filter.x, 0, 0, 0}};
     count = lamps.count;
     if (!shown.sun && !count)
@@ -372,8 +374,8 @@ inline RayFrame rayView(Constants& frame, const Effects& effects, ContactLights 
     return f;
 }
 void configureAtmosphere(Constants& frame, const Effects& effects);
-// With `hair` the sun map keeps precise depth. The usual depth steps by a thousandth of the map's range,
-// which is many strands of hair.
+// With `hair` the sun map keeps precise depth. The default depth resolution is a thousandth of the map's
+// range, which spans many strands.
 void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,
                          bool reconstruct = false, bool hair = false);
 
@@ -470,7 +472,7 @@ struct ThinDraws {
     }
 
     std::vector<std::uint8_t> enabled;
-    bool active = false; // One of them is.
+    bool active = false; // At least one draw is enabled.
     std::vector<unsigned> solids, features, remainders;
     std::vector<render::Draw> foreground, background;
 
@@ -561,8 +563,9 @@ struct ThinDraws {
         return true;
     }
 
-    // All of that for a new scene. The adapter puts what it gets into a buffer: `widths` one value for each vertex, and
-    // `indices` those of the split draws, if there are any. Nothing arrives and it returns false where no draw is enabled.
+    // All of the above for a new scene. The backend stores the results in buffers: `widths` one value for each vertex,
+    // and `indices` those of the split draws, if there are any. Returns false without calling them where no draw is
+    // enabled.
     bool create(const render::Scene& scene, const Quality& quality, auto&& widths, auto&& indices) {
         if (!prepare(scene, quality) || !active)
             return false;
@@ -660,7 +663,7 @@ inline bool wholeSun(std::span<const uint32_t> words) {
     return true;
 }
 
-// What a camera program holds, one bit each. All but PART_BODIES match constants.slang.
+// Features of a camera program, one bit each. All but PART_BODIES match constants.slang.
 enum CameraPart : unsigned {
     // An inspection view, the light meter, a parallel camera, filtered normals, widened thin
     // features, the built-in point light, or a sun without shadow pages in a view that has them.
@@ -669,29 +672,34 @@ enum CameraPart : unsigned {
     PART_LAMP_PAGES = 4, // Shadows of lamps.
     PART_SPOTS = 8,      // The short loop for spots without shadows.
     PART_BOUNCE = 16,    // One bounce from the light's own map.
-    PART_BODIES = 32,    // Shade behind characters. See body-shade.slang.
+    PART_BODIES = 32,    // Capsule occlusion of characters. See body-shade.slang.
     PART_SUN_PAGES = 64, // Sun cascades that are nested or refined.
     PART_LAMP_LISTS = 128, // Lamp lists that need more than their tiles. See lights::detail::general.
-    PART_COATS = 256,      // Clear coat and brushed grain.
+    PART_COATS = 256,      // Clear coat and anisotropy.
     PART_EFFECTS = 512,    // Fog, ambient occlusion and the reflection box of a room.
-    PART_DETAIL = 1024,    // What the resolve reads to rebuild fine detail, and the tint of widened views.
+    PART_DETAIL = 1024,    // Inputs of the detail reconstruction in the resolve, and the tint of widened features.
     PART_PROBES = 2048,    // The search for probes at every pixel. Without it the light points are read.
-    PART_CUTAWAYS = 8192,  // Soft holes in what hides a place from the camera.
+    PART_CUTAWAYS = 8192,  // Soft openings in occluders between the camera and a target point.
     PART_CONTACT = 16384,  // Contact shadows of the sun.
-    PART_CONTACT_LAMPS = 32768, // And those of lamps.
-    // Wet, snowy and dusty surfaces with Effects::weather. Outside PART_ALL: a program has it only for a frame that needs it.
+    PART_CONTACT_LAMPS = 32768, // And those of lamps. The same bit as PART_LAYERS, which states when each applies.
+    // Wet, snowy and dusty surfaces with Effects::weather. Outside PART_ALL: only programs for frames with weather have
+    // it.
     PART_WEATHER = 65536,
-    // The clear air, clouds and weather in front of surfaces and in the sun. Outside PART_ALL, for games with an open sky
-    // or with weather only.
+    // Aerial perspective, clouds and weather in front of surfaces and in sunlight. Outside PART_ALL, for pipelines with
+    // an open sky or weather only.
     PART_AIR = 131072,
-    // The light of a bolt of lightning on surfaces, for the frames in which one shines. Until a browser has compiled this
-    // version, the one without it draws. Outside PART_ALL.
+    // Lightning on surfaces, for the frames of a flash. Until a browser has compiled this variant, the one without it
+    // draws. Outside PART_ALL.
     PART_FLASH = 262144,
     PART_ALL = 4095 | PART_CUTAWAYS | PART_CONTACT | PART_CONTACT_LAMPS,
-    // The reflection pass alone: the program ends with the surface that it records. No camera has it.
+    // The reflection pass alone: the program ends with the surface that it records. No camera program
+    // has it.
     PART_SURFACE = 4096,
-    // A layer of the picture. In a browser only the programs of ScenePass::layered have it. With
-    // PART_SURFACE the program ends with the layer and has no light. See PictureLayer.
+    // A diagnostic layer. In a browser only the programs of ScenePass::layered have it. See PictureLayer. The bit is
+    // the one of PART_CONTACT_LAMPS:
+    // - With PART_SURFACE it means the layer alone. The program ends with it and has no lighting, so no contact shadows.
+    // - Without PART_SURFACE it means both: the contact shadows of lamps and the layers light and faults. The mode of
+    //   the frame selects them, so a program for contact shadows that draws no layer gives the same image.
     PART_LAYERS = 32768,
     // PictureLayer::clusters, for draws from virtual geometry alone.
     PART_CLUSTERS = 524288
@@ -706,16 +714,15 @@ inline unsigned layerParts(unsigned camera, int debug) {
                (debug == int(PictureLayer::clusters) ? PART_CLUSTERS : 0u);
     return (camera & ~PART_FLASH) | PART_RARE | PART_LAYERS;
 }
-// The parts that lead to the surface of a pixel, of those a frame needs.
+// The parts of those a frame needs that affect the surface attributes of a pixel.
 inline unsigned surfaceParts(unsigned camera) {
     return (camera & (PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_WEATHER | PART_AIR)) | PART_REFLECT | PART_SURFACE;
 }
-// The parts a frame needs. A program without the others draws the same picture.
-// `pages` is the shadow page table the frame reads, or null for a program without pages.
-// `lamps` is lights::detail::general of the list it reads. `coats` says that a surface of the scene
-// has a clear coat or grain, `fog` that the frame may have volumetric fog. `probes` says that the
-// frame has probe light. Drop PART_PROBES for surfaces that the light points stand for. `weather` says that the air
-// buffer holds the state of the ground, `air` that the pipeline has an open sky or weather, `flash` that a bolt shines.
+// The parts a frame needs. A program without the others gives the same image. `pages` is the shadow page table the
+// frame reads, or null for a program without pages. `lamps` is lights::detail::general of the list it reads. `coats`: a
+// surface of the scene has a clear coat or anisotropy. `fog`: the frame can have volumetric fog. `probes`: the frame
+// has probe light. Omit PART_PROBES for surfaces covered by light points. `weather`: the air buffer has the state of
+// the ground. `air`: the pipeline has an open sky or weather. `flash`: a flash is active.
 inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies, bool lamps,
                             bool coats, bool fog, bool probes, bool weather = false, bool air = false, bool flash = false) {
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
@@ -736,8 +743,8 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
            (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u) | (frame.contact.z > 0 ? PART_CONTACT : 0u) |
            (frame.contact.w > 0 ? PART_CONTACT_LAMPS : 0u) | (weather ? PART_WEATHER : 0u) | (weather || air ? PART_AIR : 0u) | (flash ? PART_FLASH : 0u);
 }
-// What the whole program of a browser holds beside PART_ALL, for a pipeline with an open sky or with weather. It draws
-// while the browser compiles a shorter one, and always where there is none: surfaces that blend, cut-outs with samples.
+// Parts of the complete browser program beside PART_ALL, for a pipeline with an open sky or with weather. It draws
+// while the browser compiles a shorter one, and always where there is none: blended surfaces and multisampled cutouts.
 inline unsigned wholeAir(bool openSky, bool weather) { return (weather ? PART_WEATHER : 0u) | (openSky || weather ? PART_AIR : 0u); }
 
 // Which draws a program with an alpha test has to draw: those with a cutoff and, while a view opens

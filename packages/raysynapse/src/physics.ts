@@ -19,17 +19,17 @@ export type { Pose } from './pose.js';
 export type { DebugTarget, DebugWords } from './sheet.js';
 export type { Input, Quat, Vec3, Vector3Tuple, Vector4Tuple } from './types.js';
 
-/** What something is made of. The name `default` is what a body has that says nothing. */
+/** A surface material. Bodies without a material use the one named `default`. */
 export interface MaterialOptions extends Input<Material> {
   readonly name: string;
-  /** The number that a save of the world keeps, from 1 to 4095. Without one it is the place in the list, so new ones go to the end. */
+  /** The number stored in a save of the world, from 1 to 4095. The default is the position in the list, so append new materials. */
   readonly id?: number;
 }
-/** A group of bodies. Two layers pass through each other when either one ignores the other. The name `default` is that of a body that says nothing. */
+/** A group of bodies. Two layers pass through each other when either one ignores the other. Bodies without a layer use the one named `default`. */
 export interface LayerOptions extends Input<Layer> {
   readonly name: string;
   readonly ignores?: readonly string[];
-  /** The number that a save of the world keeps, from 1 to 31. Without one it is the place in the list, so new ones go to the end. */
+  /** The number stored in a save of the world, from 1 to 31. The default is the position in the list, so append new layers. */
   readonly id?: number;
 }
 /** What {@link createWorld} takes. */
@@ -39,7 +39,7 @@ export interface WorldOptions extends Input<Settings> {
   /** The address of the `dist` folder, when your bundler or server puts `raysynapse-physics.wasm` somewhere else. */
   readonly assetBase?: string | URL;
 }
-/** Where something is. A copy from `renderer.spawn` is one. */
+/** Position, rotation and scale. A copy from `renderer.spawn` is one. */
 export interface Place {
   readonly position?: Vec3;
   readonly rotation?: Quat;
@@ -47,29 +47,29 @@ export interface Place {
 
 /** Three numbers a point, such as `model.triangles()`. */
 export type Points = Float32Array | readonly number[];
-/** What every shape can have. */
+/** Options of every shape. */
 export interface ShapeOptions {
-  /** What it is made of. Without one it is what the body says. */
+  /** The material. Defaults to that of the body. */
   readonly material?: string;
-  /** Balls, capsules and cylinders keep their round sides, so they take only scales that do. */
+  /** Balls, capsules and cylinders accept only scales that keep their round sides. */
   readonly scale?: Vec3 | number;
-  /** Where its middle is in the body, and how it is turned there. */
+  /** Position and rotation of the shape in the body. */
   readonly position?: Vec3;
   readonly rotation?: Quat;
-  /** Where the centre of its weight is. Low for a ship, in the head for a hammer. */
+  /** The centre of mass, for example low in a ship or in the head of a hammer. */
   readonly balance?: Vec3;
 }
 /**
- * What a body is made of, in metres. Make one that many bodies share, or that takes work, once with {@link World.shape}.
- * - `{ box: [width, height, depth] }`. One of more than 500 metres is ground: a mesh, which stands and never falls
+ * The shape of a body, in metres. Create a shape once with {@link World.shape} when many bodies share it or when it is costly.
+ * - `{ box: [width, height, depth] }`. A box of more than 500 metres becomes a mesh, which is static and never falls
  * - `{ ball: radius }`
  * - `{ capsule: { height, radius } }`: upright, with its round ends in `height`
  * - `{ height, radius }`: an upright cylinder
- * - `{ hull: points }`: the tightest wrapping without dents. For models that fall
- * - `{ mesh: points }`: exactly these triangles, three points each or with `indices`, anticlockwise from the front. For levels. It stands, or the game moves it, but it never falls
+ * - `{ hull: points }`: the convex hull of the points. For models that fall
+ * - `{ mesh: points }`: exactly these triangles, three points each or with `indices`, anticlockwise from the front. For levels. It is static or moved by the game, and never falls
  * - `{ heights, columns, rows, spacing }`: ground from a grid of heights, along x and then along z. The first one is at x and z 0. NaN is a hole
  * - `{ parts: [...] }`: several shapes as one, each with its `position` and `rotation`. A table is a box on four boxes
- * - `{ shape }`: one that is there, with other options
+ * - `{ shape }`: an existing shape with other options
  */
 export type ShapeInput = Shape | (ShapeOptions & (
   | { readonly box: Vec3 }
@@ -93,33 +93,33 @@ export type ShapeInput = Shape | (ShapeOptions & (
   | { readonly parts: readonly ShapeInput[] }
   | { readonly shape: Shape }));
 
-/** How a body begins. */
+/** Initial state of a body. */
 export interface BodyOptions extends Input<BodySettings>, Place {}
-/** What a question asks. By default everything but triggers. */
+/** Filters of a query. By default it finds everything except triggers. */
 export interface Question extends Input<Filter> {
-  /** The one who asks. */
+  /** A body to leave out, such as the one that casts the ray. */
   readonly ignore?: Body | null;
 }
-/** What a ray or a sweep met. */
+/** A hit of a ray or a sweep. */
 export interface Hit {
   readonly body: Body;
-  /** The number that you gave the body. */
+  /** The tag of the body. */
   readonly tag: number;
-  /** Along the way, in metres. */
+  /** Distance along the ray, in metres. */
   readonly distance: number;
   readonly at: Vector3Tuple;
-  /** Of the surface, facing the one who asks. */
+  /** Normal of the surface, towards the origin of the ray. */
   readonly normal: Vector3Tuple;
   readonly material: string;
-  /** Of a shape with `parts`, in the order of its list. */
+  /** Index in the list of a shape with `parts`. */
   readonly part: number;
 }
-/** Two bodies touched. */
+/** Contact between two bodies. */
 export interface Contact {
   /**
-   * - `began`: they touch since the last update
-   * - `hit`: they touched before and came together faster than 1 metre a second, as the other edge of a crate that lands
-   * - `ended`: they came apart. Only the bodies and tags count then
+   * - `began`: the contact started since the last update
+   * - `hit`: bodies already in contact came together faster than 1 metre a second, as when another edge of a crate lands
+   * - `ended`: the contact ended. Only the bodies and tags are valid then
    */
   readonly type: 'began' | 'hit' | 'ended';
   readonly a: Body;
@@ -129,99 +129,99 @@ export interface Contact {
   readonly materialA: string;
   readonly materialB: string;
   readonly at: Vector3Tuple;
-  /** The way from a to b. */
+  /** Unit normal from a to b. */
   readonly normal: Vector3Tuple;
-  /** How fast they came together, in metres a second. */
+  /** Closing speed along the normal, in metres a second. */
   readonly speed: number;
-  /** How fast one moved along the other. */
+  /** Tangential speed between the two surfaces. */
   readonly slide: number;
-  /** How hard, in newton seconds: 10 kg that stop from 3 m/s make 30. */
+  /** Impulse in newton seconds: 10 kg that stop from 3 m/s give 30. */
   readonly impulse: number;
 }
-/** Somebody went into a trigger, or left it. */
+/** A body entered or left a trigger. */
 export interface Visit { readonly trigger: Body; readonly body: Body; readonly entered: boolean }
 /** A body that moved since the last update, and where it is now. */
 export interface Moved extends Pose {
   readonly body: Body;
-  /** `place` put it there, so nothing should blur or slide on the way. */
+  /** Set by `place`. Motion blur and interpolation have to skip this move. */
   readonly placed: boolean;
 }
 /**
  * The joints by name.
- * - `weld`: stiff
- * - `pin`: turns freely around a point
- * - `hinge`: a door, a wheel, a lever
- * - `slider`: a drawer, a lift, a piston
- * - `rope`: holds two points at a distance
- * - `limb`: a shoulder, a neck
+ * - `weld`: rigid
+ * - `pin`: rotates freely around a point
+ * - `hinge`: one rotation axis, for doors, wheels and levers
+ * - `slider`: one translation axis, for drawers, lifts and pistons
+ * - `rope`: limits the distance between two points
+ * - `limb`: limited swing and twist, for shoulders and necks
  */
 export interface Joints { weld: Record<never, never>; pin: Pin; hinge: Hinge; slider: Slider; rope: Rope; limb: Limb }
 
-/** What a character stands on. */
+/** The surface below a character. */
 export interface Ground { readonly body: Body; readonly at: Vector3Tuple; readonly normal: Vector3Tuple; readonly material: string; /** Too steep to stand on. */ readonly steep: boolean }
-/** A wheel of a vehicle as it is now. */
+/** Current state of a vehicle wheel. */
 export interface WheelState extends Pose {
-  /** Something is below it. */
+  /** True while the wheel has contact with the ground. */
   readonly touches: boolean;
-  /** There. */
+  /** Point of contact. */
   readonly at: Vector3Tuple;
   readonly normal: Vector3Tuple;
   readonly ground: Body | null;
-  /** Of the ground, for sound and dust. */
+  /** Material of the ground, for sound and dust. */
   readonly material: string;
-  /** How much it spins or locks: 0 rolls, 1 slides. Tracks have none. */
+  /** Longitudinal slip: 0 rolls, 1 slides. Tracks have none. */
   readonly slip: number;
-  /** Radians between where it points and where it goes. */
+  /** Slip angle in radians, between the heading of the wheel and its motion. */
   readonly slide: number;
-  /** Newtons it carries. */
+  /** Load in newtons. */
   readonly load: number;
-  /** Radians a second. */
+  /** Rotation speed in radians a second. */
   readonly spin: number;
 }
-/** One piece of a thing that breaks, at its place in the thing. */
+/** A piece of a breakable thing, at its place in the thing. */
 export interface Piece extends Place {
   readonly shape: ShapeInput;
-  /** Fixed to the world. When none is, a thing that stands is held where it touches what stands. */
+  /** Fixed to the world. When no piece is, a static thing is held where it touches static bodies. */
   readonly held?: boolean;
 }
-/** Two pieces that hold each other. */
+/** A bond between two pieces. */
 export interface Bond { readonly a: number; readonly b: number; /** In the thing. */ readonly at: Vector3Tuple; /** A factor. */ readonly strength: number }
-/** Something broke since the last update. */
+/** A break since the last update. */
 export interface Broke {
   readonly thing: Thing;
-  /** Of its body. */
+  /** The tag of its body. */
   readonly tag: number;
-  /** Of its body, not of the shapes of its pieces. */
+  /** The material of its body, not of the shapes of its pieces. */
   readonly material: string;
   readonly at: Vector3Tuple;
-  /** The blow in newton seconds. 0 when it broke under its own weight. */
+  /** Impulse in newton seconds. 0 when it broke under its own weight. */
   readonly impulse: number;
-  /** That came loose. */
+  /** Number of pieces that came loose. */
   readonly pieces: number;
-  /** It was whole until now. */
+  /** True for the first break of the thing. */
   readonly first: boolean;
 }
-/** Somebody who walks. */
+/** Options of {@link World.character}. */
 export interface CharacterOptions extends Input<CharacterSettings> {
-  /** Of the feet. */
+  /** Position of the feet. */
   readonly position?: Vec3;
 }
 export interface WaterOptions extends Input<WaterSettings> {
-  /** How far the surface is above the top at this place and time. Draw the same waves at {@link Water.seconds}. It runs often in each step and must give the same answer for the same question. */
+  /** Height of the surface above the top at this place and time. Draw the same waves at {@link Water.seconds}. It is called often in each step and must be deterministic. */
   readonly waves?: (x: number, z: number, seconds: number) => number;
 }
-/** A body went through the surface since the last update. */
+/** A body crossed the surface since the last update. */
 export interface Splash { readonly body: Body; readonly tag: number; readonly at: Vector3Tuple; /** Metres a second towards the surface. */ readonly speed: number; /** Or it came out. */ readonly entered: boolean }
 
-/** What {@link World.draw} shows, and how. */
+/** Options of {@link World.draw}. */
 export interface PictureOptions extends Input<Picture> {
-  /** In white, with what it is and what it does in words. */
+  /** A body to draw in white, with its type and state as text. */
   readonly chosen?: Body | null;
-  /** The group of `renderer.debug` that it is in. @defaultValue 'physics' */
+  /** The group in `renderer.debug`. @defaultValue 'physics' */
   readonly channel?: string;
 }
 
-/** What this module reads and writes of an object in the scene. A copy from `renderer.spawn` is one. */
+/** The properties of a scene object that this module reads and writes. A copy from `renderer.spawn` is one. */
 export interface Drawn {
   readonly model: { triangles(): Float32Array };
   position: Vec3;
@@ -241,9 +241,9 @@ export interface Animated {
   pose(joints: Float32Array, weights?: Float32Array): unknown;
 }
 export interface RagdollOptions extends Input<RagdollSettings> {
-  /** The body of its character. The limbs pass through it. */
+  /** The body of its character. The limbs do not collide with it. */
   readonly owner?: Body | null;
-  /** From {@link World.ragdollParts}, when you changed them. */
+  /** Changed limbs from {@link World.ragdollParts}. */
   readonly parts?: readonly Input<RagdollPart>[];
 }
 
@@ -442,7 +442,7 @@ const scaleOf = (scale: Vec3 | number | undefined, name: string): Three => (scal
 const placed = ({ position, rotation }: Pose, scale: Vector3Tuple = [1, 1, 1]): Float32Array => Float32Array.of(...position, ...rotation, ...scale);
 const placeOf = (place: Place | undefined, name: string): Float32Array => placed(poseOf(place, name));
 
-/** What the script no longer holds goes in the module too. */
+/** Frees objects of the module after the script has dropped them. */
 const forgotten = new FinalizationRegistry<Owned>((own) => own.delete());
 const desks = new Map<string, Promise<Desk<Module>>>();
 
@@ -523,21 +523,21 @@ export class Shape {
     this.#inside = inside, this.#form = form;
     forgotten.register(this, form, this);
   }
-  /** Meshes and heights are surfaces without an inside. They stand, or the game moves them, but they never fall. */
+  /** Meshes and heights are surfaces without a volume. They are static or moved by the game, and never fall. */
   get solid(): boolean { return this._form.solid(); }
-  /** Cubic metres. 0 for a surface. */
+  /** Volume in cubic metres. 0 for a surface. */
   get volume(): number { return this._form.volume(); }
-  /** Of a mesh or of heights, or 0. */
+  /** Number of triangles of a mesh or of heights, or 0. */
   get triangles(): number { return this._form.triangles(); }
-  /** The box around it, from the origin of the body. */
+  /** Bounding box, relative to the origin of the body. */
   get minimum(): Vector3Tuple { return triple(this.#inside.row(this._form.room(), 6), 0); }
   get maximum(): Vector3Tuple { return triple(this.#inside.row(this._form.room(), 6), 3); }
-  /** Balls, capsules and cylinders keep their round sides, so they take only scales that do. */
+  /** Balls, capsules and cylinders accept only scales that keep their round sides. */
   scaled(scale: Vec3 | number): Shape { return this.#inside.run(() => this.#inside.wrap(this._form.scaled(...scaleOf(scale, 'scaled')))); }
   moved(by: Place): Shape { return this.#inside.lend([placeOf(by, 'moved')], (_, at) => this.#inside.wrap(this._form.moved(at!))); }
-  /** With the centre of its weight there. Low for a ship, in the head for a hammer. */
+  /** Returns the shape with this centre of mass, for example low in a ship or in the head of a hammer. */
   balanced(centre: Vec3): Shape { return this.#inside.run(() => this.#inside.wrap(this._form.balanced(...three(centre, 'balanced')))); }
-  /** Free it now. Bodies that have it keep it. Without this it goes when your code no longer holds it. */
+  /** Free it now. Bodies that use it keep it. Otherwise it is freed after garbage collection. */
   dispose(): void {
     if (this.#form) forgotten.unregister(this), this.#form.delete();
     this.#form = null;
@@ -546,38 +546,38 @@ export class Shape {
   get _form(): NativeForm { return this.#form ?? fail('disposed', 'This shape was disposed. Make another one with world.shape()'); }
 }
 
-/** Something in the world: it falls, stands, or goes where the game says. Make it with {@link World.add}. */
+/** A dynamic, static or driven body in the world. Make it with {@link World.add}. */
 export class Body {
   readonly #inside: Inside;
   /** Stays the same in a save. See {@link World.body}. */
   readonly key: number;
-  /** For your own data. The library never reads it, and a save does not keep it. */
+  /** Custom data. The library never reads it, and a save does not keep it. */
   userData: unknown;
   /** @internal */
   constructor(inside: Inside, key: number) { this.#inside = inside, this.key = key; }
   /** False after it was removed. Then its calls return false and do nothing. A load can bring it back. */
   get alive(): boolean { return this.#inside.run((space) => space.alive(this.key)); }
 
-  /** Where to draw it, between the last two steps. */
+  /** Interpolated position for drawing, between the last two steps. */
   get position(): Vector3Tuple { return this.#where(false).position; }
   get rotation(): Vector4Tuple { return this.#where(false).rotation; }
-  /** Where it was in the last step. */
+  /** Position in the last step. */
   get exact(): Pose { return this.#where(true); }
-  /** Metres a second. */
+  /** Velocity in metres a second. */
   get velocity(): Vector3Tuple { return triple(this.#facts(), 4); }
   set velocity(value: Vec3) { const at = three(value, 'velocity'); this.#inside.run((space) => space.velocity(this.key, ...at)); }
-  /** Radians a second around each axis. */
+  /** Angular velocity in radians a second around each axis. */
   get spin(): Vector3Tuple { return triple(this.#facts(), 7); }
   set spin(value: Vec3) { const at = three(value, 'spin'); this.#inside.run((space) => space.spin(this.key, ...at)); }
-  /** Of a point of it, given in the world. */
+  /** Velocity at a point of the body, given in world space. */
   velocityAt(point: Vec3): Vector3Tuple { const at = three(point, 'velocityAt'); return triple(this.#inside.row(this.#inside.run((space) => space.velocityAt(this.key, ...at)), 3), 0); }
-  /** Of its mass, in the world. */
+  /** Centre of mass in world space. */
   get centre(): Vector3Tuple { return triple(this.#facts(), 10); }
-  /** Kilograms. 0 for a body that does not fall. */
+  /** Mass in kilograms. 0 for a body that does not fall. */
   get mass(): number { return this.#facts()[1]!; }
-  /** The number that you gave it. */
+  /** The tag of the body. */
   get tag(): number { return this.#facts()[2]!; }
-  /** False while it rests. */
+  /** False while it sleeps. */
   get awake(): boolean { return this.#facts()[3] !== 0; }
   get motion(): Motion { return enums['Motion']![this.#facts()[0]!]![0] as Motion; }
   set motion(value: Motion) {
@@ -588,17 +588,17 @@ export class Body {
   get shape(): Shape | null { return this.alive ? this.#inside.run((space) => this.#inside.wrap(space.shape(this.key))) : null; }
   set shape(value: ShapeInput) { this.#inside.form(value, 'shape', (form) => this.#inside.run((space) => space.reshape(this.key, form))); }
 
-  /** Put it there at once. It hits nothing on the way. What the place leaves out stays. */
+  /** Move it there without a sweep: nothing on the way is hit. Omitted values stay. */
   place(place: Place): boolean { return this.#inside.lend([this.#to(place, 'place')], (space, at) => space.place(this.key, at!)); }
-  /** Move a driven body there within the next step. It pushes what is in the way and carries who stands on it. */
+  /** Move a driven body there within the next step. It pushes bodies in the way and carries those that stand on it. */
   drive(place: Place): boolean { return this.#inside.lend([this.#to(place, 'drive')], (space, at) => space.drive(this.key, at!)); }
-  /** Newton seconds, at once: a kick, an explosion. On its centre, or on a point in the world. */
+  /** Impulse in newton seconds, applied at the centre of mass or at a point in the world. For kicks and explosions. */
   push(impulse: Vec3, at?: Vec3): boolean { return this.#act('push', impulse, at); }
-  /** Newtons, during the next step. Call it before each one: wind, a rocket. */
+  /** Force in newtons during the next step. Call it before each step, for example for wind or a rocket. */
   force(newtons: Vec3, at?: Vec3): boolean { return this.#act('force', newtons, at); }
-  /** Newton metres, during the next step. */
+  /** Torque in newton metres, during the next step. */
   torque(newtonMetres: Vec3): boolean { const by = three(newtonMetres, 'torque'); return this.#inside.run((space) => space.torque(this.key, ...by)); }
-  /** Factor of the gravity for it. 0 floats. */
+  /** Gravity factor of this body. 0 floats. */
   gravity(factor: number): boolean { return this.#inside.run((space) => space.weight(this.key, number(factor, 'gravity'))); }
   layer(name: string): boolean { return this.#inside.run((space) => space.layer(this.key, this.#inside.layer(name, 'layer'))); }
   material(name: string): boolean { return this.#inside.run((space) => space.material(this.key, this.#inside.materialId(name, 'material'))); }
@@ -606,13 +606,13 @@ export class Body {
   belt(velocity: Vec3): boolean { const by = three(velocity, 'belt'); return this.#inside.run((space) => space.belt(this.key, ...by)); }
   wake(): boolean { return this.#inside.run((space) => space.wake(this.key)); }
   sleep(): boolean { return this.#inside.run((space) => space.sleep(this.key)); }
-  /** Pass through another body, or no longer: a grenade and the one who throws it. Each `true` needs a `false`. A joint does it by itself. */
+  /** Disable or enable collision with another body, such as a grenade and its thrower. Each `true` needs a `false`. A joint does it by itself. */
   ignore(other: Body, on = true): boolean { return this.#inside.run((space) => space.ignore(this.key, other.key, on)); }
-  /** Who is in this trigger now. */
+  /** Bodies inside this trigger. */
   inside(): Body[] { return this.#near(true); }
-  /** Who touches it now. */
+  /** Bodies in contact with it. */
   touching(): Body[] { return this.#near(false); }
-  /** Take it out of the world, with its joints. What lay on it wakes up. */
+  /** Remove it from the world, with its joints. Bodies that rested on it wake up. */
   remove(): boolean { return this.#inside.run((space) => space.remove(this.key)); }
 
   #act(name: 'push' | 'force', by: Vec3, at: Vec3 | undefined): boolean {
@@ -632,24 +632,24 @@ export class Body {
   #near(inside: boolean): Body[] { return this.#inside.rows(this.#inside.run((space) => space.near(this.key, inside)), 1, (n) => this.#inside.body(n[0]!)); }
 }
 
-/** Two bodies that hang together, or one that hangs on the world. Make it with {@link World.join}. */
+/** Connects two bodies, or one body to the world. Make it with {@link World.join}. */
 export class Joint {
   readonly #inside: Inside;
   /** Stays the same in a save. See {@link World.joint}. */
   readonly key: number;
-  /** For your own data. The library never reads it, and a save does not keep it. */
+  /** Custom data. The library never reads it, and a save does not keep it. */
   userData: unknown;
   /** @internal */
   constructor(inside: Inside, key: number) { this.#inside = inside, this.key = key; }
   /** False after it broke or was removed. */
   get alive(): boolean { return this.#inside.run((space) => space.joined(this.key)); }
-  /** The number that you gave it. */
+  /** The tag of the joint. */
   get tag(): number { return this.#inside.run((space) => space.jointTag(this.key)); }
-  /** Of a hinge in radians, of a slider in metres, from where it was made. */
+  /** Current value from the initial pose: radians for a hinge, metres for a slider. */
   get value(): number { return this.#inside.run((space) => space.value(this.key)); }
-  /** Turn a hinge or move a slider with this speed, with at most this torque or force. 0 of it lets go. */
+  /** Drive a hinge or a slider at this speed, with at most this torque or force. 0 of it turns the motor off. */
   motor(speed: number, most: number): boolean { return this.#inside.run((space) => space.motor(this.key, number(speed, 'motor: speed'), number(most, 'motor: most'))); }
-  /** Go to a value and stay there, as a spring does. For a limb it is a rotation of `b` as `a` sees it. With `most` 0 it lets go. */
+  /** Drive to a value and hold it, as a spring does. For a limb it is a rotation of `b` relative to `a`. With `most` 0 the motor is off. */
   aim(value: number | Quat, most: number, spring?: Input<Spring>): boolean {
     this.#inside.give('Spring', { speed: typeof value === 'number' ? 2 : 4, damping: 1, ...spring }, 'aim: spring');
     if (typeof value === 'number') return this.#inside.run((space) => space.aim(this.key, value, number(most, 'aim: most')));
@@ -659,7 +659,7 @@ export class Joint {
   remove(): boolean { return this.#inside.run((space) => space.part(this.key)); }
 }
 
-/** All that moves in a world and how, at one moment. Make it with {@link World.save}. */
+/** The complete simulation state of a world at one moment. Make it with {@link World.save}. */
 export class Save {
   readonly #save: NativeSaved;
   /** @internal */
@@ -674,8 +674,8 @@ export class Save {
 }
 
 /**
- * Bodies that fall, roll, stack and hit each other. Metres, kilograms, seconds and radians, with y up. The world moves in
- * steps of one length, whatever the frame rate is, and places to draw are in between. Make it with {@link createWorld}.
+ * A rigid body simulation. Metres, kilograms, seconds and radians, with y up. It advances in fixed steps at any frame
+ * rate, and positions for drawing are interpolated between steps. Make it with {@link createWorld}.
  */
 export class World {
   readonly #desk: Desk<Module>;
@@ -691,8 +691,8 @@ export class World {
   };
   #space: NativeSpace | null;
   #events: { moved?: readonly Moved[]; contacts?: readonly Contact[]; visits?: readonly Visit[]; broken?: readonly Joint[] } = {};
-  #told = 0; // Problems that the console has seen.
-  /** Seconds of one step. */
+  #told = 0; // Problems already reported on the console.
+  /** Length of one step in seconds. */
   readonly tick: number;
   /** @internal */
   constructor(desk: Desk<Module>, { materials = [], layers = [], ...settings }: Omit<WorldOptions, 'assetBase'>) {
@@ -711,36 +711,36 @@ export class World {
   }
 
   // ---- Bodies ----
-  /** A shape to use for many bodies, or to look at. Hulls and meshes take some time to make. */
+  /** Create a shape, to share between bodies or to inspect. Hulls and meshes take some time to build. */
   shape(shape: ShapeInput): Shape { return shape instanceof Shape ? shape : this.#inside.run(() => this.#inside.wrap(this.#form(shape, 'shape'))); }
   add(shape: ShapeInput, options?: BodyOptions): Body {
     return this.#inside.form(shape, 'add', (form) => this.#body(this.#inside.lend([this.#give(options)], (space, at) => space.add(form, at!))));
   }
-  /** Many at once, for a part of a level. Faster than one by one, and questions stay fast afterwards. When one is wrong or there is no room, none is added. */
+  /** Add many bodies at once, for example for a part of a level. Faster than one by one, and queries stay fast. When one is invalid or there is no room, none is added. */
   addAll(bodies: readonly (BodyOptions & { readonly shape: ShapeInput })[]): Body[] {
     if (!bodies.length) return [];
     return this.#inside.forms(bodies.map((one) => one.shape), 'addAll', (forms) => {
       bodies.forEach(({ shape: _, ...options }, i) => {
         let place: Float32Array;
-        try { place = this.#give(options, 'addAll'); } catch { place = this.#give(options, `addAll[${i}]`); } // The second one throws, and says which.
+        try { place = this.#give(options, 'addAll'); } catch { place = this.#give(options, `addAll[${i}]`); } // Repeats the check to throw with the index in the message.
         this.#inside.lend([place], (space, at) => space.queue(i === 0, forms[i]!, at!));
       });
       return this.#keys(this.#inside.run((space) => space.addQueued()));
     });
   }
-  /** Returns how many of them were there. */
+  /** Returns the number of bodies removed. */
   removeAll(bodies: readonly Body[]): number { return this.#inside.lend([Float64Array.from(bodies, (body) => body.key)], (space, at) => space.removeAll(at!, bodies.length)); }
-  /** All of them. After a load, their tags say who is who. */
+  /** All bodies. After a load, identify them by their tags. */
   get bodies(): Body[] { return this.#keys(this.#inside.run((space) => space.bodies())); }
-  /** By the key that a save of yours kept. */
+  /** Look a body up by its key from a save. */
   body(key: number): Body { return this.#body(key); }
   joint(key: number): Joint { return this.#joint(key); }
 
-  /** All in this box. */
+  /** Wake all bodies in this box. */
   wake(minimum: Vec3, maximum: Vec3): void { const box = [...three(minimum, 'wake: minimum'), ...three(maximum, 'wake: maximum')] as unknown as Six; this.#inside.run((space) => space.wakeAll(...box)); }
   /**
-   * Push everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that faces
-   * it, so a pebble does not fly faster than a crate for being small. Returns how many bodies it moved.
+   * Radial impulse on every body within `radius`. At the centre it is `impulse` newton seconds for each square metre
+   * that faces it, so small bodies are not thrown faster than large ones. Returns the number of bodies moved.
    */
   blast(at: Vec3, radius: number, impulse: number, question?: Question): number {
     const where = three(at, 'blast'), ignored = this.#inside.ask(question, 'blast');
@@ -749,21 +749,22 @@ export class World {
   get gravity(): Vector3Tuple { return triple(this.#inside.row(this.#inside.run((space) => space.gravity()), 3), 0); }
   set gravity(value: Vec3) { const by = three(value, 'gravity'); this.#inside.run((space) => space.setGravity(...by)); }
   /**
-   * Move everything there is by so much, at once and without a trace. Places get less exact with the distance from 0, so a
-   * very large world calls this now and then to have the player near it. Whole metres stay exact. Your camera, lamps and
-   * other places have to move by the same.
+   * Add `by` to all positions in the world, without contacts or a change of velocity. Positions lose precision with the
+   * distance from 0, so a very large world shifts from time to time to keep the player near it. Whole metres stay
+   * exact. The camera, lights and other positions of the game have to move by the same amount.
    */
   shift(by: Vec3): void { const way = three(by, 'shift'); this.#inside.run((space) => space.shift(...way)); }
-  /** Where 0 of the beginning is now: the sum of all shifts. */
+  /** Current position of the initial origin: the sum of all shifts. */
   get origin(): Vector3Tuple { return triple(this.#inside.row(this.#inside.run((space) => space.origin()), 3), 0); }
 
   // ---- Time ----
   /**
-   * Once a frame. Takes as many steps as fit in, keeps the rest for the next time, and returns how many it took. `each` is
-   * called with the length of the step before every one, for what must act in all of them: forces, a character.
+   * Call once a frame. Runs the fixed steps that are due, carries the remainder over and returns the number of steps.
+   * `each` is called before every step with its length, for work that has to run in all of them, such as forces or a
+   * character.
    */
   update(seconds: number, each?: (tick: number) => void): number {
-    let failed: { readonly error: unknown } | undefined; // Yours, and the step goes on without it.
+    let failed: { readonly error: unknown } | undefined; // An error of `each`. Later calls are skipped, and it is thrown after the steps.
     const count = this.#inside.run((space) => space.update(seconds, each ? (tick) => {
       if (!failed) try { each(tick); } catch (error) { failed = { error }; }
     } : null));
@@ -771,19 +772,19 @@ export class World {
     if (failed) throw failed.error;
     return count;
   }
-  /** One step, for a game that counts the time itself. */
+  /** Run one step, for a game with its own clock. */
   step(): void { this.#inside.run((space) => space.step()), this.#inside.changed(); }
-  /** Since the world began. */
+  /** Number of steps since the world was created. */
   get steps(): number { return this.#inside.run((space) => space.steps()); }
 
   // ---- Save and go back ----
-  /** Between two updates. After a load, the world goes on exactly as it did after the save when the game does the same. */
+  /** Call it between two updates. After a load, the simulation continues exactly as after the save, given the same calls. */
   save(): Save { return this.#inside.run((space) => new Save(space.save())); }
   /**
-   * Bodies and joints that were made since go, and those that are gone are back. Characters, vehicles and ragdolls belong to
-   * the game: one that is gone stays away, and new characters have to go first. Bytes from a file have no shapes. For a body
-   * that this world lacks, `shape` gives the one for its tag. False for a damaged save or a missing shape. Then the world
-   * stays as it is, and {@link problems} says why.
+   * Restore a save. Bodies and joints created since are removed, and removed ones return. Characters, vehicles and
+   * ragdolls belong to the game: removed ones are not restored, and new characters have to be removed first. Bytes from
+   * a file contain no shapes, so `shape` supplies the shape for the tag of a body that this world lacks. Returns false
+   * for a damaged save or a missing shape. The world is then unchanged and {@link problems} has the reason.
    */
   load(save: Save | Uint8Array, shape?: (tag: number) => ShapeInput | null | undefined): boolean {
     const done = this.#inside.shapes(shape, (ask) => this.#saved(save, (saved) => this.#inside.run((space) => space.load(saved, ask))));
@@ -792,32 +793,32 @@ export class World {
   }
 
   // ---- What happened since the last update ----
-  /** For pictures that follow. See {@link Props}. */
+  /** Bodies that moved, for updating their models. See {@link Props}. */
   get moved(): readonly Moved[] { return (this.#events.moved ??= this.#list((space) => space.moved(), 9, (n) => ({ body: this.#body(n[0]!), position: triple(n, 1), rotation: quadruple(n, 4), placed: n[8] !== 0 }))); }
-  /** For sound and damage. */
+  /** Contacts, for sound and damage. */
   get contacts(): readonly Contact[] {
     return (this.#events.contacts ??= this.#list((space) => space.contacts(), 16, (n) => ({
       type: (['began', 'hit', 'ended'] as const)[n[0]!]!, a: this.#body(n[1]!), b: this.#body(n[2]!), tagA: n[3]!, tagB: n[4]!, materialA: this.#materials.name(n[5]!), materialB: this.#materials.name(n[6]!),
       at: triple(n, 7), normal: triple(n, 10), speed: n[13]!, slide: n[14]!, impulse: n[15]!,
     })));
   }
-  /** Who went into a trigger or left it. */
+  /** Bodies that entered or left a trigger. */
   get visits(): readonly Visit[] { return (this.#events.visits ??= this.#list((space) => space.visits(), 3, (n) => ({ trigger: this.#body(n[0]!), body: this.#body(n[1]!), entered: n[2] !== 0 }))); }
   /** Joints that broke. */
   get broken(): readonly Joint[] { return (this.#events.broken ??= this.#list((space) => space.broken(), 1, (n) => this.#joint(n[0]!))); }
 
   // ---- Questions ----
-  /** The first thing on the way from `from`, or null. The way has the length. */
+  /** The first hit from `from`, or null. The length of the direction is the length of the ray. */
   ray(from: Vec3, way: Vec3, question?: Question): Hit | null {
     const line = [...three(from, 'ray: from'), ...three(way, 'ray: way')] as unknown as Six, ignored = this.#inside.ask(question, 'ray');
     return this.#hit(this.#inside.run((space) => space.ray(...line, ignored)));
   }
-  /** All, the nearest first. */
+  /** All hits, the nearest first. */
   through(from: Vec3, way: Vec3, question?: Question): Hit[] {
     const line = [...three(from, 'through: from'), ...three(way, 'through: way')] as unknown as Six, ignored = this.#inside.ask(question, 'through');
     return this.#inside.rows(this.#inside.run((space) => space.through(...line, ignored)), 11, (n) => this.#met(n));
   }
-  /** The first thing that a shape meets on its way, for thick bullets and to see if something fits. */
+  /** The first hit of a moving shape, for thick projectiles and for clearance tests. */
   sweep(shape: ShapeInput, from: Place, way: Vec3, question?: Question): Hit | null {
     const by = three(way, 'sweep: way');
     return this.#inside.form(shape, 'sweep', (form) => {
@@ -825,7 +826,7 @@ export class World {
       return this.#hit(this.#inside.lend([placeOf(from, 'sweep: from')], (space, at) => space.sweep(form, at!, ...by, ignored)));
     });
   }
-  /** Who is in this room. */
+  /** Bodies that overlap this shape. */
   overlap(shape: ShapeInput, place?: Place, question?: Question): Body[] {
     return this.#inside.form(shape, 'overlap', (form) => {
       const ignored = this.#inside.ask(question, 'overlap');
@@ -835,8 +836,8 @@ export class World {
 
   // ---- What moves in it ----
   /**
-   * Let two bodies hang together. Without `b`, `a` hangs on the world. Places and directions are in the world, at the moment
-   * when the joint is made. Null when a body is gone.
+   * Connect two bodies. Without `b`, `a` is connected to the world. Positions and directions are in world space at the
+   * time of the call. Null when a body was removed.
    */
   join<Kind extends keyof Joints>(a: Body, b: Body | null, kind: Kind, joint?: Input<Joints[Kind]>, settings?: Input<JointSettings>): Joint | null {
     const index = joints.indexOf(kind);
@@ -847,23 +848,23 @@ export class World {
     const key = this.#inside.run((space) => space.join(index, a.key, b?.key ?? 0));
     return key ? this.#joint(key) : null;
   }
-  /** Somebody who walks: up stairs, along slopes, on lifts and under low ceilings. */
+  /** Character controller with stairs, slopes, moving platforms and crouching. */
   character({ position, ...settings }: CharacterOptions = {}): Character {
     const feet = three(position ?? none, 'character: position');
     this.#inside.give('CharacterSettings', settings, 'character');
     return this.#child(new Character(this.#inside, this.#inside.run((space) => new this.#desk.module.Walker(space, ...feet)), settings));
   }
   /**
-   * Let a moving body roll on wheels, with an engine, gears and brakes. Its front is +z of the body, up is +y and its left is
-   * +x, as in a glTF file. The body goes on being yours.
+   * Add wheels, an engine, gears and brakes to a moving body. +z of the body is the front, +y is up and +x is left, as
+   * in a glTF file. The game keeps ownership of the body.
    */
   vehicle(body: Body, options: Input<VehicleSettings>): Vehicle {
     this.#inside.give('VehicleSettings', options, 'vehicle');
     return this.#child(new Vehicle(this.#inside, this.#inside.run((space) => new this.#desk.module.Car(space, body.key)), body, options));
   }
   /**
-   * The pieces of a thing that breaks, and what holds them together: pieces that lie against each other, with at most `gap`
-   * metres between them, or bonds of yours. Make it once for all copies of the thing.
+   * The pieces of a breakable thing and their bonds: between pieces at most `gap` metres apart, or those in `bonds`.
+   * Create it once for all copies of the thing.
    */
   cracks(pieces: readonly Piece[], { gap = 0.01, bonds }: { readonly gap?: number; readonly bonds?: readonly { readonly a: number; readonly b: number; readonly at?: Vec3; readonly strength?: number }[] } = {}): Cracks {
     const places = new Float32Array(pieces.length * 10), held = Uint32Array.from(pieces, (piece) => (piece.held ? 1 : 0));
@@ -871,20 +872,20 @@ export class World {
     const own = bonds && Float64Array.from(bonds.flatMap(({ a, b, at = none, strength = 1 }, i) => [a, b, ...three(at, `cracks: bonds[${i}].at`), strength]));
     return this.#inside.forms(pieces.map((piece) => piece.shape), 'cracks', (forms) => this.#inside.lend([places, held, own ?? null], (_, at, fixed, joined) => new Cracks(this.#inside, new this.#desk.module.Crack(forms, at!, fixed!, gap, joined!, bonds?.length ?? 0))));
   }
-  /** Things that break: walls, windows, vases, crates. At most so many pieces lie around. Then the oldest go. */
+  /** Breakable things such as walls, windows and crates. Above the maximum number of loose pieces, the oldest are removed. */
   breakables(most = 500): Breakables { return this.#child(new Breakables(this.#inside, this.#inside.run((space) => new this.#desk.module.Fragile(space, most)))); }
-  /** Water that carries what is lighter than itself, takes it along and slows it down. It has no picture: draw a surface of yours. */
+  /** A body of water with buoyancy, drag and a current. It is not drawn, so render a surface for it. */
   water({ waves, ...settings }: WaterOptions = {}): Water {
     this.#inside.give('WaterSettings', settings, 'water');
     return this.#child(new Water(this.#inside, this.#inside.run((space) => new this.#desk.module.Pool(space, waves ?? null))));
   }
-  /** The limbs that a ragdoll of this model has, from its joints and clips. Change what you like and give them to {@link ragdoll}. Takes a few milliseconds. */
+  /** The default limbs of a ragdoll for this model, from its joints and clips. Edit them and pass them to {@link ragdoll}. Takes a few milliseconds. */
   ragdollParts(model: Animated['model']): RagdollPart[] {
     const count = this.#inside.run(() => this.#bones(model).parts());
     this.#desk.names = this.#names;
     return Array.from({ length: count }, (_, i) => copyOf(this.#desk, 'RagdollPart', this.#desk.module.partAt(i)) as RagdollPart);
   }
-  /** A character that plays its clips, flinches when it is hit, falls when it must and gets up again. Give it an animated copy from `renderer.spawn`. */
+  /** An animated character that can flinch, fall as a ragdoll and get up again. It takes an animated copy from `renderer.spawn`. */
   ragdoll(object: Animated, { owner, parts, ...settings }: RagdollOptions = {}): Ragdoll {
     const bones = this.#bones(object.model);
     if (parts) this.#inside.giveList('RagdollPart', parts, 'ragdoll: parts');
@@ -895,14 +896,14 @@ export class World {
   }
 
   // ---- Look inside ----
-  /** Keep contacts, and what was asked, for a drawing. Off by default. */
+  /** Record contacts and queries for {@link draw}. Off by default. */
   watch(contacts: boolean, questions = false): void { this.#inside.run((space) => space.watch(contacts, questions)); }
-  /** Shapes, contacts, joints and questions as lines and faces, for `renderer.debug`. Call it once a frame, after `update`. Contacts and questions need {@link watch}. */
+  /** Draw shapes, contacts, joints and queries with `renderer.debug`. Call it once a frame, after `update`. Contacts and queries need {@link watch}. */
   draw(to: DebugTarget, options?: PictureOptions): void { this.#inside.draw(to, options, (space, chosen) => space.draw(chosen)); }
   get stats(): Stats { return copyOf(this.#desk, 'Stats', this.#inside.run((space) => space.stats())) as Stats; }
-  /** What went wrong while the game played, each once, in words. The console has them too. */
+  /** Runtime problems, each reported once. The console shows them too. */
   get problems(): readonly string[] { return this.#inside.run((space) => Array.from({ length: space.problems() }, (_, i) => space.problem(i))); }
-  /** Its characters, vehicles and all others end with it. */
+  /** Dispose the world with its characters, vehicles and other parts. */
   dispose(): void {
     for (const child of [...this.#children]) child.dispose();
     this.#space?.delete();
@@ -934,7 +935,7 @@ export class World {
       giveList: (of, items, path) => { desk.names = this.#names, desk.giveList(of, items, path); },
       row: (at, count) => desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + count),
       rows: (at, columns, read) => {
-        const n = desk.memory.HEAPF64, first = (at >> 3) + 1, count = n[first - 1]!, all = n.slice(first, first + count * columns); // Reading one may ask the module again.
+        const n = desk.memory.HEAPF64, first = (at >> 3) + 1, count = n[first - 1]!, all = n.slice(first, first + count * columns); // Reading a row can call the module again and invalidate the view.
         return Array.from({ length: count }, (_, i) => read(all.subarray(i * columns, (i + 1) * columns)));
       },
       body: (key) => this.#body(key), joint: (key) => this.#joint(key),
@@ -981,8 +982,8 @@ export class World {
     };
     return inside;
   }
-  #kept = 0; // Bodies that were alive in the last sweep.
-  /** Handles of bodies that are gone stay only as long as the game holds them. One that comes back is the same object. */
+  #kept = 0; // Number of live bodies at the last sweep.
+  /** Handles of removed bodies are weak. A body restored by a load gets the same object again. */
   #sweep(): void {
     this.#kept = 0;
     for (const [key, one] of this.#bodies) {
@@ -1083,7 +1084,7 @@ export class World {
   }
 }
 
-/** Something with a life of its own in the module, that ends with its world or before. */
+/** A part of the world with its own object in the module. It ends with the world or earlier. */
 abstract class Child {
   /** @internal */
   readonly _inside: Inside;
@@ -1112,8 +1113,8 @@ abstract class Child {
 }
 
 /**
- * Somebody who walks. Say what it wants, and the world moves it in each of its steps. It keeps what it wants until it is
- * told something else. Make it with {@link World.character}.
+ * A character controller. Movement input persists until it is changed and is applied in each step of the world. Make it
+ * with {@link World.character}.
  */
 export class Character extends Child {
   /** @internal */
@@ -1122,54 +1123,54 @@ export class Character extends Child {
   /** @internal */
   constructor(inside: Inside, own: NativeWalker, options: Input<CharacterSettings>) { super(inside, own), this.#options = options; }
 
-  /** Metres a second along the ground. Up and down count while it flies. */
+  /** Velocity in metres a second along the ground. The vertical part applies while it flies. */
   move(velocity: Vec3): void { const by = three(velocity, 'move'); this._run((own) => own.move(...by)); }
-  /** Metres high. Counts once, as soon as it can. */
+  /** Jump to this height in metres. Applied once, as soon as a jump is possible. */
   jump(height = 1.1): void { this._run((own) => own.jump(number(height, 'jump'))); }
-  /** End the way up. Call it when the button is let go, and a short press jumps less high. */
+  /** End the ascent early. Call it when the button is released, so that a short press gives a lower jump. */
   cut(): void { this._run((own) => own.cut()); }
   /** It stands up again as soon as there is room. */
   crouch(on: boolean): void { this._run((own) => own.crouch(on)); }
-  /** Without gravity: ladders, water, a free look around. */
+  /** Turn gravity off, for ladders, water and free flight. */
   fly(on: boolean): void { this._run((own) => own.fly(on)); }
-  /** Newton seconds: a blast, a blow. Upwards it leaves the ground. */
+  /** Impulse in newton seconds. An upward impulse lifts it off the ground. */
   push(impulse: Vec3): void { const by = three(impulse, 'push'); this._run((own) => own.push(...by)); }
-  /** Put its feet there, at once. */
+  /** Move its feet there without a sweep. */
   place(feet: Vec3): void { const at = three(feet, 'place'); this._run((own) => own.place(...at)); }
-  /** Other speeds, strength and times. The size stays. What you leave out stays too. */
+  /** Change speeds, strength and times. The size is fixed. Omitted values stay. */
   change(options: Input<CharacterSettings>): void {
     this._inside.give('CharacterSettings', { ...this.#options, ...options }, 'change');
     this._run((own) => own.change());
     this.#options = { ...this.#options, ...options };
   }
 
-  /** Its feet, to draw. Glides between steps and over stairs. */
+  /** Position of the feet for drawing, smoothed between steps and over stairs. */
   get position(): Vector3Tuple { return triple(this.#state(), 0); }
-  /** Its feet in the last step. */
+  /** Position of the feet in the last step. */
   get exact(): Vector3Tuple { return triple(this.#state(), 3); }
-  /** How it really moved, with the lift it stands on. */
+  /** Actual velocity, including that of a moving platform. */
   get velocity(): Vector3Tuple { return triple(this.#state(), 6); }
-  /** The same without the lift. For the animation. */
+  /** Actual velocity relative to the platform, for the animation. */
   get walking(): Vector3Tuple { return triple(this.#state(), 9); }
   get grounded(): boolean { return this.#state()[12] !== 0; }
   /** Seconds since it left the ground. */
   get airborne(): number { return this.#state()[13]!; }
-  /** In the last update. */
+  /** True when a jump started in the last update. */
   get jumped(): boolean { return this.#state()[14] !== 0; }
-  /** How fast it hit the ground in the last update, or 0. */
+  /** Speed of the impact when it landed in the last update, or 0. */
   get landed(): number { return this.#state()[15]!; }
-  /** Radians that the ground turned it in the last update. Add them to its heading. */
+  /** Rotation by the platform in the last update, in radians. Add it to the heading. */
   get turned(): number { return this.#state()[16]!; }
   get crouched(): boolean { return this.#state()[17] !== 0; }
   get height(): number { return this.#state()[18]!; }
-  /** Stands for it in the world: rays and triggers find it. Give it to {@link Question.ignore}. */
+  /** The body that rays and triggers find. Pass it to {@link Question.ignore}. */
   get body(): Body { return this._inside.body(this.#state()[19]!); }
-  /** What it stands on, or null in the air. */
+  /** The surface below it, or null in the air. */
   get ground(): Ground | null {
     const n = this.#state();
     return n[20] ? { at: triple(n, 21), normal: triple(n, 24), material: this._inside.material(n[27]!), steep: n[28] !== 0, body: this._inside.body(n[20]) } : null;
   }
-  /** Its shape, what it stands on and where it goes, for `renderer.debug`. */
+  /** Draw its shape, ground and motion with `renderer.debug`. */
   draw(to: DebugTarget, options?: PictureOptions): void { this._draw(to, options, (own) => own.draw()); }
   #state(): Float64Array { return this._row((own) => own.state(), 29); }
 }
@@ -1190,33 +1191,33 @@ export class Vehicle extends Child {
   constructor(inside: Inside, own: NativeCar, body: Body, options: Input<VehicleSettings>) { super(inside, own), this.body = body, this.#options = options; }
 
   /**
-   * What the driver does. It stays until you say something else. `throttle` and `steer` go from -1 to 1, and 1 steers to the
-   * right. Backwards it brakes first, and then reverses. The others go from 0 to 1.
+   * Driver input. It persists until the next call. `throttle` and `steer` go from -1 to 1, and 1 steers to the right.
+   * Negative throttle brakes first and then reverses. The others go from 0 to 1.
    */
   drive(throttle: number, steer: number, brake = 0, handbrake = 0): void { this._run((own) => own.drive(number(throttle, 'drive: throttle'), number(steer, 'drive: steer'), number(brake, 'drive: brake'), number(handbrake, 'drive: handbrake'))); }
-  /** 1 is the first gear, 0 idles and -1 is reverse. From then on you shift, until `null` gives the gearbox back. */
+  /** Select a gear: 1 is the first, 0 neutral and -1 reverse. The gearbox stays manual until `null`. */
   shift(gear: number | null): void { this._run((own) => (gear === null ? own.automatic() : own.shift(number(gear, 'shift')))); }
-  /** Put it on its wheels where it is. */
+  /** Turn it upright at its current place. */
   right(): void { this._run((own) => own.right()); }
-  /** At any time, with the same number of wheels. What you leave out stays. */
+  /** Change settings at any time, with the same number of wheels. Omitted values stay. */
   change(options: Input<VehicleSettings>): void {
     this._inside.give('VehicleSettings', { ...this.#options, ...options }, 'change');
     this._run((own) => own.change());
     this.#options = { ...this.#options, ...options };
   }
 
-  /** Metres a second, forwards. */
+  /** Forward speed in metres a second. */
   get speed(): number { return this.#state()[0]!; }
-  /** Of the engine in a minute, for its sound. */
+  /** Engine speed in revolutions per minute, for its sound. */
   get turns(): number { return this.#state()[1]!; }
   get gear(): number { return this.#state()[2]!; }
-  /** What the engine gets, after help. */
+  /** The throttle after driver assistance. */
   get throttle(): number { return this.#state()[3]!; }
-  /** At least one wheel touches. */
+  /** True when at least one wheel touches the ground. */
   get grounded(): boolean { return this.#state()[4] !== 0; }
-  /** Lies on its side or roof and hardly moves. */
+  /** True when it lies on its side or roof and hardly moves. */
   get toppled(): boolean { return this.#state()[5] !== 0; }
-  /** In the order of the settings. The place is for the picture, in the world. The axis of the wheel is x. */
+  /** State of each wheel, in the order of the settings. The pose is in world space for drawing, with x as the axis of the wheel. */
   get wheels(): WheelState[] {
     return this._list((own) => own.wheels(), 20, (n) => ({
       position: triple(n, 0), rotation: quadruple(n, 3), touches: n[7] !== 0, at: triple(n, 8), normal: triple(n, 11), ground: n[14] ? this._inside.body(n[14]) : null, material: this._inside.material(n[15]!),
@@ -1228,11 +1229,11 @@ export class Vehicle extends Child {
   #state(): Float64Array { return this._row((own) => own.state(), 6); }
 }
 
-/** The pieces of a thing and what holds them together. Make it with {@link World.cracks}, once for all copies of the thing. */
+/** The pieces of a thing and their bonds. Make it with {@link World.cracks}, once for all copies of the thing. */
 export class Cracks {
   readonly #inside: Inside;
   readonly #own: NativeCrack;
-  /** How many. */
+  /** Number of pieces. */
   readonly pieces: number;
   /** @internal */
   constructor(inside: Inside, own: NativeCrack) {
@@ -1240,69 +1241,69 @@ export class Cracks {
     forgotten.register(this, own);
   }
   get bonds(): Bond[] { return this.#inside.rows(this.#own.bonds(), 6, (n) => ({ a: n[0]!, b: n[1]!, at: triple(n, 2), strength: n[5]! })); }
-  /** All pieces as one. */
+  /** The shape of all pieces together. */
   get whole(): Shape { return this.#inside.wrap(this.#own.whole()); }
   /** @internal */
   get _own(): NativeCrack { return this.#own; }
 }
 
-/** One thing that can break. Make it with {@link Breakables.add}. */
+/** A breakable thing. Make it with {@link Breakables.add}. */
 export class Thing {
   readonly #owner: Breakables;
   /** @internal */
   readonly _key: number;
-  /** For your own data. The library never reads it, and a save does not keep it. */
+  /** Custom data. The library never reads it, and a save does not keep it. */
   userData: unknown;
   /** @internal */
   constructor(owner: Breakables, key: number) { this.#owner = owner, this._key = key; }
-  /** False when it was removed, or all its pieces are gone. */
+  /** False when it was removed or all its pieces are gone. */
   get alive(): boolean { return this.#owner._run((own) => own.alive(this._key)); }
   get whole(): boolean { return this.#owner._run((own) => own.whole(this._key)); }
-  /** The body of a piece. Many pieces share one while they hang together. Null when the piece is gone. */
+  /** The body of a piece. Connected pieces share one body. Null when the piece is gone. */
   body(piece = 0): Body | null { const key = this.#owner._run((own) => own.body(this._key, piece)); return key ? this.#owner._inside.body(key) : null; }
-  /** Where to draw a piece. */
+  /** Interpolated pose of a piece for drawing. */
   place(piece: number): Pose { const n = this.#owner._row((own) => own.where(this._key, piece), 8); return { position: triple(n, 0), rotation: quadruple(n, 3) }; }
-  /** 1, and down to 0 while the piece goes. */
+  /** Scale of a piece: 1, and down to 0 while it disappears. */
   size(piece: number): number { return this.#owner._row((own) => own.where(this._key, piece), 8)[7]!; }
-  /** With all pieces. */
+  /** Remove the thing with all its pieces. */
   remove(): boolean { return this.#owner._run((own) => own.remove(this._key)); }
 }
 
-/** All that can break in a world. Make it with {@link World.breakables}. */
+/** The breakable things of a world. Make it with {@link World.breakables}. */
 export class Breakables extends Child {
   /** @internal */
   declare readonly _own: NativeFragile;
   readonly #things = new Map<number, WeakRef<Thing>>();
   #broke: Broke[] | null = null;
-  /** `motion: 'still'` for a wall, `'moving'` for a vase. The mass is that of all pieces together. */
+  /** `motion: 'still'` for a wall, `'moving'` for a vase. The mass is the total of all pieces. */
   add(cracks: Cracks, how?: Input<BreakSettings>, options?: BodyOptions): Thing {
     this._inside.give('BreakSettings', how, 'add: how');
     const place = this._inside.world._give(options, 'add');
     return this.#thing(this._run((own) => lend(this._inside.desk.module, [place], (at) => own.add(cracks._own, at!))));
   }
-  /** Once a frame, after `world.update`. Breaks what was hit. */
+  /** Call once a frame, after `world.update`. Applies the damage of the hits. */
   update(seconds: number): void { this._run((own) => own.update(seconds)), this.#broke = null; }
-  /** In place of `body.push` for a bullet. It pushes what cannot break too. */
+  /** Use it instead of `body.push` for a projectile. It also pushes bodies that cannot break. */
   hit(body: Body, impulse: Vec3, at: Vec3): boolean { const blow = [...three(impulse, 'hit: impulse'), ...three(at, 'hit: at')] as unknown as Six; return this._run((own) => own.hit(body.key, ...blow)); }
-  /** In place of `world.blast` for a bomb. */
+  /** Use it instead of `world.blast` for an explosion. */
   blast(at: Vec3, radius: number, impulse: number, question?: Question): number {
     const where = three(at, 'blast'), ignored = this._inside.ask(question, 'blast');
     return this._run((own) => own.blast(...where, number(radius, 'blast: radius'), number(impulse, 'blast: impulse'), ignored));
   }
-  /** What broke since the last update, for sound and dust. */
+  /** Breaks since the last update, for sound and dust. */
   get broke(): readonly Broke[] {
     return (this.#broke ??= this._list((own) => own.broke(), 9, (n) => ({ thing: this.#thing(n[0]!), tag: n[1]!, material: this._inside.material(n[2]!), at: triple(n, 3), impulse: n[6]!, pieces: n[7]!, first: n[8] !== 0 })));
   }
-  /** The thing that a body is of, and the pieces that move together as this body. Null for a body of something else. */
+  /** The thing of a body and the pieces that move with it. Null for other bodies. */
   part(body: Body): { readonly thing: Thing; readonly pieces: readonly number[] } | null {
     const at = this._run((own) => own.part(body.key)), [key, count] = this._inside.row(at, 2) as unknown as [number, number];
     return key ? { thing: this.#thing(key), pieces: [...this._inside.row(at + 16, count)] } : null;
   }
-  /** Bodies that broke off. */
+  /** Number of loose bodies. */
   get loose(): number { return this._run((own) => own.loose()); }
-  /** What broke, beside {@link World.save}. Load both together. */
+  /** State of the breaks, in addition to {@link World.save}. Load both together. */
   save(): Uint8Array { return this._run((own) => own.save()); }
-  /** In place of `world.load`. In a new session use the same cracks as then first, in the same order: {@link know} is enough for those that no thing uses yet. */
+  /** Use it instead of `world.load`. In a new session create the same cracks in the same order. {@link know} registers those that no thing uses yet. */
   load(world: Save | Uint8Array, own: Uint8Array, shape?: (tag: number) => ShapeInput | null | undefined): boolean {
     const inside = this._inside;
     const done = inside.shapes(shape, (ask) => inside.world._load(world, (saved) => this._run((things) => lend(inside.desk.module, [own], (at) => things.load(saved, at!, own.length, ask)))));
@@ -1310,7 +1311,7 @@ export class Breakables extends Child {
     return done;
   }
   know(cracks: Cracks): void { this._run((own) => own.know(cracks._own)); }
-  /** The bonds of each thing and how near they are to breaking, for `renderer.debug`. */
+  /** Draw the bonds of each thing and their load with `renderer.debug`. */
   draw(to: DebugTarget, options?: PictureOptions): void { this._draw(to, options, (own) => own.draw()); }
   /** @internal */
   _loads = 0;
@@ -1323,30 +1324,30 @@ export class Breakables extends Child {
   }
 }
 
-/** Water that carries, takes along and slows down. Make it with {@link World.water}. */
+/** A body of water with buoyancy, drag and a current. Make it with {@link World.water}. */
 export class Water extends Child {
   /** @internal */
   declare readonly _own: NativePool;
-  /** Of the surface: a tide, a lock, a cellar that fills up. */
+  /** Set the height of the surface, for tides, locks or flooding. */
   level(height: number): void { this._run((own) => own.level(number(height, 'level'))); }
   flow(velocity: Vec3): void { const by = three(velocity, 'flow'); this._run((own) => own.flow(...by)); }
-  /** Its height above or below this place, with the waves. */
+  /** Height of the surface above or below this place, with the waves. */
   surface(at: Vec3): number { const where = three(at, 'surface'); return this._run((own) => own.surface(...where)); }
-  /** How many metres `at` is under water. 0 or less in the air and beside the water. */
+  /** Depth of `at` below the surface in metres. 0 or less in the air and beside the water. */
   depth(at: Vec3): number { const where = three(at, 'depth'); return this._run((own) => own.depth(...where)); }
-  /** The time for the waves in the picture of now. */
+  /** Interpolated time of the waves, for drawing. */
   get seconds(): number { return this._run((own) => own.seconds()); }
-  /** Since the last update. */
+  /** Bodies that crossed the surface since the last update. */
   get splashes(): Splash[] { return this._list((own) => own.splashes(), 7, (n) => ({ body: this._inside.body(n[0]!), tag: n[1]!, at: triple(n, 2), speed: n[5]!, entered: n[6] !== 0 })); }
-  /** Who is in it now, also when it sleeps. */
+  /** Bodies in the water, including sleeping ones. */
   inside(): Body[] { return this._list((own) => own.inside(), 1, (n) => this._inside.body(n[0]!)); }
-  /** Its surface and what it does with each body, for `renderer.debug`. */
+  /** Draw the surface and the forces on each body with `renderer.debug`. */
   draw(to: DebugTarget, options?: PictureOptions): void { this._draw(to, options, (own) => own.draw()); }
 }
 
 /**
- * A character that plays its clips, falls when it must and gets up again. Once a frame, after `world.update`: `place`, `update`,
- * `show`. Play its clips here and not on the copy in the scene. Make it with {@link World.ragdoll}.
+ * An animated character that can fall as a ragdoll and get up again. Call `place`, `update` and `show` once a frame,
+ * after `world.update`. Play its clips here and not on the copy in the scene. Make it with {@link World.ragdoll}.
  */
 export class Ragdoll extends Child {
   /** @internal */
@@ -1369,37 +1370,37 @@ export class Ragdoll extends Child {
   }
   /** Jump to a time in the clip, in seconds. */
   seek(seconds: number): boolean { return this._run((own) => own.seek(seconds)); }
-  /** Show joints that something else worked out, such as an `Animator`, in place of a clip. Before {@link update}. */
+  /** Use joints from another source, such as an `Animator`, instead of a clip. Call it before {@link update}. */
   pose(joints: Float32Array, weights?: Float32Array): void {
     if (!this._run((own) => lend(this._inside.desk.module, [joints, weights], (at, more) => own.pose(at!, joints.length, more!, weights?.length ?? 0)))) fail('option', `pose takes ${this.#joints} numbers for the joints of ${this.#object.model.name}${this.#morphs ? ` and ${this.#morphs} weights` : ''}, not ${joints.length}${weights ? ` and ${weights.length}` : ''}`);
   }
-  /** Where the character stands. Counts while it plays its clips. */
+  /** Position of the character. Used while it plays its clips. */
   place(place: Place): void { const at = placed(poseOf(place, 'place'), this.#scale); this._run((own) => lend(this._inside.desk.module, [at], (from) => own.place(from!))); }
   /**
-   * It lets go and falls, with the speed it has. `muscles` from 0 to 1 is how hard it still tries to follow its clips: 0 is out
-   * cold, 0.3 falls with its arms up, 1 is stiff. They tire within `seconds`, and then it lies still.
+   * Switch to the ragdoll, which keeps its current velocity. `muscles` from 0 to 1 is the strength of the joints that
+   * follow the clips: 0 is unconscious, 0.3 falls with raised arms and 1 is stiff. It fades to 0 within `seconds`.
    */
   limp(muscles = 0, seconds = 2): void { this._run((own) => own.limp(number(muscles, 'limp: muscles'), number(seconds, 'limp: seconds'))); }
-  /** A blow on one limb. A limp one gets the push. Another flinches and finds back within `seconds`, while it goes on standing. False when the body is none of its limbs. */
+  /** A hit on one limb. A ragdoll receives the impulse. Otherwise the character flinches and recovers within `seconds`. False when the body is none of its limbs. */
   hit(body: Body, impulse: Vec3, at: Vec3, seconds = 0.5): boolean { const blow = [...three(impulse, 'hit: impulse'), ...three(at, 'hit: at')] as unknown as Six; return this._run((own) => own.hit(body.key, ...blow, seconds)); }
-  /** Push all of it: a car, a blast. */
+  /** An impulse on the whole body, such as from a car or a blast. */
   push(impulse: Vec3): void { const by = three(impulse, 'push'); this._run((own) => own.push(...by)); }
-  /** Back to its clips, which should already play the one that gets up from the floor. The character stands where this says. Place yours there. */
+  /** Blend from the ragdoll back to the clips within `seconds`. The clip for getting up should already play. Returns the pose of the character, so place the character of the game there. */
   rise(seconds = 0.4): Pose { const n = this._row((own) => own.rise(number(seconds, 'rise')), 7); return { position: triple(n, 0), rotation: quadruple(n, 3) }; }
   update(seconds: number): void { this._run((own) => own.update(seconds)); }
-  /** Move the copy in the scene and its joints. */
+  /** Write the pose to the copy in the scene and its joints. */
   show(): void {
     const heap = this._inside.desk.memory.HEAPF32, at = this._run((own) => own.locals()) >> 2, more = this._run((own) => own.weights()) >> 2, n = this.#state();
     this.#object.pose(heap.subarray(at, at + this.#joints), this.#morphs ? heap.subarray(more, more + this.#morphs) : undefined);
     this.#object.position = triple(n, 4), this.#object.rotation = quadruple(n, 7);
   }
 
-  /** `playing` as the clips say, `limp` as the world says, or `rising` on the way back. */
+  /** `playing` follows the clips, `limp` follows the simulation, `rising` blends back to the clips. */
   get state(): RagdollState { return enums['RagdollState']![this.#state()[0]!]![0] as RagdollState; }
   get muscles(): number { return this.#state()[1]!; }
-  /** It lies still, for half a second at least. */
+  /** True when it has not moved for at least half a second. */
   get rested(): boolean { return this.#state()[2] !== 0; }
-  /** Which side is up, to choose the clip: 1 on its back, -1 on its front, near 0 on its side. */
+  /** Orientation, to choose the clip for getting up: 1 on its back, -1 on its front, near 0 on its side. */
   get faceUp(): number { return this.#state()[3]!; }
   get position(): Vector3Tuple { return triple(this.#state(), 4); }
   get rotation(): Vector4Tuple { return quadruple(this.#state(), 7); }
@@ -1409,13 +1410,13 @@ export class Ragdoll extends Child {
   get time(): number { return this.#state()[13]!; }
   /** True when a clip without a loop has reached its end. */
   get finished(): boolean { return this.#state()[14] !== 0; }
-  /** Of its limbs, in the order of {@link World.ragdollParts}. */
+  /** The bodies of its limbs, in the order of {@link World.ragdollParts}. */
   get bodies(): Body[] { return this._list((own) => own.bodies(), 1, (n) => this._inside.body(n[0]!)); }
-  /** Which limb a ray hit, or -1. */
+  /** The index of the limb with this body, for example from a ray hit, or -1. */
   part(body: Body): number { return this._run((own) => own.part(body.key)); }
-  /** Its bodies and joints are in the save of the world. This is the rest. */
+  /** State that is not in the save of the world, which has its bodies and joints. */
   save(): Uint8Array { return this._run((own) => own.save()); }
-  /** After `world.load`, into a ragdoll of the same model. False for a damaged one, or when the world was not loaded with it. */
+  /** Call it after `world.load`, for a ragdoll of the same model. False for a damaged save, or when the world does not contain its bodies. */
   load(saved: Uint8Array): boolean { return this._run((own) => lend(this._inside.desk.module, [saved], (at) => own.load(at!, saved.length))); }
   #state(): Float64Array { return this._row((own) => own.state(), 15); }
 }
@@ -1442,9 +1443,9 @@ export class Props {
   constructor(world: World) { this.#world = world; }
 
   /**
-   * A body where the object is now, with the shape of its model: a hull for what moves and all triangles for what stands. The
-   * shape is made for the first copy of a model and used again for the next. Give a shape of yours in the space of the model,
-   * and it takes the scale of the object.
+   * Add a body at the pose of the object, with the shape of its model: a convex hull when it moves and all triangles
+   * when it is static. The shape is shared between the copies of a model. A custom shape is in the space of the model
+   * and is scaled with the object.
    */
   add(object: Drawn, options?: Omit<BodyOptions, keyof Place>): Body;
   add(object: Drawn, shape: ShapeInput, options?: Omit<BodyOptions, keyof Place>): Body;
@@ -1458,15 +1459,15 @@ export class Props {
     this.#follow({ body, object, offset: null });
     return body;
   }
-  /** Let an object follow a body from where the two are now. A body can have several. */
+  /** Attach an object to a body with the current offset between them. A body can have several. */
   follow(object: Drawn, body: Body): void { this.#follow({ body, object, offset: within(inverse(body), poseOf(object, 'Props.follow')) }); }
-  /** Take away the body and the objects that follow it. */
+  /** Remove the body and the objects that follow it. */
   remove(body: Body): boolean {
     for (const { object } of this.#all.get(body) ?? []) if (object.alive) object.remove();
     this.#all.delete(body);
     return body.remove();
   }
-  /** The objects of a body, to colour or hide them. */
+  /** The objects of a body, for example to colour or hide them. */
   objects(body: Body): Drawn[] { return (this.#all.get(body) ?? []).map((one) => one.object); }
   /** Once a frame, after `world.update`. It costs time only for bodies that moved. */
   show(): void {
@@ -1491,7 +1492,7 @@ export class Props {
   }
 }
 
-/** The pieces of a thing that breaks, from objects that stand where they belong. `origin` is where the thing is. */
+/** The pieces of a breakable thing, from objects at their places in the thing. `origin` is the origin of the thing. */
 export const piecesOf = (objects: readonly Drawn[], origin?: Place): Piece[] => {
   const back = inverse(poseOf(origin, 'piecesOf: origin'));
   return objects.map((object) => ({ shape: { hull: object.model.triangles(), scale: scaleOf(object.scale, 'piecesOf') }, ...within(back, poseOf(object, 'piecesOf')) }));
@@ -1499,15 +1500,15 @@ export const piecesOf = (objects: readonly Drawn[], origin?: Place): Piece[] => 
 
 interface Shown { readonly pieces: readonly Drawn[]; readonly stands: readonly Pose[]; readonly scales: readonly Vector3Tuple[]; readonly whole: Drawn | null; readonly stand: Pose; open: boolean }
 
-/** The pictures of what breaks. Call `show()` once a frame, after `breakables.update`. */
+/** Draws broken things. Call `show()` once a frame, after `breakables.update`. */
 export class Shards {
   readonly #things: Breakables;
   readonly #all = new Map<Thing, Shown>();
   #seen: number;
   constructor(things: Breakables) { this.#things = things, this.#seen = things._loads; }
   /**
-   * One object for each piece, in the order of the cracks, where they are now. With `whole`, that object is shown until the
-   * thing breaks and the pieces wait unseen.
+   * Add one object for each piece, in the order of the cracks. With `whole`, that object is shown until the thing
+   * breaks, and the pieces are hidden.
    */
   add(thing: Thing, pieces: readonly Drawn[], whole: Drawn | null = null): void {
     const first = thing.body();
@@ -1519,7 +1520,7 @@ export class Shards {
     this.#open(one, !whole || !thing.whole);
     this.#all.set(thing, one);
   }
-  /** Take away the thing and its objects. */
+  /** Remove the thing and its objects. */
   remove(thing: Thing): boolean {
     const one = this.#all.get(thing);
     for (const object of one ? [...one.pieces, ...(one.whole ? [one.whole] : [])] : []) if (object.alive) object.remove();
@@ -1535,7 +1536,7 @@ export class Shards {
         this.#open(one, !one.whole || !whole);
         this.#put(thing, one, loaded);
       }
-      if (!whole) one.pieces.forEach((object, i) => { if (object.alive && object.visible && thing.size(i) < 1) this.#piece(thing, one, i, false); }); // Those that go.
+      if (!whole) one.pieces.forEach((object, i) => { if (object.alive && object.visible && thing.size(i) < 1) this.#piece(thing, one, i, false); }); // Pieces that are disappearing.
     }
     for (const { body, placed: jump } of this.#things._inside.world.moved) {
       const part = this.#things.part(body), one = part && this.#all.get(part.thing);
@@ -1563,21 +1564,21 @@ export class Shards {
   }
 }
 
-/** What {@link LevelBodies} reads of a level. One from `renderer.loadLevel` is one. */
+/** The properties of a level that {@link LevelBodies} reads. The result of `renderer.loadLevel` is one. */
 export interface LevelLike {
   readonly nodes: readonly {
     readonly name: string; readonly position: Vec3; readonly rotation: Quat; readonly scale: Vec3; readonly parent: number | null;
     readonly properties: Readonly<Record<string, unknown>>; readonly object: Drawn | null;
   }[];
 }
-/** What a node of a level is for the physics when its custom properties say nothing. */
+/** Defaults for the nodes of a level without custom properties. */
 export interface LevelRules {
   /** The shape of a model. @defaultValue 'mesh' */
   readonly collider?: 'mesh' | 'hull' | 'box' | 'cylinder' | 'none';
   readonly layer?: string;
   /** The body of node n has the tag `firstTag + n`. @defaultValue 0 */
   readonly firstTag?: number;
-  /** For the nodes that break. */
+  /** Receives the nodes that break. */
   readonly things?: Breakables;
 }
 interface Broken { readonly node: number; readonly options: BodyOptions; readonly how: Input<BreakSettings>; readonly pieces: number[] }
@@ -1607,7 +1608,7 @@ export class LevelBodies {
       if (value === undefined && !needed) return 0;
       return typeof value === 'number' && value >= 0 && (value > 0 || !needed) ? value : wrong(at, `takes a number ${needed ? 'above' : 'from'} 0 for ${key}, not ${String(value)}`);
     };
-    // The one that breaks: the node itself or the next above it.
+    // The breakable node: the node itself or its nearest ancestor.
     const breaks = (at: number | null): number | null => (at === null || nodes[at]!.properties['breaks'] !== undefined ? at : breaks(nodes[at]!.parent));
     const options = (at: number): BodyOptions => {
       const { position, rotation } = nodes[at]!, own = text(at, 'layer') ?? layer, material = text(at, 'material');
@@ -1632,13 +1633,13 @@ export class LevelBodies {
       if (whole !== null) return void (object && (broken.get(whole) ?? wrong(at, 'comes before the one that it is a piece of')).pieces.push(at));
       const says = text(at, 'collider'), falls = properties['mass'] !== undefined, trigger = on(at, 'trigger');
       if (says !== undefined && !['mesh', 'hull', 'box', 'cylinder', 'none'].includes(says)) wrong(at, `has the collider ${says}. It can be mesh, hull, box, cylinder or none`);
-      const kind = (says ?? (falls || trigger ? 'hull' : object ? collider : 'none')) as 'mesh' | 'hull' | 'box' | 'cylinder' | 'none', oval = Math.abs(Math.abs(three(nodes[at]!.scale, 'scale')[0]) - Math.abs(three(nodes[at]!.scale, 'scale')[2])) > 1e-3; // An oval is no cylinder.
+      const kind = (says ?? (falls || trigger ? 'hull' : object ? collider : 'none')) as 'mesh' | 'hull' | 'box' | 'cylinder' | 'none', oval = Math.abs(Math.abs(three(nodes[at]!.scale, 'scale')[0]) - Math.abs(three(nodes[at]!.scale, 'scale')[2])) > 1e-3; // Unequal scales: a hull replaces the cylinder.
       if (kind === 'none') return;
-      if (kind === 'mesh' && falls && object) wrong(at, 'has a mass and the collider mesh. What falls needs hull or box');
+      if (kind === 'mesh' && falls && object) wrong(at, 'has a mass and the collider mesh. A body that falls needs hull, box or cylinder');
       single.push({ ...options(at), node: at, shape: shapeOf(at, !object ? 'box' : kind === 'cylinder' && oval ? 'hull' : kind), motion: falls ? 'moving' : on(at, 'driven') ? 'driven' : 'still', ...(falls && { mass: above(at, 'mass', true) }), trigger });
     });
     world.addAll(single.map(({ node: _, ...one }) => one)).forEach((body, i) => this.#bodies.set(single[i]!.node, body));
-    const same: { readonly key: string; readonly models: readonly object[]; readonly cracks: Cracks }[] = []; // Fifty windows of one kind share theirs.
+    const same: { readonly key: string; readonly models: readonly object[]; readonly cracks: Cracks }[] = []; // Equal breakable nodes share their cracks.
     for (const { node, pieces, options: how, how: breaking } of broken.values()) {
       if (!pieces.length) wrong(node, 'breaks and has no pieces. Make them its children');
       const back = inverse(poseOf(nodes[node]!, 'LevelBodies')), all = pieces.map((at): Piece => ({ shape: shapeOf(at, 'hull'), ...within(back, poseOf(nodes[at]!, 'LevelBodies')), held: on(at, 'held') }));
@@ -1648,17 +1649,17 @@ export class LevelBodies {
       this.#things.set(node, { thing: things!.add(cracks, breaking, how), pieces });
     }
   }
-  /** Of a node, by its number or name. Null when it has none, or when it breaks. */
+  /** The body of a node, by its number or name. Null when it has none, or when it breaks. */
   body(node: number | string): Body | null { return this.#bodies.get(this.#at(node)) ?? null; }
-  /** Of a node that breaks. */
+  /** The breakable thing of a node. */
   thing(node: number | string): Thing | null { return this.#things.get(this.#at(node))?.thing ?? null; }
-  /** Let the objects of the level that move follow their bodies, and those of what breaks its pieces. */
+  /** Attach the moving objects of the level to their bodies, and the pieces of the breakable things. */
   follow(props: Props, shards?: Shards): void {
     const { nodes } = this.#level;
     for (const [at, body] of this.#bodies) if (nodes[at]!.object && body.motion !== 'still') props.follow(nodes[at]!.object!, body);
     if (shards) for (const [at, { thing, pieces }] of this.#things) shards.add(thing, pieces.map((piece) => nodes[piece]!.object!), nodes[at]!.object);
   }
-  /** Take them out of the world. The pictures stay. */
+  /** Remove the bodies from the world. The objects stay. */
   remove(): void {
     for (const { thing } of this.#things.values()) thing.remove();
     this.#world.removeAll([...this.#bodies.values()]);
@@ -1669,7 +1670,7 @@ export class LevelBodies {
     return this.#level.nodes[at] ? at : fail('option', `The level has no node ${node}`);
   }
 }
-/** The box or the upright cylinder around triangles. */
+/** The bounding box or upright bounding cylinder of triangles. */
 const around = (points: Float32Array, kind: 'box' | 'cylinder'): ShapeInput => {
   const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
   points.forEach((n, i) => { low[i % 3] = Math.min(low[i % 3]!, n), high[i % 3] = Math.max(high[i % 3]!, n); });

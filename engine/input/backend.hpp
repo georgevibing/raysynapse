@@ -1,5 +1,5 @@
 #pragma once
-// What Devices asks of a platform. See input-web.cpp and input-windows.cpp.
+// Platform interface of Devices. Implemented by input-web.cpp and input-windows.cpp.
 #include "input.hpp"
 
 #include <array>
@@ -19,9 +19,10 @@ struct Backend {
     Devices& devices;
     explicit Backend(Devices& devices) : devices(devices) {}
     virtual ~Backend() = default;
-    virtual void poll() = 0; // Post what happened.
+    static void attach(Devices& devices, std::unique_ptr<Backend> backend) { devices.backend = std::move(backend); } // For tests.
+    virtual void poll() = 0; // Posts the events since the last call.
     virtual void capture(bool) {}
-    virtual void rumble(Device, const Rumble&) {} // Zero seconds stops it.
+    virtual void rumble(Device, const Rumble&) {} // A duration of 0 stops the motors.
     virtual void use(Control) {}
     virtual void write(bool) {}
 
@@ -35,6 +36,11 @@ struct Backend {
                 info.battery = left;
     }
     void pointer(std::optional<glm::vec2> at) { devices.pointerAt = at; }
+    // Reports that a finger was lifted after this time and movement in pixels. A short touch without motion is a tap.
+    void lifted(double seconds, float moved, double at) {
+        if (seconds <= double(devices.tapSeconds) && moved <= devices.tapPixels)
+            devices.post(devices.touch(), Touch::tap, 1, at), devices.post(devices.touch(), Touch::tap, 0.f, at);
+    }
     void typed(char32_t letter) {
         if (devices.listens && devices.arriving.size() < 4096)
             appendUtf8(devices.arriving, letter);
@@ -45,7 +51,8 @@ struct Backend {
     }
     [[nodiscard]] std::vector<Contact>& contacts() { return devices.contactList; }
 };
-// What a pad holds. Its reader says everything at every poll, and only changes are passed on.
+// Tracks the reported values of a gamepad. The reader passes the complete state at every poll and only changes are
+// posted.
 class Held {
     struct Entry {
         glm::vec2 value{0};
@@ -55,13 +62,13 @@ class Held {
     bool returning = false;
 
   public:
-    // The player looks at another window. What they hold when they come back starts nothing here until it has
-    // been let go. A stick goes on at once.
+    // The window lost the focus. Buttons that are held when it returns are ignored until they are released. Sticks are
+    // reported immediately.
     void away() {
         entries = {};
         returning = true;
     }
-    void back() { returning = false; } // After the first full reading.
+    void back() { returning = false; } // Called after the first complete state.
     void say(Devices& devices, Device device, Pad control, glm::vec2 value, double at) {
         auto& entry = entries[std::size_t(control)];
         const bool stick = control == Pad::leftStick || control == Pad::rightStick;
@@ -76,6 +83,6 @@ class Held {
     }
 };
 
-// Null where there is no window to listen to.
+// Returns null when there is no window.
 std::unique_ptr<Backend> openBackend(Devices& devices, const Window& window);
 } // namespace engine::input::detail

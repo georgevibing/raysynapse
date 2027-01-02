@@ -18,7 +18,7 @@
 namespace engine::render {
 
 // One layer: an ordinary material and how many metres one repeat of its textures covers.
-// The material's base colour, roughness, metallic and normalScale factors apply as on any
+// The material's base colour, roughness, metallic and normalScale factors and its wetting apply as on any
 // mesh, and its albedo, normal and orm indices refer to TerrainLayers::textures (-1: none).
 // Its ORM map is occlusion, roughness and metallic in red, green and blue; alpha is unused.
 struct TerrainLayer {
@@ -26,7 +26,8 @@ struct TerrainLayer {
     float tiling = 4; // Metres of ground under one repeat of the layer's textures.
 };
 
-// Layer i is weighted by channel i of Heights::weights: red, green, blue, alpha.
+// Layer i is weighted by channel i of Heights::weights: red, green, blue, alpha. The layers replace the colour, maps,
+// roughness, metallic and wetting of the material that the terrain is drawn with.
 struct TerrainLayers {
     std::vector<TerrainLayer> layers; // 1 to 4.
     std::vector<Texture> textures;    // Copied by setTerrainLayers. Free them after the call.

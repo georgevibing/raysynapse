@@ -89,6 +89,7 @@ class Actor {
         }
         return out;
     }
+    double dropped() const { return double(animator.droppedEvents()); }
     // Ten floats a joint, as SceneObject.pose takes them.
     Address joints() const {
         static_assert(sizeof(Transform) == 40 && offsetof(Transform, rotation) == 12 && offsetof(glm::quat, w) == 12 && offsetof(Transform, scale) == 28);
@@ -110,5 +111,5 @@ EMSCRIPTEN_BINDINGS(animation) {
 #define METHOD(name) .function(#name, &Actor::name)
     class_<Actor>("Actor").constructor<const Moves&>()
         METHOD(bind) METHOD(set) METHOD(trigger) METHOD(reset) METHOD(get) METHOD(reverse) METHOD(reach) METHOD(look) METHOD(update) METHOD(solve)
-        METHOD(state) METHOD(stateName) METHOD(events) METHOD(joints) METHOD(jointCount) METHOD(weights) METHOD(weightCount);
+        METHOD(state) METHOD(stateName) METHOD(events) METHOD(dropped) METHOD(joints) METHOD(jointCount) METHOD(weights) METHOD(weightCount);
 }

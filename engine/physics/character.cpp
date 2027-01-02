@@ -16,7 +16,7 @@ CharacterSettings checked(const CharacterSettings& s) {
             refuse(std::string("CharacterSettings::") + what + " is " + number(value) + ". It can be from " + number(least) + " to " + number(most));
     };
     if (!finite(s.at))
-        refuse("CharacterSettings::at is no place");
+        refuse("CharacterSettings::at is not finite");
     range(s.radius, .05f, 10, "radius");
     range(s.height, 2 * s.radius, 40, "height");
     range(s.crouched, 2 * s.radius, s.height, "crouched");
@@ -27,13 +27,14 @@ CharacterSettings checked(const CharacterSettings& s) {
     range(s.speedUp, 0, 1e4f, "speedUp");
     range(s.slowDown, 0, 1e4f, "slowDown");
     range(s.inAir, 0, 1e4f, "inAir");
+    range(s.inAirStop, 0, 1e4f, "inAirStop");
     range(s.gravity, 0, 100, "gravity");
     range(s.fall, 0, 100, "fall");
     range(s.late, 0, 2, "late");
     range(s.early, 0, 2, "early");
     range(s.smooth, 0, 1, "smooth");
     if (s.layer.value > 31)
-        refuse("Layer " + std::to_string(s.layer.value) + " is over 31");
+        refuse("CharacterSettings::layer is " + std::to_string(s.layer.value) + ". Layers go from 0 to 31");
     return s;
 }
 glm::vec3 flat(glm::vec3 v) {
@@ -47,7 +48,7 @@ glm::vec3 toward(glm::vec3 from, glm::vec3 to, float most) {
     const float length = size(way);
     return length <= most ? to : from + way * (most / length);
 }
-Shape upright(float height, float radius) { // On its feet.
+Shape upright(float height, float radius) { // The origin is at the feet.
     return capsule(height, radius).moved({.at = {0, .5f * height, 0}});
 }
 } // namespace
@@ -58,26 +59,26 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
     Shape standing, ducked, inside, insideDucked;
     JPH::Ref<JPH::CharacterVirtual> virtual_;
     Body body;
-    // What it wants.
+    // Input.
     glm::vec3 wish{0}, kick{0};
     float jump = 0, jumpAge = 1e9f;
     bool ducking = false, flying = false, cutting = false;
-    // How it is.
-    glm::vec3 before{0}, now{0};      // Feet.
-    glm::vec3 walk{0}, real{0}, base{0}; // Speeds: along the ground, in the world, of the ground.
-    glm::vec3 frame{0};               // What it counts all speeds from while it walks on something that moves.
-    Body carrier;                     // That.
-    float glideBefore = 0, glide = 0; // How far where() lags behind over a stair.
+    // State.
+    glm::vec3 before{0}, now{0};      // Position of the feet.
+    glm::vec3 walk{0}, real{0}, base{0}; // Velocities: relative to the ground, in the world, of the ground.
+    glm::vec3 frame{0};               // Velocity of the reference frame while walking on a moving body.
+    Body carrier;                     // The body that carries the character.
+    float glideBefore = 0, glide = 0; // Vertical offset of where() from the feet while it smooths a stair.
     float air = 0, sinceJump = 1e9f, hit = 0, turn = 0;
     bool small = false, leapt = false, rising = false, brink = false;
     Ground ground;
-    std::vector<std::uint32_t> touched, touching; // Slots of bodies that move.
+    std::vector<std::uint32_t> touched, touching; // Slots of dynamic bodies.
 
     Walker(WorldData& data, const CharacterSettings& settings) : world(&data), s(checked(settings)) {
         standing = upright(s.height, s.radius);
         ducked = upright(s.crouched, s.radius);
-        // Smaller than the character, so that things stop at the character, which is as strong as the game says, and
-        // not at this body, which nothing can stop.
+        // Smaller than the character: other bodies collide with CharacterVirtual, which has a limited strength, instead
+        // of with this kinematic body, which cannot be stopped.
         const float r = .9f * s.radius;
         inside = capsule(s.height - .2f * s.radius, r).moved({.at = {0, .5f * s.height, 0}});
         insideDucked = capsule(std::max(2 * r, s.crouched - .2f * s.radius), r).moved({.at = {0, .5f * s.crouched, 0}});
@@ -88,7 +89,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         v.mID = JPH::CharacterID(order + 1);
         v.mShape = ShapeAccess::get(standing);
         v.mUp = JPH::Vec3::sAxisY();
-        v.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -s.radius); // It stands on what touches its round end.
+        v.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -s.radius); // Only contacts on the lower hemisphere support it.
         v.mMaxSlopeAngle = s.slope;
         v.mEnhancedInternalEdgeRemoval = true;
         v.mMass = s.mass;
@@ -98,7 +99,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         before = now = s.at;
         look();
     }
-    // On a lift it walks as if the lift stood still, and after() carries it along.
+    // Movement is relative to the carrying body. after() adds the motion of that body.
     void OnAdjustBodyVelocity(const JPH::CharacterVirtual*, const JPH::Body&, JPH::Vec3& linear, JPH::Vec3&) override {
         linear -= to(frame);
     }
@@ -118,7 +119,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         ground = {};
     }
 
-    // What it can touch: everything but itself.
+    // Accepts all bodies except the own one and those it ignores.
     struct Others final : JPH::BodyFilter {
         const WorldData& world;
         std::uint32_t own;
@@ -132,10 +133,10 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
             return;
         virtual_->SetPosition(virtual_->GetPosition() + JPH::RVec3(to(by)));
         before += by, now += by, ground.at += by;
-        const Others others(*world, body.slot); // What it stands on is where it was, seen from here.
+        const Others others(*world, body.slot); // The contacts have to be found again after the shift.
         virtual_->RefreshContacts(world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {}, *world->scratch);
     }
-    void look() { // At the ground, without a move.
+    void look() { // Updates the ground contact without moving.
         const Others others(*world, body.slot);
         virtual_->RefreshContacts(world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {}, *world->scratch);
         stand();
@@ -157,7 +158,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         ground.steep = state == State::OnSteepGround;
         const auto* made = static_cast<const Stuff*>(virtual_->GetGroundMaterial());
         ground.material = made && made->id != Stuff::none ? Id(std::uint16_t(made->id)) : slot.material;
-        if (ground.steep && walked) { // Its round end leans on the edge of something flat. That holds it.
+        if (ground.steep && walked) { // The lower hemisphere touches the edge of a walkable face.
             const auto in = ground.at - .02f * flat(ground.normal) / std::max(1e-3f, size(flat(ground.normal)));
             const auto from = JPH::RVec3(to(in + glm::vec3(0, .05f, 0)));
             JPH::RayCastResult found;
@@ -169,8 +170,8 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
             }
         }
     }
-    // How much it rises for each metre that it goes this way: on the faces that it stands on, and with the edges that
-    // its round end rolls over.
+    // Slope in the direction `way`, as height per distance: of the supporting faces, and including edges under the
+    // lower hemisphere.
     struct Rise {
         float face = 0, edge = 0;
     };
@@ -204,7 +205,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         if (ducking == small)
             return;
         const Others others(*world, body.slot);
-        // A little more room than it needs, or it would stand up into a ceiling that it touches.
+        // Maximum penetration that is accepted after the change: 1.5 times the penetration slop.
         if (!virtual_->SetShape(ShapeAccess::get(ducking ? ducked : standing), 1.5f * world->system.GetPhysicsSettings().mPenetrationSlop,
                                 world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {}, *world->scratch))
             return;
@@ -220,7 +221,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         const float g = std::max(.01f, -gravity.y);
 
         const bool was = on() && !rising;
-        const auto lift = drift(ground.body); // A lift may have changed its speed since the last step.
+        const auto lift = drift(ground.body); // Read again because the velocity of the ground can change between steps.
         if (const auto* slot = world->find(ground.body); slot && slot->motion != Motion::still && on())
             turn += slot->body->GetAngularVelocity().GetY() * tick;
         glm::vec3 speed;
@@ -234,10 +235,10 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         } else if (was) {
             base = lift;
             const auto goal = flat(wish);
-            // It slows down with `slowDown`, also when it turns back.
+            // Deceleration applies when slowing down and when reversing.
             const bool faster = glm::dot(goal, walk) >= 0 && size(goal) >= size(walk) - 1e-3f;
             walk = toward(walk, goal, (faster ? s.speedUp : s.slowDown) * tick);
-            // As fast along a slope as on level ground. Without a wish it stands, and gravity does not pull it down.
+            // The speed along a slope equals that on level ground. Without input the character does not slide.
             if (const float fast = size(walk); fast > 1e-3f) {
                 const auto [face, edge] = incline(walk / fast);
                 rise = face;
@@ -247,12 +248,11 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
             }
             walks = true;
         } else {
-            // It keeps its speed in the air, which began as that of the ground, and the wish bends it.
+            // The horizontal velocity starts as that of the ground and is steered by the input.
             const auto home = flat(base);
             const auto goal = home + flat(wish);
-            const auto level = toward(flat(real), goal, (size(flat(wish)) > 0 ? 1 : .2f) * s.inAir * tick);
+            const auto level = toward(flat(real), goal, (size(flat(wish)) > 0 ? s.inAir : s.inAirStop) * tick);
             speed = {level.x, real.y + gravity.y * (real.y > 0 ? s.gravity : s.fall) * tick, level.z};
-            speed.y = std::max(speed.y, -60.f); // As fast as anybody falls.
             walk = level - home;
             if (cutting && rising && speed.y > 0)
                 speed.y *= .5f;
@@ -267,7 +267,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         }
         const bool can = was || (air <= s.late && sinceJump > air + 2 * tick && !flying);
         if (jump > 0 && jumpAge <= s.early + tick && can && !flying) {
-            // Half a step of gravity less, so that it is as high as asked whatever the length of a step is.
+            // Subtracts half a step of gravity so that the height does not depend on the step length.
             speed = {base.x + walk.x, std::max(0.f, base.y) + std::sqrt(2 * g * s.gravity * jump) - .5f * g * s.gravity * tick, base.z + walk.z};
             jump = 0;
             sinceJump = 0;
@@ -290,22 +290,22 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         extended.mStickToFloorStepDown = walks ? down : JPH::Vec3::sZero();
         virtual_->SetLinearVelocity(to(speed - frame));
         virtual_->ExtendedUpdate(tick, world->system.GetGravity(), extended, wide, fine, others, {}, *world->scratch);
-        if (walks && !virtual_->IsSupported()) // Over the top of a slope it goes on up. Its feet do not.
+        if (walks && !virtual_->IsSupported()) // Keeps contact beyond the crest of a slope.
             virtual_->StickToFloor(down, wide, fine, others, {}, *world->scratch);
         now = to(JPH::Vec3(virtual_->GetPosition()));
         if (!finite(now)) {
             now = before;
             virtual_->SetPosition(JPH::RVec3(to(now)));
-            world->report("A character was thrown out of the world and was put back where it was");
+            world->report("A character left the range of the simulation and was reset to its last position. Look for a very large impulse or speed");
         }
         stand(was);
         const auto went = now - before;
         real = went / tick;
-        if (walks) { // A stair is no speed upwards.
+        if (walks) { // The height of a stair does not count as vertical velocity.
             real.y = rise * size(flat(real));
             real += frame;
         } else if (const float fast = size(real), most = size(speed); fast > most) {
-            real *= fast > 0 ? most / fast : 0; // What it touches takes speed away and never gives any.
+            real *= fast > 0 ? most / fast : 0; // Contacts can only reduce the speed.
         }
         if (rising && real.y <= .05f)
             rising = false;
@@ -320,7 +320,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         if (flying)
             walk = real;
 
-        // On a stair the feet jump up or down. where() glides over that.
+        // The feet change height at once on a stair. where() smooths the difference.
         float step = walks && is ? went.y - rise * size(flat(went)) : 0;
         if (std::abs(step) < .01f)
             step = 0;
@@ -332,7 +332,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         meet(speed);
         frame = glm::vec3(0);
     }
-    // The bodies have moved. What it stands on takes it along.
+    // Called after the bodies moved. Applies the motion of the carrying body.
     void after(float) override {
         const auto* slot = world->find(carrier);
         if (!slot || slot->motion == Motion::still)
@@ -341,7 +341,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         const auto way = next * (slot->now.inverse() * now) - now;
         if (!finite(way) || way == glm::vec3(0))
             return;
-        // A wall that does not come along stops it.
+        // Static geometry stops this motion.
         const auto middle = now + glm::vec3(0, .5f * (small ? s.crouched : s.height), 0);
         const JPH::RRayCast ray(JPH::RVec3(to(middle)), to(way));
         JPH::RayCastResult found;
@@ -353,7 +353,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         now += part * way;
         virtual_->SetPosition(JPH::RVec3(to(now)));
     }
-    // How fast a body moves where the character stands.
+    // Velocity of a body at the position of the character.
     [[nodiscard]] glm::vec3 drift(Body on) const {
         const auto* slot = world->find(on);
         return slot && slot->motion != Motion::still ? to(slot->body->GetPointVelocity(JPH::RVec3(to(now)))) : glm::vec3(0);
@@ -390,7 +390,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         }
         virtual_->RestoreState(in);
     }
-    // Tells the game which moving things it runs into, as if it were a body.
+    // Reports contacts with dynamic bodies, like those of a body.
     void meet(glm::vec3 speed) {
         touching.clear();
         for (const auto& contact : virtual_->GetActiveContacts()) {

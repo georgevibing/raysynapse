@@ -18,6 +18,6 @@ int main() {
         map.update(), crowd.update(1.f / 30);
     const auto path = map.path({4, 0, 10}, {16, 0, 10});
     const bool good = path && path.length > 15 && crowd.state(guard).doing == Doing::arrived;
-    std::puts(good ? "The installed SDK finds the way" : "The installed SDK does not find the way");
+    std::puts(good ? "Pathfinding with the installed SDK passed" : "Pathfinding with the installed SDK failed");
     return good ? 0 : 1;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-// The optional CLUS chunk of the SCENE002 extension table, version 1. Clusters that a graphics card picks by
-// itself, beside the triangles that every reader draws. engine/render/clusters.hpp has the same layout.
+// The optional CLUS chunk of the SCENE002 extension table, version 1: clusters for GPU-driven selection, beside the
+// triangles that every reader draws. engine/render/clusters.hpp has the same layout.
 //   uint32 draws, draws x uint32 mesh, NONE for a draw without clusters
 //   uint32 meshes, meshes x MESH_WORDS
 //     float32[3] origin, float32 step      a corner is origin + step x its three whole numbers
@@ -24,15 +24,14 @@ import assert from 'node:assert/strict';
 //   A corner takes CORNER_WORDS: three whole numbers of 21 bits and the sign of the bitangent, the normal and the
 //   tangent on an octahedron with 16 bits each, two float32 of UV and a colour of four bytes.
 //   A triangle takes one word with three corners of the cluster, 8 bits each.
-// Version 2 is for a model that streams. Most of its pages are in a file beside the pack, one after the other behind
-// PAGES_MAGIC and a uint64 with the length of that file in words. In `pages x uint32 words` those have AWAY set, and
-// after it follow
+// Version 2 is for a streamed model. Most of its pages are in the .pages file, contiguous after PAGES_MAGIC and a
+// uint64 with the length of that file in words. In `pages x uint32 words` those have AWAY set, and after it follow
 //   uint32[2] first                      the word of that file where the first of them starts. A level has one for all
 //   pages x uint32 checksum, pages x uint32 count, all counts x uint32 page
 //     the pages with the coarser versions of what is in each one, from those of the mesh
-// Version 3 is for meshes that follow joints (cluster-skin.mjs). It starts with a uint32, 1 or 2, and goes on as that
-// version does. The last word of a mesh is then the first of its own below, NONE for a mesh that follows nothing, and
-// after the records come
+// Version 3 is for skinned meshes (cluster-skin.mjs). It starts with a uint32, 1 or 2, and continues as that version
+// does. The last word of a mesh is then the first of its own below, NONE for a mesh without joints, and after the
+// records come
 //   uint32 words, words x uint32
 //     for each record of a mesh, the first of its joints in words from there | how many << 24. None stands for the whole
 //     body. Then the joints, two in a word
@@ -41,13 +40,13 @@ import assert from 'node:assert/strict';
 //                                          5 bits, and its weight << 5. Two in a word, and those of a corner sum to WHOLE
 //     uint32 own | joints                  the joints of its corners, two in a word. What bounds it follows these
 //     uint32 made | joints                 those that its sphere and its error follow. None stands for the whole body
-// A reader that skips the chunk loses nothing but detail far away. Writing it needs no installed packages.
+// A reader that skips the chunk draws the full triangles. Writing it needs no installed packages.
 export const CLUSTER_TAG = 'CLUS', CLUSTER_VERSION = 1, SKIN_VERSION = 3, PAGES_MAGIC = 'PAGES001', PAGES_WORDS = 4, AWAY = 0x80000000;
 export const MESH_WORDS = 12, RECORD_WORDS = 12, CLUSTER_WORDS = 16, CORNER_WORDS = 7, PAGE_WORDS = 32768;
 export const GROUP = 0x80000000, NONE = 0xffffffff, FANOUT = 32, FARTHEST = 3.4028234663852886e38;
 const CORNER_BITS = 21, MOST_BYTES = 0x7fffffff;
 const SLOT_BITS = 5;
-export const MOST_JOINTS = 1 << SLOT_BITS; // Of a cluster. A group or a node with more follows every joint of the body.
+export const MOST_JOINTS = 1 << SLOT_BITS; // For each cluster. A group or a node with more follows all joints of the body.
 
 // Numbers of 16 bits, two in a word.
 const pairs = (list) => Array.from({ length: Math.ceil(list.length / 2) }, (_, i) => (list[2 * i] | ((list[2 * i + 1] ?? 0) << 16)) >>> 0);
@@ -63,7 +62,7 @@ function octahedron(x, y, z) {
   return (whole(u) | (whole(v) << 16)) >>> 0;
 }
 
-// Records in an order that keeps neighbours together.
+// Sorts records along a space-filling curve.
 function along(records) {
   const low = [0, 1, 2].map((k) => Math.min(...records.map((r) => r.bounds[k]))), span = Math.max(...[0, 1, 2].map((k) => Math.max(...records.map((r) => r.bounds[k])) - low[k])) || 1;
   const code = ({ bounds }) => {
@@ -74,7 +73,7 @@ function along(records) {
   };
   return records.map((r, i) => [code(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , r]) => r);
 }
-// A sphere around spheres. It need not be the smallest.
+// Bounding sphere of spheres. Not minimal.
 function around(spheres) {
   const low = [0, 1, 2].map((k) => Math.min(...spheres.map((s) => s[k] - s[3]))), high = [0, 1, 2].map((k) => Math.max(...spheres.map((s) => s[k] + s[3])));
   const c = low.map((l, k) => Math.fround((l + high[k]) / 2));
@@ -84,15 +83,15 @@ function around(spheres) {
 // One mesh of clusters.mjs as the records and pages of the chunk.
 export function packClusters({ vertex, index, clusters, groups, levels, skin }) {
   if (!clusters.length) return null;
-  // How many joints the corners of a cluster have at most, those of its corners and those of its error.
+  // The largest number of joints of a corner, the joints of the corners and those of the error, for each cluster.
   const moves = skin && clusters.map((c) => ({ most: index.subarray(c.first, c.first + c.count).reduce((n, v) => Math.max(n, skin.list[v].length), 0), own: c.joints, made: c.from < 0 ? [] : few(groups[c.from].joints) }));
-  assert(!skin || clusters.every((c) => c.joints.length <= MOST_JOINTS), 'A cluster follows too many joints');
+  assert(!skin || clusters.every((c) => c.joints.length <= MOST_JOINTS), `A cluster follows more than ${MOST_JOINTS} joints`);
   const used = new Set(index), low = [Infinity, Infinity, Infinity], high = low.map((x) => -x);
   for (const v of used) for (let k = 0; k < 3; ++k) { low[k] = Math.min(low[k], vertex[16 * v + k]); high[k] = Math.max(high[k], vertex[16 * v + k]); }
   assert([...low, ...high].every(Number.isFinite), 'Clusters need finite corners');
-  // A power of two, so that the place of every corner is exact.
+  // A power of two, so that every corner is stored exactly.
   const step = 2 ** Math.ceil(Math.log2(Math.max(...high.map((h, k) => h - low[k]), 1e-6) / (2 ** CORNER_BITS - 2))), origin = low.map((l) => Math.floor(l / step) * step);
-  // Coarse groups first: the first pages are enough for a view from afar.
+  // Coarse groups first, so that the first pages are enough for a distant view.
   const level = (c) => levels.findIndex(({ first, count }) => c < first + count), sorted = levels.map(() => []);
   groups.forEach((g, id) => sorted[level(g.members[0])].push({ id, bounds: around(g.members.map((m) => clusters[m].bounds)), sphere: g.sphere, error: Math.min(g.error, FARTHEST), group: true, joints: g.joints }));
   const lists = sorted.map(along), pageOf = new Uint32Array(groups.length), pages = [];

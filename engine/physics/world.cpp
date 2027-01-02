@@ -21,14 +21,16 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <ranges>
 #include <thread>
 
 namespace engine::physics {
 namespace detail {
 namespace {
-constexpr float hitSpeed = 1; // Two bodies that touch already hit again above this speed.
+constexpr float farthest = 1e7f;  // Limit of a coordinate, m. A float has a resolution of 1 m there.
+constexpr float lightest = 1e-9f; // Kilograms. Keeps the inertia of small shapes in the normal range of a float.
 
-// Bodies of one group, and the two bodies of a joint, pass through each other. Only they have this filter.
+// Assigned only to bodies with a group or a joint: bodies of one group and the two bodies of a joint do not collide.
 class Groups final : public JPH::GroupFilter {
   public:
     explicit Groups(const WorldData& world) : world(world) {}
@@ -41,7 +43,8 @@ class Groups final : public JPH::GroupFilter {
   private:
     const WorldData& world;
 };
-// The memory of one step, in one piece that grows to what the last steps needed. Jolt takes and gives back from its end.
+// Stack allocator for one step. The block grows to the largest use so far; a step that needs more falls back to the
+// heap.
 class Scratch final : public JPH::TempAllocator {
   public:
     void* Allocate(JPH::uint size) override {
@@ -61,11 +64,11 @@ class Scratch final : public JPH::TempAllocator {
             JPH::AlignedFree(address);
         used -= size;
     }
-    void fit() { // Between two steps, when nothing is taken.
+    void fit() { // Called between two steps, when nothing is allocated.
         if (most <= room)
             return;
         room = most + most / 4;
-        piece.reset(); // Before the new one, so that the two are never there at once.
+        piece.reset(); // Freed first to limit the peak memory.
         piece.reset(static_cast<std::byte*>(JPH::AlignedAllocate(room, 16)));
     }
 
@@ -85,11 +88,11 @@ int threads(int wanted) {
         return 0;
     if (wanted >= 0)
         return std::min(wanted, 63);
-    return std::clamp(int(std::thread::hardware_concurrency()) / 2 - 1, 0, 7); // The renderer and the game need some too.
+    return std::clamp(int(std::thread::hardware_concurrency()) / 2 - 1, 0, 7); // Half the cores, to leave room for rendering and game threads.
 }
 Settings checked(Settings s) {
     if (!finite(s.gravity))
-        refuse("Settings::gravity is not a number");
+        refuse("Settings::gravity is not finite");
     if (!(s.tick >= 1 / 480.f && s.tick <= 1 / 20.f))
         refuse("Settings::tick is " + number(s.tick) + " seconds. It can be from 1/480 to 1/20");
     if (s.mostSteps < 1 || s.mostSteps > 100)
@@ -100,14 +103,18 @@ Settings checked(Settings s) {
         refuse("Settings::contacts can be up to 1048576");
     if (s.solver < 2 || s.solver > 255 || s.correct < 1 || s.correct > 255)
         refuse("Settings::solver can be from 2 to 255 and Settings::correct from 1 to 255");
+    if (!(s.hitSpeed >= 0) || !finite(s.hitSpeed))
+        refuse("Settings::hitSpeed is " + number(s.hitSpeed) + ". It has to be 0 or more, in metres per second");
+    if (!(s.scale >= .01f && s.scale <= 100))
+        refuse("Settings::scale is " + number(s.scale) + " metres. It can be from 0.01 to 100");
     if (!s.contacts)
-        s.contacts = std::min(16384u, 4 * s.bodies + 256);
+        s.contacts = std::min(32768u, 4 * s.bodies + 256);
     return s;
 }
 std::string named(const std::string& name, Id id) {
     return name.empty() ? std::to_string(id.value) : "\"" + name + "\"";
 }
-// The mass of a shape whose parts can be of different materials.
+// Mass of a shape from the densities of the materials of its parts.
 double weigh(const WorldData& world, const JPH::Shape& shape, std::uint32_t fallback) {
     const auto density = [&](std::uint32_t id) {
         return double(id < world.surfaces.size() ? world.surfaces[id].density : WorldData::Surface{}.density);
@@ -133,12 +140,27 @@ Pose poseOf(const JPH::Body& body) {
     return {to(JPH::Vec3(body.GetPosition())), to(body.GetRotation())};
 }
 bool finite(const Pose& pose) {
-    return detail::finite(pose.at) && detail::finite(pose.turn) && std::max({std::abs(pose.at.x), std::abs(pose.at.y), std::abs(pose.at.z)}) < 1e7f;
+    return detail::finite(pose.at) && detail::finite(pose.turn) && std::max({std::abs(pose.at.x), std::abs(pose.at.y), std::abs(pose.at.z)}) < farthest;
+}
+// Jolt replaces an inertia below 1e-6 kg m^2 by that of a ball with a radius of 1 m. This sets the inertia of such a body
+// from a multiple that is large enough.
+void balance(JPH::MotionProperties& motion, JPH::MassProperties properties) {
+    float sum = 0;
+    for (JPH::uint i = 0; i < 3; ++i)
+        sum += properties.mInertia.GetColumn3(i).LengthSq();
+    if (!(sum > 0 && sum < 4e-12f) || !(std::uint32_t(motion.GetAllowedDOFs()) >> 3))
+        return;
+    const float scale = 1 / std::sqrt(sum);
+    properties.mInertia *= scale;
+    JPH::Mat44 turn;
+    JPH::Vec3 principal;
+    if (properties.DecomposePrincipalMomentsOfInertia(turn, principal))
+        motion.SetInverseInertia(principal.Reciprocal() * scale, turn.GetQuaternion());
 }
 Pose between(const Pose& a, const Pose& b, float part) {
     if (part >= 1)
         return b;
-    const float way = glm::dot(a.turn, b.turn) < 0 ? -part : part; // The short way around.
+    const float way = glm::dot(a.turn, b.turn) < 0 ? -part : part; // Shortest arc.
     glm::quat turn(a.turn.w * (1 - part) + b.turn.w * way, a.turn.x * (1 - part) + b.turn.x * way,
                    a.turn.y * (1 - part) + b.turn.y * way, a.turn.z * (1 - part) + b.turn.z * way);
     return {a.at + (b.at - a.at) * part, unit(turn).value_or(b.turn)};
@@ -149,7 +171,7 @@ WorldData::WorldData(const Settings& wanted) : settings(checked(wanted)), owner(
     prepare();
     for (const auto& m : settings.materials) {
         if (m.id.value > 4095)
-            refuse("Material " + named(m.name, m.id) + " has a number over 4095");
+            refuse("Material " + named(m.name, m.id) + " has a number above 4095");
         if (!(m.friction >= 0 && m.friction <= 10) || !(m.bounce >= 0 && m.bounce <= 1) || !(m.density > 0 && m.density < 1e6f))
             refuse("Material " + named(m.name, m.id) + " needs a friction from 0 to 10, a bounce from 0 to 1 and a density above 0");
         if (std::ranges::count(settings.materials, m.id, &Material::id) > 1)
@@ -160,7 +182,7 @@ WorldData::WorldData(const Settings& wanted) : settings(checked(wanted)), owner(
     }
     for (const auto& l : settings.layers) {
         if (l.id.value > 31)
-            refuse("Layer " + named(l.name, l.id) + " has a number over 31");
+            refuse("Layer " + named(l.name, l.id) + " has a number above 31");
         if (std::ranges::count(settings.layers, l.id, &Layer::id) > 1)
             refuse("Two layers have the number " + std::to_string(l.id.value));
         for (const auto other : l.ignores) {
@@ -177,7 +199,16 @@ WorldData::WorldData(const Settings& wanted) : settings(checked(wanted)), owner(
     system.SetGravity(to(settings.gravity));
     system.SetContactListener(this);
     auto rules = system.GetPhysicsSettings();
-    rules.mPenetrationSlop = .005f; // How far bodies sink into each other before they are pushed apart. More is seen.
+    // Jolt's tolerances are for bodies of about 1 m. Speeds scale with the square root of the length, as in a fall.
+    const float scale = settings.scale, pace = std::sqrt(scale);
+    rules.mPenetrationSlop = .005f * scale; // Allowed penetration depth, m.
+    rules.mSpeculativeContactDistance *= scale;
+    rules.mManifoldTolerance *= scale;
+    rules.mMaxPenetrationDistance *= scale;
+    rules.mBodyPairCacheMaxDeltaPositionSq *= scale * scale;
+    rules.mContactPointPreserveLambdaMaxDistSq *= scale * scale;
+    rules.mMinVelocityForRestitution *= pace;
+    rules.mPointVelocitySleepThreshold *= pace;
     rules.mNumVelocitySteps = JPH::uint(settings.solver);
     rules.mNumPositionSteps = JPH::uint(settings.correct);
     system.SetPhysicsSettings(rules);
@@ -187,7 +218,8 @@ WorldData::WorldData(const Settings& wanted) : settings(checked(wanted)), owner(
         auto pool = std::make_unique<JPH::JobSystemThreadPool>();
         if (settings.urgent)
             pool->SetThreadInitFunction([this](int) { urgent += goFirst(); });
-        // Its queue keeps up to 1024 jobs that are done, until a thread that was late has seen them.
+        // The ring buffer needs room for finished jobs that a late thread has not released yet, in addition to the
+        // active ones.
         pool->Init(2 * JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, count);
         jobs = std::move(pool);
     }
@@ -247,8 +279,8 @@ void WorldData::wake(Slot& slot) {
     if (slot.motion != Motion::still)
         bodies().ActivateBody(slot.body->GetID());
 }
-// Jolt has to forget what touched the old shape. It is told in the next step, because it would remember that it was told
-// and no save would know of it.
+// The contact cache of the old shape is invalid. Jolt is told at the start of the next step instead of here, because a
+// save does not record that the invalidation is pending.
 void WorldData::dress(Slot& slot, const Shape& shape) {
     auto& body = *slot.body;
     const auto at = body.GetPosition();
@@ -266,17 +298,18 @@ void WorldData::reshape(Slot& slot, const Shape& shape, float mass) {
         mass = 1 / slot.body->GetMotionProperties()->GetInverseMassUnchecked();
     const auto centre = slot.body->GetShape()->GetCenterOfMass();
     dress(slot, shape);
-    if (weighs) { // Spread over the new shape.
+    if (weighs) { // The same mass, distributed over the new shape.
         auto properties = ShapeAccess::get(shape)->GetMassProperties();
         properties.ScaleToMass(mass);
         properties.mInertia *= slot.inertia;
         properties.mInertia(3, 3) = 1;
         auto* motion = slot.body->GetMotionProperties();
         motion->SetMassProperties(motion->GetAllowedDOFs(), properties);
+        balance(*motion, properties);
     }
     const auto index = slot.body->GetID().GetIndex();
     const auto by = slot.body->GetShape()->GetCenterOfMass() - centre;
-    for (auto& tie : ties) // Joints count from the centre of the weight.
+    for (auto& tie : ties) // Anchor points are relative to the centre of mass.
         if (tie.version && ((tie.a && tie.a.slot == index) || (tie.b && tie.b.slot == index)))
             moveTie(tie, slot.body->GetID(), by);
 }
@@ -302,34 +335,34 @@ bool WorldData::ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const {
 
 std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s, const Seat* seat) {
     if (!shape)
-        refuse("The body has no shape. Give it a box, a ball, a hull");
+        refuse("The body has no shape. Create one first, for example with box() or hull()");
     const auto turn = unit(s.turn);
     if (!detail::finite(s.at) || !turn)
-        refuse("The body has a place or a rotation that is no number");
+        refuse("The position or rotation of the body is not finite");
     if (!detail::finite(s.velocity) || !detail::finite(s.spin) || !detail::finite(s.belt) || !detail::finite(s.gravity))
-        refuse("The body has a speed or a gravity that is no number");
+        refuse("BodySettings::velocity, spin, belt or gravity is not finite");
     if (!(s.mass >= 0) || !detail::finite(s.mass))
-        refuse("The mass of a body is " + number(s.mass) + ". Give kilograms, or 0 for the density of its material");
+        refuse("BodySettings::mass is " + number(s.mass) + ". It has to be above 0, in kilograms, or 0 for the density of the material");
     if (!(s.inertia > 0 && s.inertia <= 1000))
-        refuse("BodySettings::inertia is a factor above 0 and up to 1000");
+        refuse("BodySettings::inertia is " + number(s.inertia) + ". The factor has to be above 0 and up to 1000");
     if (!(s.drag >= 0 && s.drag <= 100) || !(s.spinDrag >= 0 && s.spinDrag <= 100))
         refuse("BodySettings::drag and spinDrag can be from 0 to 100");
     if (s.layer.value > 31)
-        refuse("Layer " + std::to_string(s.layer.value) + " is over 31");
+        refuse("BodySettings::layer is " + std::to_string(s.layer.value) + ". Layers go from 0 to 31");
     if (s.motion == Motion::moving && !shape.solid())
-        refuse("A mesh or a ground has no inside, so it cannot fall. Use Motion::still or driven, or give the body a hull or a compound");
+        refuse("A mesh or a ground has no volume, so it cannot be Motion::moving. Use Motion::still or Motion::driven, or a hull or a compound");
     const bool stuck = !s.moves.x && !s.moves.y && !s.moves.z && !s.turns.x && !s.turns.y && !s.turns.z;
     if (s.motion == Motion::moving && stuck)
-        refuse("A body that may not move or turn along any axis is Motion::still");
+        refuse("BodySettings::moves and turns lock every axis. Use Motion::still for a body that does not move");
 
     JPH::BodyCreationSettings b(ShapeAccess::get(shape), JPH::RVec3(to(s.at)), to(*turn), type(s.motion),
                                 layerOf(s.layer, s.trigger ? Kind::trigger : s.motion == Motion::still ? Kind::still : Kind::moving));
     b.mAllowDynamicOrKinematic = shape.solid();
     b.mIsSensor = s.trigger;
-    b.mCollideKinematicVsNonDynamic = s.trigger; // Lifts and characters go into triggers too.
+    b.mCollideKinematicVsNonDynamic = s.trigger; // Kinematic bodies and characters are detected by triggers too.
     b.mMotionQuality = s.sweep && s.motion == Motion::moving && !s.trigger ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
-    // What slides over a level must not catch on the edges between its triangles or parts. This costs time for each pair,
-    // so only surfaces with such edges ask for it.
+    // Avoids collisions with internal edges between triangles or parts. It costs time for each pair, so it is set only
+    // on shapes that have such edges.
     b.mEnhancedInternalEdgeRemoval = s.motion != Motion::moving && ShapeAccess::get(shape)->GetType() != JPH::EShapeType::Convex;
     b.mAllowSleeping = s.canSleep;
     b.mLinearVelocity = to(s.velocity);
@@ -337,16 +370,16 @@ std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s, const
     b.mLinearDamping = s.drag;
     b.mAngularDamping = s.spinDrag;
     b.mGravityFactor = s.gravity;
-    b.mMaxLinearVelocity = 1000;
-    b.mMaxAngularVelocity = 1.570796f / settings.tick; // A quarter of a turn in a step.
+    b.mMaxLinearVelocity = farthest / settings.tick;   // Leaves the range of the coordinates within one step.
+    b.mMaxAngularVelocity = 1.570796f / settings.tick; // A quarter turn per step. Collision detection assumes less.
     if (s.motion != Motion::still && !stuck)
         b.mAllowedDOFs = JPH::EAllowedDOFs((s.moves.x ? 1 : 0) | (s.moves.y ? 2 : 0) | (s.moves.z ? 4 : 0) | (s.turns.x ? 8 : 0) | (s.turns.y ? 16 : 0) | (s.turns.z ? 32 : 0));
     if (shape.solid()) {
         const double mass = s.mass > 0 ? double(s.mass) : weigh(*this, *ShapeAccess::get(shape), s.material.value);
         b.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        b.mMassPropertiesOverride.mMass = std::max(1e-4f, float(mass));
+        b.mMassPropertiesOverride.mMass = std::max(lightest, float(mass));
         b.mInertiaMultiplier = s.inertia;
-    } else { // The game moves it, so its mass counts nowhere.
+    } else { // The mass of a kinematic or static body is not used.
         b.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
         b.mMassPropertiesOverride.mMass = 1;
         b.mMassPropertiesOverride.mInertia = JPH::Mat44::sIdentity();
@@ -359,7 +392,9 @@ std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s, const
     const auto sequence = seat ? seat->sequence : std::uint8_t(sequences[index] + 1);
     auto* body = interface.CreateBodyWithID(JPH::BodyID(index, sequence), b);
     if (!body)
-        throw Full("Physics: There is no memory for another body");
+        throw Full("Physics: The memory for another body could not be allocated");
+    if (shape.solid())
+        balance(*body->GetMotionPropertiesUnchecked(), b.GetMassProperties());
     if (index == used)
         ++used;
     else if (!seat)
@@ -392,7 +427,7 @@ std::vector<Body> WorldData::add(std::span<const New> list) {
     try {
         for (const auto& one : list)
             out.push_back(handle(create(one.shape, one.body)));
-    } catch (...) { // None of them was in the world yet.
+    } catch (...) { // No body of the list is in the simulation yet.
         while (!out.empty()) {
             const auto index = out.back().slot;
             interface.DestroyBody(slots[index].body->GetID());
@@ -410,7 +445,7 @@ std::vector<Body> WorldData::add(std::span<const New> list) {
         ids.reserve(JPH::uint(out.size()));
         for (const auto body : out)
             ids.push_back(slots[body.slot].body->GetID());
-        const auto ready = interface.AddBodiesPrepare(ids.data(), int(ids.size())); // Orders them.
+        const auto ready = interface.AddBodiesPrepare(ids.data(), int(ids.size())); // Reorders `ids`.
         interface.AddBodiesFinalize(ids.data(), int(ids.size()), ready, JPH::EActivation::DontActivate);
         for (std::size_t i = 0; i < out.size(); ++i)
             if (list[i].body.motion != Motion::still && !list[i].body.asleep)
@@ -437,7 +472,7 @@ void WorldData::removeBodies(std::span<const std::uint32_t> list) {
     for (std::uint32_t i = 0; i < ties.size(); ++i)
         if (ties[i].version && (leaves(ties[i].a) || leaves(ties[i].b)))
             removeTie(i);
-    // What they touched hears of it with the next update. The game may be reading the news of this one.
+    // Reported by the next update, because the caller may be iterating over the events of this one.
     std::erase_if(touches, [&](const Touch& touch) {
         const auto a = JPH::BodyID(touch.pair.a).GetIndex(), b = JPH::BodyID(touch.pair.b).GetIndex();
         if (!slots[a].leaving && !slots[b].leaving)
@@ -467,13 +502,13 @@ void WorldData::removeBodies(std::span<const std::uint32_t> list) {
         ids.push_back(slot.body->GetID());
         if (slot.trigger)
             continue;
-        auto box = slot.body->GetWorldSpaceBounds(); // Jolt leaves what lay on it asleep in the air.
+        auto box = slot.body->GetWorldSpaceBounds(); // Jolt does not wake the bodies in contact with a removed one.
         box.ExpandBy(JPH::Vec3::sReplicate(.05f));
         interface.ActivateBodiesInAABox(box, system.GetDefaultBroadPhaseLayerFilter(slot.body->GetObjectLayer()), system.GetDefaultLayerFilter(slot.body->GetObjectLayer()));
     }
     for (const auto index : list)
         slots[index] = {};
-    interface.RemoveBodies(ids.data(), int(ids.size())); // Puts them into another order.
+    interface.RemoveBodies(ids.data(), int(ids.size())); // Reorders `ids`.
     interface.DestroyBodies(ids.data(), int(ids.size()));
     for (const auto id : ids)
         freeSlots.push_back(id.GetIndex());
@@ -482,7 +517,7 @@ void WorldData::removeBodies(std::span<const std::uint32_t> list) {
 
 // ---- A step ----
 
-// Friction, belts and, where `raw` is given, how hard the two hit each other.
+// Sets friction, restitution and surface velocity. Fills the contact event when `out` is given.
 void WorldData::meet(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& manifold, JPH::ContactSettings& contact, Raw* out) {
     const auto& slotA = slots[a.GetID().GetIndex()];
     const auto& slotB = slots[b.GetID().GetIndex()];
@@ -533,7 +568,7 @@ void WorldData::OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH
 void WorldData::OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& manifold, JPH::ContactSettings& contact) {
     Raw news{};
     meet(a, b, manifold, contact, &news);
-    const bool hit = news.speed > hitSpeed && !contact.mIsSensor;
+    const bool hit = news.speed > settings.hitSpeed && !contact.mIsSensor;
     if (!hit && !watching)
         return;
     if (hit) {
@@ -564,11 +599,11 @@ void WorldData::OnContactRemoved(const JPH::SubShapeIDPair& pair) {
     const std::lock_guard lock(rawGuard);
     raw.push_back(news);
 }
-// Turns what the threads heard about parts of bodies into news about pairs of bodies, in one order.
+// Merges the sub-shape contacts recorded by the threads into events for pairs of bodies, in a deterministic order.
 void WorldData::sortTouches() {
     if (raw.empty() && !resting)
         return;
-    const auto still = [&](std::uint32_t id) { // Neither moves by itself nor was moved.
+    const auto still = [&](std::uint32_t id) { // Asleep and not moved by place().
         const auto& slot = slots[JPH::BodyID(id).GetIndex()];
         return !slot.body->IsActive() && !std::ranges::contains(put, JPH::BodyID(id).GetIndex());
     };
@@ -610,7 +645,7 @@ void WorldData::sortTouches() {
         if (was)
             before = (old++)->count;
         if (!known(pair.a) || !known(pair.b))
-            continue; // One of them is gone. That was told when it went.
+            continue; // A body was removed. Its event was added by removeBodies().
         const auto after = before + added - std::min(before + added, removed);
         const bool is = after || (was && still(pair.a) && still(pair.b));
         if (is)
@@ -625,7 +660,7 @@ void WorldData::sortTouches() {
             continue;
         }
         Contact news{.a = handle(a), .b = handle(b), .tagA = slots[a].tag, .tagB = slots[b].tag};
-        if (strongest && (!was || strongest->speed > hitSpeed)) {
+        if (strongest && (!was || strongest->speed > settings.hitSpeed)) {
             news.type = was ? Contact::Type::hit : Contact::Type::began;
             news.materialA = Id(std::uint16_t(strongest->materialA));
             news.materialB = Id(std::uint16_t(strongest->materialB));
@@ -642,7 +677,7 @@ void WorldData::sortTouches() {
     merged.insert(merged.end(), old, touches.end());
     touches = std::move(merged);
     raw.clear();
-    // One that woke up touches again in the same step, or no longer.
+    // A body that woke up either touched again in this step or has separated.
     resting = false;
     std::erase_if(touches, [&](const Touch& touch) {
         if (touch.count)
@@ -654,8 +689,8 @@ void WorldData::sortTouches() {
         return goes;
     });
 }
-// Jolt tests the way of a fast body, but not how it turns on that way, so a long one that tumbles could still end up
-// behind a wall thinner than itself. The centre of a body never passes one.
+// Linear casts do not cover rotation, so a long body that rotates quickly can pass a wall thinner than itself. This
+// keeps the centre of mass on its side of static geometry.
 void WorldData::keep(Slot& slot) {
     auto& body = *slot.body;
     if (slot.motion != Motion::moving || body.GetMotionProperties()->GetMotionQuality() != JPH::EMotionQuality::LinearCast)
@@ -664,7 +699,7 @@ void WorldData::keep(Slot& slot) {
     const auto from = to(slot.now * to(shape.GetCenterOfMass()));
     const auto way = JPH::Vec3(body.GetCenterOfMassPosition()) - from;
     const float radius = shape.GetInnerRadius();
-    if (!(way.LengthSq() > 1e-6f)) // Also when it is no number.
+    if (!(way.LengthSq() > 1e-6f)) // Also true for NaN.
         return;
     struct Walls final : JPH::BroadPhaseLayerFilter, JPH::ObjectLayerFilter, JPH::BodyFilter {
         const WorldData& world;
@@ -685,7 +720,7 @@ void WorldData::keep(Slot& slot) {
     const auto at = ray.GetPointOnRay(found.mHit.mFraction);
     const auto normal = slots[found.mHit.mBodyID.GetIndex()].body->GetWorldSpaceSurfaceNormal(found.mHit.mSubShapeID2, at);
     const float into = body.GetLinearVelocity().Dot(normal);
-    const auto centre = JPH::Vec3(at) + std::min(radius, std::max(.002f, -way.Dot(normal) * found.mHit.mFraction)) * normal; // Never on the surface itself.
+    const auto centre = JPH::Vec3(at) + std::min(radius, std::max(.002f, -way.Dot(normal) * found.mHit.mFraction)) * normal; // Offset from the surface.
     bodies().SetPosition(body.GetID(), JPH::RVec3(centre - body.GetRotation() * shape.GetCenterOfMass()), JPH::EActivation::DontActivate);
     if (into < 0)
         body.SetLinearVelocity(body.GetLinearVelocity() - into * normal);
@@ -697,7 +732,7 @@ void WorldData::step() {
     dots.clear();
     for (std::size_t i = 0; i < driven.size();) {
         auto& slot = slots[driven[i]];
-        if (!slot.version || !slot.driven) { // It arrived in the step before, or is gone.
+        if (!slot.version || !slot.driven) { // The goal was reached in the last step, or the body was removed.
             if (slot.version && slot.motion == Motion::driven)
                 interface.SetLinearAndAngularVelocity(slot.body->GetID(), JPH::Vec3::sZero(), JPH::Vec3::sZero());
             slot.listed = false;
@@ -711,6 +746,8 @@ void WorldData::step() {
     }
     for (auto* actor : actors)
         actor->act(tick);
+    for (auto* actor : actors)
+        actor->resist(tick);
     for (const auto index : reshaped)
         if (slots[index].version)
             interface.InvalidateContactCache(slots[index].body->GetID());
@@ -721,11 +758,18 @@ void WorldData::step() {
         return system.Update(tick, 1, scratch.get(), jobs.get());
     }();
     if (error != JPH::EPhysicsUpdateError::None)
-        report("More bodies touch than Settings::contacts allows, which is " + std::to_string(settings.contacts) + ". Some fall through others. Raise it");
+        report("More pairs of bodies touch than Settings::contacts allows, which is " + std::to_string(settings.contacts) + ". The others are ignored, so bodies can fall through each other. Raise it");
+    for (const auto& load : std::views::reverse(loads)) { // A body in two waters is listed twice.
+        auto& motion = *slots[load.slot].body->GetMotionProperties();
+        motion.SetInverseMass(load.mass);
+        motion.SetInverseInertia(load.inertia, motion.GetInertiaRotation());
+    }
+    loads.clear();
     for (auto* actor : actors)
         actor->after(tick);
 
-    // Bodies that came to rest in this step are not in the list of those that move. They are read once more.
+    // Bodies that fell asleep in this step are no longer active, so `tracked` is processed in addition to the active
+    // list.
     system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
     for (const auto id : active)
         if (auto& slot = slots[id.GetIndex()]; !slot.tracked)
@@ -740,13 +784,13 @@ void WorldData::step() {
             slot.now = slot.before;
             interface.SetPositionAndRotation(slot.body->GetID(), JPH::RVec3(to(slot.now.at)), to(slot.now.turn), JPH::EActivation::DontActivate);
             interface.SetLinearAndAngularVelocity(slot.body->GetID(), JPH::Vec3::sZero(), JPH::Vec3::sZero());
-            report("A body was thrown out of the world and was put back where it was. Look for a very large push, or for bodies that start inside each other");
+            report("A body left the range of the simulation and was reset to its last pose. Look for a very large impulse, or for bodies that overlap at the start");
         }
         track(index);
         slot.tracked = slot.body->IsActive();
         return !slot.tracked && slot.before == slot.now;
     });
-    // One that rests now stays for one more step, so that where() reaches its last place.
+    // A body that fell asleep is kept for one more step so that the interpolation ends at its final pose.
     for (const auto index : tracked)
         slots[index].tracked = true;
     sortTouches();
@@ -785,7 +829,7 @@ void WorldData::close() {
     pending.clear();
     if (blend < 1)
         for (const auto index : tracked)
-            track(index); // It moves on in the next frame, with or without a step.
+            track(index); // The interpolated pose changes in the next frame even without a step.
     stepsLast = stepsNow;
 }
 } // namespace detail
@@ -831,16 +875,16 @@ unsigned World::begin(float seconds) {
     data->open();
     data->updating = true;
     if (!std::isfinite(seconds) || seconds < 0) {
-        data->report("update() needs the seconds since the last frame, not " + number(seconds));
+        data->report("update() got " + number(seconds) + " seconds. It needs the time since the last frame, 0 or more");
         seconds = 0;
     }
     const double tick = data->settings.tick;
     data->behind += double(seconds);
-    // A frame that is as long as a step takes one, whatever the last digits of its length are.
+    // The tolerance absorbs rounding when the length of a frame equals that of a step.
     auto count = std::uint64_t(data->behind / tick + 1e-3);
     if (count > data->settings.mostSteps) {
         count = data->settings.mostSteps;
-        data->behind = tick * double(count); // The rest is lost, so the game plays slower for a moment.
+        data->behind = tick * double(count); // Time beyond the limit is dropped.
     }
     data->behind = std::max(0., data->behind - tick * double(count));
     data->planned = unsigned(count);
@@ -932,11 +976,11 @@ bool World::awake(Body body) const {
 }
 
 namespace detail {
-// The body for a change, or null with a report for a value that is no number.
+// Returns the body to change, or null. Reports a value that is not finite.
 Slot* WorldData::change(Body body, bool good, const char* what) {
     auto* slot = find(body);
     if (slot && !good)
-        report(std::string(what) + " got a value that is no number. The body stays as it was");
+        report(std::string(what) + " got a value that is not finite. The body is unchanged");
     return good ? slot : nullptr;
 }
 } // namespace detail
@@ -963,7 +1007,7 @@ bool World::drive(Body body, const Pose& pose) {
     const auto turn = unit(pose.turn);
     auto* slot = data->change(body, turn && finite(pose.at), "drive()");
     if (slot && slot->motion != Motion::driven) {
-        data->report("drive() moves bodies with Motion::driven only. Use velocity(), push() or place() for the others");
+        data->report("drive() needs a body with Motion::driven. Use velocity(), push() or place() for the others");
         return false;
     }
     if (!slot)
@@ -1069,7 +1113,7 @@ bool World::motion(Body body, Motion motion) {
     if (slot->motion == motion)
         return true;
     if (!slot->shape.solid()) {
-        data->report("A mesh or a ground keeps the Motion that it was made with");
+        data->report("motion() cannot change a body with a mesh or a ground. Remove it and add it with the other Motion");
         return false;
     }
     data->made = nullptr;
@@ -1087,7 +1131,7 @@ bool World::shape(Body body, const Shape& shape) {
     auto* slot = data->find(body);
     if (!slot || !shape || (slot->motion == Motion::moving && !shape.solid())) {
         if (slot)
-            data->report("shape() needs a shape, and one with an inside for a body that falls. The body keeps its own");
+            data->report("shape() needs a shape, and one with a volume for a body with Motion::moving. The body keeps its shape");
         return false;
     }
     data->reshape(*slot, shape);
@@ -1103,7 +1147,7 @@ bool World::belt(Body body, glm::vec3 velocity) {
         return true;
     data->made = nullptr;
     slot->belt = velocity;
-    auto box = slot->body->GetWorldSpaceBounds(); // Who lies on it starts to move.
+    auto box = slot->body->GetWorldSpaceBounds(); // Wakes the bodies in contact.
     box.ExpandBy(JPH::Vec3::sReplicate(.05f));
     data->bodies().ActivateBodiesInAABox(box, {}, {});
     return true;
@@ -1132,13 +1176,13 @@ void World::wake(glm::vec3 minimum, glm::vec3 maximum) {
 unsigned World::blast(glm::vec3 at, float radius, float impulse, const Filter& filter) {
     const std::unique_lock lock(data->guard);
     if (!finite(at) || !(radius > 0) || !finite(radius) || !finite(impulse)) {
-        data->report("blast() needs a place, a radius above 0 and an impulse");
+        data->report("blast() needs a finite position, a finite radius above 0 and a finite impulse");
         return 0;
     }
     const Asked asked(*data, filter);
     JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> found;
     data->system.GetBroadPhaseQuery().CollideSphere(to(at), radius, found, asked, asked);
-    std::sort(found.mHits.begin(), found.mHits.end(), [](JPH::BodyID one, JPH::BodyID two) { return one.GetIndex() < two.GetIndex(); }); // Not by a member: GCC 15 warns without a reason.
+    std::sort(found.mHits.begin(), found.mHits.end(), [](JPH::BodyID one, JPH::BodyID two) { return one.GetIndex() < two.GetIndex(); }); // A lambda instead of a projection: GCC 15 emits a false warning for the projection.
     unsigned count = 0;
     for (const auto& id : found.mHits) {
         auto& slot = data->slots[id.GetIndex()];
@@ -1153,7 +1197,7 @@ unsigned World::blast(glm::vec3 at, float radius, float impulse, const Filter& f
         const auto centre = JPH::Vec3(slot.body->GetCenterOfMassPosition());
         const auto size = slot.body->GetWorldSpaceBounds().GetSize(), side = way.Abs();
         const float area = side.GetX() * size.GetY() * size.GetZ() + side.GetY() * size.GetZ() * size.GetX() + side.GetZ() * size.GetX() * size.GetY();
-        data->bodies().AddImpulse(id, impulse * area * (1 - distance / radius) * way, JPH::RVec3(centre + .3f * (near - centre))); // Off its centre, so it tumbles.
+        data->bodies().AddImpulse(id, impulse * area * (1 - distance / radius) * way, JPH::RVec3(centre + .3f * (near - centre))); // Applied off centre to add rotation.
         ++count;
     }
     return count;
@@ -1161,7 +1205,7 @@ unsigned World::blast(glm::vec3 at, float radius, float impulse, const Filter& f
 void World::gravity(glm::vec3 value) {
     const std::unique_lock lock(data->guard);
     if (!finite(value)) {
-        data->report("gravity() needs numbers");
+        data->report("gravity() got a value that is not finite. The gravity is unchanged");
         return;
     }
     data->settings.gravity = value;
@@ -1174,7 +1218,7 @@ void World::shift(glm::vec3 by) {
     const std::unique_lock lock(data->guard);
     auto& d = *data;
     if (!finite(by) || d.updating) {
-        d.report("shift() needs numbers, and the moment between two updates. Nothing moved");
+        d.report("shift() needs a finite offset and has to be called between two updates. Nothing moved");
         return;
     }
     d.made = nullptr;
@@ -1188,7 +1232,7 @@ void World::shift(glm::vec3 by) {
         slot.placed = true;
         d.track(i);
     }
-    for (auto& tie : d.ties) // Those that hang on the world hold a place in it.
+    for (auto& tie : d.ties) // Joints to the world are anchored in world space.
         if (tie.version && !tie.b)
             WorldData::moveTie(tie, JPH::Body::sFixedToWorld.GetID(), -to(by));
     for (auto* actor : d.actors)
@@ -1202,7 +1246,7 @@ glm::vec3 World::gravity() const {
     return data->settings.gravity;
 }
 
-// ---- News ----
+// ---- Events ----
 
 std::span<const Moved> World::moved() const {
     return data->moved;

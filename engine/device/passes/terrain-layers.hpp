@@ -12,14 +12,14 @@
 
 namespace engine::gpu::passes::terrain {
 
-// Pipeline::setTerrainLayers: for each terrain material the maps of its layers, the weights that blend them and their factors.
-// The adapters show them to the draws of the scene with tables of their own. Program: shaders/terrain-layers.slang.
+// Pipeline::setTerrainLayers: for each terrain material the maps of its layers, their blend weights and factors. The
+// backends bind them for the scene draws with separate tables. Program: shaders/terrain-layers.slang.
 template<rhi::EffectDevice Gpu>
 class Layers {
   public:
-    // Three pictures with a layer for each map, the weights and the factors, in the order of the program.
+    // Three array images with one layer per map, the weights and the factors, in the order of the shader.
     using Sources = std::array<typename Gpu::Source, 5>;
-    // The first slot is white. It is for a material without layers.
+    // The first slot is white, for a material without layers.
     static constexpr unsigned SLOTS = 1 + detail::maxTerrainMaterials;
 
     void create(Gpu& gpu, render::CompressionSupport support) {
@@ -32,12 +32,12 @@ class Layers {
     }
     explicit operator bool() const { return slots[0].size.width != 0; }
 
-    // Between two frames. Waits for the graphics card, and the tables of the slot after this one have to follow, because what
-    // they show is gone. A failure changes nothing. Returns the bytes sent.
+    // Call between two frames. Blocks until the GPU is idle. The table of `slot` + 1 has to be updated afterwards, because
+    // its images are replaced. A failure changes nothing. Returns the uploaded bytes.
     std::uint64_t place(Gpu& gpu, unsigned material, unsigned slot, const detail::TerrainPack& pack) {
         auto& old = slots.at(slot + 1);
         std::uint64_t bytes = pack.weights.size() + sizeof(pack.placement);
-        for (const auto& maps : pack.maps) // A format that this graphics card cannot read is refused before anything is made.
+        for (const auto& maps : pack.maps) // Unsupported formats are rejected before any allocation.
             for (const auto* map : maps)
                 bytes += detail::plannedTextureFormat(*map, compression, PATH).second;
         auto next = made(gpu, pack);
@@ -46,7 +46,7 @@ class Layers {
         old = std::move(next);
         return bytes;
     }
-    // Paints a part of the weights in the next frame, over what was painted before. Returns the bytes that takes.
+    // Replaces a rectangle of the weights in the next frame. Returns the size of the update in bytes.
     std::uint64_t paint(unsigned slot, const rhi::Area& where, std::span<const std::uint8_t> rgba) {
         auto& at = slots.at(slot + 1);
         if (!where.width || !where.height || where.left >= at.size.width || where.top >= at.size.height ||
@@ -56,7 +56,7 @@ class Layers {
         Painted next{where, {rgba.begin(), rgba.end()}};
         at.painted.reserve(at.painted.size() + 1);
         strokes.reserve(at.painted.size() + 1);
-        // Nobody sees what lies under it, so a game that paints without drawing does not pile up its strokes.
+        // Drops covered updates, so that painting without drawing does not accumulate memory.
         std::erase_if(at.painted, [&](const Painted& under) {
             const auto& [left, top, width, height] = under.where;
             return left >= where.left && top >= where.top && left + width <= where.left + where.width && top + height <= where.top + where.height;
@@ -64,7 +64,7 @@ class Layers {
         at.painted.push_back(std::move(next));
         return rgba.size();
     }
-    // Before the draws of a frame. A frame that never gets to the graphics card leaves the strokes for the next one.
+    // Call before the draws of a frame. An abandoned frame leaves the updates for the next one.
     template<class Recorder>
     void record(Gpu& gpu, Recorder&& recorder) {
         for (const auto& slot : slots) {
@@ -81,7 +81,7 @@ class Layers {
             slot.painted.clear();
     }
 
-    // Which slot the draws of a material read, from 0 on, and what is in one.
+    // The slot that the draws of a material read, from 0 on, and its content.
     [[nodiscard]] unsigned slot(unsigned material) const {
         for (unsigned i = 1; i < SLOTS; ++i)
             if (slots[i].size.width && slots[i].material == material)
@@ -104,7 +104,7 @@ class Layers {
     };
     struct Slot {
         unsigned material = 0;
-        rhi::Extent size{}; // Of the weights. None without layers.
+        rhi::Extent size{}; // Size of the weights. Zero without layers.
         std::array<bool, 3> has{};
         std::array<typename Gpu::Image, 3> maps;
         typename Gpu::Image weights;
@@ -113,7 +113,7 @@ class Layers {
     };
     render::CompressionSupport compression{};
     std::array<Slot, SLOTS> slots;
-    std::vector<rhi::Stroke> strokes; // Of the slot that a frame records. Painting makes room for them.
+    std::vector<rhi::Stroke> strokes; // Updates of the slot being recorded. Capacity is reserved in paint().
 
     [[nodiscard]] Slot made(Gpu& gpu, const detail::TerrainPack& pack) const {
         Slot next;

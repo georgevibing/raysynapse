@@ -10,7 +10,7 @@ if(MSVC)
 else()
     target_compile_options(engine-assets PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
-# ReadOptions::deriveThinFeatures. Without it a browser module is 7 kB smaller after compression.
+# ReadOptions::deriveThinFeatures. OFF makes a browser module 7 kB smaller after compression.
 option(ENGINE_ASSETS_THIN_FEATURES "Build the reader option that finds thin rods and strips" ON)
 if(NOT ENGINE_ASSETS_THIN_FEATURES)
     target_compile_definitions(engine-assets PRIVATE ENGINE_ASSETS_NO_THIN_FEATURES=1)

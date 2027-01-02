@@ -1,8 +1,8 @@
 #pragma once
 
-// Shapes and words in the world for whoever makes the game: wire or solid, for one frame, for some
-// seconds or until the next fixed step, in named groups that can be switched. CPU only and without a
-// device. build() turns them into one list that a backend draws in one call. See docs/debug-draw.md.
+// Immediate-mode debug drawing in world space: wireframe or filled shapes and text, for one frame, for a duration
+// or until the next fixed step, in named channels that can be switched. CPU only, without a device. build()
+// produces one list that a backend draws in one call. See docs/debug-draw.md.
 
 #include "camera.hpp"
 #include "debug.hpp"
@@ -22,23 +22,23 @@
 
 namespace engine::render {
 
-// What happens to the part of a shape that something in the scene hides.
+// How the part of a shape behind scene geometry is drawn.
 enum class DebugDepth : std::uint8_t {
-    faded,  // It shows through, dimmed.
-    tested, // It is gone.
-    always  // It looks the same as in front.
+    faded,  // Dimmed.
+    tested, // Hidden.
+    always  // Same as the visible part.
 };
 
 struct DebugStyle {
     glm::vec4 color{1, .8f, .2f, 1}; // Straight alpha in display units, 0 to 1.
-    float width = 2;                 // Of the lines, in pixels of the picture. 0 draws no lines.
-    float fill = 0;                  // How solid the faces are, 0 to 1. 0 draws no faces.
+    float width = 2;                 // Line width in pixels. 0 draws no lines.
+    float fill = 0;                  // Opacity of the faces, 0 to 1. 0 draws no faces.
     DebugDepth depth = DebugDepth::faded;
-    float seconds = 0;    // How long it stays. 0 is one frame, or until the next fixed step.
-    unsigned channel = 0; // From DebugDraw::channel(). 0 is the one that is always there.
+    float seconds = 0;    // Lifetime. 0 is one frame, or until the next fixed step.
+    unsigned channel = 0; // From DebugDraw::channel(). 0 is the default channel.
 };
 
-// One line or one triangle, as a backend reads it. A line runs from a to b.
+// One line or triangle in the layout that the backends read. A line runs from a to b.
 struct DebugRecord {
     glm::vec3 a;
     std::uint32_t color; // RGBA8, red in the low byte.
@@ -54,23 +54,23 @@ static_assert(sizeof(DebugRecord) == 48);
 struct DebugLabel {
     glm::vec3 position;
     std::string text;
-    float size; // Height of a capital in pixels.
+    float size; // Cap height in pixels.
     glm::vec4 color;
     DebugDepth depth;
 };
 
-// Of the last build(), and what was turned away since the last frame().
+// Counts of the last build(), and of shapes rejected since the last frame().
 struct DebugDrawStats {
-    std::uint32_t lines = 0, triangles = 0, labels = 0; // In the list.
-    std::uint32_t culled = 0;                           // Outside the picture.
-    std::uint32_t dropped = 0;                          // Whole shapes over a limit.
-    std::uint32_t refused = 0;                          // Whole shapes with a number that cannot be drawn.
+    std::uint32_t lines = 0, triangles = 0, labels = 0; // In the output list.
+    std::uint32_t culled = 0;                           // Outside the view.
+    std::uint32_t dropped = 0;                          // Shapes over a capacity limit.
+    std::uint32_t refused = 0;                          // Shapes with non-finite or invalid values.
     bool operator==(const DebugDrawStats&) const = default;
 };
 
 namespace detail {
-// Strokes of the letters from space to ~, drawn for this file. Two characters are one point: x from 0 to 4
-// and y from 0 to 6, with a and b for the two rows below the line. A space lifts the pen.
+// Stroke font for the characters from space to ~. Two characters encode one point: x from 0 to 4 and y from 0 to
+// 6, with a and b for the two rows below the baseline. A space starts a new stroke.
 inline constexpr std::array<std::string_view, 95> STROKES{
     "", "2021 2326", "1614 3634", "1016 3036 0242 0444", "453616050413334241301001 2620", "0046 0605 4041",
     "40051626350201102042", "2624", "36252130", "16252110", "2125 0442 0244", "0343 2125", "211a", "0343", "2021",
@@ -88,16 +88,16 @@ inline constexpr std::array<std::string_view, 95> STROKES{
     "040b 0314344341301001", "444b 4334140301103041", "0400 03143443", "43341403123241301001", "26213041 1434",
     "0401103041 4440", "042044", "0410233044", "0440 0044", "0420 440b", "04440040", "36252413222130", "2620",
     "16252433222110", "03143243"};
-inline constexpr std::string_view UNKNOWN_STROKE = "0006464000"; // A box, for every other character.
+inline constexpr std::string_view UNKNOWN_STROKE = "0006464000"; // Box for unsupported characters.
 inline constexpr float STROKE_HEIGHT = 6, STROKE_ADVANCE = 6, STROKE_LINE = 10;
 
 [[nodiscard]] constexpr std::string_view strokes(unsigned char c) {
     return c >= 32 && c < 127 ? STROKES[c - 32u] : UNKNOWN_STROKE;
 }
-// Calls line(from, to) with points in letter units around the middle of the text. Every line of it is centred.
-// With `left` they run right and down from the upper left corner.
+// Calls line(from, to) in glyph units. The text is centred on the origin, each of its lines horizontally. With `left`
+// the origin is its upper left corner.
 template <class F> void writeStrokes(std::string_view text, F&& line, bool left = false) {
-    const auto start = [&](std::size_t from) { // Left end of the line that begins there.
+    const auto start = [&](std::size_t from) { // Left end of the line that starts at `from`.
         if (left)
             return 0.f;
         float letters = 0;
@@ -114,7 +114,7 @@ template <class F> void writeStrokes(std::string_view text, F&& line, bool left 
             pen = {start(letter + 1), pen.y - STROKE_LINE};
             continue;
         }
-        if ((c & 0xc0) == 0x80) // The rest of a character outside ASCII, which has its one box.
+        if ((c & 0xc0) == 0x80) // UTF-8 continuation byte. The character draws one box.
             continue;
         const auto path = strokes(c);
         const auto number = [](char d) { return d >= 'a' ? float('a' - d - 1) : float(d - '0'); };
@@ -134,14 +134,13 @@ template <class F> void writeStrokes(std::string_view text, F&& line, bool left 
 }
 } // namespace detail
 
-// Shapes keep call order inside a group of faces and a group of lines. A shape is added whole or not
-// at all. Nothing here throws for a bad number: the shape is left out and counted, because a tool that
-// looks for mistakes must not stop the game that has one. One object belongs to one thread. Give each
-// thread its own and add() them.
+// Shapes keep call order within the faces and within the lines. A shape is added completely or not at all. Invalid
+// values never throw: the shape is skipped and counted in DebugDrawStats. Not thread-safe. Use one object per
+// thread and merge them with add().
 class DebugDraw {
   public:
-    static constexpr std::size_t capacity = 65536, maxLabels = 1024, maxText = 256, maxChannels = 32;
-    // The screen has its own room and as many texts again, so that a full world hides no panel.
+    static constexpr std::size_t capacity = 65536, maxLabels = 1024, maxText = 256;
+    // Screen shapes have a separate capacity, with another maxLabels texts, so a full world list does not hide panels.
     static constexpr std::size_t screenCapacity = 16384;
     static constexpr float maxCoordinate = 1e12f, maxWidth = 64;
     static constexpr unsigned SEGMENTS = 32;
@@ -152,7 +151,7 @@ class DebugDraw {
     };
 
     // ---- Time ----
-    // Once at the start of each frame, with its length. What was drawn for one frame goes.
+    // Call once at the start of each frame, with its length. Removes the shapes that were drawn for one frame.
     void frame(float seconds) {
         if (!still) {
             now += std::isfinite(seconds) && seconds > 0 ? double(seconds) : 0;
@@ -163,8 +162,9 @@ class DebugDraw {
         into = FRAME;
         turned.dropped = turned.refused = 0;
     }
-    // Around each fixed step. What the last step drew goes, and what is drawn while the result lives
-    // stays until the next step. So nothing blinks when a frame has no step and nothing doubles when it has two.
+    // Call once per fixed step. Removes the shapes of the previous step. Shapes drawn while the returned object
+    // lives stay until the next step, so they neither flicker in frames without a step nor double in frames with
+    // several.
     class Step {
       public:
         explicit Step(DebugDraw& to) : owner(&to) {}
@@ -184,10 +184,10 @@ class DebugDraw {
         into = STEP;
         return Step(*this);
     }
-    // Keeps the shapes as they are and takes no new ones, to fly around them.
+    // Keeps the current shapes and rejects new ones, for inspection from other views.
     void freeze(bool value) { still = value; }
     [[nodiscard]] bool frozen() const noexcept { return still; }
-    // Off, every call returns at once.
+    // While disabled, every call returns immediately.
     void enable(bool value) {
         on = value;
         if (!on)
@@ -199,14 +199,13 @@ class DebugDraw {
             stream.clear();
     }
 
-    // ---- Groups ----
-    // The number of the group with this name. It is made the first time. Past the limit it is group 0.
+    // ---- Channels ----
+    // Index of the channel with this name, created on first use and never removed. Keep the index: every call compares
+    // the names in turn.
     unsigned channel(std::string_view name, bool shown = true) {
         for (std::size_t i = 0; i < groups.size(); ++i)
             if (groups[i].name == name)
                 return unsigned(i);
-        if (groups.size() >= maxChannels)
-            return 0;
         groups.push_back({std::string(name), shown});
         return unsigned(groups.size() - 1);
     }
@@ -245,7 +244,7 @@ class DebugDraw {
                 pen.line(to, back + side * (size * .4f));
         });
     }
-    // A way through the world and where it met something: the rest of it is dim and a mark stands at the hit.
+    // A ray with an optional hit: a cross marks the hit, and the part beyond it is dimmed.
     DebugDraw& ray(glm::vec3 from, glm::vec3 way, std::optional<glm::vec3> hit = {}, glm::vec3 normal = glm::vec3(0),
                    const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
@@ -275,7 +274,7 @@ class DebugDraw {
             }
         });
     }
-    // X, Y and Z of a place in red, green and blue.
+    // The X, Y and Z axes of a transform in red, green and blue.
     DebugDraw& axes(const glm::mat4& world, float size = 1, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
             const glm::vec3 origin(world[3]);
@@ -287,7 +286,7 @@ class DebugDraw {
             }
         });
     }
-    // Lines on a plane, `count` cells to each side of the centre.
+    // Grid on a plane with `count` cells to each side of the centre.
     DebugDraw& grid(glm::vec3 center, glm::vec3 normal = {0, 1, 0}, float cell = 1, unsigned count = 10,
                     const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
@@ -304,12 +303,12 @@ class DebugDraw {
         });
     }
 
-    // ---- Shapes, with faces where DebugStyle::fill is above zero ----
+    // ---- Shapes, filled if DebugStyle::fill is above zero ----
     DebugDraw& triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, const DebugStyle& style = {}) {
         const std::array points{a, b, c};
         return polygon(points, style);
     }
-    // Flat, with the corners in order and no dents.
+    // Planar convex polygon with ordered corners.
     DebugDraw& polygon(std::span<const glm::vec3> corners, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
             if (corners.size() < 3)
@@ -349,7 +348,7 @@ class DebugDraw {
             pen.hexahedron(p);
         });
     }
-    // Part of a circle around `normal`, from the direction `from` on, in radians.
+    // Arc around `normal` in radians, starting at the direction `from`.
     DebugDraw& arc(glm::vec3 center, glm::vec3 normal, glm::vec3 from, float angle, float radius, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
             const auto n = unit(normal);
@@ -381,7 +380,7 @@ class DebugDraw {
             }
         });
     }
-    // A square on a plane, with the way it faces.
+    // Square on a plane with its normal.
     DebugDraw& plane(glm::vec3 center, glm::vec3 normal, float size = 1, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
             const auto n = unit(normal);
@@ -397,7 +396,7 @@ class DebugDraw {
         });
     }
     DebugDraw& sphere(glm::vec3 center, float radius, const DebugStyle& style = {}) { return capsule(center, center, radius, style); }
-    // Round at both ends, whose centres are a and b.
+    // Capsule with end cap centres a and b.
     DebugDraw& capsule(glm::vec3 a, glm::vec3 b, float radius, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
             if (!(radius > 0) || !std::isfinite(radius))
@@ -409,7 +408,7 @@ class DebugDraw {
             if (way)
                 pen.ring(b, u, v, radius);
             for (const auto side : {u, v}) {
-                for (unsigned i = 0; i < SEGMENTS; ++i) { // Up one side, over the top and down the other.
+                for (unsigned i = 0; i < SEGMENTS; ++i) { // Both sides and both end caps.
                     const auto one = around(side, axis, i), two = around(side, axis, i + 1);
                     pen.line((i < SEGMENTS / 2 ? b : a) + one * radius, (i < SEGMENTS / 2 ? b : a) + two * radius);
                 }
@@ -418,7 +417,7 @@ class DebugDraw {
             }
             if (!pen.solid())
                 return;
-            constexpr unsigned ROWS = 8; // Half of them on each end.
+            constexpr unsigned ROWS = 8; // Half of them on each cap.
             const auto point = [&](unsigned row, unsigned i) {
                 const auto t = std::numbers::pi_v<float> * (float(row) / float(ROWS) - .5f);
                 return (row * 2 >= ROWS ? b : a) + (around(u, v, i * 2) * std::cos(t) + axis * std::sin(t)) * radius;
@@ -437,7 +436,7 @@ class DebugDraw {
                 }
         });
     }
-    // From the centre of one end to the centre of the other. With `top` it narrows or widens, and 0 is a cone.
+    // From base centre a to base centre b. `top` sets the radius at b, and 0 gives a cone.
     DebugDraw& cylinder(glm::vec3 a, glm::vec3 b, float radius, const DebugStyle& style = {}, std::optional<float> top = {}) {
         return shape(style, [&](Pen& pen) {
             const auto axis = unit(b - a);
@@ -463,7 +462,7 @@ class DebugDraw {
     DebugDraw& cone(glm::vec3 tip, glm::vec3 base, float radius, const DebugStyle& style = {}) {
         return cylinder(base, tip, radius, style, 0.f);
     }
-    // Every edge and face of a mesh. An edge that two faces share is drawn once for each.
+    // All edges and faces of a triangle mesh. Shared edges are drawn once per face.
     DebugDraw& mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> indices,
                     const glm::mat4& world = glm::mat4(1), const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
@@ -479,7 +478,7 @@ class DebugDraw {
             }
         });
     }
-    // Lines that something else collected, such as physics::World::draw(). They keep their colour and width.
+    // Lines from another source, such as physics::World::draw(), with their own colour and width.
     DebugDraw& add(const DebugLines& source, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) {
             for (const auto& item : source.lines()) {
@@ -488,14 +487,14 @@ class DebugDraw {
             }
         });
     }
-    // Words that face the camera, with their middle at the position. ASCII. Every other character is a box.
+    // Billboard text centred on the position. ASCII only. Other characters draw a box.
     DebugDraw& text(glm::vec3 position, std::string_view words, const DebugStyle& style = {}, float size = 12) {
         return write(position, words, style, size, false);
     }
 
-    // ---- On the screen, in pixels from the upper left corner of the picture, for one frame ----
-    // Over everything else, and also while the shapes in the world are frozen. A box covers what lies
-    // below it with its fill. The corner of a text is that of its first letter.
+    // ---- Screen space, in pixels from the upper left corner, for one frame ----
+    // Drawn on top of everything, also while the world shapes are frozen. A filled box covers earlier content.
+    // Text is positioned by the upper left corner of its first character.
     DebugDraw& screenLine(glm::vec2 from, glm::vec2 to, const DebugStyle& style = {}) {
         return shape(style, [&](Pen& pen) { pen.line({from, 0}, {to, 0}); }, true);
     }
@@ -510,13 +509,15 @@ class DebugDraw {
         return write({corner, 0}, words, style, size, true);
     }
 
-    // Everything another one holds now, such as that of a second thread, for one frame. Groups go by their name.
+    // Copies the current content of another object, for example from a second thread, for one frame. Channels are
+    // matched by name.
     DebugDraw& add(const DebugDraw& other) {
         if (!on || still || &other == this)
             return *this;
-        std::array<unsigned, maxChannels> same{};
-        for (std::size_t i = 0; i < other.groups.size(); ++i)
-            same[i] = channel(other.groups[i].name, other.groups[i].shown);
+        std::vector<unsigned> same;
+        same.reserve(other.groups.size());
+        for (const auto& group : other.groups)
+            same.push_back(channel(group.name, group.shown));
         for (std::size_t kind = 0; kind < streams.size(); ++kind) {
             const auto& from = other.streams[kind];
             const bool screen = kind == SCREEN;
@@ -537,9 +538,8 @@ class DebugDraw {
         return *this;
     }
 
-    // For a part of the program with a memory of its own, such as a second WebAssembly module: what the shown
-    // groups hold for the world, as plain lists. put() of another one draws them, with the group and the time of
-    // its style.
+    // Exports the world shapes of all shown channels as plain arrays, for a module with separate memory such as a
+    // second WebAssembly module. put() of the receiving object draws them with the channel and lifetime of its style.
     void take(std::vector<DebugRecord>& records, std::vector<DebugLabel>& labels) const {
         records.clear(), labels.clear();
         for (const auto kind : {FRAME, STEP, TIMED}) {
@@ -583,9 +583,9 @@ class DebugDraw {
     }
     [[nodiscard]] bool empty() const noexcept { return size() == 0 && labelCount() == 0; }
 
-    // The list for one camera and a picture of `height` pixels: faces, then lines, then words. Shapes that
-    // are out of sight are left out. `out` keeps its allocation. At most `capacity` records for the world
-    // and `screenCapacity` for the screen.
+    // Builds the list for one camera and an output of `height` pixels: faces, then lines, then text. Shapes
+    // outside the view are culled. `out` keeps its allocation. At most `capacity` records for the world and
+    // `screenCapacity` for the screen.
     DebugDrawStats build(const Perspective& camera, float height, std::vector<DebugRecord>& out) const {
         out.clear();
         DebugDrawStats stats = turned;
@@ -634,7 +634,8 @@ class DebugDraw {
                 letters(item.label, false, [&](glm::vec2 p) { return item.label.position + (sight.right * p.x + sight.up * p.y) * pixel; });
             }
         limit = out.size() + screenCapacity;
-        // The screen is a plane before the camera, far enough away for exact pixels at a large coordinate.
+        // Screen shapes lie on a plane in front of the camera, at a distance that keeps pixel precision for large
+        // coordinates.
         const auto away = (std::min)((std::max)({2 * sight.nearClip, 1.f, glm::length(sight.eye) * .01f}), .5f * (sight.nearClip + sight.farClip));
         const auto pixel = 2 * sight.extent.y * (sight.parallel ? 1 : away) / height;
         const auto corner = sight.eye + sight.forward * away + (sight.up - sight.right * (sight.extent.x / sight.extent.y)) * (pixel * height * .5f);
@@ -655,9 +656,9 @@ class DebugDraw {
     }
 
   private:
-    friend class DebugHistory; // Keeps the lists of past frames.
+    friend class DebugHistory; // Reads and restores the lists.
     static constexpr float TURN = 2 * std::numbers::pi_v<float>;
-    enum Kind : std::size_t { FRAME, STEP, TIMED, SCREEN }; // The last one is in pixels.
+    enum Kind : std::size_t { FRAME, STEP, TIMED, SCREEN }; // SCREEN is in pixels.
     struct Item {
         DebugRecord record;
         double until;
@@ -722,7 +723,7 @@ class DebugDraw {
                         line(p[i], p[i | bit]);
         }
     };
-    // The room a camera sees, for leaving out what is outside.
+    // View frustum for culling.
     struct Sight {
         glm::vec3 eye, right, up, forward;
         glm::vec2 extent;
@@ -737,11 +738,11 @@ class DebugDraw {
         }
         [[nodiscard]] float distance(glm::vec3 p) const { return glm::dot(p - eye, forward); }
         [[nodiscard]] bool sees(glm::vec3 a, glm::vec3 b, glm::vec3 c) const {
-            unsigned out = ~0u; // One bit for each side that all three points are beyond.
+            unsigned out = ~0u; // One bit per plane that has all three points outside.
             for (const auto p : {a, b, c}) {
                 const auto to = p - eye;
                 const auto z = glm::dot(to, forward), x = glm::dot(to, right), y = glm::dot(to, up);
-                // A little wider than the picture, for the width of a line.
+                // Slightly larger than the view, to allow for the line width.
                 const auto reach = extent * ((parallel ? 1 : (std::max)(z, 0.f)) * 1.05f);
                 out &= unsigned(z < nearClip) | unsigned(z > farClip) << 1 | unsigned(x < -reach.x) << 2 | unsigned(x > reach.x) << 3 |
                        unsigned(y < -reach.y) << 4 | unsigned(y > reach.y) << 5;
@@ -771,7 +772,7 @@ class DebugDraw {
         const auto angle = TURN * float(i % SEGMENTS) / float(SEGMENTS);
         return u * std::cos(angle) + v * std::sin(angle);
     }
-    // For more lines and faces.
+    // Remaining capacity for lines and faces.
     [[nodiscard]] std::size_t room(bool screen) const {
         const auto there = streams[SCREEN].items.size(), taken = screen ? there : size() - there, most = screen ? screenCapacity : capacity;
         return most - (std::min)(most, taken);

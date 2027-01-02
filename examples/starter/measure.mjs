@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// ./dev measure: plays the same frames several times and says how long they take. It compares with an earlier build
-// of the game by playing both in turns, because a warm computer is slower than a cold one and numbers from
-// yesterday say little. Two builds never take exactly the same time, so one answer is "cannot tell".
+// ./dev measure: plays the same frames several times and reports their duration. To compare with an earlier build it
+// plays both in turns, because a warm computer is slower than a cold one. When the runs differ too much among
+// themselves for an answer, it reports "cannot tell".
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
@@ -14,8 +14,8 @@ import { ProblemError, boundProblems, makeProblem, problemFromError, writeLogFil
 import { compileScript, loadScript } from './script.mjs';
 
 export const DEFAULT_RUNS = 6, DEFAULT_FRAMES = 300, WARM_FRAMES = 60, DEFAULT_TOLERANCE = 5;
-const FLOOR_MS = 0.2; // A smaller difference is no difference, whatever its share. About 1% of a frame.
-const PART_MS = 0.05; // The same for one part of the frame.
+const FLOOR_MS = 0.2; // Differences below this are treated as noise, regardless of their share. About 1% of a frame.
+const PART_MS = 0.05; // The same threshold for one part of the frame.
 const round = (value) => Math.round(value * 1000) / 1000;
 const sorted = (values) => [...values].sort((a, b) => a - b);
 export const median = (values) => {
@@ -93,7 +93,7 @@ export function compareRuns(before, now, tolerance = DEFAULT_TOLERANCE) {
     if (apart && Math.abs(difference) > PART_MS) parts.push({ name, beforeMs: round(median(was)), nowMs: round(median(is)), differenceMs: round(difference) });
   }
   parts.sort((a, b) => Math.abs(b.differenceMs) - Math.abs(a.differenceMs));
-  // Slow frames differ much from run to run. They can make it slower, but not uncertain.
+  // The tail of the frame times varies strongly between runs. It can turn the result to slower, but not to uncertain.
   const usual = metrics.filter(({ name }) => name.endsWith('usual frame')).map(({ verdict }) => verdict);
   const verdict = metrics.some((metric) => metric.verdict === 'slower') ? 'slower' : ['cannot tell', 'faster'].find((word) => usual.includes(word)) ?? 'same';
   return { verdict, metrics, parts: parts.slice(0, 8) };
@@ -150,7 +150,8 @@ export async function runMeasure(project, context, options = {}) {
   const lock = acquireProjectLock(projectDir, 'measure');
   try {
     if (!options.out) {
-      pruneRunDirs(resolve(projectDir, 'out/measure'), `${target}-`, MAX_KEPT_RUNS - 1);
+      const deletedRuns = pruneRunDirs(resolve(projectDir, 'out/measure'), `${target}-`, MAX_KEPT_RUNS - 1, log);
+      if (deletedRuns.length) base.deletedRuns = deletedRuns;
       markAutoRunDir(outDir);
     }
     const doctor = await runDoctor(projectDir, context);
@@ -199,7 +200,7 @@ export async function runMeasure(project, context, options = {}) {
         log(against ? `Pair ${i + 1} of ${runs}\n` : `Run ${i + 1} of ${runs}\n`);
         const now = async () => measured.push(await play(built.player, `run-${i + 1}`));
         const before = async () => earlier.push(await play(against, `${options.against}-${i + 1}`));
-        // Now and then the other way round, so that the second place helps neither.
+        // Alternate the order, so that the position within a pair does not bias the result.
         for (const turn of !against ? [now] : i % 2 ? [now, before] : [before, now]) await turn();
       }
     } catch (error) {

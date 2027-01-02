@@ -1,43 +1,43 @@
 #pragma once
-// The clouds of render::OpenSky in numbers: how many clouds of which size give the asked cover, and what stands over a
-// place. The shaders follow the same rules from the same whole numbers, so a game can ask here whether it rains on the
-// player or whether a plane is in cloud. Needs GLM alone. Lengths inside are kilometres.
+// CPU evaluation of the clouds of render::OpenSky: the cloud parameters that yield a requested cover, and the clouds in
+// the column above a position. The shaders use the same integer hashes and rules, so queries such as rain at a position
+// or a point inside a cloud match the picture. Requires only GLM. Internal lengths are in kilometres.
 #include "open-sky.hpp"
 #include <span>
 
 namespace engine::render {
-// A map of the game's own that says where clouds are: 0 clear, 255 closed. Rows run toward +Z. It covers a square of the
-// world and its border goes on outside of it. The look of the clouds still comes from SkyClouds.
+// Optional cover map: 0 clear, 255 overcast. Rows run toward +Z. It covers a square of the world and its border texels
+// extend beyond it. The appearance of the clouds still follows SkyClouds.
 struct SkyCoverMap {
-    std::span<const std::uint8_t> cover; // across * down values, kept alive by the caller.
+    std::span<const std::uint8_t> cover; // across * down values. Borrowed from the caller.
     unsigned across = 0, down = 0;
-    double x = 0, z = 0;  // World metres of the corner with the smallest X and Z.
-    double width = 0;     // Metres along each side. 0: there is no map.
+    double x = 0, z = 0;  // World position of the corner with the lowest X and Z, metres.
+    double width = 0;     // Side length, metres. 0: no map.
     float weight = 1;     // 0 follows SkyClouds::cover, 1 the map. [0, 1].
 };
-// What is above a place on the ground.
+// Clouds in the vertical column above a position.
 struct SkyCloudsHere {
-    float cover = 0;          // 0 none, 1 thick cloud. The edges and clouds that dissolve lie between.
-    float base = 0, top = 0;  // Metres above the sea, of the lowest base and the highest top. Both 0 where there is none.
-    float rain = 0;           // Millimetres an hour that fall there.
-    float clearFrom = 0, clearTo = 0; // The widest clear air between two clouds, one above the other. Both 0 for one cloud.
+    float cover = 0;          // 0 no cloud, 1 thick cloud. In between at edges and in dissolving clouds.
+    float base = 0, top = 0;  // Lowest base and highest top above sea level, metres. Both 0 without cloud.
+    float rain = 0;           // Precipitation at the ground, mm/h.
+    float clearFrom = 0, clearTo = 0; // Largest vertical gap between two clouds, metres. Both 0 for a single cloud.
     [[nodiscard]] bool holds(float height) const { return cover > 0 && height > base && height < top && !(height > clearFrom && height < clearTo); }
 };
 
 namespace detail {
-inline constexpr double cloudUnit = 24; // CLOUD_UNIT: what repeats in the moving air repeats after so many kilometres.
+inline constexpr double cloudUnit = 24; // CLOUD_UNIT: period of all noise in the air frame, km.
 inline constexpr std::array<float, 4> cloudCells{.6f, 1.2f, 2.4f, 4.8f};
-inline constexpr double cloudOpen = 1.2;  // Kilometres that a layer with gaps is thick at most.
-inline constexpr double cloudHeaped = .34; // The most of the ground that heaps cover. What is left becomes a layer.
+inline constexpr double cloudOpen = 1.2;  // Maximum thickness of a layer with gaps, km.
+inline constexpr double cloudHeaped = .34; // Maximum ground cover of cumulus clouds ("heaps"). A layer adds the rest.
 
 inline double cloudMod(double a, double b) { return a - b * std::floor(a / b); }
 inline double cloudEase(double a, double b, double x) {
     const double t = std::clamp((x - a) / (b - a), 0., 1.);
     return t * t * (3 - 2 * t);
 }
-// The level of the field of a layer that leaves `share` of the ground above it, for cells and for rolls: quantiles that
-// were measured over 24 skies. A layer shows where it is thicker than about 60 m, so a thin one starts lower. The more it
-// covers, the lower: its last gaps close where the field has no lumps.
+// Threshold of the layer noise field that covers `share` of the ground, for cells and for rolls. Interpolates quantiles
+// measured over 24 skies. The layer becomes visible at a thickness of about 60 m, so a thin layer needs a lower
+// threshold. The correction grows with the cover to close the last gaps.
 inline double cloudLevel(double share, double rolls, double thick, double patchy, double domes) {
     constexpr std::size_t n = 14;
     constexpr std::array<double, n> shares{1, .995, .95, .9, .8, .7, .6, .5, .4, .3, .2, .1, .05, .005};
@@ -51,17 +51,17 @@ inline double cloudLevel(double share, double rolls, double thick, double patchy
     return at(n - 1) + .15 * (1 - share / shares[n - 1]);
 }
 
-// What the state comes to.
+// Parameters derived from SkyClouds.
 struct CloudNumbers {
-    double heaps = 0, full = 0;       // How many heaps there are, and how many cover all that heaps can.
-    double sheet = 0;                 // Share of the rest under a layer.
-    double patchy = 0;                // How much that layer is still single clouds: 1 where it covers little between heaps.
-    double domes = 0;                 // How much it is a field of domes: 1 for a thick layer with gaps, 0 for a thin one and for a deck.
+    double heaps = 0, full = 0;       // Density of the heaps, and the density at their maximum cover.
+    double sheet = 0;                 // Share of the remaining ground below a layer.
+    double patchy = 0;                // Separation of that layer into individual clouds: 1 at low cover between heaps.
+    double domes = 0;                 // Weight of a field of domes: 1 for a thick layer with gaps, 0 for a thin or closed one.
     double sheetBase = 0, sheetThick = 0, level = 0;
-    std::array<double, 4> sizes{};    // Of the clouds in the four sizes of cell.
-    double skew = 2, aspect = 1;      // Power of the sizes, height over width.
+    std::array<double, 4> sizes{};    // Density per cell size.
+    double skew = 2, aspect = 1;      // Exponent of the size distribution, and the ratio of height to width.
 };
-// Expected share of the ground under heaps, by the rules of cloudHeap and cloudCrowd in the shader.
+// Expected ground cover of the heaps, by the rules of cloudHeap and cloudCrowd in the shader.
 inline double cloudShare(double heaps, const CloudNumbers& n, const SkyClouds& c) {
     constexpr std::array<double, 5> spread{-1.6, -.8, 0, .8, 1.6}, weight{.12, .23, .3, .23, .12};
     const double area = .04 + .1 / (n.skew + 1) + .0625 / (2 * n.skew + 1);
@@ -80,7 +80,7 @@ inline double cloudShare(double heaps, const CloudNumbers& n, const SkyClouds& c
         }
     return sum * (1 - .36 * sum);
 }
-// `mapped`: a map of the game closes the layer in places of its own, so its cover here says nothing about gaps.
+// `mapped`: a cover map controls the layer locally, so the global cover does not limit its thickness.
 inline CloudNumbers cloudNumbers(const SkyClouds& c, bool mapped = false) {
     CloudNumbers n;
     const double deep = c.thickness / 1000., large = cloudEase(.3, 3, deep), shift = c.size * 2. - 1;
@@ -88,8 +88,8 @@ inline CloudNumbers cloudNumbers(const SkyClouds& c, bool mapped = false) {
     for (std::size_t i = 0; i < 4; ++i)
         n.sizes[i] = std::max(.02, std::lerp(flat[i], tall[i], large) * (1 + shift * (double(i) - 1.5) / 1.5 * .9));
     n.aspect = std::lerp(.35, 1.1, cloudEase(.3, 3.5, deep));
-    // Heaps never fill the sky. What they cannot cover becomes a layer that spreads from their upper half, but a few
-    // scraps of a layer would only look lost.
+    // Heaps cover at most cloudHeaped. The remaining cover becomes a layer that spreads from their upper half. Very
+    // small layer shares are suppressed.
     const double want = double(c.cover) * c.heaps, most = cloudHeaped;
     const double heaped = want <= .3 ? want : std::min(want, .3 + (most - .3) * (1 - std::exp(-(want - .3) / (most - .3))));
     n.sheet = std::clamp(1 - (1 - c.cover) / (1 - heaped), 0., 1.);
@@ -104,11 +104,12 @@ inline CloudNumbers cloudNumbers(const SkyClouds& c, bool mapped = false) {
     };
     n.heaps = heaped > 0 ? demand(heaped) : 0;
     n.full = demand(most);
-    n.sheetThick = std::lerp(std::max(.28, deep), std::clamp(.3 * deep, .28, .45), double(c.heaps)); // Thinner ones would never close.
-    // While it has gaps it stays lower than its parts are wide, or they would be pillars with walls kilometres high.
+    n.sheetThick = std::lerp(std::max(.28, deep), std::clamp(.3 * deep, .28, .45), double(c.heaps)); // A thinner layer leaves gaps at full cover.
+    // A layer with gaps stays thinner than its cells are wide, to avoid tall narrow columns.
     if (!mapped && n.sheetThick > cloudOpen)
         n.sheetThick = std::lerp(cloudOpen, n.sheetThick, cloudEase(.92, 1, n.sheet));
-    // It begins as small flat clouds near the base of the heaps and grows into the layer above them.
+    // At low cover the layer consists of small flat clouds near the base of the heaps. It rises and thickens with the
+    // cover.
     n.patchy = c.heaps * (1 - cloudEase(.2, .7, n.sheet));
     n.sheetThick *= 1 - .5 * n.patchy * (1 - cloudEase(0, .25, n.sheet));
     n.sheetBase = c.height / 1000. + c.heaps * .3 * deep * (1 - .7 * n.patchy);
@@ -117,7 +118,7 @@ inline CloudNumbers cloudNumbers(const SkyClouds& c, bool mapped = false) {
     return n;
 }
 
-// Constants of the cloud shaders, as open-sky-cloud-shape.slang lays them out and explains them.
+// Constant buffer of the cloud shaders. Layout and meaning are documented in open-sky-cloud-shape.slang.
 struct CloudFrame {
     glm::vec4 place{0, 0, 0, 1};
     glm::ivec4 unit{0};
@@ -137,37 +138,38 @@ struct CloudFrame {
 };
 static_assert(sizeof(CloudFrame) == 32 * 16);
 
-// How much of the body of a storm is there: at first and at last its skin draws back into it until nothing is left.
-constexpr float cloudStormBack = 2.4f; // Kilometres, for all of it.
+// Growth and decay of a storm: the offset by which its surface recedes at the start and the end of its life.
+constexpr float cloudStormBack = 2.4f; // Offset in km that removes the whole body.
 inline float cloudStormThere(float age) {
     const auto ease = [](float x) { x = std::clamp(x, 0.f, 1.f); return x * x * (3 - 2 * x); };
     return ease(age / .06f) * (1 - ease((age - .76f) / .24f));
 }
 
-// The proportions of a storm, see open-sky-cloud-shape.slang.
+// Proportions of a storm. See open-sky-cloud-shape.slang.
 struct StormForm {
     static constexpr float stem = .24f, root = .92f, source = 1.25f, hours = 3.1f, still = 3.2f, lip = .9f, climb = .5f, deep = 2.8f, thins = 1.8f, funnel = 1.2f, veil = .25f;
     [[nodiscard]] static float core(float r, float high) { return std::max(.46f * r, std::min(stem * high, .9f * r)); }
-    [[nodiscard]] static float foot(float r, float high) { return root * r + 2 * (core(r, high) - .46f * r); } // Of the anvil: radius of the tower below it.
+    [[nodiscard]] static float foot(float r, float high) { return root * r + 2 * (core(r, high) - .46f * r); } // Radius of the tower below the anvil.
     [[nodiscard]] static float top(float r, float high) { return 1.2f * r + 1.4f * (core(r, high) - .46f * r); }
 };
-// The part of the constants that says what the clouds are. `eye` is a place in the scene, in metres: the numbers are
-// most exact around it. `known`: cloudNumbers() of its clouds, for who asks often.
+// Fills in the constants that describe the clouds. `eye` is a scene position in metres around which precision is
+// highest. `known` passes a precomputed cloudNumbers().
 inline CloudFrame cloudState(const OpenSky& s, glm::dvec2 eye, const SkyCoverMap* map = nullptr, const CloudNumbers* known = nullptr) {
     const auto& c = s.clouds;
     const bool mapped = map && map->width > 0 && map->weight > 0;
     const auto n = known ? *known : cloudNumbers(c, mapped);
     CloudFrame f;
-    const glm::dvec2 air = glm::dvec2(-s.driftX, -s.driftZ) / 1000., e = eye / 1000. + air; // The camera in endless air.
+    const glm::dvec2 air = glm::dvec2(-s.driftX, -s.driftZ) / 1000., e = eye / 1000. + air; // Camera in the air frame.
     const glm::dvec2 unit = glm::floor(e / cloudUnit), place = air - unit * cloudUnit, at = e - unit * cloudUnit;
     const double whole = std::floor(s.time);
     f.place = {place, s.time - whole, 1};
     f.unit = {glm::ivec2(unit), int(whole), int(c.seed)};
     f.eye = {at, 0, 0};
-    f.drift.z = float(cloudMod(1.2 * s.time / 1000, cloudUnit)); // Billows rise by 1.2 metres a second.
+    f.drift.z = float(cloudMod(1.2 * s.time / 1000, cloudUnit)); // The detail noise rises at 1.2 m/s.
     const double speed = glm::length(glm::dvec2(c.wind));
     const glm::dvec2 along = speed > .1 ? glm::dvec2(c.wind) / speed : glm::dvec2(1, 0);
-    // Streets lie along the wind, in the two nearest of eight fixed directions, so they never turn as a whole.
+    // Streets follow the wind. Blending between the two nearest of eight fixed directions avoids rotating the whole
+    // pattern.
     constexpr double part = std::numbers::pi / 8;
     const double turn = cloudMod(std::atan2(along.y, along.x) / part, 8), first = std::floor(turn);
     const auto way = [&](double i) { const double a = std::fmod(i, 8) * part; return glm::vec2(std::cos(a), std::sin(a)); };
@@ -182,7 +184,7 @@ inline CloudFrame cloudState(const OpenSky& s, glm::dvec2 eye, const SkyCoverMap
         low = std::min(low, n.sheetBase - .1), top = std::max(top, n.sheetBase + n.sheetThick * 1.35 + .3);
     const double anvil = c.ceiling / 1000., plain = top, lowest = low > 1e2 ? base : low;
     bool wet = c.rain > 0, stormy = false;
-    f.nearRise.x = float(lowest - (wet ? .6 : .25)); // Room for scraps.
+    f.nearRise.x = float(lowest - (wet ? .6 : .25)); // Margin for cloud fragments below the base.
     for (std::size_t i = 0; i < c.storms.size(); ++i) {
         const auto& storm = c.storms[i];
         if (storm.radius <= 0)
@@ -195,8 +197,8 @@ inline CloudFrame cloudState(const OpenSky& s, glm::dvec2 eye, const SkyCoverMap
     if (stormy)
         low = std::min(low, base), top = std::max(top, anvil + 1.7);
     if (low > 1e2)
-        low = base; // No clouds at all.
-    f.reach = {low - (stormy ? wet ? .8 : .5 : wet ? .6 : .25), top, plain, stormy ? anvil : 0}; // Room for scraps, and for the shelf of a storm.
+        low = base; // No clouds.
+    f.reach = {low - (stormy ? wet ? .8 : .5 : wet ? .6 : .25), top, plain, stormy ? anvil : 0}; // Margin for cloud fragments and the shelf cloud of a storm.
     f.heaps = {heaps, base, tall, n.aspect};
     f.habit = {c.groups, c.streets, n.skew, c.shear};
     f.sizes = {n.sizes[0], n.sizes[1], n.sizes[2], n.sizes[3]};
@@ -210,13 +212,13 @@ inline CloudFrame cloudState(const OpenSky& s, glm::dvec2 eye, const SkyCoverMap
     return f;
 }
 
-// The rules of open-sky-cloud-bodies.slang for one column. Names and numbers are the same there.
+// Evaluates one column by the rules of open-sky-cloud-bodies.slang. Names and constants match the shader.
 struct CloudReader {
     CloudFrame cloud;
     const SkyCoverMap* map = nullptr;
 
     struct Puff { glm::vec3 head, foot; float headSize, footSize, soft; };
-    // What stands in the column: the highest and lowest point, and how much of it has not dissolved.
+    // Extent of the clouds in the column and the fraction that has not dissolved.
     struct Column { float top = -1e3f, base = 1e3f, solid = 0, wet = 0; };
     using Dice = glm::uvec3;
 
@@ -254,7 +256,7 @@ struct CloudReader {
         const glm::vec2 i = glm::floor(p);
         return corners(glm::ivec2(i), p - i, salt);
     }
-    // Share of heaps over their most, and of a layer over the rest, as the map of the game asks for.
+    // Cover from the map: the heaps relative to their maximum, and the layer relative to the remainder.
     [[nodiscard]] glm::vec2 asked(glm::vec2 air) const {
         const glm::vec2 uv = glm::clamp((air + glm::vec2(cloud.map)) / cloud.map.z, 0.f, 1.f);
         const auto at = [&](float u, unsigned n) { return std::clamp(u * float(n) - .5f, 0.f, float(n - 1)); };
@@ -277,13 +279,13 @@ struct CloudReader {
         }
         if (cloud.map.w > 0)
             c = mix(c, cloud.rain.z * std::log(1 - .75f * asked(air).x) / std::log(.25f), cloud.map.w);
-        for (std::size_t i = 0; cloud.reach.w > 0 && i < 4; ++i) // Air sinks around a storm.
+        for (std::size_t i = 0; cloud.reach.w > 0 && i < 4; ++i) // Subsidence around a storm.
             if (const auto& a = cloud.storms[2 * i]; a.z > 0)
                 c *= mix(1, ease(2, 5, glm::length(air - glm::vec2(a)) / a.z), .9f * ease(0, .2f, a.w) * (1 - ease(.8f, 1, a.w)));
         return c;
     }
     [[nodiscard]] float floorAt(glm::vec2 air) const { return .08f * (field(air, 3, 50) - .5f); }
-    // How much higher than the bases of other clouds the ragged base of a storm hangs: cloudStormFloor.
+    // Offset of the uneven storm base from the common cloud base, as cloudStormFloor.
     [[nodiscard]] float stormFloor(glm::vec2 air) const {
         float shift = 0;
         for (std::size_t i = 0; i < 4; ++i) {
@@ -310,7 +312,7 @@ struct CloudReader {
         const float headY = low + y, startY = low + (stands ? -.25f * r : from), startSize = stands ? r * 1.15f : .9f * r;
         capsule(o, air, start, startY, startSize, head, headY, r, stands ? low : -1e3f, soft);
     }
-    // What an upright column meets of a ball whose tail ends in another one. Nothing stands below `low`.
+    // Intersects the column with a tapered capsule, clipped at `low`.
     void capsule(Column& o, glm::vec2 air, glm::vec2 start, float startY, float startSize, glm::vec2 head, float headY, float r, float low, float soft) const {
         const glm::vec2 lean = head - start, d = air - start;
         const float length2 = glm::dot(lean, lean), t = length2 > 1e-6f ? share(glm::dot(d, lean) / length2) : 1;
@@ -319,12 +321,12 @@ struct CloudReader {
             return;
         const float half = std::sqrt(size * size - away * away);
         const float top = mix(startY, headY, t) + half, base = std::max(low, std::min(startY, headY) - half);
-        if (top <= base) // The rim of a dome ends below its flat base.
+        if (top <= base) // Outside the dome at the height of its base.
             return;
         o.top = std::max(o.top, top), o.base = std::min(o.base, base);
         o.solid = std::max(o.solid, share(2 * half / .18f) * (1 - .7f * ease(.45f, 1, soft)));
     }
-    // The cloud of a cell. Its radius is 0 where there is none.
+    // The cloud of a cell. Radius 0 if there is none.
     struct Heap { glm::vec2 centre{0}; float radius = 0, high = 0, fall = 0, part = 0; std::uint32_t life = 1, since = 0, salt = 0; glm::ivec2 whole{0}; };
     [[nodiscard]] Heap heapOf(int level, glm::ivec2 cell) const {
         const float size = cloudCells[std::size_t(level)];
@@ -350,7 +352,7 @@ struct CloudReader {
         h.radius = radius <= .02f ? 0 : radius;
         return h;
     }
-    // Whether no cloud comes closer than `margin` to a square of air. Says no when it is not sure.
+    // Conservative test that no cloud lies within `margin` of a square of air. May return false for a clear square.
     [[nodiscard]] bool clear(glm::vec2 corner, float width, float margin) const {
         if (cloud.sheet.x > .001f || cloud.map.w > 0)
             return false;
@@ -361,7 +363,7 @@ struct CloudReader {
         if (cloud.heaps.x <= 0)
             return true;
         for (int level = 0; level < 4; ++level) {
-            const float size = cloudCells[std::size_t(level)], reach = 1.3f * size + cloud.habit.w * cloud.heaps.z + margin; // No cloud of this size reaches farther.
+            const float size = cloudCells[std::size_t(level)], reach = 1.3f * size + cloud.habit.w * cloud.heaps.z + margin; // Maximum extent of a cloud of this cell size.
             const glm::ivec2 from(glm::floor((corner - reach) / size)), to(glm::floor((corner + width + reach) / size));
             for (int z = from.y; z <= to.y; ++z)
                 for (int x = from.x; x <= to.x; ++x)
@@ -370,7 +372,7 @@ struct CloudReader {
         }
         return true;
     }
-    // What a heap lets fall, as a share of SkyClouds::rain: cloudHeapRain.
+    // Rain of a heap relative to SkyClouds::rain, as cloudHeapRain.
     [[nodiscard]] static float heapRain(const Heap& h) {
         const float age = (float(h.since) + h.part) / float(h.life);
         return share((h.radius - .45f) / 1.55f) * ease(.15f, .35f, age) * (1 - ease(.75f, .95f, age));
@@ -418,11 +420,11 @@ struct CloudReader {
             }
         }
     }
-    // A bubble of a storm by its number, stormBubble. Its head, and the lower end of its tail.
+    // One rising bubble of a storm, as stormBubble: its head and the lower end of its tail.
     static constexpr int stormHeaps = 16, stormShelf = 8, stormCore = 14, stormTurrets = 7, stormLine = 5, stormLow = 4, stormStages = 5, stormRiders = 14;
     static constexpr int stormBubbles = stormHeaps + stormShelf + stormCore + (stormTurrets + stormLine + stormLow) * stormStages;
     struct Bubble { glm::vec3 head{0}, foot{0}; float size = 0, base = 0; };
-    [[nodiscard]] Bubble stormBubble(int index, int n, float r, float high, float fall) const { // `fall`: how far the storm has ended.
+    [[nodiscard]] Bubble stormBubble(int index, int n, float r, float high, float fall) const { // `fall`: progress of the decay.
         const auto& a = cloud.storms[std::size_t(2 * index)];
         const glm::ivec2 w(index);
         const float low = cloud.heaps.y, own = rand(dice({index, n}, 1302u)).x;
@@ -467,14 +469,14 @@ struct CloudReader {
             z = risen(f), foot += (glm::vec2(e.y, e.z) - .5f) * .6f * wide, stands = z < 1.6f * ball;
             tail = std::max(.3f * ball, z - risen(f - 1 / float(stages)) - .6f * ball);
         }
-        ball *= 1 - .9f * ease(0, 1, 3 * fall - 2 * z / high + .9f * (own - .5f) * share(4 * fall)); // From the base upward, each in its own time.
+        ball *= 1 - .9f * ease(0, 1, 3 * fall - 2 * z / high + .9f * (own - .5f) * share(4 * fall)); // Decays from the base upward with a random delay.
         if (ball < .05f)
             return {};
         const float y = std::max(z - ball, -.25f * ball), from = std::max(0.f, y - tail);
         const glm::vec2 head = foot + lean * std::max(0.f, y), start = stands ? foot : foot + lean * from;
         return {{head.x, low + y, head.y}, {start.x, low + (stands ? -.25f * ball : from), start.y}, ball, (stands ? 1.1f : .85f) * ball};
     }
-    // The heads of some hundred metres on its skin are left out.
+    // Surface detail of a few hundred metres is omitted.
     void storm(Column& o, glm::vec2 air, int index) const {
         const auto &a = cloud.storms[std::size_t(2 * index)], &b = cloud.storms[std::size_t(2 * index + 1)];
         if (a.z <= 0 || a.w <= 0 || a.w >= 1 || glm::length(air - glm::vec2(a)) > 2.6f * a.z + cloud.habit.w * (b.x - cloud.heaps.y))
@@ -482,9 +484,9 @@ struct CloudReader {
         const float grow = ease(0, .3f, a.w), fall = ease(.7f, 1, a.w), r = a.z * mix(.45f, 1, grow) * (1 - .3f * fall), low = cloud.heaps.y;
         const float high = (b.x - low) * mix(.2f, 1, grow);
         const float heads = .75f * (a.z < 4 ? .5f : a.z < 8 ? 1 : a.z < 16 ? 2 : 4);
-        const float odd = ease(.45f, 1, std::min(r / heads / 4.5f, a.z / 2.4f)), even = ease(.15f, .4f, a.z / 2.4f); // Fewer on a young or a narrow storm.
+        const float odd = ease(.45f, 1, std::min(r / heads / 4.5f, a.z / 2.4f)), even = ease(.15f, .4f, a.z / 2.4f); // Fewer on young or narrow storms.
         const float gone = 1 - cloudStormThere(a.w);
-        const auto back = [&](float y) { return cloudStormBack * share(a.w > .5f ? 3 * gone - 2 * share((y - low) / (cloud.reach.w - low)) : gone); }; // It dissolves from its base upward.
+        const auto back = [&](float y) { return cloudStormBack * share(a.w > .5f ? 3 * gone - 2 * share((y - low) / (cloud.reach.w - low)) : gone); }; // Dissolves from the base upward.
         const auto part = [&](glm::vec2 from, float y0, float s0, glm::vec2 to, float y1, float s1) {
             s0 -= back(y0), s1 -= back(y1);
             if (s1 > 0)
@@ -500,7 +502,7 @@ struct CloudReader {
             const float along = share(glm::dot(air - head, foot - head) / std::max(1e-6f, glm::dot(foot - head, foot - head)));
             if (glm::length(air - mix2(head, foot, along)) > 1.6f * std::max(m.size, m.base))
                 continue;
-            const float turn = rand(dice({index, n}, 1300u)).x; // Smaller ones on its upper skin.
+            const float turn = rand(dice({index, n}, 1300u)).x; // Smaller bubbles on its upper surface.
             for (int k = 0; k < stormRiders; ++k) {
                 const auto c = rand(dice({index * 128 + n, k}, 1301u));
                 const float y = 1 - 2 * (float(k) + .5f) / float(stormRiders + stormRiders / 3), flat = std::sqrt(std::max(0.f, 1 - y * y)), w = 2.39996323f * float(k) + 6.2831853f * turn;
@@ -528,7 +530,7 @@ struct CloudReader {
         const glm::vec2 p = air + glm::vec2(cloud.unit) * 24.f;
         return .5f + .5f * std::cos(6.2831853f * (glm::dot(p, {-along.y, along.x}) / apart + bend));
     }
-    // cloudCells: what the level cuts, and how far a place is inside a cell.
+    // cloudCells. x: field value compared with the threshold. y: normalized distance from the cell border.
     [[nodiscard]] glm::vec2 cells(glm::vec2 air, glm::vec2 bent, bool wide) const {
         const float size = wide ? 4.8f : 1.6f, scale = size / 1.6f;
         const float broad = field(air, wide ? 12.f : 8.f, 67), middle = field(air, wide ? 6.f : 2.4f, 65), fine = field(air, wide ? 2.4f : .8f, 66);
@@ -553,7 +555,7 @@ struct CloudReader {
         }
         return {.42f * lump + .33f * broad + .15f * middle + .1f * fine, lump};
     }
-    // x: base above that of the state, y: thickness, below zero the distance to it.
+    // x: offset of the base from the nominal base. y: thickness, or the negative distance to the layer.
     [[nodiscard]] glm::vec2 sheet(glm::vec2 air) const {
         if (cloud.sheet.x <= 0)
             return {0, -1e3f};
@@ -586,7 +588,7 @@ struct CloudReader {
         const float relief = cloud.weave.x * (field(bent, 1.2f, 68) + .5f * field(bent, .6f, 69) - .75f);
         return {relief - .2f * std::min(thick, .4f) * (1 - share(over * rise)), thick};
     }
-    // Thickness of the anvils, without the streaks at their edge.
+    // Thickness of the anvils without the fibrous edge detail.
     [[nodiscard]] float anvil(glm::vec2 air) const {
         float most = 0;
         for (std::size_t i = 0; i < 4; ++i) {
@@ -610,7 +612,7 @@ struct CloudReader {
         }
         return most;
     }
-    // `air` is the place in the air frame. The billows that shaders add move the surface by up to 150 m more.
+    // `air` is a position in the air frame. Detail noise in the shaders displaces the surface by up to 150 m more.
     [[nodiscard]] SkyCloudsHere at(glm::vec2 air) const {
         Column o;
         if (cloud.heaps.x > 0 || cloud.map.w > 0)
@@ -621,7 +623,7 @@ struct CloudReader {
             }
         for (int i = 0; i < 4; ++i)
             storm(o, air, i);
-        if (const float shift = stormFloor(air); shift != 0 && o.solid > 0) { // Under a storm the base is not flat.
+        if (const float shift = stormFloor(air); shift != 0 && o.solid > 0) { // The base below a storm is uneven.
             const bool flat = o.base < cloud.heaps.y + .05f;
             o.base = flat ? cloud.heaps.y + shift : std::max(o.base, cloud.heaps.y + shift);
             if (o.top <= o.base)
@@ -652,8 +654,8 @@ struct CloudReader {
 };
 } // namespace detail
 
-// Answers for many places under one sky. Make it once a frame: that takes some hundredths of a millisecond, and each
-// question a few thousandths. A place counts from the origin of the scene, in metres.
+// Cloud queries for many positions under one sky. Create one per frame: construction takes some hundredths of a
+// millisecond and a query a few microseconds. Positions are in metres in scene coordinates.
 class SkyCloudField {
     detail::CloudReader reader_;
     glm::dvec2 near_{0};
@@ -661,7 +663,7 @@ class SkyCloudField {
     const SkyCoverMap* map_ = nullptr;
 
 public:
-    // `around` is where the questions will be, for example the player. The map, if any, must outlive the field.
+    // `around` is the expected centre of the queries, for example the player. The map, if any, must outlive the field.
     explicit SkyCloudField(const OpenSky& sky, glm::dvec2 around = {}, const SkyCoverMap* map = nullptr) : near_(around), sky_(sky), map_(map) {
         validateOpenSky(sky);
         if (map && map->width > 0 && (map->across == 0 || map->down == 0 || map->cover.size() < std::size_t(map->across) * map->down))
@@ -672,7 +674,7 @@ public:
         const glm::dvec2 place(x, z);
         if (glm::length(place - near_) < 1e5)
             return reader_.at(glm::vec2(place / 1000. + glm::dvec2(reader_.cloud.place)));
-        const detail::CloudReader there{detail::cloudState(sky_, place, map_), map_}; // Far away the numbers start anew.
+        const detail::CloudReader there{detail::cloudState(sky_, place, map_), map_}; // Recentre for precision.
         return there.at(glm::vec2(place / 1000. + glm::dvec2(there.cloud.place)));
     }
 };

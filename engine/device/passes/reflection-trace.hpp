@@ -13,9 +13,9 @@
 
 namespace engine::gpu::passes::reflection {
 
-// Empties the last two of a trace.
+// Bindings for clearing the last two resources of a trace.
 inline constexpr std::array<rhi::Slot, 2> resetSlots{{{11, rhi::BindingAccess::storageWrite, 1}, {12, rhi::BindingAccess::storageWrite, 2}}};
-// Halves a picture and its depth. The tiles say whether a ray asks for that depth.
+// Downsamples an image and its depth. The tiles say whether a ray needs that depth.
 inline constexpr std::array<rhi::Slot, 5> halveSlots{{
     {.number = 0, .access = rhi::BindingAccess::sample, .texel = rhi::Texel::exact},
     {1, rhi::BindingAccess::store, 0, rhi::Format::rgba16f},
@@ -32,14 +32,14 @@ inline constexpr std::array<rhi::Slot, 5> blendSlots{{
     {.number = 3, .access = rhi::BindingAccess::sample, .place = 2, .texel = rhi::Texel::exact},
     {4, rhi::BindingAccess::store, 0, rhi::Format::rgba16f},
 }};
-// `raw` reads the samples of a mirrored view that has no history. The counts of the next dispatch come last, because a
-// browser cannot bind them in that dispatch.
+// `raw` reads the samples of a mirrored view without a history. The indirect arguments of the next dispatch are written
+// last, because WebGPU cannot bind them in that dispatch.
 template<bool four, bool raw>
 inline constexpr std::array<rhi::Slot, 13> traceSlots{{
     {.number = 0, .access = rhi::BindingAccess::sample, .texel = rhi::Texel::exact, .multisampled = four},
     {.number = 1, .access = rhi::BindingAccess::sample, .place = 1, .texel = rhi::Texel::exact, .multisampled = four},
-    {2, rhi::BindingAccess::sample, 2}, // The picture before.
-    {3, rhi::BindingAccess::sample, 3}, // Its smaller levels and, in 7, their depth.
+    {2, rhi::BindingAccess::sample, 2}, // The previous image.
+    {3, rhi::BindingAccess::sample, 3}, // Its mip levels and, in 7, their depth.
     {.number = 4, .access = rhi::BindingAccess::uniform, .block = true},
     {5, rhi::BindingAccess::sampler},
     {6, rhi::BindingAccess::store, 0, rhi::Format::rgba16f},
@@ -47,11 +47,11 @@ inline constexpr std::array<rhi::Slot, 13> traceSlots{{
     {.number = 8, .access = rhi::BindingAccess::sample, .place = 5, .texel = rhi::Texel::exact, .multisampled = raw}, // The mirrored view.
     {9, rhi::BindingAccess::sample, 6},
     {10, rhi::BindingAccess::sample, 7},
-    {11, rhi::BindingAccess::storageReadWrite, 1}, // The tiles.
-    {12, rhi::BindingAccess::storageReadWrite, 2}, // How many there are.
+    {11, rhi::BindingAccess::storageReadWrite, 1}, // The list of tiles.
+    {12, rhi::BindingAccess::storageReadWrite, 2}, // The number of tiles.
 }};
 
-// What a view makes for them, also for an adapter that counts it first. The first level of both chains rounds up.
+// Images that a view creates for them, also for a backend that computes their size first. Level 0 of both chains rounds up.
 [[nodiscard]] constexpr rhi::ImageDesc picture(rhi::Extent size, const char* label, bool zeroed = false) {
     return {.size = size, .format = rhi::Format::rgba16f, .label = label, .zeroed = zeroed};
 }
@@ -70,7 +70,7 @@ inline constexpr std::array<rhi::Slot, 13> traceSlots{{
     return {{{.bytes = detail::reflectionTiles(size.width, size.height), .label = "Reflection tiles"},
              {.bytes = 3 * sizeof(std::uint32_t), .label = "Trace dispatch", .indirect = true}}};
 }
-// Likewise, of its mirror: the smaller levels and the history, where it has them.
+// The same for its mirror: the mip levels and the history, if it has them.
 [[nodiscard]] inline std::vector<rhi::ImageDesc> mirrorImages(rhi::Extent size, unsigned samples, bool blends) {
     if (samples > 1 && !blends)
         return {};
@@ -81,9 +81,9 @@ inline constexpr std::array<rhi::Slot, 13> traceSlots{{
     return list;
 }
 
-// Screen-space reflections and mirrors with Quality::screenReflections only. The rays of this frame start at its front
-// surfaces and look into the picture of the frame before. One program finds the tiles that have such rays, and the next one
-// runs for those alone. See shaders/reflect-trace.slang, shaders/reflect-pyramid.slang and docs/reflections.md.
+// Quality::screenReflections: screen-space reflections and mirrors. The rays of this frame start at its front surfaces and
+// are tested against the image of the previous frame. One program finds the tiles with such rays, and the next one is
+// dispatched for those tiles only. See shaders/reflect-trace.slang, shaders/reflect-pyramid.slang and docs/reflections.md.
 template<rhi::EffectDevice Gpu>
 class TracePass {
     using Image = typename Gpu::Image;
@@ -94,29 +94,29 @@ class TracePass {
     using Change = rhi::Change<Gpu>;
 
   public:
-    // A picture at half its size and less, with the nearest and farthest depth below each texel.
+    // An image at half resolution and below, with the nearest and farthest depth of each texel area.
     struct Halves {
         Image color, bounds;
         unsigned levels = 0;
-        rhi::Extent size;             // Of the first one.
-        typename Gpu::Tables tables;  // One for each level that reads the level before it.
+        rhi::Extent size;             // Size of level 0.
+        typename Gpu::Tables tables;  // One for each level that reads the previous level.
     };
-    // All that one view keeps. An adapter makes the next one before it gives up the old one, and does that only while no
-    // submitted work can read it. A new one starts without a history.
+    // State of one view. A backend creates the next one before it releases the old one, and only while no submitted work
+    // can read the old one. A new one has no history.
     struct View {
         History past;
-        Image result; // The light and how much of it counts.
+        Image result; // Reflected light and its weight.
         Buffer tiles, counts;
         Halves before;
-        // Of a mirrored view. One with a single sample or a history has smaller levels.
+        // Of a mirrored view. Mip levels exist if it has a single sample or a history.
         rhi::Extent mirror;
         std::array<Image, 2> history;
         Halves mirrored;
 
         explicit operator bool() const { return before.levels; }
-        // Lets go of the images that it borrowed. Submitted work must not read them.
+        // Forgets the borrowed images. Submitted work must not be reading them.
         void unbind() { starts.release(0), blends.release(0), traces.release(0); }
-        // The same when the next picture has no such history.
+        // Also drops the history, if the next image does not have one.
         void release() {
             unbind();
             past.source = {};
@@ -129,20 +129,20 @@ class TracePass {
         rhi::LiveTables<Gpu> starts, blends, traces;
         bool zeroed = false;
     };
-    // What an adapter lends: the front surfaces of this frame and the picture of the last one.
+    // Borrowed from the backend: the front surfaces of this frame and the image of the last one.
     struct Loans {
         Lent surface, position, before;
         struct Mirror {
             Lent light, motion;
-            Bound camera;              // The constants of the mirrored camera, for its history.
-            std::optional<Bound> crop; // An image of the size of the whole view, if the front surfaces lie below the mirrored view.
+            Bound camera;              // Constants of the mirrored camera, for its history.
+            std::optional<Bound> crop; // An image of the size of the whole view, if the front surfaces are stored below the mirrored view.
         };
         std::optional<Mirror> mirror{};
     };
     struct Kind {
         unsigned samples = 1;
         bool blends = false; // A mirrored view has a history.
-        bool wet = false;    // Weather can wet the ground.
+        bool wet = false;    // The ground can be wet.
     };
 
     void create(Gpu& gpu, const Kind& wanted) {
@@ -177,7 +177,7 @@ class TracePass {
         next.traces.create(gpu, 1, 4, all(), 0);
         return next;
     }
-    // For a mirrored camera of this size. The adapter draws it into images of its own.
+    // For a mirrored camera of this size, which the backend draws into its own images.
     void addMirror(Gpu& gpu, View& view, rhi::Extent size) const {
         const auto list = mirrorImages(size, kind.samples, kind.blends);
         if (!list.empty())
@@ -189,8 +189,8 @@ class TracePass {
         view.mirror = size;
     }
 
-    // After the front surfaces of the view, and after its mirrored camera if it has one now. `turn` is the history that this
-    // frame writes, of the picture as of the mirrored view.
+    // Call after the front surfaces of the view are drawn, and after its mirrored camera if it has one. `turn`: index of
+    // the history that this frame writes, for the image and for the mirrored view.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, View& view, const Loans& in, const detail::ReflectionConstants& constants,
                 unsigned turn) const {
         using enum rhi::State;
@@ -198,7 +198,7 @@ class TracePass {
         const bool blends = mirror && kind.blends;
         const auto values = gpu.write(view.constants, std::as_bytes(std::span(&constants, 1)), false);
         const auto tiles = gpu.source(view.tiles);
-        // Without a mirror the last three images are any that the program can bind.
+        // Without a mirror the last three images are not read, but need a valid binding.
         const auto seen = blends ? gpu.source(view.history[turn]) : mirror ? mirror->light.source : kind.blends ? in.before.source : in.surface.source;
         const auto& wide = mirror && view.mirrored.levels ? view.mirrored : view.before;
         const std::array bound{in.surface.source, in.position.source, in.before.source, gpu.source(view.before.color), values,
@@ -207,7 +207,7 @@ class TracePass {
         const auto sorted = view.traces.bind(gpu, 0, turn, classify, {}, bound);
         const auto traced = view.traces.bind(gpu, 0, 2 + turn, trace, {}, std::span(bound).first(11));
 
-        if (!view.zeroed) { // No program reads these before they are written, but a table has them.
+        if (!view.zeroed) { // These are written before they are read, but a table binds them.
             recorder.zero(view.before.color), recorder.zero(view.before.bounds);
             if (kind.blends && view.mirror.width)
                 recorder.zero(view.history[0]), recorder.zero(view.history[1]);
@@ -252,11 +252,11 @@ class TracePass {
             recorder.order(std::array{closed[0], closed[1], waits});
         };
         if (mirror && view.mirrored.levels)
-            filter(view.mirrored, 2, seen, blends ? seen : mirror->crop.value_or(seen)); // A history has the size of the mirror alone.
+            filter(view.mirrored, 2, seen, blends ? seen : mirror->crop.value_or(seen)); // A history has the size of the mirror only.
         recorder.dispatch(classify, view.traces.tables, sorted, groups({constants.viewport.x, constants.viewport.y}));
         recorder.order(std::array{waits, Change{.image = &view.result, .from = write, .to = write},
                                   Change{.buffer = &view.counts, .from = write, .to = arguments}});
-        if (constants.limits.x > 0) // There is a picture before. Otherwise no tile has a ray that needs it.
+        if (constants.limits.x > 0) // A previous image exists. Otherwise no tile has a ray that needs it.
             filter(view.before, 0, in.before.source, in.before.source);
         recorder.dispatch(trace, view.traces.tables, traced, gpu.source(view.counts), 0);
         recorder.order(std::array{Change{.image = &view.result, .from = write, .to = read}, Change{.buffer = &view.tiles, .from = write, .to = read},
@@ -264,7 +264,7 @@ class TracePass {
         recorder.end();
         recorder.give(loans);
     }
-    // Once the graphics card has the frame, also one without a trace. A frame that it never got leaves the history as it was.
+    // Call after the frame was submitted, also without a trace. An abandoned frame leaves the history unchanged.
     static void submitted(View& view, const Trace& attempt) {
         attempt.submitted(view.past);
         view.zeroed |= attempt.active;

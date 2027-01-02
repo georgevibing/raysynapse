@@ -98,13 +98,12 @@ Transform pageMatrix(uint face) {
     return m;
 }
 
-// Every tap compares with the receiver's plane extended to it, then moved toward the light by
-// as much as the plane moved (reach + |reach|). Where the plane recedes from the light the
-// reference stays at the receiver's own depth, so a lit face that rises in a concave crease
-// beside it is not taken for a blocker. The receiver's own position is compared exactly.
-// `rise` ends that allowance PAGE_RISE texels above the receiver. On a plane that lies almost along
-// the light it had no end, and light came through any roof. At 32 texels the widest tap still
-// reaches its own plane 5 degrees off the light, and the four middle taps 2 degrees off it.
+// Every tap compares with the receiver's plane extended to it, then moved toward the light by as much as the plane
+// moved (reach + |reach|). Where the plane recedes from the light the reference stays at the receiver's own depth, so a
+// lit face that rises in a concave crease beside it does not count as a blocker. The receiver's own position is
+// compared exactly. `rise` limits that allowance to PAGE_RISE texels above the receiver. Without a limit a plane nearly
+// parallel to the light would receive light through a roof. At 32 texels the widest tap still reaches its own plane 5
+// degrees off the light, and the four middle taps 2 degrees off it.
 static const float PAGE_RISE=32.;
 // Compiling a filter slows every page receiver, even where the spread is zero.
 // Select one per program. 0 is the full disk, 1 the compact tent and 2 bilinear.
@@ -123,8 +122,7 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float rise,float
     uint2 base=uint2(floor(pixel))-2u;
     // A gather is ordered bottom-left, bottom-right, top-right, top-left.
     // Taper the search to zero where the integer anchor advances.
-    // The second loop needs only which samples are lit. One bit each keeps 36 floats out of the
-    // registers, which every receiver would otherwise pay for.
+    // The second loop needs only which samples are lit. One bit each saves 36 floats of registers in every receiver.
     uint low=0u,high=0u;
     float sum=0.,blocked=0.;
     [unroll] for(uint j=0;j<3;++j) [unroll] for(uint i=0;i<3;++i) {
@@ -156,12 +154,11 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float rise,float
     float4 centre=float4((uint4(low)>>uint4(16,17,18,19))&1u);
     float hard=lerp(lerp(centre.w,centre.z,f.x),lerp(centre.x,centre.y,f.x),f.y);
     float gap=sum/blocked,radius=min(2.5,spread*gap);
-    // Once a cascade's shadow has left its caster, a cone hides the texel steps. It needs a
-    // narrower edge than a disk. At contact the hard edge keeps small casters grounded.
-    // One stray sample at a shadow's tip must not darken a pixel alone. The samples' weights add up
-    // to 81, and a straight edge 1.5 texels away already covers 18.
-    // On a body, on skin and on cloth the caster that touches is a chin, an arm or a strap, whose edge
-    // would show the steps and crawl as the body turns. There the disk is wide from the start.
+    // At a distance from the caster of a cascade, a cone filter hides the texel steps. It needs a narrower edge than a
+    // disk. At contact the hard edge keeps small casters grounded. A single sample at the tip of a shadow must not
+    // darken a pixel alone. The samples' weights add up to 81, and a straight edge 1.5 texels away already covers 18.
+    // On a body, on skin and on cloth the nearest caster is often another part of the body, whose edge would show the
+    // steps and shimmer in motion. There the disk is wide from the start.
     float away=max(smoothstep(2.,6.,texels*gap),pageContact)*smoothstep(0.,18.,blocked);
     if(radius<=.25&&away<=0.) return hard;
     float outer=lerp(radius+.5,max(radius+.5,1.6+.9*pageContact),away),ramp=lerp(1.,clamp(3.5-radius,1.,2.),away);
@@ -309,7 +306,7 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     return fine;
 }
 
-// The last wide map of shadows::Options::sunReach ends softly at its border. shadows::WIDE_FADE.
+// The last wide map of shadows::Options::sunReach fades out at its border. shadows::WIDE_FADE.
 float wideEnd(float value,float beyond,float edge) { return lerp(value,beyond,smoothstep(.9,1.,edge)); }
 
 // Match shadows::detail::SunTiles. The record gives an origin, an extent and the
@@ -493,8 +490,8 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
 }
 
 #if defined(LOBES) && !defined(PAGE_TEST)
-// Metres between a point and what the light meets first on its way there, in one projection of a light and
-// averaged over a few texels. Texels beside the point count from its own plane.
+// Metres between a point and the first occluder toward the light, in one projection of a light and averaged over a few
+// texels. Texels beside the point count from its own plane.
 float hairFace(uint face,Transform transform,float4 clip,float3 n,float3 toLight,float texelBias) {
     n*=dot(n,toLight)<0 ? -1. : 1.; // A card casts no shadow on its own back.
     float width=asfloat(shadowTable[face+17]), size=float(shadowTable[3]);
@@ -532,8 +529,8 @@ float hairFace(uint face,Transform transform,float4 clip,float3 n,float3 toLight
     }
     return sum;
 }
-// Metres of hair, or of anything else, that the light of a page set crosses to a point. `none` where the light
-// has no shadow, or past the end of it.
+// Metres of hair, or of any other occluder, between the light of a page set and a point. `none` where the light has no
+// shadow, or beyond its range.
 float hairPages(uint id,float3 p,float3 n,float3 toLight,float none) {
     if(frame.reserved[2].x<=0 || frame.filterData.w<0) return none;
     uint source=shadowTable[id==PAGE_SUN?4u:(id==PAGE_POINT?5u:8u+id)];
@@ -591,9 +588,8 @@ float hairPages(uint id,float3 p,float3 n,float3 toLight,float none) {
 }
 #endif
 
-// pageVisibility for a sun whose cascades are fitted to the view and one page each, with the same
-// result. It never asks what kind of light it has, looks for no finer page and divides by no w: a
-// parallel light has none. See detail::wholeSun.
+// pageVisibility for a sun whose cascades are fitted to the view and one page each, with the same result. It omits the
+// light type, finer pages and the division by w, which is 1 for a parallel light. See detail::wholeSun.
 float fittedSun(float3 p,float3 geometricNormal,float3 toLight) {
     uint source=shadowTable[4];
     if(frame.reserved[2].x<=0 || frame.filterData.w<0 || source==0u) return 1.;

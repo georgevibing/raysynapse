@@ -1,7 +1,7 @@
-// The trace of reflect-trace.slang for games with weather, whose ground can be wet. A game without weather has the plain one.
-// Wet ground fills the view, so there one pixel of each 2x2 traces, another one with each frame, and the others take
-// what the rays around them found. Pixels as smooth as a puddle, or on another surface than that one, trace their own,
-// and at high quality all do. The rays of a group are packed into its first lanes.
+// The trace of reflect-trace.slang for applications with weather, whose ground can be wet. Applications without weather
+// use the plain one. Wet ground can fill the view, so there one pixel of each 2x2 traces, alternating between frames,
+// and the others reuse the hits of the rays around them. Pixels as smooth as a puddle, or on another surface than that
+// one, trace their own, and at high quality all do. The rays of a group are packed into its first lanes.
 groupshared float4 sharedPlane[64]; // xyz normal, w distance along the view.
 groupshared float4 sharedPlace[64]; // xyz place, w roughness.
 groupshared uint order[64];

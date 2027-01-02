@@ -73,7 +73,7 @@ struct FieldTicket {
     void consume() noexcept { ticket = {}; }
 };
 
-// Admission is read-only, so a refused frame reserves nothing.
+// Read-only admission check, so a refused frame reserves nothing.
 template <class Slot>
 Slot* fieldCopySlot(std::array<Slot, FieldCopy::slots>& slots, std::uint64_t tag) {
     if (!tag)

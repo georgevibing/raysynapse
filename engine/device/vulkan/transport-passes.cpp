@@ -159,28 +159,29 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     std::array<Buffer, flights> constants, pendingStage;
     std::array<JoinedDraws, flights> joinedDraws;
     Buffer extraInstances;
-    passes::visibility::MemoryWait overlapWait; // How long views draw one after another after a refusal of the two above.
+    passes::visibility::MemoryWait overlapWait; // After a refused allocation of the two above, views do not overlap for a while.
     InstanceUploads uploads;
     Buffer numbers;
     Image environment, atmosphere, emptyReflection;
     Sampler wrap, clamp;
     Pass sunPass, scenePass, depthPass, depthLoadPass, afterDepth, resumeScene, outputPass, feedPass;
-    // Only without independentBlend. All targets of a pass blend alike there, so what blends over the colour and what drops
-    // the motion behind an emitter each draw in this pass, with one target. The kept ones store the depth for the next.
+    // Only without independentBlend, where all targets of a pass share one blend state. What blends over the colour, and
+    // what replaces the motion behind an emitter, then each draw in this pass with a single target. The `Kept` passes
+    // store depth for the next pass.
     Pass apartPass, apartKept, sceneKept, afterKept;
     Pass windowOverlay, feedOverlay;
-    Pass windowClear; // As windowOverlay, for a present with its own background.
+    Pass windowClear; // windowOverlay for a present with its own background, which it clears to.
     bool lastContact = false;
     unsigned lastContactLamps = 0;
     bool lastOutlined = false;
     mx::Sequence cameraOrder;
     std::unique_ptr<RayShadowPass> rays;
     SetLayout sunBindings, sceneBindings;
-    Layout sunLayout, sceneLayout, lobeLayout, gatheredLayout, gatheredLobes; // The last two for collected clusters.
+    Layout sunLayout, sceneLayout, lobeLayout, gatheredLayout, gatheredLobes; // The last two are for collected clusters.
     std::vector<uint8_t> seeing, lobedHosts;
-    SceneTable table; // What the scene sets hold.
+    SceneTable table; // Contents of the scene sets.
     [[nodiscard]] std::uint64_t copyBytes(VkExtent2D size) const { return sceneCopy.bytes({size.width, size.height}, !seeing.empty()); }
-    Pass skinPass; // Where the scene draws for it.
+    Pass skinPass; // Scene pass for scattering.
     ScatterMode scattering = ScatterMode::none;
     std::vector<unsigned> solidDraws;
     tx::Lists late;
@@ -193,27 +194,27 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     uint64_t skySerial = 0;
     ScenePrograms programs;
     gpu::clusters::Current standing;
-    std::vector<unsigned> own, stand; // Memory to sort a list in. See passes::GatheredDraws.
+    std::vector<unsigned> own, stand; // Scratch storage for sorting a list. See passes::GatheredDraws.
     passes::DrawOrder order;
     passes::resolve::ResolvePass<EffectContext> post;
     ThinGeometry& thin;
     std::unique_ptr<ThinForeground> thinForeground;
-    Buffer noOcclusion; // Zeros, for a camera without a field.
-    bool canPoint = false; // Quality::diffuseGrid or ambientOcclusion.
+    Buffer noOcclusion; // Zero-filled, for a camera without an occlusion field.
+    bool canPoint = false; // With Quality::diffuseGrid or ambientOcclusion.
     detail::PointDepthCoverage depthCoverage;
-    detail::ReceiverDraws receivers; // Of the capture for reflections.
+    detail::ReceiverDraws receivers; // For the capture of the reflections.
     LightPointState lastPoints{};
     uint64_t lastDiffuseTail = 0;
     std::unique_ptr<PageMarks> outlineMarks, shelterMarks;
-    std::array<std::uint64_t, flights> boundLights{}; // The number of that buffer in each set of the scene.
-    Buffer clearSky; // What the solve reads without clouds.
+    std::array<std::uint64_t, flights> boundLights{}; // Serial of the light buffer in each scene set.
+    Buffer clearSky; // Zero-filled cloud input for bounce light without clouds.
     std::unique_ptr<OpenSkyPass> openSky;
     passes::weather::Falling<EffectContext> falling; // Quality::weather.
-    std::array<std::uint64_t, flights> boundAir{}; // The number of the air in each set of the scene.
-    bool airUnsent = false; // The device has not taken the last view that was prepared.
-    detail::VolumeFrame smoke;                        // What it does for the view being recorded.
+    std::array<std::uint64_t, flights> boundAir{}; // Serial of the air buffer in each scene set.
+    bool airUnsent = false; // The last prepared view was not submitted.
+    detail::VolumeFrame smoke;                        // Volumes of the view being recorded.
     std::unique_ptr<ReflectionPass> reflections;
-    std::vector<ScenePrograms::Entry> scaledPrograms; // Those for FSR, until a view asks for it.
+    std::vector<ScenePrograms::Entry> scaledPrograms; // Variants for FSR, compiled when a view first requests it.
     passes::upscale::Shared<EffectContext> upscaling;
     bool temporalFallback = false;
     Pass masks;
@@ -231,18 +232,19 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         std::unique_ptr<HdrOutput> high;
         View monitor;
         std::array<Image, 2> history;
-        std::array<bool, 2> filled{true, true}; // Whether each of them can hold more than zeros.
+        std::array<bool, 2> filled{true, true}; // False once an image contains only zeros.
         DetailPair locks;
-        VkDeviceSize pendingField = 0; // Part of the group budget until the first temporal draw.
-        passes::view::HistoryWait detailWait; // Of the window.
+        VkDeviceSize pendingField = 0; // Reserved in the group budget until the first temporal draw.
+        passes::view::HistoryWait detailWait;
+        passes::view::MirrorWait mirrorWait;
         std::unique_ptr<CopySets> copy;
-        Framebuffer blending, moving; // Its colour and its motion for apartPass.
-        Framebuffer skin, over; // For the surfaces of the skin light, and for what an effect blends into the picture.
+        Framebuffer blending, moving; // Colour and motion targets for apartPass.
+        Framebuffer skin, over; // For the scattering pass, and for effects that blend into the picture.
         std::unique_ptr<ReflectionPass::Camera> reflection;
         std::array<Framebuffer, 2> frames;
         Framebuffer overlayFrame;
         std::unique_ptr<UpscalePart> upscale;
-        std::optional<passes::temporal::Sample> upscaled; // The last frame of the upscaler. The next one goes on from there.
+        std::optional<passes::temporal::Sample> upscaled; // Last frame of the upscaler. Its history continues from here.
         uint64_t lastSerial = 0;
         bool enlarged = false;
         unsigned write = 0;
@@ -291,9 +293,18 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                 reflection = makeReflection(state, share.mirror);
         }
 
-        std::unique_ptr<ReflectionPass::Camera> makeReflection(State& state, bool reserveMirror) const {
-            return std::make_unique<ReflectionPass::Camera>(state.context, state.shared(), *state.reflections, scene.a.extent,
-                                                            reserveMirror);
+        // Without the mirrored camera if the device refuses it.
+        std::unique_ptr<ReflectionPass::Camera> makeReflection(State& state, bool mirror) const {
+            const auto make = [&](bool mirrored) {
+                return std::make_unique<ReflectionPass::Camera>(state.context, state.shared(), *state.reflections, scene.a.extent, mirrored);
+            };
+            try {
+                return make(mirror);
+            } catch (const OutOfMemory&) {
+                if (!mirror)
+                    throw;
+            }
+            return make(false);
         }
 
         EffectContext::Target picture(State& state) {
@@ -344,15 +355,15 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             geometry.updateBindings(ctx, monitors, dirty, views);
         }
     } feeds;
-    EffectContext* effectContext; // For what is written once for every graphics API.
+    EffectContext* effectContext; // For the effects that all graphics APIs share.
     EffectContext& shared() { return *effectContext; }
-    // Of the pipeline. They stay when another raster profile brings a new state.
+    // Owned by the pipeline. They persist when another raster profile creates a new State.
     SceneEffects& kept;
     decltype(SceneEffects::farthest)& farthest = kept.farthest;
     decltype(SceneEffects::hiding)& hiding = kept.hiding;
     decltype(SceneEffects::bends)& bends = kept.bends;
     decltype(SceneEffects::skins)& skins = kept.skins;
-    std::unique_ptr<OutputPass> finishing; // Around `mapping` and `focus`.
+    std::unique_ptr<OutputPass> finishing; // References `mapping` and `focus`.
 
     State(Context& ctx, EffectContext& effects, SceneEffects& held,
           const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
@@ -360,10 +371,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
           directory(config.shaderDirectory), programs(ctx, directory, quality),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           lit(quality.photometric), reversed(quality.reversedDepth),
-          wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                       quality.photometric && ctx.features.samplerAnisotropy
-                           ? (std::min)(8.f, ctx.properties.limits.maxSamplerAnisotropy)
-                           : 1.f)),
+          wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT, ctx.anisotropy)),
           clamp(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)), thin(widths) {
         for (auto& c : constants)
             c = Buffer(ctx, sizeof(detail::Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -387,10 +395,10 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         if (quality.rayShadows)
             rays = std::make_unique<RayShadowPass>(ctx, config, quality, ctx.rayQueries);
         const bool queries = rays && rays->available();
-        // The pipeline has turned off what this device, the scene or the files do not allow.
+        // The pipeline has already disabled what the device, the scene or the staged files do not support.
         const auto plan = passes::effects::plan(quality, {.traces = trace != nullptr, .pointsAlone = false, .seeing = !seeing.empty(), .rayShadows = queries,
                                                           .upscales = quality.upscale && samples == VK_SAMPLE_COUNT_1_BIT});
-        const bool copies = plan.sceneCopy, readDepth = plan.depthAfter || plan.resumes; // A pass that goes on tests against it.
+        const bool copies = plan.sceneCopy, readDepth = plan.depthAfter || plan.resumes; // A resumed pass tests against the stored depth.
         const bool split = !ctx.features.independentBlend;
         const auto airPrefix = quality.openSky ? (quality.weather ? "weather-" : "sky-") : "";
         if (quality.openSky && split)
@@ -412,7 +420,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         scenePass = colorPass(d, depthType, sampled, hdr, true, samples, readDepth);
         if (split) {
             apartPass = colorPass(d, depthType, sampled, hdr, false, samples, readDepth, true, {.resume = true});
-            if (!readDepth) { // Otherwise each of them keeps it anyway.
+            if (!readDepth) { // With readDepth every pass stores its depth.
                 apartKept = colorPass(d, depthType, sampled, hdr, false, samples, false, true, {.resume = true, .keepDepth = true});
                 sceneKept = colorPass(d, depthType, sampled, hdr, true, samples, false, false, {.keepDepth = true});
             }
@@ -440,7 +448,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         if (!trace) {
             const VkExtent2D size{quality.shadowResolution, quality.shadowResolution};
             using passes::view::Picture;
-            const auto list = passes::view::pictures({size.width, size.height}, 1); // Its light keeps the same three.
+            const auto list = passes::view::pictures({size.width, size.height}, 1); // The sun map uses the same three attachments as a view.
             sun = std::make_unique<LightSurfaces>(ctx, std::array{list[Picture::light], list[Picture::motion], list[Picture::depth]}, sunPass, sunDepth);
         }
         numbers = drawNumbers(ctx, geometry.draws.size());
@@ -536,7 +544,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         if (quality.outlineSamples) {
             outlines.create(shared(), 1 + unsigned(maxTargets), unsigned(quality.outlineSamples));
             auto whole = quality;
-            whole.lobes = false; // Glass casts light into a shadow page, but its outline stays whole.
+            whole.lobes = false; // Transmissive surfaces light a shadow page, but their outline is complete.
             outlineMarks = std::make_unique<PageMarks>(ctx, config, whole, geometry, wrap, shared().marks(unsigned(quality.outlineSamples)),
                                                        rhi::Look::marks);
         }
@@ -568,7 +576,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             if (pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                 throw std::invalid_argument("Vulkan paged weather needs five compute storage buffers");
             const EffectContext::SceneLayout scene{scenePass, sceneLayout, sceneBindings, samples, reversed, apartPass};
-            falling.create(shared(), {&scene, 1}, po::viewSlots, pages != nullptr); // A switch of samples makes all passes anew.
+            falling.create(shared(), {&scene, 1}, po::viewSlots, pages != nullptr); // A change of sample count recreates all passes.
             shelterMarks = std::make_unique<PageMarks>(ctx, config, quality, geometry, wrap, shared().marks(1, false), rhi::Look::page);
         }
         if (quality.fogTile)
@@ -581,8 +589,8 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             finishing = std::make_unique<OutputPass>(ctx, shared(), mapping, focus, quality);
     }
 
-    // Where the programs of the camera and of the sun map draw. PageMarks and Pages have those of their own.
-    // `marks` is the pass of blended surfaces for an upscaler.
+    // Render pass and layouts for the programs of the camera and the sun map. PageMarks and Pages have their own. `marks`
+    // is the pass of blended surfaces for an upscaler.
     ScenePrograms::Place place(const ScenePrograms::Entry& entry, bool setsDepth, VkRenderPass marks = VK_NULL_HANDLE) const {
         using rhi::Look;
         const bool lobes = entry.surface.lobes != passes::programs::Lobes::none, list = entry.version.corners == passes::programs::Corners::list;
@@ -619,21 +627,67 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                     quality.outputPass, thin.draws.active && (reconstructs() || quality.upscale));
     }
 
-    // The window in slot 0, then every target.
+    // Slot 0 is the window. The render targets follow.
     const Camera* camera(unsigned slot) const noexcept {
         return !slot ? window.get() : slot <= feeds.cameras.size() ? feeds.cameras[slot - 1].get() : nullptr;
     }
 
     // Bytes of one history buffer that a shader can read.
+    // Every Vulkan device accepts an allocation of 1 GiB (maxMemoryAllocationSize).
     uint64_t detailLimit() const {
-        return (std::min)(context.properties.limits.maxStorageBufferRange, 1u << 27);
+        return (std::min)(uint64_t(context.properties.limits.maxStorageBufferRange), uint64_t(1) << 30);
     }
 
-    uint64_t pending(const Camera& camera) const noexcept {
-        return 2 * camera.pendingField + (sceneCopy.ready() && !camera.copy ? copyBytes(camera.scene.a.extent) : 0);
+    // Whether the views copy the scene for glass and water, each with its first picture.
+    bool copiesScene() const {
+        if (!sceneCopy.ready() || !seeing.empty())
+            return sceneCopy.ready();
+        const detail::LobeRoute route{programs.shaders(), lobedHosts};
+        return std::ranges::any_of(thin.scene.materials, [&](const render::Material& material) { return detail::transmissive(material, route); });
+    }
+    // Required images of a view, without its copy of the scene.
+    uint64_t pictureBytes(const Camera& view) const noexcept {
+        return passes::temporal::targetBytes(view.shape, unsigned(samples), view.reflection != nullptr);
+    }
+    uint64_t mirrorBytes(const Camera& view) const noexcept {
+        return view.reflection && view.reflection->hasMirror() ? reflections->mirrorBytes(view.shape.width, view.shape.height) : 0;
+    }
+    // Of a render target that creates its history later, this includes the promised pair.
+    static uint64_t historyBytes(const Camera& view) noexcept { return view.locks.bytes() + 2 * view.pendingField; }
+    // Optional images that a view creates on first use. The blur of the window is required.
+    uint64_t laterBytes(unsigned slot) const noexcept {
+        const auto& view = *camera(slot);
+        return (slot ? scatter.bytes(slot) : 0) + (view.upscale ? view.upscale->bytes() : 0);
     }
 
-    // What the views ask for. An upscaled view goes back to its finer history, so its share is kept free for it.
+    // GPU memory with the optional parts of all views, also those that are created on first use. Empty if the driver does not
+    // report it.
+    std::optional<passes::view::Card> card() const {
+        const auto local = context.localMemory();
+        if (!local)
+            return {};
+        passes::view::Card all{.budget = local->budget, .used = local->used};
+        const bool copies = copiesScene();
+        for (unsigned slot = 0; slot <= feeds.cameras.size(); ++slot)
+            if (const auto* const view = camera(slot)) {
+                all.promised += 2 * view->pendingField + (copies && !view->copy ? copyBytes(view->scene.a.extent) : 0);
+                all.histories += historyBytes(*view);
+                all.optional += mirrorBytes(*view) + laterBytes(slot);
+            }
+        all.optional += all.histories + (rays ? rays->bytes() : 0) + (volumes.ready() ? volumes.bytes() : 0);
+        return all;
+    }
+    // The change replaces this view.
+    void drop(std::optional<passes::view::Card>& known, unsigned slot) const {
+        if (!known)
+            return;
+        const auto& view = *camera(slot);
+        known->leaving += pictureBytes(view) + (view.copy || copiesScene() ? copyBytes(view.scene.a.extent) : 0) + (slot ? 0 : scatter.bytes(0));
+        known->drop(historyBytes(view) + mirrorBytes(view) + laterBytes(slot), historyBytes(view));
+    }
+
+    // Memory demand of the views. The share of an upscaled view stays reserved, because it can return to its finer
+    // history.
     passes::view::Room viewRoom(const ViewProfile& views) const {
         return {.samples = unsigned(samples),
                 .reflections = views.screenReflections,
@@ -641,13 +695,38 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                 .blends = reflections && reflections->blends(),
                 .finer = reconstructs() && (temporalFallback || views.temporalScale != TemporalScale::off),
                 .history = views.temporalHistory,
-                .limit = detailLimit()};
+                .limit = detailLimit(),
+                .card = card()};
     }
-    std::vector<passes::view::Share> shareViews(std::span<const RenderTarget> targets, const ViewProfile& views) const {
-        const auto room = viewRoom(views);
-        auto shares = passes::view::charge(targets, room);
-        passes::view::divide(targets, shares, room);
-        return shares;
+    // The share of a view in a new plan, for a part that it does not have: its history, or its mirror. `again`: the part was
+    // refused before. Targets that create their history on first use take part.
+    passes::view::Share shareAgain(unsigned slot, bool mirror, bool again) const {
+        auto room = viewRoom(profile);
+        room.again = again;
+        if (!slot)
+            return passes::view::windowShare({window->shape.width, window->shape.height}, room, {}, {.bare = mirror, .mirrored = !mirror});
+        std::vector<RenderTarget> shapes;
+        std::vector<passes::view::Share> shares;
+        for (const auto& view : feeds.cameras) {
+            const auto pair = 2 * view->pendingField, resident = pictureBytes(*view) + view->locks.bytes() + mirrorBytes(*view);
+            shapes.push_back(view->shape);
+            shares.push_back({.pictures = resident, .bare = !pair, .mirrored = true});
+            if (room.card) {
+                room.card->leaving += resident; // The plan charges these images, which exist already.
+                room.card->drop(pair, pair);
+            }
+        }
+        auto& share = shares[slot - 1];
+        (mirror ? share.mirrored : share.bare) = false;
+        passes::view::divide(shapes, shares, room);
+        return share;
+    }
+    // Call before the reflections of a view are replaced, when no submitted work reads them.
+    void unbindReflections() const {
+        for (const auto set : sceneSets) {
+            bindTo<Reads::reflectionImage>(context.device, set, emptyReflection.view);
+            bindTo<Reads::reflectedMotion>(context.device, set, emptyReflection.view);
+        }
     }
 
     uint64_t extraMemoryBytes() const noexcept {
@@ -764,8 +843,19 @@ void TransportPasses::resize(VkExtent2D extent) {
         return;
     p.fog.validate({extent.width, extent.height}, p.context.properties.limits.maxStorageBufferRange, "Vulkan");
     const auto make = [&] {
-        p.context.wait(); // Whatever earlier frames gave back is free then.
-        auto next = std::make_unique<State::Camera>(p, shape, true, passes::view::windowMirror({extent.width, extent.height}, p.viewRoom(p.profile)));
+        p.context.wait(); // Frees what earlier frames retired.
+        auto room = p.viewRoom(p.profile);
+        if (p.window)
+            p.drop(room.card, 0);
+        if (room.card)
+            room.card->promised += (p.copiesScene() ? p.copyBytes(extent) : 0) +
+                                   (p.scatter.bytes(0) ? detail::scatterBytes(extent.width, extent.height, unsigned(p.samples)) : 0);
+        auto share = passes::view::windowShare(
+            {extent.width, extent.height}, room, {},
+            {.pictures = passes::temporal::targetBytes(shape, unsigned(p.samples), p.profile.screenReflections),
+             .bare = p.profile.temporalScale == TemporalScale::off});
+        share.history = 0; // prepareDetail() creates it.
+        auto next = std::make_unique<State::Camera>(p, shape, true, share);
         if (p.window && p.window->high) {
             next->high = std::make_unique<HdrOutput>(p.context, extent);
             next->high->white = p.window->high->white;
@@ -795,9 +885,20 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
         p.fog.validate({target.width, target.height}, p.context.properties.limits.maxStorageBufferRange, "Vulkan");
     if (std::ranges::equal(targets, p.feeds.cameras, {}, {}, &State::Camera::shape))
         return;
-    const auto shares = p.shareViews(targets, p.profile);
+    auto room = p.viewRoom(p.profile);
+    for (unsigned slot = 1; slot <= p.feeds.cameras.size(); ++slot)
+        p.drop(room.card, slot);
+    if (room.card && p.copiesScene())
+        for (const auto& target : targets)
+            room.card->promised += p.copyBytes({target.width, target.height});
+    const auto& window = *p.window;
+    auto shares = passes::view::charge(targets, room, {}, window.locks.bytes() + p.mirrorBytes(window));
+    // The window creates its history with its first temporal frame, so the plan reserves room for it.
+    (void)passes::view::divide({window.shape.width, window.shape.height},
+                               {.bare = window.locks.bytes() || p.profile.temporalScale == TemporalScale::off, .mirrored = true},
+                               targets, shares, room);
     const auto make = [&] {
-        // The frames that read the old set can still run. begin() and settle() wait for them.
+        // Frames that read the old set can still be in flight. begin() and settle() wait for them.
         auto next = std::make_unique<State::Feeds>();
         next->drawn.resize(targets.size());
         for (size_t i = 0; i < targets.size(); ++i)
@@ -830,22 +931,38 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
     std::vector<RenderTarget> shapes;
     for (const auto& camera : cameras)
         shapes.push_back(camera->shape);
-    const auto shares = p.shareViews(shapes, profile);
     if (profile.screenReflections && !p.reflections)
         throw std::invalid_argument("Vulkan reflection profile requires Quality::screenReflections");
     const bool switched = profile.screenReflections != p.profile.screenReflections;
+    // Every history is released. Most images of the views stay, so their memory counts as free and is charged again. The
+    // mirror of the window stays unless the reflections are switched.
+    auto room = p.viewRoom(profile);
+    const auto mirror = p.mirrorBytes(*p.window);
+    if (room.card) {
+        for (unsigned slot = 0; slot <= cameras.size(); ++slot) {
+            const auto& view = *p.camera(slot);
+            const auto pair = State::historyBytes(view);
+            room.card->leaving += p.pictureBytes(view);
+            room.card->drop(pair + (slot || switched ? p.mirrorBytes(view) : 0), pair);
+        }
+        room.card->promised += passes::temporal::targetBytes(p.window->shape, unsigned(p.samples), profile.screenReflections);
+    }
+    auto shares = passes::view::charge(shapes, room, {}, switched ? 0 : mirror);
+    const auto own = passes::view::divide({p.window->shape.width, p.window->shape.height},
+                                          {.bare = profile.temporalScale == TemporalScale::off, .mirrored = !switched},
+                                          shapes, shares, room);
     struct Parts {
         std::unique_ptr<ReflectionPass::Camera> window;
         std::vector<std::unique_ptr<ReflectionPass::Camera>> feeds;
     };
     const auto make = [&] {
-        p.context.wait(); // Whatever earlier frames gave back is free then.
+        p.context.wait(); // Frees what earlier frames retired.
         auto next = std::make_unique<Parts>();
         next->feeds.resize(cameras.size());
         if (!profile.screenReflections)
             return next;
         if (switched)
-            next->window = p.window->makeReflection(p, passes::view::windowMirror({p.window->shape.width, p.window->shape.height}, p.viewRoom(profile)).mirror);
+            next->window = p.window->makeReflection(p, own.mirror != 0);
         for (size_t i = 0; i < cameras.size(); ++i) {
             const auto& current = cameras[i]->reflection;
             if (!current || current->hasMirror() != bool(shares[i].mirror))
@@ -856,10 +973,7 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
     const auto settle = [] {}; // Nothing was submitted since the wait.
     const auto forget = [&] {
         if (p.reflections)
-            for (unsigned k = 0; k < State::flights; ++k) {
-                bindTo<Reads::reflectionImage>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
-                bindTo<Reads::reflectedMotion>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
-            }
+            p.unbindReflections();
         for (unsigned i = 0; i <= cameras.size(); ++i)
             p.post.release(i);
     };
@@ -867,7 +981,8 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
         // A profile change cuts history. The last colour and the monitors stay.
         const auto cut = [](State::Camera& camera) {
             camera.locks = {};
-            camera.detailWait.retry();
+            camera.detailWait = {};
+            camera.mirrorWait = {};
             camera.last.picture = false;
         };
         if (switched)
@@ -893,10 +1008,8 @@ bool TransportPasses::prepareDetail(unsigned target) {
     const unsigned slot = window ? 0 : target + 1;
     if (hasDetail(slot))
         return true;
-    const auto& shape = p.window->shape;
-    const auto bytes = window ? passes::view::windowHistory({shape.width, shape.height}, p.viewRoom(p.profile)) : detailShare(slot);
-    if (!bytes)
-        return false;
+    auto& camera = window ? *p.window : *p.feeds.cameras[target];
+    auto& wait = camera.detailWait;
     const auto make = [&](uint64_t each) {
         try {
             makeDetail(slot, each);
@@ -905,12 +1018,31 @@ bool TransportPasses::prepareDetail(unsigned target) {
             return false;
         }
     };
-    if (window)
-        return p.window->detailWait.reserve(bytes, {shape.width, shape.height}, make);
-    // A target refused even the compact pair keeps stock resolve until reconfigured.
-    if (!make(bytes))
-        p.feeds.cameras[target]->pendingField = 0;
-    return hasDetail(slot);
+    if (wait.reserve(p.shareAgain(slot, false, wait.refused()).history, {camera.shape.width, camera.shape.height}, make))
+        return true;
+    camera.pendingField = 0; // The stock resolve draws, and the other views can have this memory.
+    return false;
+}
+void TransportPasses::returnMirror(unsigned target) {
+    auto& p = *state;
+    const unsigned slot = target == UINT32_MAX ? 0 : target + 1;
+    if (!p.reflections || !p.reflections->mirrors() || !p.profile.screenReflections || !p.camera(slot))
+        return;
+    auto& camera = slot ? *p.feeds.cameras[target] : *p.window;
+    camera.mirrorWait.next(p.shareAgain(slot, true, true).mirror != 0, [&] {
+        p.context.wait();
+        try {
+            auto next = camera.makeReflection(p, true);
+            if (!next->hasMirror())
+                return false;
+            p.unbindReflections();
+            p.post.release(slot);
+            camera.reflection = std::move(next);
+            return true;
+        } catch (const OutOfMemory&) {
+            return false;
+        }
+    });
 }
 bool TransportPasses::hasDetail(unsigned slot) const noexcept {
     const auto* camera = state->camera(slot);
@@ -951,7 +1083,7 @@ bool TransportPasses::supportsUpscale() const noexcept {
     return !state->apartPass && state->depthType == VK_FORMAT_D32_SFLOAT;
 }
 
-// Whether FSR draws. Otherwise a view has the spatial filter alone.
+// True if FSR is active. Otherwise the view has only the spatial filter.
 static bool sharpens(const UpscalePart& part) noexcept { return part.around.picture(passes::upscale::Picture::result); }
 
 passes::upscale::Status TransportPasses::prepareUpscale(unsigned slot, upscaling::Extent render,
@@ -987,7 +1119,7 @@ passes::upscale::Status TransportPasses::prepareUpscale(unsigned slot, upscaling
         p.masks = std::move(masks);
         p.scaledPrograms = {};
     }
-    // Each group ends with the program that says whether all of them are there.
+    // The last program of each group indicates whether the whole group is loaded.
     namespace up = passes::upscale;
     const auto load = [&](std::span<const up::Program> group) { p.upscaling.around.add(p.shared(), group); };
     const auto finishes = std::span(up::finishes).first(p.finishing ? 2 : 1);
@@ -998,7 +1130,7 @@ passes::upscale::Status TransportPasses::prepareUpscale(unsigned slot, upscaling
             load(up::clouds);
         load(up::masks);
     }
-    if (fsr && p.upscaling.fsr.tier() != tier) // A device has one.
+    if (fsr && p.upscaling.fsr.tier() != tier) // One FSR tier per device.
         p.upscaling.fsr.create(p.shared(), tier);
     p.upscaling.ready = true, p.upscaling.sharpens |= fsr;
     const UpscaleLoans::Camera images{camera.scene.a, camera.scene.b, camera.scene.depth, camera.color, slot ? sampled : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
@@ -1065,9 +1197,8 @@ std::uint64_t TransportPasses::extraTargetBytes(unsigned index) const noexcept {
            (mirrorAvailable(index) ? state->reflections->mirrorBytes(shape.width, shape.height) : 0);
 }
 
-std::uint64_t TransportPasses::pendingViewBytes(unsigned slot) const noexcept {
-    const auto* camera = state->camera(slot);
-    return camera ? state->pending(*camera) : 0;
+std::optional<detail::GpuMemory> TransportPasses::card() const {
+    return state->card();
 }
 
 bool TransportPasses::mirrorAvailable(unsigned target) const noexcept {
@@ -1098,7 +1229,8 @@ void TransportPasses::edit(Geometry& geometry, const render::SceneEdit& change, 
     else if (!summary.dirtyMaterials.empty() && !p.feeds.monitors.sets.empty())
         monitorViews = p.feeds.monitorViews(summary.maps.size());
     commit(wait);
-    p.window->detailWait.retry();
+    for (unsigned slot = 0; slot <= p.feeds.cameras.size(); ++slot)
+        (slot ? *p.feeds.cameras[slot - 1] : *p.window).detailWait.retry();
     if (p.rays && !change.levelsOnly)
         p.rays->edited(change, summary.vertices, summary.indices, geometry.source);
     if (summary.instancesGrew) {
@@ -1182,7 +1314,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
                                                          const FlightRequest& req) {
     auto& p = *state;
     auto& camera = req.view ? *p.feeds.cameras.at(req.view - 1) : *p.window;
-    // After a refusal the views wait for each other and ask for nothing until they have rested.
+    // After a refused allocation, views do not overlap and request no memory until the wait has expired.
     bool full = p.overlapWait.next() != nullptr;
     bool studioBench = false;
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1286,7 +1418,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                              std::uint64_t mostLights, ClusterPass* pool,
                              const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
-    auto* const picks = packet.picked.active() ? pool : nullptr; // Otherwise it only brings pages in.
+    auto* const picks = packet.picked.active() ? pool : nullptr; // Otherwise the pool only streams pages in.
     const unsigned flight = flightPlan.flight;
     const auto lightSet = p.lightSets[flight];
     const auto sceneSet = p.sceneSets[flight];
@@ -1310,7 +1442,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     auto& camera = view ? *p.feeds.cameras.at(view - 1) : *p.window;
     const auto extent = camera.color.extent;
     auto* upscale = scale ? camera.upscale.get() : nullptr;
-    // The frame of the upscaler until the queue has it. A list that ends before gives it up, and the next one can begin.
+    // Holds the upscaler frame until submission. A list that ends earlier discards it, so that the next frame can begin.
     struct Sharpened {
         UpscalePart* part;
         std::uint64_t ticket = 0;
@@ -1334,12 +1466,16 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     auto* const opened = p.openSky && effects.openSky.enabled() ? p.openSky.get() : nullptr;
     const auto& source = geometry.source;
     const auto scatterFits = [&] {
-        return passes::scatter::fits(view, p.scatter.fits(view, extent.width, extent.height),
+        const bool resident = p.scatter.fits(view, extent.width, extent.height);
+        auto known = resident || !view ? std::nullopt : p.card();
+        if (known)
+            known->drop(p.scatter.bytes(view));
+        return passes::scatter::fits(view, resident,
                                      {extent.width, extent.height}, unsigned(p.samples), p.feeds.cameras.size(), passes::temporal::targetBudget, [&](unsigned index, bool) {
             const auto& feed = *p.feeds.cameras[index];
             return passes::temporal::targetBytes(feed.shape, unsigned(p.samples), false) + extraTargetBytes(index) -
                    (feed.copy ? p.copyBytes(feed.scene.a.extent) : 0) + 2 * feed.pendingField;
-        });
+        }, known);
     };
     const auto* const high = camera.high.get();
     const float white = high ? high->white : 0.f;
@@ -1389,7 +1525,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         [&](const PreparedView&, std::uint64_t bytes) {
             if (!p.lit)
                 return;
-            // Lamps that come one by one must not take another buffer each time.
+            // Grow in powers of two, so that adding lamps one at a time does not reallocate each time.
             p.lightBuffer.reserve(p.shared(), std::max({VkDeviceSize(bytes), rayBytes,
                                                         VkDeviceSize(std::bit_ceil(passes::lighting::Upload(packet).prefixBytes()))}));
             if (const auto serial = p.lightBuffer.buffer().serial; std::exchange(p.boundLights[flight], serial) != serial)
@@ -1408,7 +1544,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto& frame = prepared.frame;
     const detail::Holes cutOut(packet.instances, frame);
     const auto& [route, inspect, copies, scatterMode] = prepared.surfaces;
-    // The light of the sky and the shadow of its clouds are those of this view, which goes before another one replaces them.
+    // Sky light and cloud shadow of this view. They are recorded before another view replaces them.
     struct {
         const Buffer *shares = nullptr, *shadow = nullptr;
         detail::FlashHead strike;
@@ -1518,7 +1654,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         planned.presents(), planned.bind(imageId(feedback)), linear ? imageId(p.finishing->picture(view)) : 0,
         {foreground, drops, linear && p.finishing->defocused(), planned.linear});
     const bool fogged = airPlan.fogged;
-    passes::fog::Pending fogWork; // An abandoned list drops it.
+    passes::fog::Pending fogWork; // Dropped with an abandoned list.
     passes::view::smoke(p.smoke, packet, effects, frame, airView, unsigned(p.samples), "Vulkan ran out of memory for the volume cells or smoke layer",
                         [&] { return p.volumes.reserve(p.shared(), p.smoke, *packet.volumes, packet.lamps.size(),
                                                        {packet.temporal.width, packet.temporal.height}); });
@@ -1541,10 +1677,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (overlays.hud)
         p.prepareHud(*hud, geometry);
     const bool last = overlays.last;
-    // What lies over the finished picture. The host's pass gets it alone, without the history beside it.
+    // Target for passes over the finished picture. The host's pass uses it alone, without the history attachment.
     const EffectContext::Target shown{high ? high->overlay : view ? p.feedOverlay : p.windowOverlay,
                                       high ? high->over : camera.overlayFrame},
-        over = linear && (foreground || drops || p.finishing->defocused()) ? p.finishing->over(view) : shown; // For what the meter and the lens see.
+        over = linear && (foreground || drops || p.finishing->defocused()) ? p.finishing->over(view) : shown; // For passes that exposure metering and lens effects read.
     p.constants[flight].write(&frame, sizeof(frame));
     const auto shadeThin = foreground && fsr ? p.thinForeground.get() : nullptr;
     if (shadeThin)
@@ -1566,7 +1702,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (p.studio)
         p.studio->begin(cmd);
 #endif
-    // What the host changed, before the first step.
+    // Changes from the host precede the first step.
     if (flightPlan.stagePending && !geometry.pending.empty()) {
         p.timing.pass("Geometry edits");
         auto& stage = p.pendingStage[flight];
@@ -1606,7 +1742,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.timing.pass("Clear history");
         clearSampled(cmd, camera.history[1 - camera.write], 0);
     }
-    passes::volume::Pending gasWork; // An abandoned list drops it.
+    passes::volume::Pending gasWork; // Dropped with an abandoned list.
     const bool indirect = bounced && packet.diffuseOffset && !packet.diffuseReuse && packet.diffuseCells;
     const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
     const bool reuseOpaqueDepth = mr::separateDepth(
@@ -1616,7 +1752,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     passes::visibility::Rounds rounds(p.standing, picks ? &packet.picked : nullptr, *plan, geometry.draws.size(), recovery);
     const passes::GatheredDraws gathered{p.standing, unsigned(packet.picked.parts[gpu::clusters::PICTURE].bins.size()),
                                          picks ? picks->args.bytes() : 0, p.own, p.stand};
-    passes::scene::Behind behind; // What the next draws read of the scene behind them.
+    passes::scene::Behind behind; // Scene copy that the next draws read.
     DrawSources drawSources{.triangles = geometry.indices.buffer, .joined = joined.handle(), .room = &room,
                             .most = p.context.properties.limits.maxDrawIndirectCount};
     if (test) {
@@ -1629,7 +1765,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     using Recorder = SceneRecorder<>;
     using rhi::Look;
     const auto corners = effects.finish.debug == int(PictureLayer::clusters) ? passes::programs::Corners::clusterLayer : passes::programs::Corners::clusters;
-    // The programs of a look for this view. An upscaler has some of its own.
+    // Programs of a look for this view. Some have a variant for the upscaler.
     const auto as = [&](Look look, bool points = false, bool prepassed = false) {
         return SceneLook{&p.programs, look, {.points = points, .scaled = fsr, .corners = corners}, lobes, prepassed,
                          behind.light ? camera.copy->set(behind.glass, behind.distance) : VK_NULL_HANDLE};
@@ -1642,7 +1778,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
     };
     auto maskPlan = passes::bridge::masks(fsr, bool(copy), cloudy, smoke, reflecting);
-    // What blends on a device that blends all targets alike. Colour and motion take a pass each, if something is in it.
+    // Blending without independentBlend: colour and motion each need a pass of their own, if they have draws.
     const bool halves = p.programs.has(Look::coverage), lost = p.apartPass && p.programs.has(Look::emitter) && !inspect &&
                       std::ranges::any_of(packet.transparent, [&](unsigned id) { return halves || packet.instances[id].detail.w == 2; });
     const bool apart = p.apartPass && (fogged || airPlan.work.misty || (!inspect && !packet.transparent.empty()));
@@ -1674,7 +1810,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return {effect.source(*before)};
     };
     const auto cameraConstants = p.shared().source(p.constants[flight]);
-    // The steps of passes/*-steps.hpp record through this.
+    // Records the steps of passes/*-steps.hpp.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
                         {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr, &p.order},
@@ -1682,7 +1818,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                             using At = rhi::Place;
                             if (opening.place == At::sun)
                                 return {p.sunPass, p.sun->frame, p.sun->a.extent, p.sunLayout, lightSet};
-                            // What the draws read beside the sets. A counted draw or an effect can have put its own there.
+                            // Vertex bindings beside the sets. An indirect draw or an effect may have replaced them.
                             p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
                             geometry.bindLight(cmd);
                             if (p.trace)
@@ -1695,7 +1831,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                             case At::depth: made.pass = opening.depth.before ? p.depthLoadPass : p.depthPass, made.frame = camera.prepass, made.colours = 0; break;
                             case At::skin: made.pass = p.skinPass, made.frame = camera.skin, made.layout = p.lobeLayout, made.colours = 4; break;
                             case At::masks: made.pass = p.masks, made.frame = upscale->around.at.blended, made.colours = 3; break;
-                            case At::foreground: // In the size of the display.
+                            case At::foreground: // At display resolution.
                                 made.size = extent;
                                 if (shadeThin)
                                     made.set = shadeThin->scene;
@@ -1721,9 +1857,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                         [&](Look look) { return look == Look::behind ? as(Look::whole, points.probes, true) : as(look); },
                         passes::scene::Lends{p.shared(), mixed.view, cameraConstants, cameraInputs, contactBinding, lend});
     static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
-    const passes::scene::Shaders shaders{source, false, route}; // ScenePrograms holds those of all shaders.
+    const passes::scene::Shaders shaders{source, false, route}; // ScenePrograms holds the programs of all shaders.
     const auto strips = [&](bool on) { p.thin.bind(cmd, geometry, on); };
-    // With a recorder of its own, where no step has one.
+    // With a separate recorder, for steps that have none.
     const auto blended = [&](std::span<const unsigned> ids, Look look) {
         Recorder to(p.context, cmd, drawSources);
         passes::scene::draw(sceneView, to, look, {-1, -1, false}, ids, stats ? &stats->transparent : nullptr);
@@ -1777,8 +1913,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         .content = fo::Content{
             .now = prepared, .packet = packet, .camera = mixed, .work = cameraWork, .shaders = shaders, .lobed = shaders, .solids = solids,
             .opaque = opaque, .thin = p.thin.draws, .overlay = foreground,
-            .blended = inspect ? passes::scene::Draws() : packet.transparent, // behind() has counted them with the solid ones.
-            // Where clusters look again, the first depth has gone before the capture. See fo::vulkanAgain.
+            .blended = inspect ? passes::scene::Draws() : packet.transparent, // behind() has already counted them with the opaque draws.
+            // With a second cluster round, the first depth pass precedes the capture. See fo::vulkanAgain.
             .seeing = p.seeing, .early = {}, .capture = {.apart = true, .early = !recovery.clusters},
             .blending = {.emitters = !p.apartPass && p.programs.has(Look::emitter), .halves = halves},
             .late = p.late, .receivers = p.receivers, .rounds = rounds, .counts = stats},
@@ -1834,7 +1970,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 passes::scene::copy(sceneView, p.sceneCopy, camera.copy->picture, {viewport.width, viewport.height}, travel, distance);
             },
             .snapshot = [&] {
-                if (fsr) // On cold frames as well.
+                if (fsr) // Also on frames without history.
                     upscale->around.begin(cmd, p.shared().target(upscale->around.own(passes::upscale::Picture::mask)));
                 maskPlan.begin(previous && reflecting && camera.reflection->reusesHistory(), opened && pictured, [&] { upscale->around.reflections(cmd, cameraConstants); },
                                [&] {
@@ -1887,7 +2023,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 }
             },
             .covered = [&](bool keeps) {
-                if (fsr) { // The masks begin here, also without a blended surface.
+                if (fsr) { // The masks start here, even without a blended surface.
                     sceneView.open({.label = "Transparent", .place = rhi::Place::masks, .colour = {.before = true}, .depth = {true, keeps}});
                     if (maskPlan.volumes)
                         reactiveGas(cmd, p.smoke, viewport);
@@ -1908,7 +2044,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 vkCmdEndRenderPass(cmd);
             },
             .apart = apart, .later = lost}};
-    if (recovery.clusters) // Neither ends early.
+    if (recovery.clusters) // Neither returns early.
         (void)fo::record<fo::vulkanAgain>(sceneView, body);
     else
         (void)fo::record<fo::vulkan>(sceneView, body);
@@ -1920,8 +2056,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto detail = [&](unsigned turn) {
         return p.reconstructs() ? p.shared().source((camera.locks.bytes() ? camera.locks : p.fallbackLocks).fields[turn]) : EffectContext::Source{};
     };
-    passes::temporal::Sample sample; // Of this frame, for the next one.
-    Recorder marks(p.context, cmd, drawSources); // Of the outlined shapes. It knows what is bound from one list to the next.
+    passes::temporal::Sample sample; // Of this frame, kept for the next one.
+    Recorder marks(p.context, cmd, drawSources); // For outlined shapes. Tracks the bindings from one list to the next.
     po::picture(
         sceneView,
         po::Screen{
@@ -1943,7 +2079,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             .next = EffectContext::Lent{detail(camera.write)},
             .turn = [&](po::Turn to) {
                 if (to != po::Turn::drawHistory || !temporal || !camera.last.color())
-                    return; // The render passes turn the pictures.
+                    return; // The render passes transition the images.
                 // A queue fence protects descriptor reuse. Make the previous resolve's
                 // storage writes visible to this resolve as it exchanges the two fields.
                 VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -1972,7 +2108,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             .told = [&] {
                 return po::resolveFrame(frame, light.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
             },
-            .shown = shown, // The passes over it only blend into the display, so the history stays clean.
+            .shown = shown, // The passes over it blend only into the display image and leave the history unchanged.
             .overlays = overlays, .outline = packet.outline, .motion = {frame.temporal.z, frame.eyeTime.w}, .white = white,
             .bind = [&](auto&, const EffectContext::Source& page) { p.outlineMarks->bind(p.context.device, cmd, flight, page, activeInstances); },
             .emit = [&](auto&, auto shapes) {

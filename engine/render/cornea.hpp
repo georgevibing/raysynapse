@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// The shape of an eye's cornea for MaterialLobes::corneaShape, read from the mesh. Runs on the CPU in
-// well under a millisecond. See docs/eyes.md#fit-the-eye-to-your-mesh.
+// Derives MaterialLobes::corneaShape from a mesh. Runs on the CPU in under a millisecond. See
+// docs/eyes.md#fit-the-eye-to-your-mesh.
 #include "scene.hpp"
 #include <algorithm>
 #include <array>
@@ -13,18 +13,17 @@
 #include <vector>
 
 namespace engine::render {
-// Fits the part of the mesh whose texture coordinates lie in the iris (iris and irisCentre of `eye`)
-// with a round dome. Returns how far it falls below its top at r radii: x r^2 + y r^4 + z r^6, in radii.
-// Two eyes may share the material and the texture: the one with more vertices counts.
-// Throws std::invalid_argument where that part is no round dome, or the texture does not show it from
-// the front: the iris would then not stay in place behind the cornea.
+// Fits a radial polynomial to the part of the mesh whose UVs lie within the iris (iris and irisCentre of
+// `eye`). Returns the coefficients of the depth below the apex at radius r, x r^2 + y r^4 + z r^6, in iris
+// radii. If two eyes share the material and texture, the one with more vertices is used. Throws
+// std::invalid_argument if that part is not a round dome, or if the texture projection is not frontal.
 [[nodiscard]] inline glm::vec3 corneaShape(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices,
                                            const MaterialLobes& eye) {
     if (indices.size() % 3)
         throw std::invalid_argument("corneaShape: expected three indices for each triangle");
     if (!(eye.iris > 0))
         throw std::invalid_argument("corneaShape: set MaterialLobes::iris to the radius of the iris in the texture");
-    // Points in the iris that triangles join, wherever a mesh splits its vertices.
+    // Connected components of the vertices within the iris, welded by position.
     std::map<std::array<float, 3>, std::size_t> places;
     std::vector<const Vertex*> points;
     std::vector<std::size_t> joined;
@@ -65,8 +64,9 @@ namespace engine::render {
     glm::dvec3 middle(0);
     for (const auto* v : inside)
         middle += glm::dvec3(v->position) / double(inside.size());
-    // Position = a + b x + c y + d r^2 + e r^4 + f r^6 by least squares. The first three span the plane
-    // of the iris and the rest is the dome above it. Fewer terms where the mesh cannot hold them all.
+    // Least-squares fit of position = a + b x + c y + d r^2 + e r^4 + f r^6. The first three terms span the
+    // iris plane, the others describe the dome. Retries with fewer terms if the system is singular or the
+    // coefficients are out of range.
     for (std::size_t terms = 6; terms >= 4; --terms) {
         const auto basis = [&](const Vertex& v) {
             const auto p = (glm::dvec2(v.uv) - glm::dvec2(eye.irisCentre)) / double(eye.iris);
@@ -85,7 +85,7 @@ namespace engine::render {
             }
         }
         bool solved = true;
-        for (std::size_t i = 0; i < terms; ++i) { // Gauss and Jordan, on a symmetric matrix.
+        for (std::size_t i = 0; i < terms; ++i) { // Gauss-Jordan elimination.
             const double pivot = m[i][i];
             solved = solved && pivot > 1e-9 * double(inside.size());
             if (!solved)
@@ -103,7 +103,7 @@ namespace engine::render {
         const auto x = term(1), y = term(2);
         const double radius = .5 * (glm::length(x) + glm::length(y));
         auto out = glm::cross(x, y);
-        // A stretched or a slanted texture shows an ellipse.
+        // A stretched or oblique projection maps the iris to an ellipse.
         if (!(radius > 0) || std::abs(glm::dot(x, y)) > .1 * radius * radius || std::abs(glm::length(x) - glm::length(y)) > .1 * radius)
             throw std::invalid_argument("corneaShape: the iris is not round in the texture. Check irisCentre and show the eye from the front");
         out = glm::normalize(out);
@@ -116,7 +116,7 @@ namespace engine::render {
         for (const auto* v : inside) {
             const auto b = basis(*v);
             auto d = middle - glm::dvec3(v->position);
-            for (std::size_t i = 0; i < terms; ++i) // The dome that comes back rises straight up from the plane.
+            for (std::size_t i = 0; i < terms; ++i) // The fitted dome is displaced along the plane normal only.
                 d += b[i] * (i < 3 ? term(i) : out * glm::dot(out, term(i)));
             off += glm::dot(d, d);
         }

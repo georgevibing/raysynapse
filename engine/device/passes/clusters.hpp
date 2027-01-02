@@ -20,8 +20,8 @@ namespace engine::gpu::passes::selection {
 
 inline constexpr std::array<rhi::Slot, 9> walkSlots{{
     {.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
-    {.number = 1, .access = rhi::BindingAccess::storageRead},             // The instances of the scene.
-    {.number = 2, .access = rhi::BindingAccess::storageRead, .place = 1}, // ClusterPool::tree, then its pages.
+    {.number = 1, .access = rhi::BindingAccess::storageRead},             // Scene instances.
+    {.number = 2, .access = rhi::BindingAccess::storageRead, .place = 1}, // ClusterPool::tree. ClusterPool::pages follows.
     {.number = 3, .access = rhi::BindingAccess::storageRead, .place = 2},
     {.number = 4, .access = rhi::BindingAccess::storageRead, .place = 3}, // The depth pyramid.
     {.number = 5, .access = rhi::BindingAccess::storageReadWrite},
@@ -45,7 +45,7 @@ inline constexpr std::array<rhi::Slot, 8> indexSlots{{
     {.number = 12, .access = rhi::BindingAccess::storageRead, .place = 7},
 }};
 
-// The programs that pick clusters, in the order in which add() makes them. What draws the clusters: programs::clusterFiles.
+// Cluster selection programs, in the order of `programs`. The programs that draw clusters are in programs::clusterFiles.
 struct ClusterProgram {
     const char *file, *entry;
     std::span<const rhi::Slot> slots;
@@ -60,31 +60,31 @@ inline constexpr std::array<ClusterProgram, 10> clusterPrograms{{
 
 using visibility::Short;
 
-// A view in one frame.
+// The view of the current frame.
 struct ClusterFrame {
     unsigned view;
-    const clusters::Lists& lists; // They stay until the frame is sent.
+    const clusters::Lists& lists; // Valid until the frame is submitted.
     const glm::mat4& vp;
     glm::uvec2 pixels;
     unsigned samples;
     bool reversed;
     const pyramid::Seen& seen; // From DepthPyramid::begin().
-    std::uint64_t plain = 0;   // Lists::plain(), where rounds are paced.
+    std::uint64_t plain = 0;   // Lists::plain(), for paced second rounds.
     bool looks = true;         // The view has a pyramid of this size.
 };
 
-// Quality::virtualGeometry: picks the clusters that a frame draws, for a few shadow pages at a time and then for the picture. The
-// graphics card walks the trees of all objects and leaves the triangles, and a command for each bin of draws. What it walks and
-// how long the lists are: ../clusters.hpp. Programs: shaders/clusters.slang.
+// Quality::virtualGeometry: selects the clusters that a frame draws, in turns: batches of shadow pages, then the picture.
+// The GPU traverses the cluster trees of all objects and writes the triangles and one indirect command per draw bin.
+// Traversal and list sizes: ../clusters.hpp. Programs: shaders/clusters.slang.
 template<rhi::EffectDevice Gpu>
 class ClusterPass {
   public:
     struct Ways {
-        std::uint64_t bytes = UINT64_MAX; // Of a buffer that a program can see.
-        bool answers = true; // The API says at once whether there is memory. After a no it is asked for the shortest lists that do.
-        bool paced = true;   // clusters::Second says when the picture has a second round. Otherwise it has one whenever that may help.
+        std::uint64_t bytes = UINT64_MAX; // Largest buffer that a program can bind.
+        bool answers = true; // The API reports a failed allocation at once. The smallest sufficient lists are then requested instead.
+        bool paced = true;   // clusters::Second decides when the picture has a second round. Otherwise it has one whenever occlusion is possible.
     };
-    // Before anything else: how this API differs from the others. Then a view can ask for memory.
+    // Call first, with the properties of this API. Views can request memory afterwards.
     void open(const Ways& of, unsigned views) {
         if (!eyes.empty())
             return;
@@ -93,7 +93,7 @@ class ClusterPass {
         constants = std::make_unique<clusters::Constants>();
         eyes.resize(views);
     }
-    // With `later` a browser compiles the programs in the background.
+    // With `later` WebGPU compiles the programs in the background.
     void add(Gpu& gpu, bool later) {
         static_assert(clusterPrograms.size() == std::tuple_size_v<decltype(programs)>);
         for (std::size_t i = 0; i < programs.size(); ++i) {
@@ -105,7 +105,7 @@ class ClusterPass {
         plans.create(gpu, views, clusters::TURNS, planSlots, 0);
         writes.create(gpu, views, clusters::TURNS, indexSlots, 0);
     }
-    [[nodiscard]] bool ready() const { return writes.ready(); } // The last that add() makes.
+    [[nodiscard]] bool ready() const { return writes.ready(); } // The last member that add() creates.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu) const {
         auto all = rhi::Compiled::ready;
         for (const auto& program : programs)
@@ -113,14 +113,14 @@ class ClusterPass {
         return all;
     }
 
-    // Once for each frame of a view, before it chooses what draws from clusters: whether it can. The objects that it may draw from
-    // them have `detail` triangles together and take `seeds` places in a queue. The first buffers are of use only together, and a
-    // no to one of them gives the others back. Later a longer one takes the place of the old one, and without memory for that the
-    // clusters get coarser. After a no nobody asks again before the views have rested, see MemoryWait, or before retry(). A view
-    // can do without a depth pyramid of a new size as long as it has an older one: then it has one round.
+    // Call once per frame of a view, before it decides what draws from clusters. Returns whether it can use them. `detail`
+    // is the number of triangles of all candidate objects at full detail, and `seeds` the number of queue entries they
+    // need. The first buffers are allocated together or not at all. Later a longer buffer replaces a shorter one, and if
+    // that fails the clusters get coarser. After a refusal nothing is requested again until MemoryWait allows it or retry()
+    // is called. A view whose new depth pyramid does not fit keeps using an older one and has one round only.
     //
-    // `early` is for a frame that draws none yet, so that the first memory comes a part at a time: the pool, then in the next frame
-    // the longest list, and the rest when a frame draws. See begun().
+    // With `early`, for a frame that draws no clusters yet, memory is requested in steps: the pool, the index list in the
+    // next frame, and the rest once a frame draws. See begun().
     [[nodiscard]] rhi::Fit reserve(Gpu& gpu, visibility::DepthPyramid<Gpu>& farthest, unsigned view, const clusters::Store& store, glm::uvec2 pixels,
                                    std::uint64_t detail, std::size_t seeds, bool early = false) {
         if (wait.again(isShort()))
@@ -135,10 +135,10 @@ class ClusterPass {
         else
             fit = std::max(fit, lists(gpu, view, store, pixels, detail, seeds, fit, early));
         if (isShort() && !knew)
-            (void)wait.again(true); // The rest begins with this view.
+            (void)wait.again(true); // The waiting time begins with this view.
         return fit;
     }
-    // Something changed that may leave more memory, or need less.
+    // Call when more memory may be available or less is needed.
     void retry(visibility::DepthPyramid<Gpu>& farthest) {
         farthest.retry(), pool.retry(), wait.retry();
         for (auto* each : all())
@@ -151,22 +151,22 @@ class ClusterPass {
         denied = Short::none;
         cramped = unread = false;
     }
-    // Whether there was no memory for something that a view could use, and for what.
+    // Whether an allocation that a view could use has failed, and which one.
     [[nodiscard]] bool isShort() const {
         return denied != Short::none || cramped || unread || pool.isShort() || std::ranges::any_of(eyes, [](const Eye& eye) { return eye.flat; });
     }
     [[nodiscard]] Short missing(unsigned view) const {
         return denied != Short::none ? denied : cramped || pool.isShort() ? Short::lists : eyes.at(view).flat ? Short::depth : unread ? Short::readback : Short::none;
     }
-    // For Store::fits. Before the first lists are there the store may grow as it likes, because they ask for its size.
+    // For Store::fits. Before the first lists exist the store may grow freely, because reserve() then requests its size.
     [[nodiscard]] rhi::Fit stock(Gpu& gpu, std::uint64_t treeBytes, std::uint64_t poolBytes) {
         return whole ? pool.reserve(gpu, treeBytes, poolBytes) : rhi::Fit::yes;
     }
-    // Whether the longest list is there, so that a frame can make the rest and draw.
+    // Whether the index list exists, so that a frame can allocate the rest and draw.
     [[nodiscard]] bool begun() const { return bool(indices); }
     [[nodiscard]] const clusters::Room& room() const { return size; }
-    // After a yes of reserve(): how many objects a first queue can take, of the `seeds` that a turn may want, each with a `share` of
-    // places. Asks for longer lists where that is too few. The other objects draw their triangles.
+    // Call after reserve() succeeded. Returns how many objects fit in the first queue of a turn that wants `seeds` of them,
+    // at `share` entries each. Requests longer lists if that is too few. The remaining objects draw their ordinary triangles.
     [[nodiscard]] unsigned holds(Gpu& gpu, std::size_t seeds, unsigned share) {
         const auto most = [&] { return unsigned(std::min(std::uint64_t(size.queue), std::uint64_t(share) * seedRoom)); };
         const auto places = std::min(share * seeds, std::size_t(clusters::Room(growth.most).queue));
@@ -178,9 +178,9 @@ class ClusterPass {
         }
         return most();
     }
-    // Whether draws that had no room in an older frame have it now, also in shadow pages that stay.
+    // Whether draws that did not fit in an earlier frame fit now. Cached shadow pages have to be drawn again then.
     [[nodiscard]] bool widened() { return std::exchange(wider, false); }
-    // Without the clusters themselves.
+    // Bytes of all buffers except the cluster pages.
     [[nodiscard]] std::uint64_t bytes() const {
         auto sum = pool.tree.bytes();
         for (const auto* each : {&counters, &args, &items, &drawn, &indices, &waiting})
@@ -188,10 +188,10 @@ class ClusterPass {
         return sum;
     }
 
-    // Once for each frame of a view that draws from clusters, before it records: takes what an earlier one found, chooses the pages
-    // that come and how each turn begins.
+    // Call once per frame of a view that draws clusters, before recording. Reads back the results of earlier frames, and
+    // chooses the pages to upload and the initial state of each turn.
     void begin(Gpu& gpu, clusters::Store& store, const visibility::DepthPyramid<Gpu>& farthest, const ClusterFrame& frame) {
-        const auto before = std::exchange(denied, Short::lists); // Unless this returns. A frame without memory for it is lost, and the views rest.
+        const auto before = std::exchange(denied, Short::lists); // Stays set if this throws. The frame is then lost, and the views wait before the next request.
         const auto& lists = frame.lists;
         auto& eye = eyes.at(frame.view);
         collect(gpu, store, frame.view);
@@ -203,7 +203,7 @@ class ClusterPass {
         now = {.lists = &lists, .view = frame.view, .fresh = frame.seen.fresh, .asks = store.askBytes()};
         if (now.asks)
             store.looks();
-        if (auto& back = eye.results[eye.turn]; back.counts && gpu.free(back.counts.buffer())) // Otherwise the frame goes without.
+        if (auto& back = eye.results[eye.turn]; back.counts && gpu.free(back.counts.buffer())) // Otherwise this frame has no readback.
             now.back = &back, back.pixels = pixels, back.asks = now.asks, back.sent = false;
         std::size_t seeds = 0;
         for (const auto& part : lists.parts)
@@ -211,7 +211,7 @@ class ClusterPass {
         need(seeds);
         lengthen(gpu);
         if (const std::array sizes{pool.tree.bytes(), pool.pages.bytes(), waiting.bytes(), indices.bytes()}; std::exchange(bound, sizes) != sizes)
-            for (auto* tables : {&walks, &plans, &writes}) // Also those of views that draw no more.
+            for (auto* tables : {&walks, &plans, &writes}) // Including those of views that no longer draw.
                 tables->unbind();
         if (seeds > size.queue)
             throw std::logic_error("A view has more objects with clusters than holds() said");
@@ -221,19 +221,19 @@ class ClusterPass {
         if (const auto had = size.triangles; picture.triangles > had) {
             wanted = std::max(wanted, std::min(picture.triangles, growth.most));
             lengthen(gpu);
-            if (size.triangles != had) // They came at once.
+            if (size.triangles != had) // The allocation succeeded immediately.
                 picture = begins(clusters::PICTURE);
         }
         constants->mips = frame.seen.mips;
         constants->before = frame.seen.before;
         queues.clear();
-        for (unsigned turn = 0; turn < lists.turns(); ++turn) { // The picture is the first here and the last to run.
+        for (unsigned turn = 0; turn < lists.turns(); ++turn) { // The picture is turn 0 but runs last.
             const auto& part = lists.parts[turn];
             auto& from = now.turns[turn];
             from.plan = turn == clusters::PICTURE ? picture : begins(turn);
             from.steps = part.steps, from.views = part.views;
-            // The first round leaves room for what the second may add, so only lists that hold everything go without it.
-            // Without a depth of this size nothing can look at all, and nothing is hidden either.
+            // The first round reserves space for the second. Only lists that hold everything go without one. Without a
+            // depth pyramid of this size there is no occlusion test, and nothing is hidden.
             from.second = Steps::again(turn, from.plan.tries, frame.looks, part.hides, [&] { return !ways.paced || eye.second.looks(store.streams()); });
             lists.start(tally, turn, from.plan.error, frame.seen.cut);
             const auto words = std::as_bytes(std::span(part.seeds)), numbers = std::as_bytes(std::span(tally));
@@ -245,41 +245,42 @@ class ClusterPass {
                            from.plan.sure);
             std::memcpy(heads[turn].data(), constants.get(), HEAD);
         }
-        if (QUEUES + queues.size() > waiting.bytes()) // holds() keeps every turn below its share.
+        if (QUEUES + queues.size() > waiting.bytes()) // holds() keeps every turn within its share.
             throw std::logic_error("The first queues of a frame are longer than their buffer");
         now.farthest = gpu.source(farthest.texels(frame.view));
         denied = before;
     }
-    // Instead, for a frame that draws nothing from clusters but brings pages in for later ones.
+    // Replaces begin() for a frame that draws no clusters but uploads pages for later ones.
     void feed(Gpu& gpu, clusters::Store& store, unsigned view) {
         now = {};
         collect(gpu, store, view);
         pool.turn(gpu, store);
     }
-    // As soon as the frame records: the pages that come, and what each turn begins with. `instances` are those of the scene.
+    // Call at the start of recording: uploads the pages and the initial state of each turn. `instances` are those of the
+    // scene.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, const clusters::Store& store, const typename Gpu::Source& instances) {
-        const auto before = std::exchange(denied, Short::lists); // As in begin(). It needs memory for what it uploads.
+        const auto before = std::exchange(denied, Short::lists); // As in begin(), because this allocates upload memory.
         pool.record(gpu, recorder, store, now.lists);
         if (now.lists) {
             now.instances = instances;
-            if (waiting.bytes() != cleared) // Another one than in the last frame that was sent.
+            if (waiting.bytes() != cleared) // Not the buffer of the last submitted frame.
                 recorder.zero(waiting.buffer());
             pieces.clear();
             for (unsigned turn = 0; turn < now.lists->turns(); ++turn) {
                 const auto shared = std::as_bytes(std::span(constants.get(), 1)).first(offsetof(clusters::Constants, views) + now.turns[turn].views * sizeof(clusters::View));
                 pieces.push_back({.at = turn * STRIDE, .bytes = heads[turn]});
-                pieces.push_back({.at = turn * STRIDE + HEAD, .bytes = shared.subspan(HEAD)}); // Only the views in use. They stand last.
+                pieces.push_back({.at = turn * STRIDE + HEAD, .bytes = shared.subspan(HEAD)}); // The array of views is the last member, so only the used ones are uploaded.
             }
             pieces.push_back({.at = QUEUES, .bytes = std::as_bytes(std::span(queues))});
             recorder.load(gpu, waiting.buffer(), pieces);
-            if (now.asks) { // Nobody has looked for a page yet.
+            if (now.asks) { // No view has requested a page yet.
                 const auto none = [](std::uint64_t, std::span<std::byte> to) { std::ranges::fill(to, std::byte()); };
                 recorder.load(gpu, counters.buffer(), std::array{rhi::Piece<Gpu>{.size = ASKS + now.asks, .pack = rhi::Pack::rows(4, none)}});
             }
         }
         denied = before;
     }
-    // Picks what a turn draws. The draws of the turn before must be recorded already. The picture is the last one.
+    // Selects what a turn draws. Call after recording the draws of the previous turn. The picture is the last turn.
     void pick(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned turn) {
         if (!now.lists || turn >= now.lists->turns())
             throw std::logic_error("A turn of clusters without a frame");
@@ -290,18 +291,18 @@ class ClusterPass {
         recorder.begin(turn == clusters::PICTURE ? "Pick clusters" : "Pick clusters for shadows");
         recorder.order(std::array{change(counters, now.asks ? read : rests, filled), change(items, rests, filled)});
         const auto start = gpu.source(waiting.buffer());
-        // A turn without objects has no content for its queue, and no program looks there.
+        // The queue of a turn without objects is empty and is not read, but a copy needs at least one entry.
         recorder.copy(start, items.buffer(), std::array{rhi::CopyRegion{from.seeds, 0, std::max<std::uint64_t>(from.seedBytes, clusters::ITEM_BYTES)}});
         recorder.copy(start, counters.buffer(), std::array{rhi::CopyRegion{from.counters, 0, from.counterBytes}});
         recorder.order(std::array{change(counters, filled, write), change(items, filled, write), change(drawn, rests, write), change(indices, gave, write),
                                   change(args, gave, write)});
         walk(gpu, recorder, turn, false);
     }
-    // Whether the picture has a second round. Without anything that may be hidden the first one picks all of it, and nothing looks at
-    // the depth in between.
+    // Whether the picture has a second round. When nothing can be hidden, the first round selects everything and no depth
+    // test is needed in between.
     [[nodiscard]] bool again() const { return now.turns[clusters::PICTURE].second; }
-    // Between the depth of what the first round picked and the colour, with the pyramid of that depth: picks what the last frame hid
-    // and this one does not.
+    // Call between the depth pass of the first round and the colour pass, with the depth pyramid of that pass. Selects what
+    // was hidden in the last frame but is visible in this one.
     void pickAgain(Gpu& gpu, typename Gpu::Recorder& recorder) {
         if (!now.opened || !again())
             throw std::logic_error("A second round of clusters without a first one");
@@ -311,7 +312,7 @@ class ClusterPass {
                                   change(args, arguments, write)});
         walk(gpu, recorder, clusters::PICTURE, true);
     }
-    // The graphics card got the frame. Until then what record() brought waits for one that gets there.
+    // Call after the frame was submitted. Until then the uploads of record() stay pending.
     void submitted(Gpu& gpu, clusters::Store& store) {
         pool.submitted(gpu, store);
         if (now.lists)
@@ -323,13 +324,13 @@ class ClusterPass {
         }
         now = {};
     }
-    // Lets go of what a view bound: it goes away, or gets another depth pyramid. Its counters stay for the next one.
+    // Forgets the bindings of a view that is removed or gets another depth pyramid. Its counters stay.
     void release(unsigned view) {
         for (auto* tables : {&walks, &plans, &writes})
             tables->release(view);
     }
 
-    // The counters of the last frame of a view that finished, and of all that its last begin() found.
+    // The counters of the last completed frame of a view, and of all frames that its last begin() read back.
     [[nodiscard]] const clusters::Counts& last(unsigned view) const {
         static constexpr clusters::Counts none{};
         return view < eyes.size() ? eyes[view].last : none;
@@ -339,51 +340,51 @@ class ClusterPass {
     }
 
     ClusterPool<Gpu> pool;
-    // For the draws of a turn: what it picked, its triangles, and a command for each bin. See selection::draw.
+    // Output for the draws of a turn: the selected clusters, their indices, and one command per bin. See selection::draw.
     rhi::Asked<Gpu> drawn{rhi::BufferDesc{.corners = true}}, indices{rhi::BufferDesc{.indices = true}}, args{rhi::BufferDesc{.indirect = true}};
 
   private:
     using Steps = Walk<typename Gpu::Kernel>;
-    // In `waiting`: constants for each turn, then the first queues and counters of all of them.
+    // Layout of `waiting`: constants of each turn, then the initial queues and counters of all turns.
     static constexpr std::uint64_t STRIDE = (sizeof(clusters::Constants) + 255) / 256 * 256, QUEUES = clusters::TURNS * STRIDE;
-    static constexpr std::size_t HEAD = offsetof(clusters::Constants, mips); // What differs between the turns.
-    static constexpr std::uint64_t ASKS = 4ull * clusters::Room::counters(); // Where they start in the counters.
-    struct Back { // The counters of all turns, then how much the views want each page.
+    static constexpr std::size_t HEAD = offsetof(clusters::Constants, mips); // Bytes of the constants that differ between turns.
+    static constexpr std::uint64_t ASKS = 4ull * clusters::Room::counters(); // Byte offset of the page requests in the counters.
+    struct Back { // The counters of all turns, then the page requests of the views.
         rhi::Asked<Gpu> counts{rhi::BufferDesc{.returned = true}};
-        bool sent = false; // Below is the frame that comes back.
+        bool sent = false; // Submitted and not read back yet.
         std::array<bool, clusters::TURNS> ran{};
-        bool looked = false; // Again, for what an older depth hid.
-        unsigned cuts = 0;   // Of the view so far.
+        bool looked = false; // Had a second round for what the old depth hid.
+        unsigned cuts = 0;   // Number of camera cuts of the view so far.
         std::uint64_t pixels = 0, asks = 0;
     };
     struct Eye {
-        std::array<Back, 6> results; // A browser may read some frames later than the graphics card is done.
-        unsigned turn = 0;           // The one that this view used longest ago.
+        std::array<Back, 6> results; // WebGPU can return results some frames after the GPU is done.
+        unsigned turn = 0;           // Index of the oldest entry.
         clusters::Counts last{};
         std::vector<clusters::Counts> told;
         clusters::Second second;
-        bool flat = false; // There was no memory for its depth pyramid.
+        bool flat = false; // Allocating its depth pyramid failed.
     };
     struct Turn {
-        std::uint64_t seeds = 0, seedBytes = 0, counters = 0, counterBytes = 0; // In `waiting`.
+        std::uint64_t seeds = 0, seedBytes = 0, counters = 0, counterBytes = 0; // Offsets and sizes in `waiting`.
         unsigned steps = 0, views = 0;
         clusters::Plan plan;
         bool second = false;
     };
     struct Now {
-        const clusters::Lists* lists = nullptr; // From begin() until the frame is sent.
+        const clusters::Lists* lists = nullptr; // Set from begin() until the frame is submitted.
         unsigned view = 0;
-        bool fresh = false; // It has the depth of the last frame.
+        bool fresh = false; // The depth of the last frame is available.
         std::uint64_t asks = 0;
-        Back* back = nullptr;               // Where its counters go.
-        bool opened = false, told = false;  // A turn used the lists, and the last one left its counters there.
+        Back* back = nullptr;               // Receives the counters.
+        bool opened = false, told = false;  // `opened`: a turn has used the lists. `told`: the last turn has copied its counters.
         typename Gpu::Source instances{}, farthest{};
         std::array<Turn, clusters::TURNS> turns{};
     };
     static rhi::Change<Gpu> change(const rhi::Asked<Gpu>& of, rhi::State from, rhi::State to) { return {.buffer = &of.buffer(), .from = from, .to = to}; }
     [[nodiscard]] auto all() { return std::array{&counters, &args, &items, &drawn, &indices, &waiting}; }
 
-    // Objects that `waiting` has room for in each turn, and its bytes for so many.
+    // Objects per turn that `waiting` has room for, and its size in bytes for that many.
     [[nodiscard]] static unsigned seedRoomFor(std::size_t seeds) { return unsigned(std::bit_ceil(std::max<std::size_t>(seeds + seeds / 4, 4096))); }
     [[nodiscard]] static std::uint64_t waitingBytes(unsigned seeds) { return QUEUES + clusters::TURNS * (seeds * std::uint64_t(sizeof(glm::uvec4)) + ASKS); }
 
@@ -392,15 +393,15 @@ class ClusterPass {
         if (denied != Short::none)
             return rhi::Fit::no;
         if (whole) {
-            // A store that asks by itself never needs more than there is.
+            // A store with `fits` set requests its own memory.
             if (const auto fit = store.fits ? rhi::Fit::yes : pool.reserve(gpu, store.treeBytes(), store.poolBytes()); fit != rhi::Fit::yes)
                 return fit;
-            unread |= results(gpu, view, store) == rhi::Fit::no; // The first views have theirs. A later one draws without it.
+            unread |= results(gpu, view, store) == rhi::Fit::no; // The first views have their readback buffers. A later one can draw without them.
             lengthen(gpu);
             return rhi::Fit::yes;
         }
-        // Whoever asks first says how long. A view that needs more asks once more, for as much as its size can take, so that one
-        // that moves does not ask for ever.
+        // The first view sets the size. A view that needs more asks once, for the most that its resolution can use, so that
+        // a moving view does not repeat the request.
         if (const auto first = growth.before(0, seeds, detail, pixels); first > wanted)
             wanted = wanted && !ways.answers ? growth.before(0, seeds, clusters::Room::MOST, pixels) : first;
         seedsWanted = std::max(seedsWanted, seedRoomFor(seeds));
@@ -421,8 +422,8 @@ class ClusterPass {
         const auto read = results(gpu, view, store);
         fit = std::max({fit, read, either([&](unsigned triangles) {
             const clusters::Room of(triangles);
-            // The counters have room for every page that the pool may ever hold. Without that a full pool could not ask for the
-            // pages that a view needs, and near models would stay coarse.
+            // The counters have room for every page that the pool can ever hold. Otherwise a full pool could not receive
+            // the requests for nearby pages.
             return rhi::fits(gpu, CLUSTERS, {{counters, ASKS + store.mostAskBytes()}, {args, 4ull * clusters::Room::arguments()},
                 {items, std::uint64_t(clusters::ITEM_BYTES) * of.items()}, {drawn, std::uint64_t(clusters::DRAWN_BYTES) * of.drawn},
                 {indices, 12ull * of.triangles}, {waiting, waitingBytes(seedsWanted)}});
@@ -446,7 +447,7 @@ class ClusterPass {
         denied = why;
         giveBack(gpu);
     }
-    // The first buffers, before anything draws from them. A pool that has pages already stays.
+    // Releases the first buffers before they are used. A pool that already has pages is kept.
     void giveBack(Gpu& gpu) {
         if (whole)
             return;
@@ -459,14 +460,14 @@ class ClusterPass {
             for (auto& back : eye.results)
                 back.counts.release(gpu);
     }
-    // The next lists should have room for so many objects in a turn.
+    // Requests room for this many objects per turn in the next lists.
     void need(std::size_t seeds) {
         wanted = std::max(wanted, growth.before(size.triangles, seeds, 0, {}));
         if (const auto count = seedRoomFor(seeds); count > seedRoom)
             seedsWanted = std::max(seedsWanted, count);
     }
-    // Brings in longer lists for what frames asked for. One size at a time, so that a browser that answers later is not asked again
-    // for each step of a scene that grows. And a longer list that it has refused does not take back the question for a shorter one.
+    // Requests the longer lists that earlier frames needed. Only one size is pending at a time, so that an asynchronous
+    // answer is not overtaken by new requests while the scene grows.
     void lengthen(Gpu& gpu) {
         const auto places = std::exchange(crowd, 0);
         const auto longer = [&](unsigned triangles) {
@@ -501,11 +502,11 @@ class ClusterPass {
         }
     }
 
-    // What earlier frames of a view found.
+    // Reads back the results of earlier frames of a view.
     void collect(Gpu& gpu, clusters::Store& store, unsigned view) {
         auto& eye = eyes.at(view);
         eye.told.clear();
-        for (unsigned i = 0; i < eye.results.size(); ++i) { // The oldest first.
+        for (unsigned i = 0; i < eye.results.size(); ++i) { // Oldest first.
             auto& back = eye.results[(eye.turn + i) % eye.results.size()];
             if (!back.sent)
                 continue;
@@ -544,7 +545,7 @@ class ClusterPass {
         const auto planning = plans.bind(gpu, now.view, turn, programs[STEP], {}, std::array{part, numbers, calls});
         const auto writing = writes.bind(gpu, now.view, turn, programs[INDICES], {},
                                          std::array{part, now.instances, tree, pages, numbers, shown, gpu.source(indices.buffer()), calls});
-        // What the dispatch before wrote, so that one call orders all of it before the next one.
+        // What the previous dispatch wrote, so that all barriers go into one call.
         bool counted = false, listed = false, planned = false, called = false;
         const auto ready = [&](rhi::State next, bool lists) {
             std::array<rhi::Change<Gpu>, 4> changes;
@@ -577,11 +578,11 @@ class ClusterPass {
         recorder.order(std::array{change(counters, write, read), change(items, write, read)});
         if (second || !from.second)
             report(gpu, recorder, turn);
-        // Last. See HiddenObjects::record.
+        // This barrier comes last. See HiddenObjects::record.
         recorder.order(std::array{change(args, write, arguments), change(indices, write, arguments)});
         recorder.end();
     }
-    // Keeps the counters of a turn for the processor.
+    // Copies the counters of a turn for readback.
     void report(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned turn) {
         if (!now.back)
             return;
@@ -598,29 +599,29 @@ class ClusterPass {
     }
 
     Ways ways;
-    enum { NEXT, RETRY, LATER, STEP, RECORDS, PLAN, GROUPS, BINS, INDICES, DRAWS }; // As Walk::Kernels.
+    enum { NEXT, RETRY, LATER, STEP, RECORDS, PLAN, GROUPS, BINS, INDICES, DRAWS }; // In the order of Walk::Kernels.
     std::array<typename Gpu::Kernel, 10> programs;
     rhi::LiveTables<Gpu> walks, plans, writes;
-    // The counters start with those of a turn and end with how much its views want each page. `items` holds the queues.
+    // The counters of a turn, followed by the page requests of its views. `items` holds the queues.
     rhi::Asked<Gpu> counters, items, waiting{rhi::BufferDesc{.zeroed = true, .constants = true}};
-    std::array<std::uint64_t, 4> bound{}; // The lengths of what all views bind. A longer buffer is another one.
-    std::uint64_t cleared = 0; // The length of the last that a frame has cleared and used.
+    std::array<std::uint64_t, 4> bound{}; // Sizes of the buffers that all views bind. A change means that a buffer was replaced.
+    std::uint64_t cleared = 0; // Size of the last `waiting` buffer that a submitted frame cleared.
     std::vector<Eye> eyes;
     Now now;
 
     clusters::Growth growth;
     clusters::Room size{0};
-    // Triangles that the last readings want, and those that memory was asked for. Objects that a turn has room for in `waiting`,
-    // those that it should have, and those that memory was asked for. Places in a queue that a turn did not find.
+    // `wanted`, `asking`: triangles that recent readbacks need, and those of the pending request. `seedRoom`,
+    // `seedsWanted`, `seedsAsking`: objects per turn that `waiting` holds, should hold, and has a pending request for.
     unsigned wanted = 0, asking = 0, seedRoom = 0, seedsWanted = 0, seedsAsking = 0;
     std::size_t crowd = 0;
-    bool whole = false;               // All of the first buffers are there.
+    bool whole = false;               // All of the first buffers exist.
     bool left = false, wider = false;  // See widened().
     bool cramped = false, unread = false;
-    Short denied = Short::none; // Nothing draws from clusters.
+    Short denied = Short::none; // If set, nothing draws from clusters.
     visibility::MemoryWait wait;
 
-    // Kept for their memory.
+    // Reused to avoid allocations.
     std::unique_ptr<clusters::Constants> constants;
     std::array<std::array<std::byte, HEAD>, clusters::TURNS> heads;
     std::vector<unsigned> tally, asked;

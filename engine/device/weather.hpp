@@ -1,7 +1,8 @@
 #pragma once
-// The device side of render::Weather: how it looks, what Pipeline reports and the constants that both devices upload.
-// GPU-free, so the portable tests check them. See docs/rain-and-snow.md.
+// Device side of render::Weather: its appearance, the state that Pipeline reports and the constants that every
+// backend uploads. GPU-free, so the portable tests check them. See docs/rain-and-snow.md.
 #include "fog.hpp"
+#include "ranges.hpp"
 #include "../render/open-sky.hpp"
 #include "../render/weather-state.hpp"
 #include <algorithm>
@@ -15,47 +16,43 @@
 #include <vector>
 
 namespace engine::gpu {
-// How Effects::weather is drawn. It changes nothing of the weather itself.
+// Appearance of Effects::weather. Does not affect the weather itself.
 struct WeatherLook {
-    float brightness = 1;  // Light of drops and flakes near the camera. 1 is real. [0, 16].
-    float veil = 2;        // How much more the drops within 50 metres show than real ones. 1 is real rain, which is faint up to 20 mm/h. Films use larger drops, as 2 does. The air farther away stays as clear as the weather says. Snow needs none. [0, 16].
-    float shutter = .02f;  // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of it. [0.0005, 0.1].
-    float detail = 1;      // Share of the near drops that are drawn. Fewer stand for more each. 0 leaves rain to the air alone. [0, 1].
-    bool splashes = true;  // Where drops land.
+    float brightness = 1;  // Brightness of drops and flakes near the camera. 1 is physical. Not negative.
+    float veil = 2;        // Visibility of rain within 50 metres, relative to real rain. 1 is physical, which is faint up to 20 mm/h. Higher values correspond to larger drops. Distant rain follows the configured visibility. Does not affect snow. Not negative.
+    float shutter = .02f;  // Exposure time of a streak in seconds. Higher is longer and fainter. Flakes use .4 of it. [0.0005, 0.1].
+    float detail = 1;      // Fraction of the near drops drawn, each for more of them. 0 draws rain as a medium only. [0, 1].
+    bool splashes = true;  // Splashes where drops land.
     bool operator==(const WeatherLook&) const = default;
 };
 
-// What Effects::weather did in the last submitted view.
+// State of Effects::weather in the last submitted view.
 struct WeatherState {
-    render::WeatherNumbers numbers{}; // What followed from Effects::weather. See render::weather::derive.
-    unsigned drops = 0;               // Streaks or flakes that were worked out, and those with a splash.
-    bool sheltered = false;           // A map of what keeps rain away was there.
-    std::string reason;               // Why rain or snow does not draw as drops. Empty when it does, or when it is dry.
-    std::uint64_t bytes = 0;          // Graphics memory of the weather.
+    render::WeatherNumbers numbers{}; // Values derived from Effects::weather. See render::weather::derive.
+    unsigned drops = 0;               // Simulated streaks or flakes, and those with a splash.
+    bool sheltered = false;           // A shelter map was available.
+    std::string reason;               // Why precipitation does not draw as particles. Empty when it does, or when dry.
+    std::uint64_t bytes = 0;          // GPU memory of the weather.
 };
 
 namespace detail {
 inline void validateLook(const WeatherLook& look) {
-    if (!(look.brightness >= 0 && look.brightness <= 16))
-        throw std::invalid_argument("WeatherLook::brightness must be 0 to 16");
-    if (!(look.veil >= 0 && look.veil <= 16))
-        throw std::invalid_argument("WeatherLook::veil must be 0 to 16");
-    if (!(look.shutter >= .0005f && look.shutter <= .1f))
-        throw std::invalid_argument("WeatherLook::shutter must be 0.0005 to 0.1 seconds");
-    if (!(look.detail >= 0 && look.detail <= 1))
-        throw std::invalid_argument("WeatherLook::detail must be 0 to 1");
+    requireRange("WeatherLook::brightness", look.brightness, 0);
+    requireRange("WeatherLook::veil", look.veil, 0);
+    requireRange("WeatherLook::shutter", look.shutter, .0005f, .1f, " seconds"); // A longer streak leaves its box of drops.
+    requireRange("WeatherLook::detail", look.detail, 0, 1);
 }
 
 // ---------------------------------------------------------------------------
 // Time and drift
 
-// What a Pipeline adds up for a game that states a wind but not how far it has carried the air.
+// Accumulates the drift of the air for a host that supplies a wind without a drift.
 struct WeatherTrack {
     glm::dvec2 drift{0}, aloft{0};
     double seconds = 0;
     bool started = false;
-    // Fills in what the game left out. Views of the same time get the same drift. It starts as if this wind had blown since
-    // second 0, so a steady wind has the air at the same place at the same time, however a game gets there.
+    // Fills in the values that the host left out. Views of the same time get the same drift. Starts as if this wind had
+    // blown since second 0, so that a constant wind gives the same drift at the same time on every path to it.
     void advance(render::Weather& w) {
         if (w.carried)
             return;
@@ -70,21 +67,22 @@ struct WeatherTrack {
 };
 
 // ---------------------------------------------------------------------------
-// The air
+// Airborne media
 
-// Metres from the eye over which streaks give way to rain in the air.
+// Distance from the eye in metres over which streaks fade into the rain medium.
 inline constexpr glm::vec2 streaksEnd{47, 53};
-// Visibility down to which the air of an open sky holds the haze itself. Its slices are too coarse for more.
+// Lower limit of the visibility, in metres, whose haze the aerial perspective of an open sky represents. Its
+// depth slices are too coarse for denser haze.
 inline constexpr float skyVisibility = 6000;
 
-// `streaks` says that drops are drawn near the eye. `sky` is the air of an open sky, which has haze of its own, or null.
+// `streaks`: drops are drawn near the eye. `sky`: the air of an open sky, which has haze of its own, or null.
 inline WeatherAirFrame weatherAir(const render::Weather& w, const render::WeatherNumbers& n, bool streaks, const render::SkyAir* sky) {
     WeatherAirFrame f;
     const double haze = std::max(0., double(n.haze) - (sky ? 3 / double(skyVisibility) : 0.));
     f.layer = {n.fog, w.fogTop, 1 / w.fogFalloff, float(haze < 1e-7 ? 0 : haze)};
     f.fall = {n.rain, n.snow, streaks ? streaksEnd.x : -2.f, streaks ? streaksEnd.y : -1.f};
     f.dust = {w.dustColor, n.dust};
-    // The thicker haze and dust are, the lower they lie: two hundred metres where one sees as far.
+    // Denser haze and dust form a lower layer, about 200 m high at a visibility of 200 m.
     const double loss = haze + n.dust, low = std::sqrt(std::clamp(3 / skyVisibility / std::max(1e-9, loss), .002, 1.));
     f.more = {sky ? sky->seaLevel : 0.f, 1 / float(low * (sky ? sky->hazeHeight : 1200.f)), n.clouds.cover > 0 ? n.clouds.base + 200 : 1e6f, 0};
     return f;
@@ -92,7 +90,7 @@ inline WeatherAirFrame weatherAir(const render::Weather& w, const render::Weathe
 [[nodiscard]] inline bool weatherInAir(const WeatherAirFrame& f) {
     return f.layer.x + f.layer.w + f.fall.x + f.fall.y + f.dust.w > 0;
 }
-// How strongly fog and haze, rain, snow and dust send light onward. WEATHER_FORWARD.
+// Forward scattering anisotropy of fog and haze, rain, snow and dust. WEATHER_FORWARD.
 inline constexpr glm::dvec4 weatherForward{.8, .75, .5, .7};
 // The extinction at a place, `away` metres from the eye, and the optical depth of fog with haze, of rain, of snow and of
 // dust between two distances along a line that starts at height y and rises by `slope` in each metre. Both are those of
@@ -120,10 +118,10 @@ inline constexpr glm::dvec4 weatherForward{.8, .75, .5, .7};
     return {f.layer.x * layer * run + f.layer.w * low, f.fall.x * wet, f.fall.y * wet, f.dust.w * low};
 }
 
-// The part AIR_WEATHER of the air: airWeather in fog.slang works it out for each pixel.
+// Constants of AIR_WEATHER: airWeather in fog.slang evaluates it for each pixel.
 struct WeatherMediumFrame {
-    glm::vec4 ambient{0};           // Light from everywhere. w: 1 for a parallel view.
-    glm::vec4 eye{0}, forward{0};   // World. forward.w: share of what falls that the picture of the sky holds already.
+    glm::vec4 ambient{0};           // Ambient light. w: 1 in an orthographic view.
+    glm::vec4 eye{0}, forward{0};   // World. forward.w: fraction of the precipitation that the sky image already has.
     glm::vec4 right{0}, up{0};      // Times half the extent, as in FogBasis.
     WeatherAirFrame air;
 };
@@ -132,22 +130,22 @@ inline WeatherMediumFrame weatherMedium(const WeatherAirFrame& air, const render
     const auto view = fogBasis(camera);
     return {{ambient, view.orthographic ? 1.f : 0.f}, {view.eye, 0}, {view.forward, 0}, {view.right, 0}, {view.up, 0}, air};
 }
-// What thick weather makes of the light of the sun at a height: it leaves a share of it in its direction and spreads the
-// rest, which then comes from everywhere. `toward` points at the sun and `light` is what arrives above the weather.
+// Attenuation of sunlight by dense weather at a height: a fraction stays directional and the rest becomes ambient
+// light. `toward` points at the sun and `light` is the illuminance above the weather.
 struct WeatherLight {
-    float beam = 1;      // Share of the sun that still comes from where it stands.
-    glm::vec3 spread{0}; // Radiance from everywhere that takes the place of the rest.
+    float beam = 1;      // Fraction of the sunlight that stays directional.
+    glm::vec3 spread{0}; // Ambient radiance that replaces the rest.
 };
 inline WeatherLight weatherLight(WeatherAirFrame air, double y, glm::vec3 toward, glm::vec3 light) {
-    air.fall.z = -2, air.fall.w = -1; // Here it does not matter who draws the drops.
+    air.fall.z = -2, air.fall.w = -1; // Independent of whether drops are drawn.
     if (!weatherInAir(air) || toward.y <= 0)
         return {};
     const double depth = glm::dot(weatherDepths(air, y, std::max(.02f, toward.y), 0, 2e5), 1. - weatherForward);
     const double beam = std::exp(-depth);
     return {float(beam), light * float((1 - beam) * toward.y / (1 + .75 * depth) * .75 / 3.14159265)};
 }
-// The air without what falls out of the clouds, as far as rays through the clouds of a view show that already, or one
-// would look through the same rain twice. `shown` is how much of the clouds the view draws, 0 to 1.
+// Removes the precipitation of the clouds from the air, as far as the cloud rays of a view already include it.
+// Otherwise it would count twice. `shown`: fraction of the clouds that the view draws, 0 to 1.
 inline void rainOfClouds(WeatherAirFrame& air, const render::OpenSky& sky, glm::dvec2 place, float shown) {
     if (shown <= 0)
         return;
@@ -158,7 +156,7 @@ inline void rainOfClouds(WeatherAirFrame& air, const render::OpenSky& sky, glm::
     air.fall.x = std::max(0.f, air.fall.x - float(render::weather::rainLoss(rate * shown * (1 - sky.clouds.snow))));
     air.fall.y = std::max(0.f, air.fall.y - float(render::weather::snowLoss(rate * shown * sky.clouds.snow)));
 }
-// The share of the sun's light that the clouds of an open sky leave on the land around a place.
+// Fraction of the sunlight that the clouds of an open sky transmit to the ground around a position.
 inline float sunPastClouds(const render::OpenSky& sky, glm::dvec2 place) {
     double share = 1 - sky.clouds.cover;
     for (const auto& storm : sky.clouds.storms)
@@ -166,13 +164,13 @@ inline float sunPastClouds(const render::OpenSky& sky, glm::dvec2 place) {
             share *= glm::smoothstep(.8, 1.2, glm::length(place - glm::dvec2(storm.x, storm.z)) / storm.radius);
     return float(share);
 }
-// The share of the rain of the clouds that the air of a view may hold for them, 0 to 1. The low tier has no rays through the
-// clouds in front of land, so below a closed sky the air shows it there.
+// Fraction of the cloud precipitation that the air of a view may include, 0 to 1. The low tier has no cloud rays in
+// front of terrain, so under an overcast sky the air includes it there.
 inline float rainInAir(const render::OpenSky& sky, const render::Weather& w) {
     return sky.tier == render::SkyTier::low && sky.clouds.rain > 0 ? std::min(1.f, w.precipitation / sky.clouds.rain) : 0;
 }
-// What an open sky takes from the weather: the haze of its visibility, and the wind that carries its clouds unless the
-// game moves them itself.
+// Applies the weather to an open sky: the haze of its visibility, and the wind that moves its clouds unless the host
+// moves them itself.
 inline void weatherHaze(render::OpenSky& sky, const render::Weather& w) {
     if (w.visibility > 0)
         sky.air.visibility = std::max(skyVisibility, w.visibility);
@@ -190,19 +188,20 @@ inline constexpr double dropPeriod = 60; // Seconds. DROP_PERIOD.
 inline constexpr unsigned behindAcross = 16, behindDown = 9;
 struct DropLevel {
     float box;         // Metres. Divides weather::windTile, so that the drift can wrap.
-    unsigned count;    // At most.
-    glm::vec4 fades;   // Metres at which its drops come and go. Neighbours add up to one.
+    unsigned count;    // Maximum.
+    glm::vec4 fades;   // Metres at which its drops fade in and out. Adjacent levels sum to one.
 };
 inline constexpr std::array<DropLevel, dropLevels> dropBoxes{{{3, 4000, {.35f, .6f, 1.4f, 1.9f}},
                                                               {8, 10000, {1.4f, 1.9f, 3.8f, 5}}}};
-// Beyond them the picture draws what falls in shells around the camera, each for all between two of these distances.
-// From the last one on the air holds it. VEIL_EDGE.
+// Beyond these levels precipitation is drawn in shells around the camera, each for the range between two of these
+// distances. Beyond the last one the medium represents it. VEIL_EDGE.
 inline constexpr std::array veilEdges{4.4f, 9.5f, 21.f, 50.f};
-inline constexpr std::array veilContrast{1.f, .85f, .55f}; // Streaks give way to an even veil.
+inline constexpr std::array veilContrast{1.f, .85f, .55f}; // Streaks fade into a uniform veil.
 inline constexpr unsigned veilShells = unsigned(veilEdges.size()) - 1;
-inline constexpr unsigned veilAcross = 64, veilDown = 36; // Cells of their light.
-inline constexpr double veilRows = 4096;                  // After which they count from zero again.
-// What the shells of a view remember: rows that went by, a direction across the fall and the last speed of the camera.
+inline constexpr unsigned veilAcross = 64, veilDown = 36; // Lighting cells of the shells.
+inline constexpr double veilRows = 4096;                  // Period of the row counter.
+// Persistent state of the shells of a view: rows passed, a direction across the fall and the last velocity of the
+// camera.
 struct VeilTrack {
     double rows = 0;
     glm::vec3 side{0}, moves{0};
@@ -219,35 +218,36 @@ inline constexpr unsigned dropCapacity = [] {
 inline constexpr std::uint64_t dropBytes = 48; // Of one Drop in the shader.
 
 struct DropFrame {
-    glm::vec4 eye;                 // w: metres that a pixel covers at a distance of one metre.
-    glm::vec4 right, up, forward;  // Unit axes. w: tangent of half the view across and up, seconds of the shutter.
-    glm::vec4 pastEye;             // w: share of the last frame's time that the shutter is open.
+    glm::vec4 eye;                 // w: pixel width in metres at a distance of one metre.
+    glm::vec4 right, up, forward;  // Unit axes. w: tangent of half the field of view across and up, shutter time in seconds.
+    glm::vec4 pastEye;             // w: fraction of the last frame time that the shutter is open.
     glm::vec4 pastRight, pastUp, pastForward;
-    glm::vec4 screen;              // Pixels, and one over them.
+    glm::vec4 screen;              // Pixels and their inverses.
     glm::vec4 air;                 // Drift of the air, wrapped at windTile, and the wind.
     glm::vec4 clock;               // Seconds, wrapped at dropPeriod, gustiness, brightness, seconds between frames.
-    glm::vec4 rain;                // Extinction, share of the drops, one over the slope of their sizes in metres, 0.
-    glm::vec4 snow;                // Extinction, share of the flakes, metres across, metres a second.
-    glm::vec4 splash;              // Splashes, the first one, metres of their square, 1 with a map of shelter.
-    std::array<glm::vec4, 2 * dropLevels> levels; // Metres of the box, drops in it, the first one, 0. Then its fades.
-    glm::vec4 axis;                // Unit way of what falls as the camera sees it, both moving. w: rows of the shells that went by.
-    glm::vec4 side;                // Unit axis across it. w: columns around.
-    glm::vec4 shells;              // Metres of a row, half the way while the shutter is open, one over eye.w, 0.
+    glm::vec4 rain;                // Extinction, fraction of the drops, inverse slope of their size distribution in metres, 0.
+    glm::vec4 snow;                // Extinction, fraction of the flakes, diameter in metres, fall speed in metres a second.
+    glm::vec4 splash;              // Splashes, the first one, side of their square in metres, 1 with a shelter map.
+    std::array<glm::vec4, 2 * dropLevels> levels; // Side of the box in metres, drops in it, the first one, 0. Then its fades.
+    glm::vec4 axis;                // Unit direction of the fall relative to the camera. w: rows of the shells passed.
+    glm::vec4 side;                // Unit axis across it. w: number of columns.
+    glm::vec4 shells;              // Row height in metres, half the motion along `axis` while the shutter is open, one over eye.w, 0.
     std::array<glm::vec4, 2 * veilShells> cells; // For each shell: columns, the first one, their width in metres, radius in metres.
-                                   // Then extinction times its depth, share of cells with a drop, 1 for few large flakes, contrast.
-    std::array<glm::vec4, 4> around; // Light from all around as a mean and one slope for each axis.
-    glm::vec4 ambient;             // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
+                                   // Then extinction times its depth, fraction of cells with a drop, 1 for few large
+                                   // flakes, contrast.
+    std::array<glm::vec4, 4> around; // Ambient light as a mean and a slope for each axis.
+    glm::vec4 ambient;             // Uniform ambient light, exposed. w: scale that exposes `around`.
 };
 static_assert(sizeof(DropFrame) == 512);
 
 struct DropPlan {
     DropFrame frame{};
-    unsigned count = 0; // To work out and to draw, 0 for a dry view.
-    unsigned drops = 0; // Without the rest of their groups.
+    unsigned count = 0; // To simulate and to draw, 0 for a dry view.
+    unsigned drops = 0; // Without the padding of their groups.
     VeilTrack veil;     // For the next frame of the view.
 };
-// `last` is the camera of the last frame and `step` its seconds to this one, or null and 0 after a cut. `veil` is what the
-// last plan of the view left, or null.
+// `last` is the camera of the last frame and `step` the seconds since then, or null and 0 after a cut. `veil` is the
+// state from the last plan of the view, or null.
 inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers& n, const WeatherLook& look, const render::Perspective& camera,
                          const render::Perspective* last, double step, glm::uvec2 pixels, const VeilTrack* veil = nullptr) {
     DropPlan plan;
@@ -274,7 +274,8 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     const auto flake = render::weather::flake(w.temperature);
     f.rain = {n.rain, 1 - n.snowFraction, float(1e-3 / slope), 0};
     f.snow = {n.snow, n.snowFraction, flake.diameter, flake.fall};
-    // As many as there really are in the box, up to what can be drawn. Then each stands for several.
+    // The physical number of drops in the box, up to the capacity. Above it each drawn drop
+    // represents several.
     const double real = render::weather::rainDrops(rain, .0006) + n.snow / (.7854 * flake.diameter * flake.diameter);
     for (unsigned i = 0; i < dropLevels; ++i) {
         const auto& level = dropBoxes[i];
@@ -285,7 +286,8 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
         plan.count += dropGroups(count);
         plan.drops += count;
     }
-    // The shells. Turned with the mean wind alone, so that a moment looks alike whether it was played or sought.
+    // The shells. Rotated by the mean wind alone, so that the same time gives the same image with and without
+    // playback before it.
     const auto columns = 768u << std::clamp(int(std::lround(std::log2(2 * 3.14159265 / (5.5 * f.eye.w) / 768))), 0, 2);
     plan.veil.moves = moved ? (now.eye - was.eye) / float(step) : last && veil ? veil->moves : glm::vec3(0);
     const glm::vec3 way = glm::vec3(w.wind.x, -n.fallSpeed, w.wind.y) - plan.veil.moves;
@@ -316,19 +318,19 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
 }
 
 // ---------------------------------------------------------------------------
-// Shelter: a map of heights that looks along the way of what falls. weather-shelter.slang.
+// Shelter: a height map projected along the direction of the fall. weather-shelter.slang.
 
 inline constexpr unsigned shelterAcross = 768;
 inline constexpr float shelterWidth = 96, shelterStep = 8, shelterAbove = 400, shelterBelow = 112;
-inline constexpr unsigned shelterSquare = 8; // Texels along a square of the coarse map behind it.
-// Behind the heights, their squares and their mask lies the shade of a flash of lightning. See FLASH_SHADE in
+inline constexpr unsigned shelterSquare = 8; // Texels along a square of the coarse map that follows.
+// The shade of a lightning flash follows the heights, their squares and their mask. See FLASH_SHADE in
 // weather-shelter.slang.
 inline constexpr std::uint64_t shadeAt = 64 + 3ull * shelterAcross * shelterAcross + 4ull * (shelterAcross / shelterSquare) * (shelterAcross / shelterSquare);
 inline constexpr unsigned shadeAcross = 192;
 inline constexpr std::uint64_t shadeBytes = 8ull * (6 + shadeAcross * shadeAcross), shelterBytes = shadeAt + shadeBytes;
 
-// How far what falls moves sideways for each metre of fall. Streets and walls slow the wind, and drops of all speeds
-// fall, so a map leans less than the streaks of a storm do.
+// Horizontal displacement of precipitation per metre of fall. Less than the lean of the streaks: wind is weaker
+// between buildings, and the fall speed varies with drop size.
 inline glm::vec2 fallLean(const render::Weather& w, const render::WeatherNumbers& n) {
     const float speed = glm::length(w.wind);
     if (speed <= 0)
@@ -341,7 +343,7 @@ struct ShelterView {
     float level = 0; // World y. The map covers from shelterBelow under it to shelterAbove over it.
     bool operator==(const ShelterView&) const = default;
 };
-// The map stays where it is until the eye or the wind has moved on by a step.
+// The map keeps its position until the eye or the wind has changed by a step.
 inline ShelterView shelterView(const ShelterView* last, glm::vec3 eye, glm::vec2 lean) {
     const float texel = shelterWidth / float(shelterAcross);
     ShelterView next{glm::round(glm::vec2(eye.x, eye.z) / shelterStep) * shelterStep, glm::round(lean / .04f) * .04f, std::round(eye.y / 16) * 16};
@@ -351,7 +353,7 @@ inline ShelterView shelterView(const ShelterView* last, glm::vec3 eye, glm::vec2
         return *last;
     return next;
 }
-// Into the picture of the map: x and z across it, and 1 at the top down to 0, as the shadow pages keep their depth.
+// Projection of the map: x and z across it, and depth from 1 at the top down to 0, as in the shadow pages.
 inline glm::mat4 shelterMatrix(const ShelterView& v) {
     const float s = 2 / shelterWidth, range = shelterAbove + shelterBelow;
     glm::mat4 m(0);
@@ -373,31 +375,33 @@ inline std::array<std::uint32_t, 16> shelterHeader(const ShelterView& v) {
             shelterAcross, bits(v.level - shelterBelow), bits(shelterAbove + shelterBelow)};
 }
 
-// The shade that a map of heights holds, so a flash works it out with its first frame and not with each.
+// Identifies the shade stored for a height map, so that a flash computes it in its first frame only.
 struct ShadeHeld {
     std::array<std::uint32_t, 12> header{};
     unsigned generation = 0; // Of the heights.
     bool operator==(const ShadeHeld&) const = default;
 };
-// Header of the shade of a flash whose channel goes from `base` to `foot`, around the eye. It is the same within a metre.
+// Header of the shade of a flash whose channel goes from `base` to `foot`, around the eye. Constant within a metre.
 inline std::array<std::uint32_t, 12> shadeHead(const ShelterView& v, glm::vec3 eye, glm::vec3 base, glm::vec3 foot) {
     eye = glm::round(eye);
     const auto bits = [](float x) { return std::bit_cast<std::uint32_t>(x); };
     const glm::vec2 to = .5f * glm::vec2(base.x + foot.x, base.z + foot.z) - glm::vec2(eye.x, eye.z);
     const float away = std::max(60.f, glm::length(to));
     const glm::vec2 way = glm::length(to) > 1 ? glm::normalize(to) : glm::vec2(1, 0);
-    // How steep a line from the ground here to its two ends is, and to a quarter of the way up.
+    // Slopes of the lines from the ground here to both ends of the channel, and to a quarter of its
+    // height.
     const float top = std::clamp((base.y - eye.y) / away, .02f, 8.f), low = std::clamp((foot.y - eye.y + 1.7f) / away, 0.f, .5f * top);
     return {bits(way.x), bits(way.y), bits(v.middle.x), bits(v.middle.y), bits(v.level - shelterBelow), bits(shelterAbove + shelterBelow),
             bits(eye.y), 0, bits(top), bits(glm::mix(low, top, .25f)), bits(low), 0};
 }
 
 // ---------------------------------------------------------------------------
-// The ground. AIR_GROUND is a header and the tile of random heights. weather-ground.slang.
+// The ground. AIR_GROUND is a header and a tile of random heights. weather-ground.slang.
 
 inline constexpr unsigned groundAcross = 128; // Texels of .2 m.
 inline constexpr std::uint64_t groundBytes = 64 + 4ull * groundAcross * groundAcross;
-// Four layers of random heights in 8 bits each, smooth over 1, 4, 8 and 2 texels. All repeat with the tile.
+// Four layers of random heights in 8 bits each, smoothed over 1, 4, 8 and 2 texels. All repeat with the
+// tile.
 inline const std::vector<std::uint32_t>& groundTile() {
     static const auto tile = [] {
         std::vector<std::uint32_t> texels(groundAcross * groundAcross);

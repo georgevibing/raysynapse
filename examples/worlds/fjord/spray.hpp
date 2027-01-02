@@ -178,7 +178,7 @@ inline Spray spray(Skin &&skin) {
       add(torn ? Clump::rag : Clump::drops, from, v, birth + .12f * r[7], std::max(v.y, .6f) / 4.9f + .32f, wide * size, r[8], light + int(r[9] * 2));
     }
   };
-  // Which of the eight patterns of holes each sheet tears into, chosen by eye.
+  // The hole pattern of each sheet, one of eight.
   static constexpr std::array pattern{3, 6, 7, 0, 2, 5, 1, 4, 0, 7, 2, 6, 3};
   unsigned sheets = 0;
   // A sheet of water that leaves a line. Every point of it was thrown up at its own moment a, so the mesh follows the fall
@@ -325,7 +325,7 @@ inline Spray spray(Skin &&skin) {
     const vec3 way = crown(k, side, r[2], r[3], r[4]) * (1 - .45f * late);
     add(Clump::drops, edge(k, side), way, Leap::slap - .06f + .6f * late, std::max(way.y, .5f) / 4.7f + .3f, in(r[5], .3f, 1.3f), r[6]);
   }
-  for (unsigned i = 0; i < 130; ++i) { // Fine mist sinks behind it like a curtain that grows thin towards both ends.
+  for (unsigned i = 0; i < 130; ++i) { // Fine mist sinks behind it and thins out towards both ends.
     const auto r = dice(12, i);
     const float x = 2 * r[0] - 1, k = .52f + (x < 0 ? -.85f : .85f) * (1 - std::sqrt(1 - std::abs(x))), side = i % 4 ? 1.f : -1.f;
     const vec3 way = crown(k, side, r[1], r[2], r[3]);

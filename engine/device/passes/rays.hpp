@@ -46,22 +46,23 @@ inline constexpr std::uint64_t triangleBudget = 500'000;
     return !used || (used < triangleBudget && triangles <= triangleBudget - used);
 }
 
-// The memory of the card, as far as an adapter knows it. Trees leave half of it to the game.
+// GPU memory, as far as a backend knows it. Acceleration structures may use up to half of it.
 struct Card {
-    std::optional<std::uint64_t> free; // Bytes that the driver says are free now.
-    std::uint64_t all = 0;             // Where it does not tell: those of the whole card, or none when that is unknown too,
-    std::uint64_t held = 0;            // and what rays have of them already.
+    std::optional<std::uint64_t> free; // Bytes that the driver reports as free.
+    std::uint64_t all = 0;             // If the driver does not report it: total bytes of the GPU, or zero if unknown,
+    std::uint64_t held = 0;            // and the bytes that acceleration structures already use.
+    std::uint64_t spare = UINT64_MAX;  // The part of `free` that is left for optional parts. See detail::GpuMemory.
 
     [[nodiscard]] constexpr bool room(std::uint64_t bytes) const {
         if (free)
-            return bytes <= *free / 2;
+            return bytes <= std::min(*free / 2, spare);
         return !all || (held <= all / 2 && bytes <= all / 2 - held);
     }
 };
-// What the trees that a view misses will take, before anybody asks the card for it. They have `missing` triangles, and
-// memory for `whole` of them. A finished triangle takes about 64 bytes. A new one takes 160 more, for its build and until a
-// card has packed it. This shrinks faster than half of what is free as trees arrive, so a scene that fits at first fits to
-// the end.
+// Estimated bytes for the acceleration structures that a view still needs, before any allocation. `missing` triangles are
+// not built yet, out of `whole`. A compacted structure takes about 64 bytes per triangle. Building takes another 160 until
+// compaction. While structures are built, this estimate shrinks as fast as Card::spare and faster than half of the free
+// memory, so a scene that fits at first fits until the end.
 [[nodiscard]] constexpr std::uint64_t coming(std::uint64_t missing, std::uint64_t whole) {
     return 64 * whole + 160 * std::min(missing, triangleBudget);
 }
@@ -161,31 +162,31 @@ inline bool transform(float (&target)[3][4], const glm::mat4& world, bool dirty 
     return dirty;
 }
 
-// A transform that flattens a draw has no inverse. A ray cannot enter the space of its triangles.
+// A singular transform has no inverse, so a ray cannot be moved into object space.
 [[nodiscard]] inline bool traceable(float determinant) { return std::isfinite(determinant) && determinant != 0; }
 
-// Who throws the ray shadow of a visible caster. Light goes through a draw that nobody holds. The shadow maps keep
-// one that has another shape on screen than in Scene::indices, or that no ray can enter.
+// Which technique draws the shadow of a visible caster. With `none` light passes through the draw. Shadow maps keep a draw
+// whose shape on screen differs from Scene::indices, and one that is not traceable().
 enum class Holder : std::uint8_t { none, maps, rays };
 struct Caster {
     Holder holder = Holder::none;
-    bool cut = false;      // Every hit needs the alpha test of its material.
-    bool mirrored = false; // Its transform turns the order of the corners around.
+    bool cut = false;      // Hits need the alpha test of the material.
+    bool mirrored = false; // The transform reverses the triangle winding.
 };
 struct CasterFacts {
     bool lobes = false;    // The view draws Quality::lobes.
-    bool solid = false;    // The host program of the draw neither cuts holes nor moves vertices.
-    bool streamed = false; // The finest clusters of its mesh come in during play.
+    bool solid = false;    // The host program of the draw neither discards nor moves vertices.
+    bool streamed = false; // The finest clusters of its mesh are streamed.
 };
 [[nodiscard]] inline Caster caster(const render::Material& material, const render::Instance& instance, CasterFacts facts) {
     const bool host = material.shader >= 0;
-    // As lobeShadowCut in mesh.slang.
+    // Same rule as lobeShadowCut in mesh.slang.
     if (!host && facts.lobes && render::lobes::shadowStrength(material.lobes.transmission, instance.surface.y) == 0)
         return {};
     const bool cut = material.cutoff > 0 && instance.surface.w > 0;
-    if (!host && cut && instance.surface.w > instance.base.a) // No texel can pass the test.
+    if (!host && cut && instance.surface.w > instance.base.a) // No texel can pass the alpha test.
         return {};
-    // Only the shader itself knows where it moves a corner or cuts a hole.
+    // Only the host shader knows where it moves a vertex or discards.
     if ((host && (instance.surface.w > 0 || !facts.solid)) || facts.streamed)
         return {.holder = Holder::maps};
     const float determinant = glm::determinant(glm::mat3(instance.world));
@@ -203,31 +204,31 @@ template<class Record>
            (!current.empty() && std::memcmp(current.data(), previous.data(), current.size() * sizeof(Record)) != 0);
 }
 
-inline constexpr std::string_view noDevice = "This graphics card cannot trace rays";
-inline constexpr std::string_view noBrowser = "A browser cannot trace rays yet";
+inline constexpr std::string_view noDevice = "This GPU does not support ray tracing";
+inline constexpr std::string_view noBrowser = "Browsers do not support ray tracing";
 inline constexpr std::string_view noPages = "Rays need shadow pages. Set Quality::sunCascades or Quality::shadowPages";
 inline constexpr std::string_view noProgram = "Rays need the centre filter. Turn off Quality::directionalRefinement";
 inline constexpr std::string_view noLight = "This view has no shadow that rays could draw";
-inline constexpr const char* noMemory = "The graphics card has too little free memory for rays";
+inline constexpr const char* noMemory = "The GPU has too little free memory for ray tracing";
 inline constexpr std::string_view noBinding = "The picture is too large for the buffers that rays may bind";
 inline constexpr std::string_view noCaster = "No object in this scene casts a shadow that rays can draw";
-inline constexpr std::string_view building = "The trees of the scene are being built";
+inline constexpr std::string_view building = "The ray tracing structures of the scene are still being built";
 
-// What a view needs before rays draw its shadows. An adapter that stops early leaves the rest as it is.
+// Requirements for ray-traced shadows in a view. A backend that stops early leaves the rest at their defaults.
 struct Needs {
-    bool device = true;  // The card, its driver and this build have ray queries.
+    bool device = true;  // The device, its driver and this build support ray queries.
     bool pages = true;   // The pipeline has shadow pages.
-    bool program = true; // Its camera programs read what the rays wrote.
+    bool program = true; // Its camera programs read the ray-traced shadow mask.
     bool light = true;   // detail::raysShown found a light.
-    bool memory = true;  // Nothing was refused, or the pause after that is over.
+    bool memory = true;  // No allocation was refused, or the waiting time after it is over.
     bool binding = true; // layout() found room.
-    bool caster = true;  // An object is there for rays to hit.
-    bool built = true;   // So are the trees of all of them.
-    std::string_view limit{}; // What a device lacks for the only casters, in its own words. Vulkan has such limits.
+    bool caster = true;  // At least one object can be hit.
+    bool built = true;   // The acceleration structures of all casters are built.
+    std::string_view limit{}; // The device limit that excludes the only casters, as a message. Only Vulkan has such limits.
 };
 
-// Why rays do not draw. The first that applies counts, in the same order on every API: what no frame changes, then what
-// the view asks for, then what passes with time.
+// The reason why rays do not draw. The first match counts, in the same order on every API: permanent conditions, then the
+// settings of the view, then temporary conditions.
 [[nodiscard]] constexpr std::string_view obstacle(const Needs& view) {
     return !view.device    ? noDevice
            : !view.pages   ? noPages

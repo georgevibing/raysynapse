@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 
-// The order of the optional programs of a browser, without one. Each job here only leaves its letter.
+// The order of optional programs in a browser, tested without one. Each job appends its letter.
 namespace {
 using engine::webgpu::ProgramQueue;
 
@@ -20,7 +20,7 @@ struct Bench {
     void add(char name, bool high = false) {
         queue.add([this, name] { ran += name; }, high);
     }
-    // `early` gives its place back before it throws, as a program does that waits for another one.
+    // `early` releases its slot before it throws, like a program that waits for another one.
     void refuse(char name, bool early = false) {
         queue.add([this, name, early] {
             ran += name;
@@ -65,7 +65,7 @@ void failure() {
         bench.queue.done();
         require(bench.ran == "abcd", "The queue forgot a job");
     }
-    // Those behind it have nobody else to start them.
+    // No other job starts the ones behind it.
     Bench bench;
     bench.queue.pause();
     bench.refuse('a'), bench.refuse('b'), bench.add('c'), bench.add('d'), bench.add('e');

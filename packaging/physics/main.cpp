@@ -12,6 +12,6 @@ int main() {
     Character hero(world, {.at = {3, 0, 0}});
     for (int i = 0; i < 180; ++i)
         world.update(1.f / 60);
-    std::printf("The crate lies at %.2f metres\n", double(world.where(crate).at.y));
+    std::printf("The crate rests at a height of %.2f metres\n", double(world.where(crate).at.y));
     return std::abs(world.where(crate).at.y - .5f) < .03f && hero.grounded() ? 0 : 1;
 }

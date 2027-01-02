@@ -138,7 +138,7 @@ for (const auto& clap : render::thunder(storm, camera.eye, sky.time - step, sky.
     playThunder(clap.position, clap.loudness, clap.rumble); // Your own sounds.
 ```
 
-**Flashes can harm people who are sensitive to light.** Each rises and falls once, at most 30 a minute from all storms, a second or more apart. Give players a switch that sets `flashes` to 0.
+**Flashes can harm people who are sensitive to light.** At a steady rate each rises and falls once, a second or more apart. Change the rate slowly. Give players a switch that sets `flashes` to 0.
 
 ### Shape the lightning
 

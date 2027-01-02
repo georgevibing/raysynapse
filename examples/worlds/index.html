@@ -33,7 +33,7 @@ try {
   const smoke = Number(query.get('smoke') ?? 0), paused = query.has('pause');
   status.state = 'playing';
   if (!smoke) window.addEventListener('resize', () => Object.assign(canvas, size()));
-  // Draw the last frames before the asked moment, so what gathers over frames is there.
+  // Draw the frames before the requested time as well, for effects that accumulate over frames.
   if (paused) for (let i = 48; i--;) {
     scene.draw((t - i / 60 + 18) % 18, pose);
     await new Promise(requestAnimationFrame);

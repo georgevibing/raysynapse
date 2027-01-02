@@ -22,11 +22,11 @@ Devices::Devices() : zero(seconds()) {
     connect({.kind = DeviceKind::keyboard, .name = "Keyboard"});
     connect({.kind = DeviceKind::mouse, .name = "Mouse"});
     connect({.kind = DeviceKind::touch, .name = "Touch"});
-    incoming.clear(); // Not news.
+    incoming.clear(); // The built-in devices do not report a connection.
 }
 Devices::Devices(const Window& window) : Devices() {
     if (window.window || !window.canvas.empty()) {
-        virtualTime = false; // What happens before the first poll has its real time too.
+        virtualTime = false; // Events before the first poll use the real time.
         backend = detail::openBackend(*this, window);
     }
 }
@@ -57,14 +57,14 @@ void Devices::write(bool on) {
 void Devices::move() {
     ++polls;
     written = std::exchange(arriving, {});
-    // Devices report on their own threads, so their events can arrive a little out of order.
+    // Device threads can deliver events slightly out of order.
     std::ranges::stable_sort(incoming, {}, &Event::time);
     const auto later = std::ranges::upper_bound(incoming, time, {}, &Event::time);
     current.assign(incoming.begin(), later);
     incoming.erase(incoming.begin(), later);
     if (tape || played)
         exchangeTape();
-    // The strongest of what shakes now. A motor is told when that changes and again before it would stop.
+    // The active effects are combined by maximum. The motors are updated on a change and before their timeout of 0.5 s.
     for (auto& motor : motors) {
         std::erase_if(motor.effects, [&](const auto& effect) { return effect.second <= time; });
         Rumble sum{.seconds = .5f};
@@ -91,8 +91,9 @@ void Devices::rumble(Device device, Rumble effect) {
     auto motor = std::ranges::find(motors, device, &Motor::device);
     if (motor == motors.end())
         motors.emplace_back().device = device, motor = motors.end() - 1;
-    if (motor->effects.size() < 32)
-        motor->effects.emplace_back(effect, time + std::min(effect.seconds, 60.f));
+    motor->effects.emplace_back(effect, time + double(effect.seconds));
+    if (motor->effects.size() > 32) // Limits the work per frame. The weakest effect has the least influence on the maximum.
+        motor->effects.erase(std::ranges::min_element(motor->effects, {}, [](const auto& one) { return one.first.low + one.first.high + one.first.leftTrigger + one.first.rightTrigger; }));
 }
 void Devices::stopRumble() {
     for (auto& motor : motors)
@@ -147,7 +148,7 @@ void Devices::focusLost() {
 // ---- State ----
 
 namespace {
-// How often something that is held repeats in this time, after the first press.
+// Number of repeats after a press that was held for `held` seconds.
 double repeats(double held, const Settings& settings) {
     return held < settings.repeatDelay ? 0. : 1 + std::floor((held - settings.repeatDelay) / std::max(settings.repeatEvery, .01f));
 }
@@ -155,12 +156,12 @@ double repeats(double held, const Settings& settings) {
 
 const State::Now* State::find(Id action, Type type, const char* question) const {
     if (action.value >= table->byId.size() || table->byId[action.value] == detail::Table::none) {
-        table->report(action, std::string(question) + "() was asked about action " + std::to_string(action.value) + ", which is not in the list");
+        table->report(action, std::string(question) + "() cannot read action " + std::to_string(action.value) + ", which is not in the list of actions");
         return nullptr;
     }
     const auto index = table->byId[action.value];
     if (const auto& known = table->actions[index]; known.type != type) {
-        table->report(action, std::string(question) + "() was asked about \"" + known.name + "\", which is " +
+        table->report(action, std::string(question) + "() cannot read \"" + known.name + "\", which is " +
                                   std::string(detail::typeNames[std::size_t(known.type)]));
         return nullptr;
     }
@@ -187,7 +188,7 @@ void State::begin(Now& a, bool toggle, double at) {
     if (toggle && a.down)
         return end(a, at);
     if (!toggle && a.holding++)
-        return; // Another control holds it already.
+        return; // Already held by another control.
     const auto& settings = table->settings;
     const bool quick = at - a.releasedAt <= settings.doubleTap && a.releasedAt - a.pressedAt <= settings.tap;
     a.streak = quick ? std::uint16_t(a.streak + 1) : std::uint16_t(1);
@@ -206,7 +207,7 @@ void State::end(Now& a, double at) {
     ++a.releases;
     a.taps += a.finished <= table->settings.tap;
 }
-// It ends without the player. Between two updates it waits for the next one, or nobody would hear of it.
+// Ends an action without a release by the user. Between two updates the cancellation is kept for the next one.
 void State::drop(Now& a) {
     (updating ? a.cancelled : a.dropped) |= a.down;
     a.down = false;
@@ -215,9 +216,9 @@ void State::drop(Now& a) {
 }
 void State::press(Device device, Control control, double at) {
     if (std::ranges::any_of(held, [&](const Held& h) { return h.device == device && h.control == control; }))
-        return; // A repeat.
+        return; // Repeated press.
     Held entry{device, control, at, false, {}};
-    // The highest set that uses this control gets it, and in that set the binding with the most held keys.
+    // The highest set that uses the control receives it. Within the set the binding with the most modifiers wins.
     for (auto i = sets->on.size(); i--;) {
         const auto [set, only] = sets->on[i];
         bool uses = false;
@@ -265,7 +266,7 @@ void State::release(Device device, Control control, double at) {
         letGo(claim);
     if (holds(control))
         return;
-    // A chord ends with the first of its keys. The others start nothing until they are pressed again.
+    // Releasing one key ends the chord. The other keys do not trigger actions until they are pressed again.
     for (auto& h : held)
         std::erase_if(h.claims, [&](Claim claim) {
             const auto& with = table->actions[claim.action].bindings[claim.binding].with;
@@ -292,7 +293,7 @@ template <class Gone> void State::end(const Gone& gone) {
     std::erase_if(held, [&](const Held& h) { return gone(h.device); });
     std::erase_if(analogs, [&](const Analog& a) { return gone(a.device); });
 }
-// The sticks changed places. Both start again from the middle.
+// The sticks were swapped. Both start from the centre.
 void State::forgetSticks() {
     std::vector<std::pair<Device, Control>> down;
     for (const auto& h : held)
@@ -335,7 +336,7 @@ void State::process(const Event& event) {
     if (event.type != Event::Type::control)
         return;
     const auto& settings = table->settings;
-    const double at = std::min(event.time, time); // On the clock of this state.
+    const double at = std::min(event.time, time); // Not later than the time of this state.
     auto control = event.control;
     if (settings.swapSticks && shape(control) == Shape::stick && control.kind == Kind::pad)
         control = control == Control(Pad::leftStick) ? Pad::rightStick : Pad::leftStick;
@@ -353,13 +354,13 @@ void State::process(const Event& event) {
             slot->value += event.value;
         if (control != Control(Mouse::wheel))
             return;
-        // Fine wheels send parts of a notch. Whole ones press the four buttons of the wheel.
+        // High-resolution wheels report fractions of a notch. The wheel buttons are pressed for whole notches.
         auto turned = std::ranges::find_if(analogs, [&](const Analog& a) { return a.device == event.device && a.control == control; });
         if (turned == analogs.end())
             turned = analogs.insert(analogs.end(), {event.device, control, glm::vec2(0)});
         const auto notches = [&](float& rest, float by, Mouse plus, Mouse minus) {
             if (rest * by < 0)
-                rest = 0; // It turned back.
+                rest = 0; // The direction changed.
             rest += std::clamp(by, -32.f, 32.f);
             for (; std::abs(rest) > .999f; rest -= rest > 0 ? 1.f : -1.f) {
                 press(event.device, rest > 0 ? plus : minus, at);
@@ -390,7 +391,7 @@ void State::process(const Event& event) {
         }
     }
 }
-// What a control gives now, over all devices of the player.
+// Value of a control, combined over all devices of the player.
 glm::vec2 State::read(Control control, Type type, bool amount) const {
     const auto& settings = table->settings;
     glm::vec2 sum(0);
@@ -421,7 +422,7 @@ glm::vec2 State::read(Control control, Type type, bool amount) const {
     }
     return sum;
 }
-// How far everything that is held or pushed drives an action now, up to 1.
+// Combined value of an action. The magnitude is at most 1.
 glm::vec2 State::strength(std::size_t i) const {
     const auto& action = table->actions[i];
     glm::vec2 value(0);
@@ -444,7 +445,7 @@ glm::vec2 State::strength(std::size_t i) const {
 void State::finish() {
     updating = false;
     const auto& settings = table->settings;
-    const float seconds = float(std::clamp(time - before, 0., .1)); // A long pause must not spin the camera.
+    const float seconds = float(std::clamp(time - before, 0., .1)); // Limits the rotation after a long frame.
     for (std::size_t i = 0; i < actions.size(); ++i) {
         const auto& action = table->actions[i];
         if (action.type == Type::button)
@@ -458,7 +459,7 @@ void State::finish() {
             if (!sets->open[i][b] || binding.form != Binding::Form::single || shape(control) != Shape::amount ||
                 !std::ranges::all_of(binding.with, [&](Control c) { return !c || holds(c); }))
                 continue;
-            // Ctrl and the wheel zooms, so the wheel alone must not scroll with it.
+            // A binding with more modifiers takes precedence, so Ctrl + wheel does not also trigger the plain wheel.
             const bool longer = std::ranges::any_of(table->actions, [&](const Action& other) {
                 return sets->level(other.set) >= sets->level(action.set) && std::ranges::any_of(other.bindings, [&](const Binding& rival) {
                     return rival.parts[0] == control && rival.held() > binding.held() &&
@@ -480,7 +481,7 @@ void State::finish() {
             a.amount *= glm::vec2(settings.invertLookX ? -1 : 1, settings.invertLookY ? -1 : 1);
         }
         if (action.type == Type::stick) {
-            // One step at once, then again and again. The stronger direction wins, and it must weaken to end.
+            // One step on the press, then repeats. The dominant direction wins and is released with hysteresis.
             const auto on = [&](float v, int was) {
                 return pressedAt(v, was > 0, settings.triggers) ? 1 : pressedAt(-v, was < 0, settings.triggers) ? -1 : 0;
             };
@@ -574,11 +575,11 @@ Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& set
     for (std::size_t i = 0; i < list.size(); ++i) {
         const auto& action = list[i];
         if (action.name.empty() || !std::ranges::all_of(action.name, detail::saves) || action.name.front() == ' ' || action.name.back() == ' ')
-            throw std::invalid_argument("The name \"" + action.name + "\" of an action needs letters, digits, spaces or - _ .");
+            throw std::invalid_argument("The name \"" + action.name + "\" of an action can contain only letters, digits, spaces and - _ .");
         if (std::ranges::count(list, action.name, &Action::name) > 1)
             throw std::invalid_argument("Two actions are called \"" + action.name + "\"");
         if (action.id.value >= 4096)
-            throw std::invalid_argument("The action \"" + action.name + "\" has the number " + std::to_string(action.id.value) + ". Stay below 4096");
+            throw std::invalid_argument("The action \"" + action.name + "\" has the number " + std::to_string(action.id.value) + ". It has to be below 4096");
         if (table->byId.size() <= action.id.value)
             table->byId.resize(action.id.value + 1u, detail::Table::none);
         auto& index = table->byId[action.id.value];
@@ -603,16 +604,18 @@ Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& set
         }
 }
 void Actions::update() {
+    if (!mine || std::ranges::contains(*mine, devices.touch()))
+        devices.tapSeconds = table->settings.touchTap, devices.tapPixels = table->settings.touchMove;
     const auto accept = [&](const Event& event) {
         return !event.device || !mine || std::ranges::find(*mine, event.device) != mine->end();
     };
-    // A paused game takes no steps. What happened meanwhile must not start anything when it goes on.
+    // Without steps the game is paused. Events of the pause must not trigger actions in the next step.
     if (stepping && time - steps.time > std::max(.25, 2 * stepLength))
         hand(time);
     start(devices.now());
-    // Without a new poll nothing has happened since, and a press must not count twice.
+    // Without a new poll the events were processed already.
     const bool news = std::exchange(seen, devices.polls) != devices.polls;
-    const bool choosing = waiting.has_value(); // To the end of this frame.
+    const bool choosing = waiting.has_value(); // Applies to all events of this frame.
     for (const auto& event : news ? devices.events() : std::span<const Event>())
         if (accept(event)) {
             notice(event);
@@ -627,7 +630,7 @@ void Actions::update() {
     if (waiting && time >= waiting->until)
         waiting.reset();
     finish();
-    // Prompts follow the player, but not back and forth while both hands are busy.
+    // The prompts switch at most every 0.25 s, so they do not alternate when two devices are used at once.
     if (wanted != used ? time - switched >= .25 : wantedDevice != usedDevice) {
         if (wanted != used)
             switched = time;
@@ -636,12 +639,13 @@ void Actions::update() {
     }
 }
 State& Actions::step(float seconds) {
-    if (!stepping) { // The first one sees what this frame saw.
+    if (!stepping) { // The first step has the state of this frame.
         steps = *this;
         stepping = true;
         return steps;
     }
-    // Its clock follows the real one and never runs ahead of it. After a long pause it catches up at once.
+    // The clock of the steps follows the real time without passing it. It is resynchronized when it lags by more than
+    // 0.25 s.
     const double now = devices.now(), next = steps.time + std::max(seconds, 0.f);
     stepLength = std::max(seconds, 0.f);
     hand(next < now - .25 ? now : std::min(next, now));
@@ -650,15 +654,14 @@ State& Actions::step(float seconds) {
 void Actions::hand(double now) {
     steps.start(now);
     for (const auto& [event, then] : pending) {
-        steps.use(then); // A button that closed a menu belongs to the menu, also when the menu is gone by now.
+        steps.use(then); // The event applies to the sets that were enabled at its time.
         steps.process(event);
     }
     pending.clear();
     steps.use(sets);
     steps.finish();
 }
-// Which device the player uses. Only what is done on purpose counts: a bumped mouse, a stick that drifts and a
-// parked throttle do not change the prompts.
+// Updates the current source. Only deliberate input counts: mouse motion, axes and small deflections are ignored.
 void Actions::notice(const Event& event) {
     if (event.type != Event::Type::control)
         return;
@@ -675,7 +678,7 @@ void Actions::turn(Id set, bool on, bool only) {
     std::erase_if(list, [&](const auto& entry) { return entry.set == set; });
     if (on)
         list.push_back({set, only});
-    use(std::make_shared<const detail::Sets>(table->actions, std::move(list))); // The steps follow with their next one.
+    use(std::make_shared<const detail::Sets>(table->actions, std::move(list))); // The steps use them from their next call.
 }
 void Actions::enable(Id set, bool only) { turn(set, true, only); }
 void Actions::disable(Id set) { turn(set, false, false); }
@@ -703,7 +706,7 @@ void Actions::toggle(Id action, bool on) {
     if (table->actions[index].toggle == on)
         return;
     table->actions[index].toggle = on;
-    // It starts anew, or a key that is down now would count twice or never let go.
+    // Resets the action, because a key that is held now could otherwise count twice or stay pressed.
     for (State* state : {static_cast<State*>(this), &steps}) {
         if (state == &steps && !stepping)
             continue;
@@ -717,7 +720,7 @@ void Actions::own(Device device) {
         mine.emplace();
     if (device && std::ranges::find(*mine, device) == mine->end())
         mine->push_back(device);
-    // Nobody will hear the others let go.
+    // Releases of other devices are no longer received.
     keep(*mine);
     if (stepping)
         steps.keep(*mine);
@@ -747,7 +750,7 @@ void Actions::rumble(Rumble effect) {
 }
 
 namespace {
-// What is printed on the buttons. South, east, west, north, then the bumpers, triggers, sticks and the small ones.
+// Labels by family. Face buttons south, east, west, north, then bumpers, triggers, sticks and the menu buttons.
 constexpr std::string_view letters[][4]{{"Bottom button", "Right button", "Left button", "Top button"},
                                         {"A", "B", "X", "Y"},
                                         {"Cross", "Circle", "Square", "Triangle"},
@@ -802,7 +805,7 @@ Prompt Actions::prompt(Id action, Source source) const {
     out.source = source;
     if (const auto* device = devices.find(usedDevice); device && device->kind == DeviceKind::pad)
         out.family = device->family;
-    else // Before the first press, or while the keyboard is in use: the pad that is there.
+    else // The connected gamepad, before the first press and while the keyboard is in use.
         for (const auto& info : devices.list())
             if (info.kind == DeviceKind::pad) {
                 out.family = info.family;
@@ -840,10 +843,10 @@ std::string Actions::text(const Binding& binding, Family family) const {
         }
         if (const auto* device = devices.find(usedDevice); binding == Binding(Pad::select) && out.family == Family::playstation &&
                                                            device && (device->product == 0x05C4 || device->product == 0x09CC)) {
-            out.text += "Share"; // The button of a DualShock 4. On a DualSense it is Create.
+            out.text += "Share"; // Label of a DualShock 4. On a DualSense it is Create.
             return out.text;
         }
-        std::string together, apart; // "WASD", but "Page Up Page Down".
+        std::string together, apart; // Single letters are joined ("WASD"), longer names are separated by spaces ("Page Up Page Down").
         bool single = true;
         for (unsigned p = 0; p < binding.size(); ++p) {
             const auto part = label(devices, binding.parts[p], out.family);

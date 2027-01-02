@@ -99,6 +99,18 @@ void scatterRoutes() {
                 !sc::fits(2, false, {65, 33}, 4, 2, 0, held) &&
                 sc::fits(2, true, {65, 33}, 4, 2, 0, held) && sc::fits(0, false, {65, 33}, 4, 0, 0, held),
             "Wrong shared scattering budget, resident reuse or window exemption");
+    const auto card = [](std::uint64_t free) { return std::optional(detail::GpuMemory{.budget = 2 * free, .used = free}); };
+    const auto least = (std::uint64_t(bytes) + 2) / 3 * 4; // The smallest free memory whose optional share holds the images.
+    require(sc::fits(2, false, {65, 33}, 4, 2, 0, held, card(least)) &&
+                !sc::fits(2, false, {65, 33}, 4, 2, UINT64_MAX, held, card(least - 1)) &&
+                sc::fits(2, true, {65, 33}, 4, 2, 0, held, card(0)) && sc::fits(0, false, {65, 33}, 4, 0, 0, held, card(0)),
+            "The blur did not follow the free memory of the device");
+    // Images of the same size fit again when they are replaced, and other optional parts reduce the share.
+    auto full = *card(least);
+    full.used = full.budget, full.optional = bytes;
+    require(!sc::fits(2, false, {65, 33}, 4, 2, 0, held, full), "The blur took the memory of other optional parts");
+    full.used = full.budget - least + bytes, full.drop(bytes);
+    require(sc::fits(2, false, {65, 33}, 4, 2, 0, held, full), "A replacement was charged for the images that it replaces");
     reject("Unknown scattering target", [&] { (void)sc::fits(3, false, {65, 33}, 4, 2, bytes, held); });
 }
 

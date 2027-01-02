@@ -55,7 +55,7 @@ void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
                      const D3D12_CLEAR_VALUE* offscreenClear) {
     checkExtent(w, h);
     if (!swap) {
-        // The old picture goes when the new one exists.
+        // Release the old image only after the new one exists.
         auto next = context.create(imageDesc(w, h, format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET), D3D12_RESOURCE_STATE_PRESENT,
                                    D3D12_HEAP_TYPE_DEFAULT, L"Offscreen display", offscreenClear);
         if (images[0])
@@ -69,7 +69,7 @@ void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
                 image.Reset();
             const auto resized = swap->ResizeBuffers(FRAME_COUNT, w, h, format, context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U);
             if (FAILED(resized))
-                (void)attach(context, rtvs); // A chain that refuses keeps its old buffers.
+                (void)attach(context, rtvs); // ResizeBuffers failed and keeps the old buffers.
             check(resized, "Resize swap chain");
         }
         check(attach(context, rtvs), "Get display buffer");
@@ -109,7 +109,7 @@ void Display::encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_
         try {
             resize(context, rtvs, width, height, &hint);
         } catch (...) {
-            format = kept; // Of the images that resize() leaves in use.
+            format = kept; // Format of the images that resize() left in use.
             throw;
         }
     };

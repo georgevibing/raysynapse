@@ -27,9 +27,9 @@ endfunction()
 # can link the same device primitives without shipping these two shaders.
 # Stage the programs of the custom target `shaders` with `target`. Native builds copy them into
 # shaders/ beside the player. A browser build copies them into one engine-owned folder,
-# <build>/<target>-shaders, preloaded as /shaders. That folder is emptied when the target links,
-# so a program the host stops staging, or stages under a new name, is not preloaded. Keep no
-# files of your own there.
+# <build>/<target>-shaders, preloaded as /shaders. That folder is emptied when the target links, so
+# a program the host stops staging, or stages under a new name, is not preloaded. Do not store other
+# files in it.
 if(NOT COMMAND _engine_is_vulkan)
     include("${CMAKE_CURRENT_LIST_DIR}/compile.cmake")
 endif()
@@ -131,7 +131,8 @@ function(_engine_stage_files target)
     endif()
 endfunction()
 
-# Second programs for the cameras staged on this target since the last call, grid and baked ones too. They read rays.
+# Additional ray query variants of the cameras staged on this target since the last call, including grid and baked
+# ones.
 function(_engine_stage_ray_cameras target)
     get_target_property(cameras ${target} ENGINE_RAYS_CAMERAS)
     get_target_property(made ${target} ENGINE_RAYS_MADE)
@@ -445,24 +446,26 @@ function(engine_stage_fog target)
     _engine_stage_in_air(${target} engine-fog-shaders)
 endfunction()
 
-# Live fire and smoke. Pair with Quality::volumes and the photometric programs. See docs/volumes.md.
+# Simulated fire and smoke. Pair with Quality::volumes and the photometric programs. See
+# docs/volumes.md.
 function(engine_stage_volumes target)
     _engine_stage_in_air(${target} engine-volume-shaders)
 endfunction()
 
-# A panorama as the sky behind the scene. Pair with Quality::sky. See docs/sky.md.
+# A panorama drawn behind the scene. Pair with Quality::sky. See docs/sky.md.
 function(engine_stage_sky target)
     engine_stage_shaders(${target} engine-sky-shaders)
 endfunction()
 
-# A sky from sun and air. Pair with Quality::openSky and the photometric programs. See docs/open-sky.md.
+# Procedural atmospheric sky. Pair with Quality::openSky and the photometric programs. See
+# docs/open-sky.md.
 function(engine_stage_open_sky target)
     _engine_stage_air(${target} SKY engine-open-sky-shaders)
 endfunction()
 
-# Rain, snow, wet and snowy ground. Pair with Quality::weather, Quality::outputPass and the photometric programs. See
-# docs/rain-and-snow.md. Like the open sky it builds one more variant of each camera program that the target stages, and of
-# those for fog, fire, smoke and bounced light, before or after it. In the browser one variant serves both.
+# Rain, snow, wet and snow-covered ground. Pair with Quality::weather, Quality::outputPass and the photometric programs.
+# See docs/rain-and-snow.md. Like the open sky it builds one more variant of each camera program that the target stages,
+# and of those for fog, fire, smoke and bounced light, before or after it. In the browser one variant serves both.
 function(engine_stage_weather target)
     _engine_stage_air(${target} WEATHER engine-weather-shaders)
 endfunction()
@@ -476,7 +479,7 @@ function(_engine_stage_air target kind programs)
     set_property(TARGET ${target} PROPERTY ENGINE_STAGED_${kind} TRUE)
     _engine_stage_folder(${target} ${programs})
     _engine_air_later(${target})
-    if(EMSCRIPTEN) # Their C++ stays out of a download that never needs it. See webgpu/parts.hpp.
+    if(EMSCRIPTEN) # Keeps their C++ out of browser builds that do not use it. See webgpu/parts.hpp.
         string(TOLOWER "raysynapse_${kind}" code)
         target_link_options(${target} PRIVATE "SHELL:-Wl,--undefined=${code}")
     endif()
@@ -493,13 +496,13 @@ function(_engine_air_later target)
         cmake_language(EVAL CODE "cmake_language(DEFER CALL _engine_air_last [[${target}]])")
     endif()
 endfunction()
-# A game may stage its light that bounces at the end of its file as well, after this. Waiting once more puts the sky behind it.
+# A host can stage its bounced light in a deferred call as well, after this one. Deferring twice runs the sky after it.
 function(_engine_air_last target)
     cmake_language(EVAL CODE "cmake_language(DEFER CALL _engine_air_programs [[${target}]])")
 endfunction()
-# Runs when the target has staged everything. A game without a sky and without weather gets the plain programs alone.
-# Windows gets variants with a name of their own beside them, and the Pipeline picks. In the browser a variant takes the
-# place of the plain program, so that no player downloads both.
+# Runs when the target has staged everything. A host without an open sky and without weather gets the plain programs
+# alone. Native builds get variants with a name of their own beside them, and the Pipeline selects one. In the browser a
+# variant replaces the plain program, so that only one of them is downloaded.
 function(_engine_air_programs target)
     set(kinds "")
     foreach(kind IN ITEMS SKY WEATHER)
@@ -728,7 +731,7 @@ function(engine_stage_material target)
     if(text MATCHES "(^|[^A-Za-z0-9_])(discard|clip|import|__include|asm|spirv_asm)([^A-Za-z0-9_]|$)")
         set(discards TRUE)
     endif()
-    # A shader that looks behind its surface draws after the solid scene.
+    # A shader that reads the scene behind its surface draws after the opaque scene.
     set(behind FALSE)
     if(text MATCHES "(^|[^A-Za-z0-9_])(behind|behindAlong)[ \t\r\n]*\\(")
         set(behind TRUE)
@@ -744,7 +747,7 @@ function(engine_stage_material target)
                           ${options} ${pages} -DCUT_DEPTH=1)
             list(APPEND options -DEARLY_DEPTH=1)
         endif()
-        # The camera program up to the surface it finds, for Quality::screenReflections.
+        # The camera program up to the surface attributes, for Quality::screenReflections.
         set(record ${options} ${pages} -DSURFACE_ONLY=1)
         if(behind)
             list(APPEND record -DSEES_BEHIND=1)
@@ -752,7 +755,7 @@ function(engine_stage_material target)
         engine_shader(surface "${dir}" ${stem}-surface-ps "${shaders}/transport.slang" psScene fragment ${record})
         list(APPEND cut "${surface}")
     else()
-        # The grouped profile records which shaders cut no holes and can draw depth first.
+        # Marks shaders that never discard and therefore support a depth prepass.
         if(NOT discards)
             set(cut "${dir}/${stem}-solid.txt")
             file(CONFIGURE OUTPUT "${cut}" CONTENT "This surface shader never discards.\n")
@@ -763,7 +766,8 @@ function(engine_stage_material target)
                       ${options} ${pages} -DCUT_DEPTH=1)
         list(APPEND cut "${depth}")
     endif()
-    # What the shader reads of Quality::hostPictures, so that the Pipeline can name a missing one.
+    # Number of Quality::hostPictures that the shader requires, so that the Pipeline can report a
+    # missing one.
     set(pictures 0)
     if(text MATCHES "(^|[^A-Za-z0-9_])hostPicture1([^A-Za-z0-9_]|$)")
         set(pictures 2)
@@ -819,8 +823,8 @@ function(engine_stage_material target)
         list(APPEND files "${scene}" "${center}")
     endif()
     if(arg_LOBES)
-        # Lobes draw with the soft page filter alone. They always carry the occlusion term, as the stock ones do. They
-        # may discard, so they do not test their depth early. The browser has a set for each way to bind the maps.
+        # Lobed programs use the soft page filter only and always include the occlusion term, as the stock ones do.
+        # They may discard, so they have no early depth test. The browser has one set for each way to bind the maps.
         set(lobes ${camera} -DLOBES=1 -DOCCLUSION=1)
         list(REMOVE_ITEM lobes -DEARLY_DEPTH=1)
         set(sets "lobes-")
@@ -882,8 +886,8 @@ function(engine_stage_lobes target)
     engine_stage_shaders(${target} engine-lobe-shaders)
 endfunction()
 
-# The blur of light under skin, wax and marble. Pair with Quality::scatterBlur and engine_stage_lobes, and call
-# it before engine_stage_diffuse_grid or engine_stage_baked_light.
+# Subsurface blur of light, for skin, wax and marble. Pair with Quality::scatterBlur and engine_stage_lobes,
+# and call it before engine_stage_diffuse_grid or engine_stage_baked_light.
 function(engine_stage_scatter target)
     engine_stage_shaders(${target} engine-scatter-shaders)
 endfunction()

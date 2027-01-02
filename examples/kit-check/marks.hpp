@@ -359,8 +359,8 @@ struct Check {
         sharp.cutaways[0].softness = 0;
         attempt("hard hole", "Effects::cutaways", [&] { draw(forward, sharp, {}); });
         auto wide = fx;
-        wide.outlines[0].width = 40;
-        attempt("wide line", "0.5 to 16", [&] { draw(forward, wide, {}); });
+        wide.outlines[0].width = 300;
+        attempt("wide line", "0.5 to 254", [&] { draw(forward, wide, {}); });
         policy.styles.assign(policy.styles.size(), {});
         refusals = out + "]";
     }

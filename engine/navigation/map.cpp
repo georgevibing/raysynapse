@@ -8,6 +8,7 @@
 #include <cstring>
 #include <numbers>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace engine::navigation {
@@ -20,23 +21,28 @@ std::string number(double value) {
 namespace {
 [[noreturn]] void refuse(const std::string& why) { throw std::invalid_argument("Navigation: " + why); }
 bool finite(glm::vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::abs(p.x) < 1e6f && std::abs(p.y) < 1e6f && std::abs(p.z) < 1e6f; }
-// The standard library rounds these differently on every platform.
+// std::cos rounds differently between platforms.
 double cosine(double x) {
     double term = 1, sum = 1;
     for (int i = 1; i < 14; ++i)
         term *= -x * x / ((2 * i - 1) * (2 * i)), sum += term;
     return sum;
 }
-// How much ground of the steepest kind rises over two cells, for each metre of a cell.
+// Rise of the steepest walkable ground over two cells, per metre of a cell.
 double steepness(const Body& b) { return 2 * cosine(std::numbers::pi / 2 - double(b.slope)) / cosine(double(b.slope)); }
-// Every body has the same cells, which fit the one that needs the finest.
+// All bodies share one size of cell, the smallest that any of them needs.
 void measure(Settings& s, const Body& b, float& cell) {
-    if (!(b.radius > 0) || !(b.height > 0) || !(b.step > 0) || b.radius > 100 || b.height > 1000)
-        refuse("The radius, height and step of a Body must be more than 0");
+    const auto positive = [](const char* name, float value, const char* unit) {
+        if (!(value > 0) || !std::isfinite(value))
+            refuse(std::string("Body::") + name + " is " + number(double(value)) + unit + ". It must be more than 0 and finite");
+    };
+    positive("radius", b.radius, " m"), positive("height", b.height, " m"), positive("step", b.step, " m");
+    positive("runUp", b.runUp, " m/s"), positive("walking", b.walking, " m/s");
     if (!(b.crouched >= 0) || b.crouched > b.height)
         refuse("Body::crouched is " + number(double(b.crouched)) + " m. It can be from 0 to the height of " + number(double(b.height)) + " m");
-    if (!(b.jumpAcross >= 0 && b.jumpDown >= 0 && b.jumpUp >= 0) || std::max({b.jumpAcross, b.jumpDown, b.jumpUp}) > 100)
-        refuse("Body::jumpAcross, jumpDown and jumpUp are metres, from 0 to 100");
+    for (const auto& [name, metres] : {std::pair("jumpAcross", b.jumpAcross), std::pair("jumpDown", b.jumpDown), std::pair("jumpUp", b.jumpUp)})
+        if (!(metres >= 0) || !std::isfinite(metres))
+            refuse(std::string("Body::") + name + " is " + number(double(metres)) + " m. It must be 0 or more and finite");
     if (!(b.slope >= 0) || b.slope > 1.48f)
         refuse("Body::slope is " + number(double(b.slope)) + ". It is in radians, from 0 to 1.48, which is 85 degrees");
     float own = b.radius / 3;
@@ -46,25 +52,27 @@ void measure(Settings& s, const Body& b, float& cell) {
     cell = cell > 0 ? std::min(cell, own) : own;
 }
 Recipe recipeOf(const Settings& s, const Body& b) {
-    if (!(s.cell > 0) || !(s.rise > 0))
-        refuse("Settings::cell and Settings::rise must be more than 0, or 0 to choose them");
+    for (const auto& [name, metres] : {std::pair("cell", s.cell), std::pair("rise", s.rise)})
+        if (!(metres > 0) || !std::isfinite(metres))
+            refuse(std::string("Settings::") + name + " is " + number(double(metres)) + " m. It must be more than 0 and finite, or 0 to choose it");
     if (s.tile < 16 || s.tile > 96)
         refuse("Settings::tile is " + std::to_string(s.tile) + ". It can be from 16 to 96 cells");
     if (!(s.smallest >= 0))
         refuse("Settings::smallest must be 0 or more");
     Recipe r;
     r.cell = s.cell, r.rise = s.rise, r.side = s.tile;
-    r.radius = int(std::ceil(double(b.radius) / double(s.cell) - 1e-3));
-    r.height = int(std::ceil(double(b.height) / double(s.rise) - 1e-3));
-    r.step = int(std::floor(double(b.step) / double(s.rise) + 1e-3));
+    const auto count = [](double cells) { return int(std::min(cells, 1e6)); }; // Beyond every limit below, and safe to convert.
+    r.radius = count(std::ceil(double(b.radius) / double(s.cell) - 1e-3));
+    r.height = count(std::ceil(double(b.height) / double(s.rise) - 1e-3));
+    r.step = count(std::floor(double(b.step) / double(s.rise) + 1e-3));
     if (b.crouched > 0)
-        r.low = std::max(int(std::ceil(double(b.crouched) / double(s.rise) - 1e-3)), 1);
+        r.low = std::max(count(std::ceil(double(b.crouched) / double(s.rise) - 1e-3)), 1);
     if (r.low == r.height)
         r.low = 0;
     if (r.radius < 2)
-        refuse("Settings::cell is " + number(double(s.cell)) + " m. Floors run into each other when it is more than half of the radius, " + number(double(b.radius) / 2) + " m");
+        refuse("Settings::cell is " + number(double(s.cell)) + " m. It can be up to half of the radius of the body, " + number(double(b.radius) / 2) + " m, so that separate floors stay apart");
     if (r.radius > 64 || r.height > 1000 || r.step < 1)
-        refuse(r.step < 1 ? "Settings::rise is more than Body::step, so no step could be seen" : "Settings::cell is " + number(double(s.cell)) + " m, too small for the body with a radius of " + number(double(b.radius)) + " m" + (s.others.empty() ? "" : ". Give the largest and the smallest body a map each"));
+        refuse(r.step < 1 ? "Settings::rise is " + number(double(s.rise)) + " m. It can be up to Body::step, " + number(double(b.step)) + " m" : "Settings::cell is " + number(double(s.cell)) + " m and Settings::rise " + number(double(s.rise)) + " m, too small for the body with a radius of " + number(double(b.radius)) + " m and a height of " + number(double(b.height)) + " m, which can be up to 64 cells and 1000 voxels" + (s.others.empty() ? "" : ". Give the largest and the smallest body a map each"));
     if (r.low && r.height + r.step > 255)
         refuse("Settings::rise is " + number(double(s.rise)) + " m. A body of " + number(double(b.height)) + " m that crouches needs " + number((double(b.height) + double(b.step)) / 250) + " m or more");
     const double across = steepness(b) * double(s.cell) + double(s.rise);
@@ -73,20 +81,24 @@ Recipe recipeOf(const Settings& s, const Body& b) {
     r.steep = float(cosine(double(b.slope)));
     r.edge = r.radius + 3;
     if (std::max({b.jumpAcross, b.jumpDown, b.jumpUp}) > 0) {
-        r.across = int(double(b.jumpAcross) / double(s.cell) + 1e-3), r.down = int(double(b.jumpDown) / double(s.rise) + 1e-3), r.up = int(double(b.jumpUp) / double(s.rise) + 1e-3);
-        // From a ledge it gets up to a metre away. The outline may be a cell from the ground at both ends.
-        r.farthest = 2 * r.radius + std::max(r.across, int(std::min(1., double(b.jumpDown) / 2) / double(s.cell))) + 3;
+        constexpr double tall = 8191; // Voxels in one column of a tile, RC_SPAN_MAX_HEIGHT. No jump goes further up or down.
+        r.across = count(double(b.jumpAcross) / double(s.cell) + 1e-3), r.down = count(std::min(double(b.jumpDown) / double(s.rise) + 1e-3, tall)), r.up = count(std::min(double(b.jumpUp) / double(s.rise) + 1e-3, tall));
+        r.run = b.runUp, r.walk = b.walking;
+        // A jump from a ledge lands up to a metre away. The outline can be a cell from the ground at both ends.
+        r.farthest = 2 * r.radius + std::max(r.across, count(std::min(1., double(b.jumpDown) / 2) / double(s.cell))) + 3;
         r.edge += r.farthest;
         if (r.edge > 200)
-            refuse("A jump of " + number(double(b.jumpAcross)) + " m goes over " + std::to_string(r.across) + " cells, and about 180 is the most. Use a larger Settings::cell, or a Link for it");
+            refuse("A jump of " + number(double(b.jumpAcross)) + " m goes over " + std::to_string(r.across) + " cells. The maximum is about 180. Use a larger Settings::cell, or a Link for it");
     }
     r.outlineHeight = float(std::max(1, r.step / 2));
-    r.smallest = int(double(s.smallest) / (double(s.cell) * double(s.cell)) + .5);
+    r.smallest = count(double(s.smallest) / (double(s.cell) * double(s.cell)) + .5);
     return r;
 }
 std::vector<Recipe> recipesOf(Settings& s) {
-    if (s.others.size() > 15)
-        refuse("Settings::others has " + std::to_string(s.others.size()) + " bodies, and 15 is the most");
+    constexpr std::size_t most = std::numeric_limits<decltype(Who::body)>::max(); // Less than the 511 that the key of a tile has room for.
+    static_assert(most <= mostSpaces);
+    if (s.others.size() > most)
+        refuse("Settings::others has " + std::to_string(s.others.size()) + " bodies. It can have up to " + std::to_string(most));
     float cell = 0;
     measure(s, s.body, cell);
     for (const auto& body : s.others)
@@ -111,20 +123,26 @@ Crew::Crew(unsigned count) {
 #ifdef __EMSCRIPTEN__
     (void)count;
 #else
-    for (unsigned i = 0; i < count; ++i)
-        threads.emplace_back([this] {
-            std::unique_lock hold(lock);
-            for (;;) {
-                changed.wait(hold, [&] { return closing || !waiting.empty(); });
-                if (closing)
-                    return;
-                const auto work = std::move(waiting.front());
-                waiting.pop_front();
-                hold.unlock();
-                work();
-                hold.lock();
-            }
-        });
+    const auto run = [this] {
+        std::unique_lock hold(lock);
+        for (;;) {
+            changed.wait(hold, [&] { return closing || !waiting.empty(); });
+            if (closing)
+                return;
+            const auto work = std::move(waiting.front());
+            waiting.pop_front();
+            hold.unlock();
+            work();
+            hold.lock();
+        }
+    };
+    try {
+        threads.reserve(count); // Before the first one starts, since an exception later would end the program.
+        for (unsigned i = 0; i < count; ++i)
+            threads.emplace_back(run);
+    } catch (const std::system_error&) {
+        // The system has no more threads. Those that have started do the work, or the calling thread in help().
+    }
 #endif
 }
 Crew::~Crew() {
@@ -156,7 +174,12 @@ bool Crew::help() {
 }
 
 // ---- The world ----
-World::World(const Settings& given) : settings(given), recipes(recipesOf(settings)), recipe(recipes[0]), id(nextMap()), crew(std::min(settings.threads, 64u)) {}
+World::World(const Settings& given) : settings(given), recipes(recipesOf(settings)), recipe(recipes[0]), id(nextMap()), crew(settings.threads) {
+#ifndef __EMSCRIPTEN__
+    if (crew.size() < settings.threads)
+        problem("Only " + std::to_string(crew.size()) + " of " + std::to_string(settings.threads) + " worker threads could be started");
+#endif
+}
 
 void checked(const World& world, const Who& who) {
     if (who.body >= world.recipes.size())
@@ -165,6 +188,15 @@ void checked(const World& world, const Who& who) {
 void World::problem(std::string text) {
     if (problems.size() < 100 && std::ranges::find(problems, text) == problems.end())
         problems.push_back(std::move(text));
+}
+void World::report() {
+    std::string text;
+    {
+        const std::scoped_lock hold(scratchLock);
+        text.swap(stopped);
+    }
+    if (!text.empty())
+        problem(std::move(text));
 }
 
 void World::touch(glm::vec2 low, glm::vec2 high, std::uint32_t space_, const std::function<void(const Key&, Source&, bool)>& change) {
@@ -179,14 +211,15 @@ void World::touch(glm::vec2 low, glm::vec2 high, std::uint32_t space_, const std
 }
 
 void World::start(bool all) {
-    if (!dirty.empty() && (all || batches.empty() || batches.back().due <= step + 8)) { // If it is behind, everything that changes meanwhile is built once.
+    if (!dirty.empty() && (all || batches.empty() || batches.back().due <= step + 8)) { // While building is behind, further changes are collected and built once.
         detail::sort(dirty);
         start(dirty, 0);
         dirty.clear();
     }
-    // The ground never waits for long: one portion of about five steps is on its way at a time.
+    // Jumps are built in portions of about five steps, one at a time, so that changes of the ground do not wait for long.
     while (dirty.empty() && !later.empty() && (all || (std::ranges::none_of(batches, [](const Batch& batch) { return batch.turn > 0; }) && (batches.empty() || step >= later.front().step + 60)))) {
         std::vector<Key> keys;
+        std::map<Key, std::size_t> known;
         double cost = 0;
         std::uint64_t last = 0;
         while (!later.empty() && (all || cost < 5)) {
@@ -195,13 +228,13 @@ void World::start(bool all) {
             const auto at = sources.find(one.key);
             if (at == sources.end() || at->second.waiting != Source::jumps || at->second.turn != one.turn)
                 continue; // It is built with its ground.
-            if (at->second.triangles.empty() && at->second.baked.empty()) { // Nobody can stand there.
+            if (at->second.triangles.empty() && at->second.baked.empty()) { // There is no ground.
                 at->second.waiting = Source::nothing;
                 if (at->second.marks.empty())
                     sources.erase(at);
                 continue;
             }
-            keys.push_back(one.key), cost += costOf(one.key, at->second);
+            keys.push_back(one.key), cost += costOf(one.key, at->second, known);
         }
         if (keys.empty() && batches.empty())
             took(last);
@@ -214,20 +247,21 @@ void World::took(std::uint64_t turn_) {
     if (opensLater && turnsDone >= opensLater)
         opensLater = opensLast > turnsDone ? opensLast : 0, ++opened;
 }
-double World::costOf(const Key& key, const Source& source) const {
-    // Steps of about a millisecond: more for a wide body, whose tiles reach further, and where the ground is in many pieces.
+double World::costOf(const Key& key, const Source& source, std::map<Key, std::size_t>& known) const {
+    // Estimate in steps of about a millisecond. It grows with the border of a wide body and with the number of polygons.
     const auto& own = recipes[bodyOf(key.first)];
     const double width = own.side + 2 * own.edge;
-    std::size_t polygons = 0; // The most of any body, since all of them lie between the same houses.
-    for (std::uint32_t body_ = 0; body_ < recipes.size(); ++body_) {
+    const auto [polygons, fresh] = known.try_emplace(Key{inside(key.first), key.second});
+    for (std::uint32_t body_ = 0; fresh && body_ < recipes.size(); ++body_) { // Maximum over all bodies, since they share the level.
         const auto slot = slotAt(key.second, inside(key.first) + int(body_) * spaceApart);
-        polygons = std::max(polygons, slot == nobody || !slots[slot].tile ? 14 : slots[slot].tile->polygons.size());
+        polygons->second = std::max(polygons->second, slot == nobody || !slots[slot].tile ? 14 : slots[slot].tile->polygons.size());
     }
-    return (.25 + .055 * double(polygons)) * width * width / 5776 + double(source.triangles.size()) / 8000;
+    return (.25 + .055 * double(polygons->second)) * width * width / 5776 + double(source.triangles.size()) / 8000;
 }
 void World::start(const std::vector<Key>& keys, std::uint64_t turn_) {
     Batch batch;
     batch.number = ++batchNumber, batch.turn = turn_;
+    std::map<Key, std::size_t> known;
     double cost = 0;
     for (const auto& key : keys) {
         auto& source = sources[key];
@@ -239,7 +273,7 @@ void World::start(const std::vector<Key>& keys, std::uint64_t turn_) {
         std::vector<Mark> stamps;
         for (const auto mark : source.marks)
             stamps.push_back(marks.at(mark).mark);
-        cost += costOf(key, source);
+        cost += costOf(key, source, known);
         auto job = std::make_shared<Job>();
         job->x = key.second, job->z = key.first;
         job->builder = std::make_unique<Builder>(recipes[bodyOf(job->z)], inside(job->x), inside(job->z), std::move(triangles), std::move(stamps), source.baked);
@@ -252,7 +286,7 @@ void World::start(const std::vector<Key>& keys, std::uint64_t turn_) {
                 job->done = true;
             });
     }
-    // The same step on every computer, whatever its speed.
+    // Computed from the estimate and not from time, so that it is the same step on every computer.
     batch.due = std::max(step, batches.empty() ? 0 : batches.back().due) + std::uint64_t(std::ceil(cost));
     batches.push_back(std::move(batch));
 }
@@ -351,7 +385,7 @@ void World::publish(std::span<const Laid> tiles) {
     newLinks = false, ++changes;
 }
 
-// Takes a tile out, and gives back what it has of the long arrays.
+// Removes a tile, and frees its ranges of the long arrays.
 void World::clear(std::uint32_t index) {
     auto& slot = slots[index];
     if (!slot.tile)
@@ -382,6 +416,8 @@ void World::place(const Laid& laid) {
     if (index == nobody) {
         if (!freeSlots.empty())
             index = freeSlots.back(), freeSlots.pop_back();
+        else if (slots.size() >= (nobody >> 12)) // The number of a polygon has 20 bits for its tile.
+            return problem("The map is full with " + std::to_string(slots.size()) + " tiles of all bodies, so further ground is left out. Use a larger Settings::tile, or a map for each body");
         else
             index = std::uint32_t(slots.size()), slots.emplace_back(), rows.emplace_back();
         places[placeKey(laid.x(), laid.z())] = index;
@@ -534,8 +570,8 @@ void World::ring(std::uint32_t index) {
     }
 }
 
-// Finds the corners that a way can bend around: more than half of the circle around them is ground. And those where it can
-// be shut between two polygons, by walls or by ground that is not for everybody, so that they are two places and not one.
+// Marks the corners that a path can bend around, where more than half of the circle around them is ground. Also marks those
+// where walls or restricted ground can separate two polygons, so that a distance to the corner is not valid for both.
 void World::turn(std::uint32_t index) {
     auto& slot = slots[index];
     for (std::uint32_t i = 0; i < slot.polys.size(); ++i) {
@@ -617,7 +653,7 @@ Shape cylinder(float height, float radius) {
 }
 Shape hull(std::span<const glm::vec3> points) {
     if (points.size() < 3 || !std::ranges::all_of(points, finite))
-        refuse("A hull needs three points or more, and all of them must be numbers");
+        refuse("A hull needs three or more points, all of them finite");
     return {{points.begin(), points.end()}, 0, 0};
 }
 const char* name(Is is) { return is == Is::complete ? "complete" : is == Is::ends ? "ends" : is == Is::notLoaded ? "not loaded" : "none"; }
@@ -626,7 +662,7 @@ namespace {
 Mark markOf(const Shape& shape, const Pose& pose) {
     const float turned = pose.turn.w * pose.turn.w + pose.turn.x * pose.turn.x + pose.turn.y * pose.turn.y + pose.turn.z * pose.turn.z;
     if (!finite(pose.at) || !(std::abs(turned - 1) < 1e-3f))
-        refuse("A pose needs a place and a turn of length 1");
+        refuse("Pose::at must be a finite position within 1,000 km of the origin, and Pose::turn a unit quaternion");
     Mark out;
     auto points = shape.points;
     if (points.empty()) {
@@ -663,7 +699,7 @@ Mark markOf(const Shape& shape, const Pose& pose) {
         std::ranges::reverse(ground);
     }
     if (hull.size() < 3)
-        refuse("The shape has no room seen from above");
+        refuse("The shape has no area in x and z at this pose");
     out.outline = std::move(hull);
     return out;
 }
@@ -675,9 +711,25 @@ std::pair<glm::vec2, glm::vec2> around(const Mark& mark) {
         low = glm::min(low, p), high = glm::max(high, p);
     return {low, high};
 }
-constexpr std::size_t streamed = 3; // Tiles in one update, and more when many wait.
+// What a message says of something that lies beyond World::range(). Empty within it.
+std::string tooFar(const World& w, glm::vec2 low, glm::vec2 high) {
+    const double most = w.range(), off = double(std::max({-low.x, -low.y, high.x, high.y}));
+    if (off <= most)
+        return {};
+    char text[32]; // All digits, since both numbers can be close.
+    std::snprintf(text, sizeof text, "%.0f", std::ceil(off));
+    return " is up to " + std::string(text) + " m from the origin in x or z. The maximum is " + std::to_string(int(most)) + " m" + (most < 1e6 ? " with tiles of " + number(w.tileSize()) + " m. Use a larger Settings::cell or Settings::tile" : "");
+}
+Mark markOf(const World& w, const Shape& shape, const Pose& pose) {
+    auto mark = markOf(shape, pose);
+    const auto [low, high] = around(mark);
+    if (const auto text = tooFar(w, low, high); !text.empty())
+        refuse("The shape" + text);
+    return mark;
+}
+constexpr std::size_t streamed = 3; // Tiles per update, and more when many wait.
 constexpr std::uint32_t passing = 0x80000000; // Numbers from here on belong to obstacles that are not saved.
-// Gives the turn in which its jumps are right again, or 0 if they come with the ground.
+// Returns the turn from which its jumps are up to date, or 0 if they are built with the ground.
 std::uint64_t soil(World& w, const Key& key, Source& source, bool far = false) {
     if (far && source.waiting == Source::nothing)
         source.waiting = Source::jumps, source.turn = ++w.lastTurn, w.later.push_back({key, source.turn, w.step});
@@ -685,7 +737,7 @@ std::uint64_t soil(World& w, const Key& key, Source& source, bool far = false) {
         source.waiting = Source::ground, w.dirty.push_back(key);
     return source.waiting == Source::jumps ? source.turn : 0;
 }
-// There may be a better way as soon as that is ground.
+// A better route can exist once the change is built.
 void opening(World& w) {
     w.opens = w.batchNumber + 1;
     if (w.lastTurn > w.turnsDone)
@@ -707,7 +759,7 @@ void lift(World& w, std::uint32_t number, std::uint32_t map, char what) {
         return;
     const auto at = w.marks.find(number);
     if (map != w.id || at == w.marks.end() || at->second.what != what)
-        return w.problem(std::string("remove() was given ") + (what == 'o' ? "an obstacle" : what == 'z' ? "a zone" : "a door") + (map != w.id && map ? " of another map" : " that is not there"));
+        return w.problem(std::string("remove() was given ") + (what == 'o' ? "an obstacle" : what == 'z' ? "a zone" : "a door") + (map != w.id && map ? " of another map" : " that is not in the map"));
     const auto [low, high] = around(at->second.mark);
     const auto space = at->second.space;
     w.marks.erase(at), ++w.edits;
@@ -735,7 +787,7 @@ Ground Map::add(const Triangles& triangles, const Pose& pose, float scale, Platf
     if (triangles.kind >= kinds)
         refuse("The kind of ground is " + std::to_string(triangles.kind) + ". It can be from 0 to " + std::to_string(kinds - 1));
     if (!(scale > 0) || !finite(pose.at))
-        refuse("add() needs a place and a scale of more than 0");
+        refuse("add() needs a pose with a finite position, and a scale of more than 0");
     GroundData data;
     data.space = space, data.triangles.reserve(count / 3);
     for (std::size_t i = 0; i < count; i += 3) {
@@ -748,6 +800,8 @@ Ground Map::add(const Triangles& triangles, const Pose& pose, float scale, Platf
             t.points[k] = pose.at + pose.turn * (triangles.points[index] * scale);
             if (!finite(t.points[k]))
                 refuse("Point " + std::to_string(index) + " is not a number, or more than 1,000 km away");
+            if (const auto text = tooFar(w, flat(t.points[k]), flat(t.points[k])); !text.empty())
+                refuse("Point " + std::to_string(index) + text);
         }
         data.triangles.push_back(t);
     }
@@ -770,7 +824,7 @@ void Map::remove(Ground ground) {
     if (!ground)
         return;
     if (ground.map != w.id || !w.grounds.contains(ground.number))
-        return w.problem(std::string("remove() was given ground") + (ground.map != w.id && ground.map ? " of another map" : " that is not there"));
+        return w.problem(std::string("remove() was given ground") + (ground.map != w.id && ground.map ? " of another map" : " that is not in the map"));
     for (auto& [key, source] : w.sources)
         if (std::erase_if(source.triangles, [&](const auto& one) { return one.first == ground.number; }))
             soil(w, key, source);
@@ -785,6 +839,7 @@ void Map::update() {
     world->serve();
     for (auto* one : world->followers)
         one->follow(false);
+    world->report();
 }
 void Map::finish() {
     world->stream(~std::size_t(0));
@@ -792,13 +847,23 @@ void Map::finish() {
     world->advance(true);
     for (auto* one : world->followers)
         one->follow(true);
+    world->report();
 }
 
 Obstacle Map::block(const Shape& shape, const Pose& pose, bool saved, Platform on) {
     const auto space = world->indexOf(on, "block");
     if (space == nobody)
         return {};
-    return {put(*world, markOf(shape, pose), 'o', saved ? 0x10000 + ++world->numbers : passing + ++world->passed, 0, space), world->id};
+    auto mark = markOf(*world, shape, pose);
+    return {put(*world, std::move(mark), 'o', saved ? 0x10000 + ++world->numbers : passing + ++world->passed, 0, space), world->id};
+}
+Obstacle Map::settle(const Shape& shape, const Pose& pose) {
+    try {
+        return block(shape, pose, false);
+    } catch (const std::invalid_argument& error) {
+        world->problem(std::string("A body at rest is no obstacle. ") + error.what());
+        return {};
+    }
 }
 void Map::remove(Obstacle obstacle) { lift(*world, obstacle.number, obstacle.map, 'o'); }
 Zone Map::mark(const Shape& shape, const Pose& pose, std::uint8_t kind, Platform on) {
@@ -807,7 +872,7 @@ Zone Map::mark(const Shape& shape, const Pose& pose, std::uint8_t kind, Platform
     const auto space = world->indexOf(on, "mark");
     if (space == nobody)
         return {};
-    auto mark = markOf(shape, pose);
+    auto mark = markOf(*world, shape, pose);
     mark.area = std::uint8_t(kind + 1);
     return {put(*world, std::move(mark), 'z', 0x10000 + ++world->numbers, 0, space), world->id};
 }
@@ -818,7 +883,7 @@ Door Map::door(const Shape& shape, const Pose& pose, std::uint32_t keys, Platfor
     const auto space = world->indexOf(on, "door");
     if (space == nobody)
         return {};
-    auto mark = markOf(shape, pose);
+    auto mark = markOf(*world, shape, pose);
     mark.door = std::uint16_t(++world->doors);
     world->locks.push_back({keys, false});
     return {put(*world, std::move(mark), 'd', world->doors, keys, space), world->id};
@@ -826,7 +891,7 @@ Door Map::door(const Shape& shape, const Pose& pose, std::uint32_t keys, Platfor
 void Map::open(Door door, bool open) {
     const auto at = world->marks.find(door.number);
     if (door.map != world->id || at == world->marks.end() || at->second.what != 'd')
-        return world->problem("open() was given a door that is not there");
+        return world->problem("open() was given a door that is not in the map");
     if (std::exchange(world->locks[door.number].open, open) != open)
         ++world->changes, ++world->edits, world->opened += open;
 }
@@ -838,7 +903,7 @@ void Map::remove(Door door) { lift(*world, door.number, door.map, 'd'); }
 
 Link Map::link(const LinkSettings& settings) {
     if (!finite(settings.from) || !finite(settings.to))
-        refuse("Both ends of a link must be places");
+        refuse("LinkSettings::from and to must be finite positions within 1,000 km of the origin");
     if (!(settings.seconds >= 0) || !std::isfinite(settings.seconds) || !(settings.reach > 0) || !std::isfinite(settings.reach) || settings.kind > 31 || !settings.room)
         refuse("A link needs seconds of 0 or more, a reach of more than 0, a kind below 32 and room for one or more");
     if (!(settings.gap >= 0) || !(settings.wait >= 0) || !std::isfinite(settings.wait))
@@ -852,7 +917,7 @@ Link Map::link(const LinkSettings& settings) {
 void Map::open(Link link, bool open) {
     const auto at = world->links.find(link.number);
     if (link.map != world->id || at == world->links.end())
-        return world->problem("open() was given a link that is not there");
+        return world->problem("open() was given a link that is not in the map");
     if (std::exchange(at->second.open, open) != open)
         ++world->changes, world->opened += open;
 }
@@ -860,7 +925,7 @@ void Map::remove(Link link) {
     if (!link)
         return;
     if (link.map != world->id || !world->links.contains(link.number))
-        return world->problem("remove() was given a link that is not there");
+        return world->problem("remove() was given a link that is not in the map");
     const auto& data = world->links.at(link.number);
     for (const auto& one : data.anchors)
         if (one.from != nobody)
@@ -875,7 +940,7 @@ namespace {
 void drive(Space& space, const Pose& pose) {
     const auto& t = pose.turn;
     if (!finite(pose.at) || !(std::abs(t.w * t.w + t.x * t.x + t.y * t.y + t.z * t.z - 1) < 1e-3f))
-        refuse("A pose needs a place and a turn of length 1");
+        refuse("Pose::at must be a finite position within 1,000 km of the origin, and Pose::turn a unit quaternion");
     space.at = pose.at, space.turn = t;
 }
 std::uint32_t settleSpace(World& w, std::uint32_t number, const Pose& pose) {
@@ -951,7 +1016,7 @@ std::uint32_t World::indexOf(Platform platform, const char* what) {
         return 0;
     const auto index = platform.map == id ? indexOf(platform.number) : nobody;
     if (index == nobody)
-        problem(std::string(what) + "() was given a platform " + (platform.map != id ? "of another map" : "that is not there"));
+        problem(std::string(what) + "() was given a platform " + (platform.map != id ? "of another map" : "that is not in the map"));
     return index;
 }
 bool World::together(const LinkData& link, std::uint32_t body_) const {
@@ -1055,6 +1120,9 @@ bool Map::restore(std::span<const std::byte> bytes) {
         if (!n.good() || !(door || data.what == 'o' || data.what == 'z') || !known.contains(data.space) || (door ? data.number != m.door || !m.door || m.door > doors : m.door != 0) || (data.what == 'z') != (m.area != 0) || m.area > kinds || data.number > (door ? doors : 0x10000 + numbers) ||
             !(std::isfinite(m.low) && std::isfinite(m.high) && std::isfinite(m.radius)) || m.radius < 0 || !finite({m.centre, 0}) || (m.outline.size() < 3 && !(m.outline.empty() && m.radius > 0)) || !std::ranges::all_of(m.outline, [](glm::vec2 p) { return finite({p, 0}); }))
             return false;
+        const auto [low, high] = around(m);
+        if (const auto text = tooFar(w, low, high); !text.empty())
+            return w.problem("The saved map cannot be used: a shape in it" + text), false;
     }
     std::vector<std::pair<std::uint32_t, LinkData>> links(n.count(0, 40));
     for (auto& [number, link] : links) {
@@ -1104,11 +1172,14 @@ bool Map::restore(std::span<const std::byte> bytes) {
 // ---- Files ----
 namespace {
 constexpr char magic[4]{'R', 'S', 'N', 'V'};
+constexpr std::uint32_t fileVersion = 4;
 struct FileHead {
     char magic[4];
     std::uint32_t version, tiles;
     Recipe recipe;
 };
+constexpr std::size_t olderHead = offsetof(FileHead, recipe) + offsetof(Recipe, run); // Bytes of the head in version 3, which is still read.
+static_assert(sizeof(FileHead) == 96 && olderHead == 88);
 struct TileHead {
     std::int32_t x, z;
     std::uint32_t size, ground;
@@ -1118,36 +1189,42 @@ bool within(const World& w, const Area& area, const Key& key) {
     const double x = (inside(key.second) + .5) * w.tileSize(), z = (inside(key.first) + .5) * w.tileSize();
     return x >= double(area.low.x) && x < double(area.high.x) && z >= double(area.low.y) && z < double(area.high.y);
 }
-// Checks a file, and gives its tiles with the place of their heads. A file that is cut off gives those that are whole.
-// It has one part for each body, and only those that this map has count.
-std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::byte> bytes, std::string& why) {
+// Validates a file, and returns its tiles with the offsets of their headers. A truncated file gives its complete tiles.
+// It has one part per body, and only those that this map has are used.
+std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::byte> bytes, Report& report) {
     std::vector<std::pair<Key, std::size_t>> out;
     const auto fail = [&](std::string text) {
         w.problem("The baked ground cannot be used: " + text);
-        return why = std::move(text), std::move(out);
+        return report.why = std::move(text), std::move(out);
     };
     std::vector<bool> has(w.recipes.size());
     std::optional<Recipe> other; // Of a body that this map does not have.
     std::size_t at = 0, part = 0;
     for (; at < bytes.size() || !part; ++part) {
-        FileHead head;
+        FileHead head{{}, fileVersion, 0, {}};
         const auto rest = bytes.size() - at;
         if (part && std::memcmp(bytes.data() + at, magic, std::min<std::size_t>(rest, 4))) {
             out.clear();
-            return fail("It has more than the tiles that it says. It is damaged.");
+            return fail("It has data after its last tile, so it is damaged.");
         }
-        if (rest < sizeof head)
+        if (rest < olderHead)
             return fail("It is cut off or empty.");
-        std::memcpy(&head, bytes.data() + at, sizeof head);
-        if (std::memcmp(head.magic, magic, 4) || head.version != 3)
-            return fail(std::memcmp(head.magic, magic, 4) ? "It is no baked ground." : "It was baked by another version. Bake it again.");
-        std::vector<std::uint32_t> bodies; // That it is for. Two can be the same in cells.
+        std::memcpy(&head, bytes.data() + at, olderHead);
+        if (std::memcmp(head.magic, magic, 4))
+            return fail("It was not made by Map::bake().");
+        if (head.version != fileVersion && head.version != 3)
+            return fail("It has version " + std::to_string(head.version) + ", and this library reads 3 and " + std::to_string(fileVersion) + ". Bake it again.");
+        const auto size = head.version == 3 ? olderHead : sizeof head;
+        if (rest < size)
+            return fail("It is cut off or empty.");
+        std::memcpy(&head, bytes.data() + at, size);
+        std::vector<std::uint32_t> bodies; // Bodies that the part is for. Two can be equal in cells.
         for (std::uint32_t body = 0; body < w.recipes.size(); ++body)
             if (w.recipes[body] == head.recipe && !has[body])
                 bodies.push_back(body);
         if (!other && std::ranges::find(w.recipes, head.recipe) == w.recipes.end())
             other = head.recipe;
-        at += sizeof head;
+        at += size;
         TileHead one;
         for (std::uint32_t i = 0; i < head.tiles; ++i) {
             const auto cut = [&] { return fail("It is cut off after " + std::to_string(i) + " of " + std::to_string(head.tiles) + " tiles."); };
@@ -1156,8 +1233,14 @@ std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::by
             std::memcpy(&one, bytes.data() + at, sizeof one);
             if (std::uint64_t(one.size) + one.ground > bytes.size() - at - sizeof one)
                 return cut();
-            for (const auto body : bodies)
-                out.push_back({keyOf(one.x, one.z, 0, body), at});
+            constexpr int half = spaceApart / 2; // Beyond it are the tiles of other bodies and platforms.
+            if (one.x >= -half && one.x < half && one.z >= -half && one.z < half)
+                for (const auto body : bodies)
+                    out.push_back({keyOf(one.x, one.z, 0, body), at});
+            else if (!bodies.empty()) {
+                report.refused.push_back({one.x, one.z, "its position is out of range"});
+                w.problem("Tile " + std::to_string(one.x) + ", " + std::to_string(one.z) + " of the baked ground was refused: " + report.refused.back().why);
+            }
             at += sizeof one + one.size + one.ground;
         }
         for (const auto body : bodies)
@@ -1182,6 +1265,10 @@ std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::by
             return differs("a height", its.height * double(its.rise), own.height * double(own.rise));
         if (its.step != own.step)
             return differs("a step", its.step * double(its.rise), own.step * double(own.rise));
+        if (its.farthest && own.farthest && its.run != own.run)
+            return differs("a Body::runUp", double(its.run), double(own.run));
+        if (its.farthest && own.farthest && its.walk != own.walk)
+            return differs("a Body::walking", double(its.walk), double(own.walk));
         return fail("It was baked with another slope or other Settings. Bake it again.");
     }
     return out;
@@ -1193,9 +1280,9 @@ std::vector<std::byte> Map::bake(const Area& area, Platform on) const {
     std::vector<std::byte> out;
     for (std::uint32_t body = 0; body < w.recipes.size(); ++body) {
         if (std::ranges::find(w.recipes, w.recipes[body]) != w.recipes.begin() + body)
-            continue; // The same in cells as one before it.
+            continue; // Equal in cells to one before it.
         const auto start = out.size();
-        FileHead head{{'R', 'S', 'N', 'V'}, 3, 0, w.recipes[body]};
+        FileHead head{{'R', 'S', 'N', 'V'}, fileVersion, 0, w.recipes[body]};
         out.resize(start + sizeof head);
         for (const auto& [key, source] : w.sources) {
             if (spaceOf(key.second) != space || bodyOf(key.first) != body || !within(w, area, key))
@@ -1228,9 +1315,9 @@ Laid detail::World::read(std::span<const std::byte> bytes, std::size_t at, std::
     std::string why;
     std::shared_ptr<const Tile> made;
     if (hash(ground, hash(tile)) != one.sum)
-        why = "its bytes are damaged";
+        why = "its checksum does not match its data";
     else if (made = tileOf(tile, recipes[body_], why); made && (made->x != one.x || made->z != one.z))
-        why = "it says two places", made = nullptr;
+        why = "its position does not match that in its header", made = nullptr;
     if (made)
         sources[keyOf(one.x, one.z, space_, body_)].baked.assign(ground.begin(), ground.end());
     else {
@@ -1245,7 +1332,7 @@ void detail::World::bring(std::span<const Laid> tiles) {
     for (const auto& tile : tiles)
         keys.emplace_back(tile.z(), tile.x());
     detail::sort(keys);
-    for (auto& batch : batches) // What is on its way does not know of this.
+    for (auto& batch : batches) // Batches in progress were started before this change.
         std::erase_if(batch.jobs, [&](const auto& job) { return std::ranges::binary_search(keys, Key(job->z, job->x)); });
     publish(tiles);
     for (const auto& key : keys)
@@ -1282,8 +1369,8 @@ Report Map::load(std::span<const std::byte> bytes, Platform on) {
     Report out;
     const auto space = w.indexOf(on, "load");
     if (space == nobody)
-        return out.why = "The platform is not there.", out;
-    const auto all = table(w, bytes, out.why);
+        return out.why = "The platform is not in the map.", out;
+    const auto all = table(w, bytes, out);
     std::vector<Laid> tiles;
     for (const auto& [key, at] : all) {
         if (!space)
@@ -1298,7 +1385,7 @@ Report Map::load(std::span<const std::byte> bytes, Platform on) {
 Report Map::stream(std::vector<std::byte> bytes) {
     auto& w = *world;
     Report out;
-    const auto all = table(w, bytes, out.why);
+    const auto all = table(w, bytes, out);
     const auto shared = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
     std::set<Key> keys;
     for (const auto& [key, at] : all)

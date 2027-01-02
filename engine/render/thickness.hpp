@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// How thick a body is below each point of its surface, for MaterialLobes::scatterMap: an ear glows
-// when a lamp stands behind it and the cheek beside it does not. Runs on the CPU, needs texture
-// coordinates that do not overlap, and takes about a second for a head at 256 texels a side. Bake
-// while a level loads, or once in a tool. See docs/skin.md#let-light-through-the-ears.
+// Bakes a thickness map for MaterialLobes::scatterMap, which controls how much light is transmitted through
+// thin parts such as ears. Runs on the CPU and requires a UV layout without overlaps. A head at 256 x 256
+// texels takes about a second. Bake at load time or offline. See docs/skin.md#let-light-through-the-ears.
 #include "scene.hpp"
 #include <algorithm>
 #include <array>
@@ -16,7 +15,7 @@
 
 namespace engine::render {
 namespace thickness_detail {
-// Triangles of one mesh, split at the middle of the longest side until few are left in a box.
+// Bounding volume hierarchy with median splits along the longest axis and at most four triangles per leaf.
 class Tree {
   public:
     Tree(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices) {
@@ -29,7 +28,7 @@ class Tree {
         if (!triangles.empty())
             split(0, std::uint32_t(triangles.size()), 0);
     }
-    // Distance to where the ray leaves a body, or `limit`. Faces that it enters do not count.
+    // Distance at which the ray exits the mesh, or `limit`. Front faces are ignored.
     [[nodiscard]] float leaves(glm::vec3 from, glm::vec3 way, float limit) const {
         if (nodes.empty())
             return limit;
@@ -50,7 +49,7 @@ class Tree {
             for (auto i = node.first; i < node.first + node.count; ++i) {
                 const auto& t = triangles[i];
                 const auto p = glm::cross(way, t.v);
-                const float facing = glm::dot(t.u, p); // Below zero: the ray leaves through its back.
+                const float facing = glm::dot(t.u, p); // Negative for a back face.
                 if (!(facing < 0))
                     continue;
                 const auto s = from - t.a;
@@ -70,7 +69,7 @@ class Tree {
     };
     struct Node {
         glm::vec3 lo, hi;
-        std::uint32_t first = 0, count = 0; // Triangles, or the first of two children when count is zero.
+        std::uint32_t first = 0, count = 0; // Range of triangles, or the first of two children if count is 0.
     };
     std::vector<Triangle> triangles;
     std::vector<Node> nodes = std::vector<Node>(1);
@@ -100,21 +99,21 @@ class Tree {
 } // namespace thickness_detail
 
 namespace thickness_detail {
-// `scale` is how many units of the vertices one unit of a triangle's own mesh is, by index over three.
-// Empty: all are one. The map holds what the shader scales again: thickness in the units of each mesh.
+// `scale` converts mesh units of each triangle to vertex units. Empty: all 1. The map stores mesh units,
+// because the shader applies the transform again.
 [[nodiscard]] inline Texture bake(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices,
                                   std::span<const float> scale, float most, unsigned size) {
     const auto check = [](bool good, const char* why) {
         if (!good)
             throw std::invalid_argument(why);
     };
-    // Zero and infinity fail too.
+    // Also rejects zero, infinity and NaN.
     check(most > 0 && most <= 1000, "thicknessMap: `most` must be a length above 0, at most 1000 mesh units");
     check(size >= 4 && size <= 4096, "thicknessMap: `size` must be 4 to 4096 texels");
     check(!indices.empty() && indices.size() % 3 == 0 && std::ranges::all_of(indices, [&](auto i) { return i < vertices.size(); }),
           "thicknessMap: the triangles do not fit the vertices");
     const Tree body(vertices, indices);
-    // Straight down, and two rings around it. Each counts how far below the surface it leaves.
+    // Ray directions: the inward normal and two cones around it.
     std::array<glm::vec3, 12> fan{glm::vec3(0, 0, 1)};
     for (std::size_t i = 1; i < fan.size(); ++i) {
         const bool inner = i <= 5;
@@ -124,7 +123,7 @@ namespace thickness_detail {
     const auto below = [&](glm::vec3 p, glm::vec3 n, float deep) {
         const auto side = glm::normalize(glm::cross(n, std::abs(n.x) < .7f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0)));
         const auto up = glm::cross(n, side);
-        // Light leaves by the short ways, so they count for more: the harmonic mean.
+        // Harmonic mean: short paths transmit most of the light.
         float sum = 0;
         for (const auto& d : fan)
             sum += 1 / std::clamp(body.leaves(p - n * (deep * 1e-3f), side * d.x + up * d.y - n * d.z, deep / d.z) * d.z, deep * 1e-3f, deep);
@@ -133,7 +132,7 @@ namespace thickness_detail {
     std::vector<float> metres(std::size_t(size) * size, -1);
     for (std::size_t i = 0; i < indices.size(); i += 3) {
         const auto &a = vertices[indices[i]], &b = vertices[indices[i + 1]], &c = vertices[indices[i + 2]];
-        // Near zero, where a texel is exact however far out the map repeats.
+        // Rebase UVs near zero to keep texel precision for tiled coordinates.
         const auto tile = glm::floor(glm::min(a.uv, glm::min(b.uv, c.uv)));
         const auto texels = [&](const Vertex& v) { return (v.uv - tile) * float(size) - .5f; };
         const glm::vec2 p = texels(a), q = texels(b), r = texels(c);
@@ -142,7 +141,7 @@ namespace thickness_detail {
         const auto lo = glm::ceil(glm::min(p, glm::min(q, r))), hi = glm::floor(glm::max(p, glm::max(q, r)));
         const auto face = glm::cross(b.position - a.position, c.position - a.position);
         if (!(std::abs(area) > 1e-8f) || !(hi.x - lo.x <= float(size)) || !(hi.y - lo.y <= float(size)) || face == glm::vec3(0))
-            continue; // No texel sees it, it repeats over the whole map, or it has no finite coordinates.
+            continue; // Degenerate, larger than the map, or not finite.
         const float unit = scale.empty() ? 1 : scale[i / 3];
         for (float y = lo.y; y <= hi.y; ++y)
             for (float x = lo.x; x <= hi.x; ++x) {
@@ -160,7 +159,7 @@ namespace thickness_detail {
                 texel = below(a.position * w.x + b.position * w.y + c.position * w.z, glm::normalize(n), most * unit) / unit;
             }
     }
-    // Carry the values over the borders of the charts, where filtering reads them.
+    // Dilate the chart borders for texture filtering.
     for (int ring = 0; ring < 8; ++ring) {
         auto next = metres;
         for (unsigned y = 0; y < size; ++y)
@@ -182,7 +181,7 @@ namespace thickness_detail {
     Texture out{"Thickness", size, size, 1, Format::rgba8, {}};
     out.bytes.reserve(metres.size() * 4);
     for (const float m : metres) {
-        // Zero would mean that no light gets through at all.
+        // Keep at least one step: 0 would block transmission entirely.
         const auto green = m < 0 ? 255 : std::clamp(int(std::lround(m / most * 255)), 1, 255);
         for (const int byte : {255, green, 0, 255})
             out.bytes.push_back(std::uint8_t(byte));
@@ -191,15 +190,15 @@ namespace thickness_detail {
 }
 } // namespace thickness_detail
 
-// A linear texture for MaterialLobes::scatterMap. Red is white, so all of the surface scatters. Green is
-// the thickness over `most`, in mesh units: set MaterialLobes::thickness to the same `most`. Twenty times
-// the widest scatterDistance is a good one, since no light that shows gets through more. Triangles face
-// outward, counterclockwise. Throws std::invalid_argument when the mesh or a number is unusable.
+// Linear texture for MaterialLobes::scatterMap. Red is 1, so the whole surface scatters. Green is the
+// thickness divided by `most`, in mesh units. Set MaterialLobes::thickness to the same `most`. A suitable
+// value is twenty times the largest scatterDistance, beyond which transmission is negligible. Triangles must
+// face outward (counterclockwise). Throws std::invalid_argument for an invalid mesh or parameter.
 [[nodiscard]] inline Texture thicknessMap(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, float most,
                                           unsigned size = 256) {
     return thickness_detail::bake(vertices, indices, {}, most, size);
 }
-// The same for one draw of a scene, in the units of its mesh.
+// The same for one draw of a scene, in its mesh units.
 [[nodiscard]] inline Texture thicknessMap(const Scene& scene, std::size_t draw, float most, unsigned size = 256) {
     const auto& d = scene.draws.at(draw);
     if (d.firstIndex > scene.indices.size() || d.indexCount > scene.indices.size() - d.firstIndex)

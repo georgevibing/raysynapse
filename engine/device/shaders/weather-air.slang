@@ -1,9 +1,9 @@
 #ifndef WEATHER_AIR
 #define WEATHER_AIR
-// What rain, snow, dust and a layer of fog do to light on its way, per metre. The froxels of the volumetric fog ask
-// weatherAir at a place. Beyond them, or without them, weatherDepths adds it up along a straight line in closed form, so
-// that no slice is too coarse for a thin layer. Matches gpu::detail::WeatherAirFrame in weather.hpp. All zero is dry and
-// clear air.
+// Extinction and scattering of rain, snow, dust and a layer of fog, per metre. The froxels of the volumetric fog
+// evaluate weatherAir at a place. Beyond them, or without them, weatherDepths integrates it along a straight line in
+// closed form, which also resolves a thin layer. Matches gpu::detail::WeatherAirFrame in weather.hpp. All zero is dry
+// and clear air.
 struct WeatherAirFrame {
     float4 layer; // Extinction of the fog, y of its top, 1 / the metres over which it thins, extinction of haze.
     float4 fall;  // Extinction of rain and of snow, then the metres from the eye between which it takes over from the streaks.
@@ -12,7 +12,7 @@ struct WeatherAirFrame {
                   // view before which the froxels hold all of this.
 };
 struct WeatherAir { float3 scatter; float loss, g; };
-// How strongly fog and haze, rain, snow and dust send light onward.
+// Henyey-Greenstein asymmetry of fog and haze, rain, snow and dust.
 static const float4 WEATHER_FORWARD=float4(.8,.75,.5,.7);
 
 // `p` is a place in metres and `far` its distance from the eye.
@@ -25,7 +25,7 @@ WeatherAir weatherAir(WeatherAirFrame w,float3 p,float away) {
     WeatherAir a;
     a.loss=fog+haze+rain+snow+dust;
     a.scatter=fog+.95*haze+rain+snow+w.dust.rgb*dust;
-    a.g=dot(WEATHER_FORWARD,float4(fog+haze,rain,snow,dust))/max(1e-9,a.loss); // By the share that each has.
+    a.g=dot(WEATHER_FORWARD,float4(fog+haze,rain,snow,dust))/max(1e-9,a.loss); // Weighted by extinction.
     return a;
 }
 

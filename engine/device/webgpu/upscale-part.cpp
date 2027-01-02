@@ -71,7 +71,7 @@ struct BridgePrograms final : UpscalePart::Programs {
     void fail(Reason why, std::string text) { made.lost = {why, std::move(text)}; }
     void prepareFsr() {
         if (tier == gpu::UpscaleFormatTier::none) return;
-        Scope scope(device); fsrCheck = scope.check; // Its own, because the spatial filter does without them.
+        Scope scope(device); fsrCheck = scope.check; // Separate scope, because the spatial filter works without these programs.
         try {
             made.fsr.create(effects, tier);
         } catch (const std::bad_alloc&) { made.refused = {Reason::memoryRefused, "FSR program preparation"}; }
@@ -92,7 +92,7 @@ struct BridgePrograms final : UpscalePart::Programs {
         // even while prepared-off, without allocating any view images or histories.
         prepareFsr();
     }
-    // Whether some of them are ready to draw. `why` changes only when something refused them.
+    // True when some of them are ready to draw. `why` changes only when one was rejected.
     bool arrived(const auto& programs, Check& check, const char* name, up::Refusal& why) const {
         Reason found; std::string said;
         const auto state = check.read(found, said);
@@ -116,7 +116,7 @@ struct BridgePrograms final : UpscalePart::Programs {
           catch (const std::exception& error) { std::string text = error.what(); fail(exceptionReason(text), std::move(text)); }
     }
 };
-// What the shared part asks of the browser. It takes care of all states itself, so nothing here has one.
+// Adapter between the shared upscaling code and WebGPU, which tracks resource states itself.
 struct Browser {
     using Commands = const wgpu::CommandEncoder&;
     using Lent = EffectContext::Lent;

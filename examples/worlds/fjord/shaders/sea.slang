@@ -10,7 +10,7 @@ void materialVertex(MaterialVertexInput i, inout MaterialVertex v) {
 }
 void materialSurface(MaterialInput i, inout MaterialSurface s) {
     float kind = takeKind(i.parameters);
-    // There is much more water than ice in the picture, so the ice reads the maps of the water for nothing.
+    // Water covers far more pixels than ice, so the unused water samples for ice cost little.
     Sheets sheets = readSheets(i.position.xz, i.parameters.w);
     float3 px = ddx(i.position), py = ddy(i.position);
     if (kind < .5) waterSurface(i, sheets, s);

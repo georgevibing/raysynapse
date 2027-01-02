@@ -38,16 +38,19 @@ import { compileScript, filmReport, loadScript, prepareFilms } from './script.mj
 
 const windows = process.platform === 'win32';
 const MAX_JSON_BYTES = 15500; // Strict margin under 16 KB (16384 bytes) for failed checks.
-// Seconds for a build and what follows it, without --timeout. The first build takes about 5 minutes on a slow computer
-// with 4 cores, and longer with a sky and weather. A game that hangs has its own, shorter limit.
+// Time limit in seconds for a build and what follows it, without --timeout. A first build takes about 5 minutes on a
+// slow computer with 4 cores, and longer with sky and weather. A game that hangs has its own, shorter limit.
 export const TIME_LIMIT = 1200;
+// Longest delay of a timer in Node.js, 2^31 - 1 ms, in seconds.
+export const MAX_TIMEOUT = Math.floor((2 ** 31 - 1) / 1000);
 export const MAX_KEPT_RUNS = 5;
 export const AUTO_RUN_SENTINEL = '.raysynapse-auto-run';
 
-// Prune old auto-created per-run output directories (N2/M5). Only touches directories
+// Prune old auto-created per-run output directories and return the paths of those deleted. Only touches directories
 // carrying AUTO_RUN_SENTINEL so an explicit --out folder is never deleted even if its name starts with prefix.
-export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS) {
-  if (!existsSync(parentDir)) return;
+export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS, log = () => {}) {
+  const deleted = [];
+  if (!existsSync(parentDir)) return deleted;
   try {
     const dirs = readdirSync(parentDir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && e.name.startsWith(prefix) && existsSync(join(parentDir, e.name, AUTO_RUN_SENTINEL)))
@@ -55,11 +58,15 @@ export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS) {
       .sort()
       .reverse();
     for (const stale of dirs.slice(keep)) {
-      rmSync(join(parentDir, stale), { recursive: true, force: true });
+      const folder = join(parentDir, stale);
+      rmSync(folder, { recursive: true, force: true });
+      deleted.push(folder);
+      log(`Deleted the earlier run ${folder}\n`);
     }
   } catch {
     // Non-fatal cleanup.
   }
+  return deleted;
 }
 
 export function markAutoRunDir(dir) {
@@ -82,7 +89,7 @@ export function absoluteBasisMessage(message, rendererRoot) {
   return String(message).replace(/node\s+engine\/assets\/basis\.mjs/g, `node "${script}"`);
 }
 
-// ---------- Project lock (I5) ----------
+// ---------- Project lock ----------
 
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -139,7 +146,7 @@ export function acquireProjectLock(projectDir, command = 'check') {
   });
 }
 
-// ---------- Output size guard & problem compaction (I1) ----------
+// ---------- Output size guard & problem compaction ----------
 
 function dedupFixes(problems) {
   const seenFix = new Set();
@@ -216,7 +223,7 @@ export function defaultShotTarget(platform = process.platform) {
   return platform === 'win32' ? 'windows' : 'web';
 }
 
-// ---------- GPU & Doctor (M3, M4) ----------
+// ---------- GPU & Doctor ----------
 
 function probeGpuAdapters(env = process.env) {
   if (!windows) {
@@ -285,7 +292,7 @@ export async function runDoctor(project, context, { env = process.env } = {}) {
     ? `${resolve(context.root)} (pinned ${String(context.revision ?? '').slice(0, 12)})`
     : `${resolve(context.root)} (local via raysynapse.local.json)`;
 
-  // Visual Studio / MSVC x64 toolchain check on Windows (cached for build reuse, M12).
+  // Visual Studio / MSVC x64 toolchain check on Windows (cached for build reuse).
   let cppCheck;
   let bundled = {};
   let cachedVsEnv = null;
@@ -325,7 +332,7 @@ export async function runDoctor(project, context, { env = process.env } = {}) {
     if (slangPath) {
       slangCheck = { ok: true, found: slangPath, requiredFor: ['windows', 'web'], fix: null };
     } else {
-      // Slang auto-downloads on first build; not a setup failure (M3).
+      // Slang auto-downloads on first build; not a setup failure.
       slangCheck = {
         ok: true,
         found: `Auto-downloads Slang ${SLANG.version} on first build`,
@@ -427,7 +434,7 @@ export function setupProblemsFor(doctorReport, target) {
   return problems;
 }
 
-// ---------- Shared subprocess, importer & builder (C1, M12) ----------
+// ---------- Shared subprocess, importer & builder ----------
 
 // Run a child process capturing stdout+stderr, stripping RS_FRAME progress lines,
 // registering SIGINT/SIGTERM cleanup, and killing the process tree on timeout.
@@ -558,11 +565,11 @@ export async function runBuild(file, args, { cwd, env, timeoutMs, limitSeconds, 
   const steps = [...built.stdout.matchAll(/^\[(\d+)\/(\d+)\]/gm)].at(-1), limit = limitSeconds ?? Math.round(timeoutMs / 1000);
   return { ...built, problem: {
     message: `Build timed out (limit ${limit} s)${steps ? ` after step ${steps[1]} of ${steps[2]}` : ''}.`,
-    fix: `Run the same command again${clean ? ' without --clean' : ''}, it goes on where it stopped. Or give it more time with --timeout ${Math.min(3600, Math.max(TIME_LIMIT, 2 * limit))}.`,
+    fix: `Run the same command again${clean ? ' without --clean' : ''}, it goes on where it stopped. Or give it more time with --timeout ${Math.min(MAX_TIMEOUT, Math.max(TIME_LIMIT, 2 * limit))}.`,
   } };
 }
 
-// Single shared builder for both interactive/live runs (capture=false) and structured runs (capture=true) (M12).
+// Single shared builder for both interactive/live runs (capture=false) and structured runs (capture=true).
 export async function buildPlayer(project, context, target, {
   clean = false,
   capture = true,
@@ -719,7 +726,7 @@ export async function buildPlayer(project, context, target, {
 export const buildPlayerCaptured = (project, context, target, opts = {}) =>
   buildPlayer(project, context, target, { ...opts, capture: true });
 
-// ---------- Shared Windows player runner (C1, M1, M8, M12) ----------
+// ---------- Shared Windows player runner ----------
 
 function parseD3D12DebugMessages(stderr) {
   const problems = [];
@@ -732,14 +739,14 @@ function parseD3D12DebugMessages(stderr) {
   return problems;
 }
 
-// What a picture is like in numbers, and what looks wrong about them. Never the reason for a failure: a night is dark on purpose.
+// Statistics of a picture and warnings about them. They never fail a check: a night scene is legitimately dark.
 export function lookAt(screenshot) {
   if (!screenshot || !existsSync(screenshot)) return {};
   try {
     const { data } = decodePng(readFileSync(screenshot)), light = lightOf(data, Math.max(1, Math.floor(data.length / 4 / 60000)));
     return { light, hints: judge(light) };
   } catch {
-    return {}; // The missing or broken picture is a problem of its own already.
+    return {}; // The missing or unreadable picture is reported as a problem of its own.
   }
 }
 
@@ -757,7 +764,7 @@ function prettyFormatStateFile(filePath) {
 function formatWindowsException(report, stage, frames, projectDir) {
   const raw = String(report.error || '');
   const phase = report.phase || (stage === 'start' ? 'createGame' : 'Game::update');
-  // Parse source file:line if debug info or exception message includes one; otherwise state plainly it is unknown (M1).
+  // Parse source file:line if debug info or exception message includes one; otherwise state plainly it is unknown.
   const loc = /([^\s(]+\.(?:cpp|hpp|h))[:(](\d+)/i.exec(raw);
   const file = loc ? resolve(projectDir, loc[1]) : undefined;
   const line = loc ? Number(loc[2]) : undefined;
@@ -828,7 +835,7 @@ export async function runWindowsPlayer({ project, player, args, reportPath, logP
   };
 }
 
-// N1: Build a concise top-level pointer problem for a failing player in `check` so
+// Build a concise top-level pointer problem for a failing player in `check` so
 // `ok: false` always has a non-empty top-level `problems` array without duplicating
 // the full per-player list stored under `players.<target>.problems`.
 function playerPointerProblem(target, stage, list, dropped = 0) {
@@ -859,7 +866,7 @@ export async function runCheck(project, context, options = {}) {
   const projectDir = resolve(project);
   const frames = options.frames ?? 60;
   const locale = options.locale || process.env.RAYSYNAPSE_LOCALE || 'en-US';
-  // M2: explicit --out resolves against process.cwd(); I5/N2: omitted --out uses a unique per-run dir and prunes old ones.
+  // Explicit --out resolves against process.cwd(); omitted --out uses a unique per-run dir and prunes old ones.
   const autoOut = !options.out;
   const outDir = options.out
     ? resolve(process.cwd(), options.out)
@@ -873,15 +880,16 @@ export async function runCheck(project, context, options = {}) {
   const debug = options.debug !== false;
   const disableWebgpu = Boolean(options.disableWebgpu || process.env.RAYSYNAPSE_DISABLE_WEBGPU === '1');
   const maxPercent = options.maxPercent ?? 0.5;
-  // Chromium High has varied by one code between launches of the same build.
-  // Count pixels beyond the threshold, retaining maxDiff even on a passing comparison.
+  // Chromium High can differ by one code between launches of the same build. Count pixels beyond the threshold,
+  // retaining maxDiff even on a passing comparison.
   const compareThreshold = options.threshold ?? 2;
   const log = options.log ?? (() => {});
 
   const lock = acquireProjectLock(projectDir, 'check');
   try {
+    let deletedRuns = [];
     if (autoOut) {
-      pruneRunDirs(resolve(projectDir, 'out/check'), 'run-', MAX_KEPT_RUNS - 1);
+      deletedRuns = pruneRunDirs(resolve(projectDir, 'out/check'), 'run-', MAX_KEPT_RUNS - 1, log);
       markAutoRunDir(outDir);
     }
     const doctorReport = await runDoctor(projectDir, context);
@@ -1046,7 +1054,7 @@ export async function runCheck(project, context, options = {}) {
       if (!cmp.ok && cmp.problems.length) topSummaryProblems.push(cmp.problems[0]);
     }
 
-    // N1: Whenever ok is false, top-level problems holds one pointer problem per failing player
+    // Whenever ok is false, top-level problems holds one pointer problem per failing player
     // (carrying its primary code/file/line/fix and pointing to players.<target>.problems) plus any
     // comparison mismatch, so top-level problems is never empty on failure and never repeats the full list.
     const topBounded = boundProblems(topSummaryProblems, { maxProblems: MAX_PROBLEMS });
@@ -1058,6 +1066,7 @@ export async function runCheck(project, context, options = {}) {
       project: projectDir,
       targets,
       timeoutSeconds: totalTimeoutSec,
+      ...(deletedRuns.length ? { deletedRuns } : {}),
       players,
       ...(comparison ? { comparison } : {}),
       dropped: totalDropped,
@@ -1074,7 +1083,7 @@ export async function runShot(project, context, options = {}) {
   const projectDir = resolve(project);
   const target = options.web ? 'web' : options.windows ? 'windows' : defaultShotTarget();
   const locale = options.locale || process.env.RAYSYNAPSE_LOCALE || 'en-US';
-  // M2: explicit --out and --input resolve against process.cwd(); I5/N2: omitted --out gets unique dir and prunes old ones.
+  // Explicit --out and --input resolve against process.cwd(); omitted --out gets unique dir and prunes old ones.
   const autoOut = !options.out;
   const outDir = options.out
     ? resolve(process.cwd(), options.out)
@@ -1094,10 +1103,11 @@ export async function runShot(project, context, options = {}) {
       height: options.height,
       quality: options.quality,
     });
-    if (options.timeout === undefined) { // Every picture of a film adds a second to the usual limits.
+    if (options.timeout === undefined) { // Each picture of a film adds a second to the default limit.
       const more = compiled.films.reduce((sum, film) => sum + film.pictures, 0);
-      totalTimeoutSec += more;
-      commandDeadline += more * 1000;
+      const limit = Math.min(MAX_TIMEOUT, totalTimeoutSec + more);
+      commandDeadline += (limit - totalTimeoutSec) * 1000;
+      totalTimeoutSec = limit;
       runCapMs += more * 1000;
     }
   } catch (error) {
@@ -1109,18 +1119,20 @@ export async function runShot(project, context, options = {}) {
   }
 
   const lock = acquireProjectLock(projectDir, 'shot');
+  let deletedRuns = [];
+  const answer = (report) => fitJsonBudget(deletedRuns.length ? { ...report, deletedRuns } : report);
   try {
     if (autoOut) {
-      pruneRunDirs(resolve(projectDir, 'out/shots'), `${target}-`, MAX_KEPT_RUNS - 1);
+      deletedRuns = pruneRunDirs(resolve(projectDir, 'out/shots'), `${target}-`, MAX_KEPT_RUNS - 1, log);
       markAutoRunDir(outDir);
     }
     const doctorReport = await runDoctor(projectDir, context);
     const setupProblems = setupProblemsFor(doctorReport, target);
     if (setupProblems.length) {
-      return {
+      return answer({
         ok: false, command: 'shot', project: projectDir, target, stage: 'setup', outDir, timeoutSeconds: totalTimeoutSec,
         frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [], dropped: 0, problems: setupProblems,
-      };
+      });
     }
 
     const logPath = join(outDir, `${target}.log`);
@@ -1130,7 +1142,7 @@ export async function runShot(project, context, options = {}) {
       logFile: logPath,
     });
     if (!built.ok) {
-      return fitJsonBudget({
+      return answer({
         ok: false, command: 'shot', project: projectDir, target, stage: built.stage, outDir, timeoutSeconds: totalTimeoutSec,
         frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [],
         dropped: built.dropped,
@@ -1143,7 +1155,7 @@ export async function runShot(project, context, options = {}) {
     const leftForRun = Math.min(runCapMs, remAfterBuild);
     const runLimitSeconds = options.timeout !== undefined ? totalTimeoutSec : (remAfterBuild < runCapMs ? totalTimeoutSec : Math.round(runCapMs / 1000));
     if (leftForRun <= 0) {
-      return fitJsonBudget({
+      return answer({
         ok: false, command: 'shot', project: projectDir, target, stage: 'run', outDir, timeoutSeconds: totalTimeoutSec,
         frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [], dropped: 0,
         problems: [makeProblem('RS-RUN-TIMEOUT', { stage: 'run', message: `Whole-command timeout (${totalTimeoutSec} s) expired after building ${target}.` })],
@@ -1166,7 +1178,7 @@ export async function runShot(project, context, options = {}) {
       const savedLog = !res.ok || bounded.problems.length
         ? writeLogFile(logPath, res.rawLog || bounded.problems.map((p) => `[${p.code}] ${p.message}`).join('\n') + '\n')
         : null;
-      return fitJsonBudget({
+      return answer({
         ok: res.ok,
         command: 'shot',
         project: projectDir,
@@ -1187,7 +1199,7 @@ export async function runShot(project, context, options = {}) {
       });
     }
 
-    // Windows native shot runner: delete stale outputs first (M9).
+    // Windows native shot runner: delete stale outputs first.
     for (const name of compiled.shotNames) {
       rmSync(resolve(outDir, `${name}.png`), { force: true });
       rmSync(resolve(outDir, `${name}.json`), { force: true });
@@ -1213,7 +1225,7 @@ export async function runShot(project, context, options = {}) {
     rmSync(reportPath, { force: true });
 
     if (!res.ok) {
-      return fitJsonBudget({
+      return answer({
         ok: false, command: 'shot', project: projectDir, target, stage: res.stage, outDir, timeoutSeconds: totalTimeoutSec,
         frames: res.frames, medianMs: res.medianMs, worstMs: res.worstMs,
         adapter: res.adapter, shots: [], dropped: res.dropped,
@@ -1249,7 +1261,7 @@ export async function runShot(project, context, options = {}) {
         rawProblems.push(makeProblem('RS-SHOT-NO-OUTPUT', { stage: 'run', file: resolve(outDir, `${picture}.png`), message: `Picture ${picture} of the film was not created.` }));
     const bounded = boundProblems(rawProblems);
     const savedLog = res.log || (bounded.problems.length ? writeLogFile(logPath, res.rawLog) : null);
-    return fitJsonBudget({
+    return answer({
       ok: bounded.problems.length === 0,
       command: 'shot',
       project: projectDir,

@@ -1,5 +1,5 @@
 #pragma once
-// Bodies of engine::physics that are in the way when they lie still: crates, rubble, a car that has stopped.
+// Turns bodies of engine::physics into obstacles while they are at rest, such as crates, rubble or a parked car.
 //
 //     engine::navigation::Bodies blocks(world, map);
 //     blocks.add(crate, engine::navigation::box({1, 1, 1}));
@@ -8,8 +8,9 @@
 //     blocks.update();
 //     map.update();
 //
-// While a body moves, the ground under it is free, since it would have to be built again in every step. After a load of
-// the world and the map they are in the way again as soon as they have rested.
+// A moving body is no obstacle, because its tiles would have to be built again in every step. After a load of the world and
+// the map the bodies become obstacles again once they have rested. A body that rests where the map cannot take its shape,
+// such as beyond its farthest tile, is no obstacle, and Map::problems() says why.
 //
 // CMake: engine::navigation and engine::physics.
 
@@ -26,7 +27,7 @@ class Bodies {
         Shape shape;
         Pose at;
         Obstacle obstacle;
-        unsigned still = 0; // Updates.
+        unsigned still = 0; // Updates without motion.
     };
     const physics::World& world;
     Map& map;
@@ -34,10 +35,10 @@ class Bodies {
     unsigned rest;
 
   public:
-    // Both must outlive it. A body is in the way when it has not moved for so many updates.
+    // Both must outlive this object. `rest` is the number of updates without motion after which a body is an obstacle.
     Bodies(const physics::World& world, Map& map, unsigned rest = 15) : world(world), map(map), rest(std::max(rest, 1u)) {}
 
-    // The shape is what it takes away from the ground, around the origin of the body.
+    // `shape` is the volume that it blocks, relative to the origin of the body.
     void add(physics::Body body, const Shape& shape) { all.push_back({.body = body, .shape = shape, .at = {}, .obstacle = {}}); }
     void remove(physics::Body body) {
         std::erase_if(all, [&](const One& one) {
@@ -46,7 +47,7 @@ class Bodies {
             return one.body == body;
         });
     }
-    // Once in every step, before Map::update(). A body that is gone is forgotten.
+    // Call once per step, before Map::update(). Destroyed bodies are removed.
     void update() {
         std::erase_if(all, [&](One& one) {
             if (!world.alive(one.body)) {
@@ -60,8 +61,8 @@ class Bodies {
                 if (one.obstacle)
                     map.remove(one.obstacle);
                 one.obstacle = {}, one.still = 0, one.at = {now.at, now.turn};
-            } else if (!one.obstacle && ++one.still >= rest)
-                one.obstacle = map.block(one.shape, one.at, false);
+            } else if (one.still < rest && ++one.still == rest)
+                one.obstacle = map.settle(one.shape, one.at);
             return false;
         });
     }

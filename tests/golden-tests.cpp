@@ -63,8 +63,8 @@ void writeTextFile(const std::filesystem::path& path, std::string_view text) {
     check(out.good(), "Cannot write golden text fixture");
 }
 
-// Self-contained SHA-256 for canonical decoded record hashing (I4: any 1 mm vertex shift
-// or single-bit texel flip changes the digest and fails immediately).
+// Self-contained SHA-256 for hashing decoded records in a canonical form. A vertex shift of 1 mm or a single-bit change
+// of a texel changes the digest.
 class Sha256 {
     static constexpr std::array<uint32_t, 64> K = {
         0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
@@ -223,19 +223,20 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
                 for (std::size_t i = 6; i < 9; ++i)
                     h.i32(maps[i]);
             }
-            // No pack holds skin, so it only counts where something set it.
+            // Packs do not store skin parameters. They are hashed only when set, so the digests of the fixtures stay
+            // valid.
             if (l.scatter > 0) {
                 h.f32(l.scatter);
                 h.vec3(l.scatterDistance);
                 h.i32(maps[9]);
             }
-            // Nor an eye.
+            // The same for eye parameters.
             if (l.iris > 0) {
                 for (float f : {l.iris, l.irisCentre.x, l.irisCentre.y, l.irisDepth, l.pupilPainted, l.pupil, l.limbus})
                     h.f32(f);
                 h.vec3(l.corneaShape);
             }
-            // Nor hair.
+            // The same for hair parameters.
             if (l.hair > 0)
                 for (float f : {l.hair, l.hairAcross, l.hairTilt, l.hairRotation})
                     h.f32(f);
@@ -508,7 +509,7 @@ void verifyEnvironmentGolden(const std::filesystem::path& dir) {
     check(v1Info.magic == "RSE1" && v1Info.version == 1 && hashEnvironment(decodedV1) == expectedDigest,
           "Golden RSE1 environment decode mismatch");
 
-    // 2. Frozen v2-env.rse on disk must decode identically AND match encodeEnvironment byte-for-byte (I3).
+    // 2. Frozen v2-env.rse on disk must decode identically and match encodeEnvironment byte for byte.
     const auto v2Path = dir / "v2-env.rse";
     const auto v2Bytes = readFile(v2Path);
     materials::EnvironmentInfo v2Info;
@@ -546,7 +547,7 @@ void verifyMaterialGolden(const std::filesystem::path& dir) {
     check(v1Lib.resolve("Pigment0") == v2Lib.resolve("Pigment0") &&
               v1Lib.resolve("Pigment1") == v2Lib.resolve("Pigment1"),
           "Golden v1 and v2 material libraries decoded differently");
-    // Freeze check (I3): serializeLibrary with the frozen file's revision must match v2-materials.json byte-for-byte.
+    // Freeze check: serializeLibrary with the frozen file's revision must match v2-materials.json byte-for-byte.
     check(materials::serializeLibrary(v2Lib, {"golden", "cards"}, v2LibInfo.toolRevision) == v2LibText,
           "Material library v2 serializer drifted from frozen v2-materials.json");
 
@@ -566,7 +567,7 @@ void verifyMaterialGolden(const std::filesystem::path& dir) {
     check(scene1.materials.size() == 3 && scene2.materials.size() == 3, "Golden snapshot material count mismatch");
     for (size_t i = 0; i < 3; ++i)
         check(policy1.read(i) == policy2.read(i), "Golden v1 and v2 snapshots decoded differently");
-    // Freeze check (I3): serializeSnapshot with the frozen file's revision must match v2-snapshot.json byte-for-byte.
+    // Freeze check: serializeSnapshot with the frozen file's revision must match v2-snapshot.json byte-for-byte.
     check(materials::serializeSnapshot(policy2, {"golden", "cards"}, drawIds, v2SnapInfo.toolRevision) == v2SnapText,
           "Material snapshot v2 serializer drifted from frozen v2-snapshot.json");
 #else
@@ -575,8 +576,7 @@ void verifyMaterialGolden(const std::filesystem::path& dir) {
 #endif
 }
 
-// I1 & M2 regression test (runs under MSVC in make portable): Stage::load must preserve the
-// caller-supplied file name on SCENE003, SKIN0003 and damaged-file errors.
+// Stage::load must keep the file name of the caller in the errors for SCENE003, SKIN0003 and damaged files.
 void verifyStageErrorNaming(const std::filesystem::path& dir) {
     const auto studioBytes = readFile(dir / "v2-studio.pack");
     const auto ribbonBytes = readFile(dir / "v2-ribbon.rig");
@@ -696,7 +696,7 @@ void verifyLevelGolden(const std::filesystem::path& dir) {
           "v1-level.level: an optional chunk is skipped");
     for (std::size_t cut = 0; cut < bytes.size(); ++cut)
         refused(std::vector<std::byte>(bytes.begin(), bytes.begin() + std::ptrdiff_t(cut)), "", "LEVEL001 truncation");
-    // Every single bit flip is read or refused with the file's name, never anything else.
+    // A file with any single bit flipped is either read or refused with an error that has the file name.
     auto mutated = bytes;
     for (std::size_t i = 0; i < bytes.size(); ++i)
         for (int b = 0; b < 8; ++b) {

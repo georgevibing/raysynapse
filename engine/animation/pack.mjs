@@ -132,7 +132,7 @@ function prefix(
   }
 }
 
-// What the rig says about its face and loose parts, as an optional chunk that older readers skip: animation::FaceNotes,
+// The data of the rig about its face and loose parts, as an optional chunk that older readers skip: animation::FaceNotes,
 // then animation::SwingSetup. See readLiving() in import.cpp.
 export const LIVING_TAG = 'LIFE';
 export function livingChunk({ face = {}, swing = {} }) {

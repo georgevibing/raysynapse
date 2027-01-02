@@ -51,7 +51,7 @@ export function pacer({tuner, steps, step = 0, warm = 60, top = () => 0, often =
     }
     const lower = () => {
         const mean = recent.reduce((sum, ms) => sum + ms, 0) / recent.length
-        if (raised === step) best = step + 1 // It was tried and failed. Stay below.
+        if (raised === step) best = step + 1 // This step was tried and failed. Stay below it.
         raised = -1
         trial ??= {from: step, mean}
         const last = step === steps.length - 1, less = steps[step] <= steps[trial.from] * .45
@@ -98,7 +98,7 @@ export function pacer({tuner, steps, step = 0, warm = 60, top = () => 0, often =
         },
         // The tab was hidden or the game stopped. Frames up to now do not count.
         pause() { listen(10) },
-        // A new window has new steps and forgets which of them failed.
+        // A resized window has new steps, and the failed ones are cleared.
         resize(next) {
             steps = next
             step = Math.min(step, steps.length - 1)

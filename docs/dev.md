@@ -15,11 +15,11 @@ Without Make, run `./dev`, or `./dev.cmd` on Windows. It opens the same menu. Bo
 | `make start` | Open the menu |
 | `make start GAME=orbit` | Skip the menu. Add `WEB=1` for the browser |
 | `make new DIR=../my-game` | [Start your own game](../examples/starter/README.md) |
-| `make check` | Build and test everything a contribution needs, without a GPU |
+| `make check` | Build and test the core, the examples and the tools, without a GPU |
 | `make test` | Node tests only |
 | `make games` | Build every browser game that raysynapse.com hosts into `out/games` |
 
-`make` prints this list. `make help-all` adds the single builds used by CI. Run those from an x64 developer shell, with Emscripten active for the browser targets.
+`make` prints this list. `make help-all` adds the single builds used by CI, such as `make portable`, which tests the [optional modules](../engine/README.md#choose-modules). Run those from an x64 developer shell, with Emscripten active for the browser targets.
 
 ## Launch one player
 

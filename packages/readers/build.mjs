@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 
 const here = import.meta.dirname, tools = resolve(here, '../../out/tools/readers');
 export const EMSCRIPTEN = '7.0.5';
-// The same files from two servers where there are two. The hashes decide, not the address.
+// Each file with its mirrors. The hash identifies the file, not the address.
 export const SOURCES = Object.freeze({
   ufbx: { version: '0.25.0', addresses: [
     'https://raw.githubusercontent.com/ufbx/ufbx/29903ab594e6c569e41ec1bf683aff23a5356116/',

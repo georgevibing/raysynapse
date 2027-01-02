@@ -8,11 +8,10 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 ## Free Functions, Enums and Constants
 - `render::Texture engine::gpu::prepareTexture(const render::Texture& source, render::CompressionSupport support, std::string_view path = "prepareTexture")` — Thread-safe CPU pre-transcoding helpers so a host or background worker (such as engine::assets::Stream) can transcode universal UASTC textures off the render thread before calling Device/Pipeline/Pipeline::edit/MeshStream. Allocates one output buffer per universal texture. Throws std::invalid_argument on unsupported formats or when ENGINE_BASIS_TRANSCODER=OFF.
 - `std::uint32_t engine::gpu::prepareSceneTextures(render::Scene& scene, render::CompressionSupport support, std::string_view path = "prepareSceneTextures")`
-- `render::CompressionSupport engine::gpu::compressionSupport(const Config& config = {})` — What a Device or Pipeline made with `config` will report, before there is one. In a browser the host's device must exist.
+- `render::CompressionSupport engine::gpu::compressionSupport(const Config& config = {})` — Predicts what a Device or Pipeline created with `config` will report, before one exists. In a browser the host's device must exist.
 - `enum class engine::gpu::Channel : unsigned { albedo, normal, orm }` — Full set of overlays on the original bindings. Texture bytes are borrowed only until setMaterialMaps returns.
 - `inline constexpr size_t engine::gpu::maxTargets = 16`
-- `inline constexpr uint64_t maxTargetPixels = uint64_t(1) << 25` — Colour and depth together use 8 bytes per pixel, 256 MiB at this limit.
-- `enum class engine::gpu::Picture { r8, rgba8 }` — One or four channels a texel. A byte of 0 to 255 reads as 0 to 1, without a colour curve.
+- `enum class engine::gpu::Picture { r8, rgba8 }` — One or four channels a texel. Linear: a byte of 0 to 255 reads as 0 to 1.
 - `inline constexpr unsigned engine::gpu::maxHostPictures = 2` — hostPicture0 and hostPicture1 in a surface shader.
 
 ### `engine::gpu::Lighting`
@@ -37,7 +36,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `std::filesystem::path amdRuntime`
 
 ### `engine::gpu::Config`
-- `unsigned width` — Initial drawable size in pixels. In a browser the canvas takes this size, also when a second Pipeline starts on it.
+- `unsigned width` — Initial drawable size in pixels. In a browser the canvas is resized to this extent, also when a second Pipeline is created on it.
 - `unsigned height`
 - `std::filesystem::path shaderDirectory` — Directory containing staged .dxil (Windows), .wgsl (Web) or .spv (Vulkan) shaders.
 - `void* window = nullptr` — A borrowed HWND on Windows. Null selects offscreen rendering.
@@ -52,16 +51,17 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `bool vsync = true` — Windows swap chains only.
 - `bool gpuCulling = false` — Forward Device::render only.
 - `bool preferLowPower = false` — Windows adapter preference only.
+- `unsigned reservedMiB = 0` — GPU memory in MiB that the renderer leaves to the application.
 - `bool forceUncompressedTextures = false` — Transcode universal UASTC textures to uncompressed RGBA8/sRGB8 even when the device supports block compression. Default false (off means off).
-- `bool repeatable = false` — Pipeline on the web only, for tools that compare frames bit by bit. Compile each program when a frame first needs it, so that no pixel depends on timing. Off, a fuller program, which looks for probe light at every pixel, draws until the leaner one is ready. Leave it off in a game: a shader that the graphics driver refuses on the spot takes the graphics card away.
+- `bool repeatable = false` — Web Pipeline only, for tools that compare frames bit by bit. Each program is compiled synchronously when a frame first needs it, so no pixel depends on compile timing. When false, a general program that samples probe light at every pixel draws until the specialized one is ready. Keep this false in a game: a shader that the driver rejects during synchronous compilation loses the device.
 - `VendorUpscaling vendorUpscaling{}`
 - `const VulkanSurface* vulkanSurface = nullptr` — Native Vulkan builds only (ENGINE_VULKAN). Borrowed during construction. Leave empty for offscreen or a Windows HWND. Keep the host window alive through device teardown.
 
-### `engine::gpu::ProgramState` — How the programs that draw the scene came out.
-- `unsigned compiling = 0` — Pipeline::compiling.
-- `unsigned refused = 0` — Programs that the graphics driver did not take.
-- `unsigned missing = 0` — Those without such a stand-in. Their surfaces may be missing.
-- `std::string reason` — Which shader, and what draws instead. Empty when none was refused.
+### `engine::gpu::ProgramState` — Compilation state of the scene programs.
+- `unsigned compiling = 0` — Programs still being compiled. Same value as Pipeline::compiling.
+- `unsigned refused = 0` — Programs rejected by the graphics driver.
+- `unsigned missing = 0` — Rejected programs without a fallback. Their surfaces may be missing.
+- `std::string reason` — The rejected shader and what draws instead. Empty when none was rejected.
 
 ### `engine::gpu::TextureStats`
 - `std::uint64_t gpuBytes = 0` — Logical GPU texture bytes resident on this device.
@@ -72,6 +72,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `std::uint32_t uploadedMask = 0` — Bitmask of render::Format values actually uploaded.
 - `render::CompressionSupport support{}`
 - `render::Format preferredFormat = render::Format::rgba8` — Preferred GPU format family for universal UASTC textures (device capability, not uploaded data).
+- `std::uint32_t anisotropy = 1` — Samples of the anisotropic filter for material textures. In a browser this is the requested value, because WebGPU does not report the largest one.
 - `std::string fallbackReason` — Empty when hardware BC7 or ASTC 4x4 is selected; explains RGBA8 fallback otherwise.
 - `std::string uploadedFormats() const`
 
@@ -86,15 +87,15 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `TextureStats textureStats() const`
 - `render::CompressionSupport compressionSupport() const`
 - `render::Texture prepareTexture(const render::Texture& image) const`
-- `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero.
+- `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is nonzero is correct, but compiles the programs the frame needs synchronously, which can block the page for about a second. To avoid that, skip drawing until it is zero.
 - `void resize(unsigned width, unsigned height)`; `void resize(unsigned width, unsigned height, glm::vec4 offscreenClear)` — Replace the hint when changing extent.
 - `void setMaterialMaps(std::span<const MaterialMap> overrides)` — Render-thread operation between draws.
 - `void render(const render::FramePacket<>& packet, const Lighting& lighting = {})`
 - `void setTargets(std::span<const RenderTarget> targets)` — Optional multi-view display. Requires materialMaps off. Reallocates (and on D3D12 waits for the GPU) only when the set changes. Empty releases all. Feeds keep their contents across frames until the set changes. After renderTo(), call present() before setTargets() or render(). Both throw otherwise.
 - `void renderTo(unsigned target, const render::FramePacket<>& packet, const Lighting& lighting = {})` — Record one view into a target. The packet must be prepared at the target size. Rejects gpuDriven packets even when Config::gpuCulling is enabled.
-- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Clear the window, composite the HUD after tone mapping and present.
+- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Clear the window to an sRGB colour, composite the HUD after tone mapping and present.
 - `DisplayStats displayStats() const`
-- `std::string cullingReason() const` — Why the processor culls gpuDriven packets although Config::gpuCulling asks the graphics card: a scene without draws or with too many, or what the card lacks.
+- `std::string cullingReason() const` — Why gpuDriven packets are culled on the CPU although Config::gpuCulling is set: the scene has no draws or too many, or the GPU lacks a capability.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)*
 
 ### `engine::gpu::RenderTarget` — An offscreen Device or Pipeline view. An optional scene material ID displays this feed as albedo in later views.
@@ -102,11 +103,11 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `unsigned material = UINT32_MAX`
 - `glm::vec4 clearHint{.025f, .035f, .05f, 1}` — Optimisation hint for D3D12, like Config::offscreenClear. The default equals Lighting{}.clear.
 
-### `engine::gpu::HudStyle` — How one HUD rectangle, sprite or target is laid over the picture.
-- `float add = 0` — 0 covers what is behind, 1 adds light to it. Between them, fire with smoke in it.
-- `float turn = 0` — Radians clockwise about the middle of the box.
-- `float sweep = 1` — Part of a full circle that shows, clockwise from the top of the box. For a cooldown.
-- `float corner = 0` — Radius of the corners in pixels. Half the shorter side makes a circle or a pill.
+### `engine::gpu::HudStyle` — How one HUD rectangle, sprite or target is composited.
+- `float add = 0` — 0 covers the image by alpha, 1 adds light to it. Values between do both in part, for example for fire with smoke.
+- `float turn = 0` — Clockwise rotation about the centre of the rectangle, in radians.
+- `float sweep = 1` — Visible fraction of a full circle, clockwise from the top. Used for cooldown indicators.
+- `float corner = 0` — Corner radius in pixels. Half the shorter side gives a circle or a capsule.
 
 ### `engine::gpu::DisplayStats`
 - `unsigned views = 0` — renderTo calls in the last presented frame
@@ -130,7 +131,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `size_t batches() const noexcept`
 
 ### `engine::gpu::HostPicture`
-- `unsigned width = 0` — Texels, 1 to 8192 each. One level, without smaller versions.
+- `unsigned width = 0` — Texels, 1 to 8192 each. One level, without mipmaps.
 - `unsigned height = 0`
 - `Picture format = Picture::rgba8`
 

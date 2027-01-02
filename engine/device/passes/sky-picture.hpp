@@ -5,8 +5,8 @@
 
 namespace engine::gpu::passes::sky {
 
-// A panorama behind the scene, or the plain atmosphere for a camera that also needs its motion. It takes one triangle on
-// the far plane after the opaque draws. See shaders/sky.slang and docs/sky.md.
+// Draws an environment map behind the scene, or the plain atmosphere for a camera that needs its motion vectors. One
+// triangle on the far plane after the opaque draws. See shaders/sky.slang and docs/sky.md.
 template<rhi::EffectDevice Gpu>
 class PicturePass {
   public:
@@ -18,7 +18,7 @@ class PicturePass {
         program = gpu.backdrop(scene, {"sky-vs", "sky-ps", "vsSky", "psSky", "Sky picture"}, &image);
         panorama = true;
     }
-    // Shows the atlas of the atmosphere that the scene has bound, so it needs no image. A panorama stays.
+    // Draws the atmosphere atlas that the scene has bound, so it needs no image. Keeps an environment map.
     void createAtmosphere(Gpu& gpu, const typename Gpu::SceneLayout& scene) {
         if (panorama || atmosphere)
             return;

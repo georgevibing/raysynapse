@@ -7,11 +7,11 @@
 #define GRID lightSet
 #endif
 static const uint miss=fieldMiss;
-// The tree of an animated mesh holds its rest pose. Seen from its own surface that is wrong.
+// The tree of an animated mesh holds its rest pose, which is wrong for rays from its own surface.
 #ifdef FIELD_ONLY
 #define POSED(at) (GRID[(at)+30u]>=GRID[GRID[base+23u]+27u])
-// These rays start on what the camera sees. A simpler version of that mesh can lie a little in front of it.
-// Then the ray starts inside and must get out: back faces do not count this far.
+// These rays start on the surface that the camera sees. A simplified version of that mesh can lie slightly in front of
+// it, so the ray starts inside and must leave it: back faces do not count within this distance.
 #define LEAVE(at) (4.*asfloat(GRID[(at)+44u]))
 #else
 #define LEAVE(at) 0.

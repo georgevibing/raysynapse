@@ -1,5 +1,5 @@
-// Fire that burns, ground from heights and levels from Blender. The same code as in C++, in docs/volumes.md,
-// docs/terrain.md and docs/levels.md.
+// Volumetric fire, terrain and levels from Blender. The same code as in C++, in docs/volumes.md, docs/terrain.md and
+// docs/levels.md.
 import type { Film, Shot } from './cameras.js';
 import { fail } from './errors.js';
 import type { ImageSource } from './images.js';
@@ -17,24 +17,24 @@ const triple = (from: Float32Array, at: number): Vector3Tuple => Object.freeze([
 
 // ---- Fire ----
 
-/** Where the skin of burning solids lets gas out: a small picture that wraps once around each. */
+/** Gas emission over the surface of burning solids: a small picture that wraps once around each. */
 export interface FirePattern {
   readonly width: number;
   readonly height: number;
-  /** A byte for each texel, row by row. 0 is shut and 255 is open. */
+  /** One byte for each texel, row by row. 0 is closed and 255 is open. */
   readonly texels: Uint8Array;
-  /** Metres of a solid after which it repeats. @defaultValue 0.5 */
+  /** Metres along a solid after which it repeats. @defaultValue 0.5 */
   readonly length?: number;
 }
 /** What a fire has besides its settings. */
 export interface FireParts {
-  /** Where gas comes in, at most eight. */
+  /** Gas sources, at most eight. */
   readonly sources?: readonly Input<VolumeSource>[];
-  /** What stands in the gas and stops it, at most 16. */
+  /** Solid obstacles in the gas, at most 16. */
   readonly solids?: readonly Input<VolumeSolid>[];
-  /** What moves through the gas and pushes it. Set it anew each frame. */
+  /** Moving bodies that push the gas. Set them in each frame. */
   readonly movers?: readonly Input<VolumeMover>[];
-  /** At most four lamps that flicker with the flame. */
+  /** Lamps that flicker with the flame, at most four. */
   readonly lamps?: readonly Light[];
   readonly pattern?: FirePattern | null;
 }
@@ -42,7 +42,7 @@ export interface FireParts {
 export interface FireOptions extends Input<Volume>, FireParts {}
 /** Live fire or smoke in a box. Change its fields at any time. */
 export type Fire = Volume & { -readonly [K in keyof FireParts]-?: FireParts[K] } & {
-  /** Put it out for good, with its smoke. For a slow end set the `strength` of its sources to 0 first. */
+  /** Remove the fire and its smoke. To let it fade out, set the `strength` of its sources to 0 first. */
   remove(): void;
   readonly alive: boolean;
 };
@@ -101,7 +101,7 @@ export class Fires {
     }
     return fire;
   }
-  /** Tell the renderer which lamps follow each fire, and return what is wrong with the first fire that cannot draw. */
+  /** Assign the lamps of each fire, and return the problem of the first fire that cannot draw. */
   flush(): string {
     let wrong = '';
     for (const own of this.#all.values()) {
@@ -126,7 +126,7 @@ export class Fires {
 export interface TerrainLayer extends Input<Material> {
   /** Metres after which its pictures repeat. @defaultValue 4 */
   readonly tiling?: number;
-  /** Its colour. When one layer has a picture of a kind, all of them need one, of the same size. */
+  /** Its colour. When one layer has a picture of a kind, all layers need one of the same size. */
   readonly colour?: ImageSource;
   readonly normalMap?: ImageSource;
   /** Occlusion, roughness and metal in red, green and blue. */
@@ -135,38 +135,38 @@ export interface TerrainLayer extends Input<Material> {
 /** What {@link Renderer.createTerrain} takes. */
 export interface TerrainOptions extends Input<Heights>, Input<TerrainSettings> {
   readonly name?: string;
-  /** How many heights lie along +x, from 2 to 16385. */
+  /** Number of heights along +x, from 2 to 16385. */
   readonly columns: number;
-  /** How many rows of them lie along +z. */
+  /** Number of rows along +z. */
   readonly rows: number;
   /** Heights in metres, row by row. */
   readonly metres?: Float32Array | readonly number[];
   /** Or 16-bit heights, each times `metresPerCode`. */
   readonly codes?: Uint16Array;
-  /** How much of each layer lies at a height: four bytes for each, in the order of `layers`. */
+  /** Weight of each layer at a height: four bytes for each, in the order of `layers`. */
   readonly weights?: Uint8Array | Uint8ClampedArray;
-  /** One material for all of it. With `layers`, leave it out. */
+  /** One material for the whole terrain. Omit it with `layers`. */
   readonly material?: Input<Material>;
   /** One to four materials that `weights` blends. The promise then waits until they can draw. */
   readonly layers?: readonly TerrainLayer[];
 }
-/** Where a line meets the ground. */
+/** Intersection of a ray with the ground. */
 export interface TerrainHit {
-  /** Metres from the start of the line. */
+  /** Distance along the ray, in metres. */
   readonly distance: number;
   readonly position: Vector3Tuple;
   readonly normal: Vector3Tuple;
 }
 
-/** Ground from a grid of heights. It draws near parts finer than far ones. Make it with {@link Renderer.createTerrain}. */
+/** Terrain from a grid of heights, with level of detail by distance. Make it with {@link Renderer.createTerrain}. */
 export class Terrain {
   readonly columns: number;
   readonly rows: number;
-  /** Metres between two heights. */
+  /** Spacing of the heights in metres. */
   readonly spacing: number;
-  /** The place of the first height, at height 0. */
+  /** Position of the first height, at height 0. */
   readonly origin: Vector3Tuple;
-  /** The model and its one copy, for `renderer.pick`, `cameras.ignore` and `material`. The copy must not move. */
+  /** The model and its single copy, for `renderer.pick`, `cameras.ignore` and `material`. The copy must not move. */
   readonly model: Model;
   readonly object: SceneObject;
   readonly #owner: Renderer;
@@ -182,17 +182,17 @@ export class Terrain {
   }
   get alive(): boolean { return !this.#removed && !this.#owner.disposed; }
 
-  /** The height at a place in metres, on the surface that is drawn, or null beside the ground. */
+  /** Height of the drawn surface at a place in metres, or null outside the terrain. */
   height(x: number, z: number): number | null {
     const at = this.#run('groundHeight', x, z);
     return at ? round(this.#floats()[at >> 2]!) : null;
   }
-  /** Which way the ground faces there, or null beside it. */
+  /** Normal of the surface, or null outside the terrain. */
   normal(x: number, z: number): Vector3Tuple | null {
     const at = this.#run('groundHeight', x, z);
     return at ? triple(this.#floats(), (at >> 2) + 1) : null;
   }
-  /** Where a line first meets the ground, or null. */
+  /** First intersection of a ray with the ground, or null. */
   raycast(origin: Vec3, direction: Vec3, reach = 1000): TerrainHit | null {
     const way = three(direction, 'The direction of a ray'), length = Math.hypot(...way);
     if (!(length > 0) || !(reach > 0)) fail('option', 'A ray takes a direction that is not zero and a reach above 0');
@@ -204,18 +204,18 @@ export class Terrain {
     const at = this.#run('groundHeights') >> 2;
     return this.#floats().slice(at, at + this.columns * this.rows);
   }
-  /** Change the heights of a rectangle, for a crater or a trench. Returns what the change cost. */
+  /** Change the heights of a rectangle, for a crater or a trench. Returns the cost of the change. */
   edit(column: number, row: number, columns: number, rows: number, metres: Float32Array | readonly number[]): TerrainCost {
     const given = metres instanceof Float32Array ? metres : Float32Array.from(metres);
     if (given.length !== columns * rows) fail('option', `terrain.edit takes ${columns * rows} heights for ${columns} columns and ${rows} rows, not ${given.length}`);
     return this.#change('editGround', column, row, columns, rows, given);
   }
-  /** Change how much of each layer lies in a rectangle, four bytes for each height. */
+  /** Change the layer weights in a rectangle, four bytes for each height. */
   paint(column: number, row: number, columns: number, rows: number, weights: Uint8Array | Uint8ClampedArray): TerrainCost {
     if (weights.length !== columns * rows * 4) fail('option', `terrain.paint takes ${columns * rows * 4} bytes for ${columns} columns and ${rows} rows, not ${weights.length}`);
     return this.#change('paintGround', column, row, columns, rows, weights);
   }
-  /** What the last frame drew of it. */
+  /** Statistics of the last frame. */
   get stats(): TerrainCost { return snapshot(this.#owner._inside.native, 'TerrainCost', this.#run('groundCost')); }
   /** Take it out of the scene and free its memory. */
   remove(): void {
@@ -255,7 +255,7 @@ export type LevelValue = boolean | number | string | readonly number[];
 /** One object, empty, light or camera of a level. */
 export interface LevelNode extends Pose {
   readonly name: string;
-  /** Metres and turns in the world, with those of its parents. */
+  /** Pose in world space, in metres. */
   readonly position: Vector3Tuple;
   readonly scale: Vector3Tuple;
   /** The number of the node above it in {@link Level.nodes}, or null. */
@@ -269,7 +269,7 @@ export interface LevelNode extends Pose {
   /** True for a camera. See {@link Level.view}. */
   readonly camera: boolean;
 }
-/** How a camera of a level looks. `Object.assign(renderer.camera, view)` looks through it. */
+/** The view of a camera of a level. Apply it with `Object.assign(renderer.camera, view)`. */
 export interface LevelView {
   readonly position: Vector3Tuple;
   readonly direction: Vector3Tuple;
@@ -287,17 +287,17 @@ export class Level {
   readonly name: string;
   /** Everything in it, parents before children. */
   readonly nodes: readonly LevelNode[];
-  /** Each shape once, however many copies it has. */
+  /** Each shape once, regardless of the number of copies. */
   readonly models: readonly Model[];
   /** Its point and spot lights as lamps of the scene. Empty with `lights: false`. */
   readonly lights: readonly Light[];
-  /** Where its first sun stands and its light in lux, for `renderer.lighting`. */
+  /** Direction of its first sun and its light in lux, for `renderer.lighting`. */
   readonly sun: { readonly direction: Vector3Tuple; readonly radiance: Vector3Tuple } | null;
   /** Names of its cameras, for {@link view}. */
   readonly cameras: readonly string[];
   /** Cameras that move in Blender, as shots for `cameras.film`. */
   readonly shots: readonly (Shot & { readonly name: string })[];
-  /** What the importer left out or changed, one line each. */
+  /** Content that the importer skipped or changed, one line each. */
   readonly notes: readonly string[];
   readonly #owner: Renderer;
   readonly #id: number;
@@ -334,9 +334,9 @@ export class Level {
   find(name: string): LevelNode | null { return this.nodes.find((node) => node.name === name) ?? null; }
   /** Every node with this custom property: `level.having('spawn')`. */
   having(property: string): readonly LevelNode[] { return this.nodes.filter((node) => Object.hasOwn(node.properties, property)); }
-  /** The node that a copy in the scene belongs to, for example one that `renderer.pick` found. */
+  /** The node of a copy in the scene, for example one from `renderer.pick`. */
   nodeOf(object: SceneObject): LevelNode | null { return this.nodes.find((node) => node.object === object) ?? null; }
-  /** What a camera of the level sees, by name or number. */
+  /** The view of a camera of the level, by name or number. */
   view(camera: string | number): LevelView {
     const { native } = this.#owner._inside, index = typeof camera === 'number' ? camera : this.cameras.indexOf(camera);
     if (!(Number.isInteger(index) && index >= 0 && index < this.cameras.length)) fail('option', this.cameras.length ? `The level has no camera ${camera}.${nearest(String(camera), this.cameras) || ` It has ${this.cameras.join(', ')}`}` : 'The level has no cameras');

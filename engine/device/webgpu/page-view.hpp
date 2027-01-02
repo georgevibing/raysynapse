@@ -6,8 +6,9 @@
 
 namespace engine::webgpu {
 
-// passes::scene::DrawsPages, for the layers of `active`. `still` is empty without Quality::movingShadows. `Holes` is that of
-// the step, and `Pick` collects the clusters of a turn.
+// passes::scene::DrawsPages, for the layers of `active`. `still` is empty without
+// Quality::movingShadows. `Holes` is the type used by the step, and `Pick` collects the clusters of
+// a turn.
 template<class Places, class Looks, class Holes, class Pick>
 class PageView : public SceneView<Places, Looks> {
   public:

@@ -31,6 +31,7 @@ stage.move(robot, place(hero.where(), heading));
 | `stair` | 0.4 m | The highest step it walks up, and down without a fall |
 | `slope` | 50 degrees | It slides down what is steeper |
 | `speedUp`, `slowDown`, `inAir` | 40, 50, 10 | How fast it reaches the speed you ask for |
+| `inAirStop` | 2 | How fast a jump slows down when nobody steers. 0 keeps its speed |
 | `gravity`, `fall` | 1, 1 | Factors on the way up and down. 1.5 for `fall` feels heavier |
 | `late`, `early` | 0.1 s | A jump still counts this long after an edge, and this long before the ground |
 | `strength`, `mass` | 400 N, 80 kg | How hard it shoves crates and presses on what it stands on |

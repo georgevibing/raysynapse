@@ -266,6 +266,8 @@ struct ScatterCheck {
         gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         if (flags & scatterResized)
             config.width = smallW, config.height = smallH;
+        if (flags & scatterFull)
+            config.reservedMiB = 1u << 20; // Nothing is free on a device that reports its memory. In a browser the targets below fill the budget.
         config.debug = debug;
         gpu::Quality quality{.shadowResolution = 2048, .photometric = true};
         quality.lobes = true;

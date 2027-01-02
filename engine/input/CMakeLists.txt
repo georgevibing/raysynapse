@@ -1,4 +1,4 @@
-# Input for games: actions for keyboard, mouse, gamepads and touch. See docs/input.md.
+# Actions for keyboard, mouse, gamepads and touch. See docs/input.md.
 set(warnings -Wall -Wextra -Wpedantic -Werror)
 if(MSVC)
     set(warnings /W4 /WX /utf-8)
@@ -15,10 +15,10 @@ add_library(engine::input ALIAS engine-input)
 target_link_libraries(engine-input PUBLIC engine::render)
 target_compile_options(engine-input PRIVATE ${warnings})
 if(EMSCRIPTEN)
-    target_compile_options(engine-input PRIVATE -Os) # A few events a frame. The download matters more.
+    target_compile_options(engine-input PRIVATE -Os) # Optimized for size: the code runs for a few events per frame.
 endif()
 if(WIN32)
-    target_link_libraries(engine-input PRIVATE user32 comctl32 hid cfgmgr32) # XInput is loaded when it is there.
+    target_link_libraries(engine-input PRIVATE user32 comctl32 hid cfgmgr32) # XInput is loaded at run time.
 endif()
 
 if(BUILD_TESTING)
@@ -35,7 +35,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME engine-input-tests COMMAND engine-input-tests)
     if(WIN32)
-        add_executable(engine-input-window-tests tests-windows.cpp) # Opens a window for a moment.
+        add_executable(engine-input-window-tests tests-windows.cpp) # Opens a window for a short time.
         target_link_libraries(engine-input-window-tests PRIVATE engine::input user32)
         target_compile_options(engine-input-window-tests PRIVATE ${warnings})
         add_test(NAME engine-input-window-tests COMMAND engine-input-window-tests)

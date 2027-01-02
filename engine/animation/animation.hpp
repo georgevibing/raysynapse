@@ -71,7 +71,7 @@ struct Cue {
 bool sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration,
                 std::vector<Cue>& out);
 
-// A look of the face: shape keys by name, and how far each of them goes.
+// A facial expression: shape keys by name, with their weights.
 struct ExpressionPart {
     std::string shape;
     float weight = 1;
@@ -79,14 +79,14 @@ struct ExpressionPart {
 struct Expression {
     std::string name; // Such as "happy".
     std::vector<ExpressionPart> shapes;
-    // What is left of the blinks, the gaze and the speech while it shows fully: 1 is all, 0 is nothing.
+    // Share of blinks, gaze and speech that remains at full weight: 1 leaves them as they are, 0 suppresses them.
     float blink = 1, gaze = 1, speech = 1;
 };
-// How far an eye turns for a target so many radians to the side. The turn grows evenly up to `most`.
+// Turn of an eye for the angle to its target, in radians. It grows linearly, up to `turn` at `most`.
 struct GazeRange {
     float most = glm::radians(35.f), turn = glm::radians(35.f);
 };
-// What a model file says about its face. See face.hpp.
+// Data about the face from a model file. See face.hpp.
 struct FaceNotes {
     std::vector<Expression> expressions;
     // Joints by their usual names, such as "head", "leftEye" or "hips", where the file names them.
@@ -95,18 +95,18 @@ struct FaceNotes {
     bool ranged = false;             // The file set `gaze`.
 };
 
-// How a joint swings behind the one above it. See swing.hpp.
+// Parameters of a joint in a swinging chain. See swing.hpp.
 struct SwingJoint {
     uint32_t bone = 0;
-    float stiffness = .6f; // Pull back to its own pose, in times its weight. 0 hangs freely, 5 hardly moves.
-    float drag = .12f;     // The share of its swing that it loses in a 60th of a second, 0 to 1.
-    float gravity = 1;     // 1 is as on earth.
-    float radius = .015f;  // Metres that it keeps from the bodies.
-    float limit = glm::pi<float>(); // The most it bends away from its own pose, in radians.
-    glm::vec3 down{0, -1, 0};       // Where gravity pulls it, in the world.
+    float stiffness = .6f; // Pull back to its pose, in multiples of its weight. 0 hangs freely, 5 hardly moves.
+    float drag = .12f;     // Fraction of its velocity that it loses in 1/60 s, 0 to 1. See SwingChain::anchored.
+    float gravity = 1;     // Multiple of 9.81 m/s^2.
+    float radius = .015f;  // Distance that it keeps from the bodies, in metres.
+    float limit = glm::pi<float>(); // Maximum angle to its pose, in radians.
+    glm::vec3 down{0, -1, 0};       // Direction of gravity, in world space.
     bool operator==(const SwingJoint&) const = default;
 };
-// A capsule on a joint that nothing swings into. A sphere where both ends are the same.
+// Collision capsule on a joint. A sphere if both ends are equal.
 struct SwingBody {
     uint32_t bone = 0;
     glm::vec3 a{0}, b{0}; // In the space of the joint.
@@ -115,11 +115,11 @@ struct SwingBody {
 };
 struct SwingChain {
     std::string name;
-    std::vector<SwingJoint> joints; // From the root to the tip. Each stands below the one before it.
+    std::vector<SwingJoint> joints; // From the root to the tip. Each is a descendant of the one before it.
     std::vector<uint32_t> bodies;   // Of SwingSetup::bodies.
     glm::vec3 tip{0}; // The end of the last joint, in its space. 0: that joint does not turn and only marks the end.
-    bool shaped = true;   // Upright and at rest it keeps the shape it was modelled in. False: gravity bends it from there.
-    bool anchored = true; // Drag slows it down next to the body. False: next to the world.
+    bool shaped = true;   // Upright and at rest it keeps the modelled shape. False: gravity bends it from there.
+    bool anchored = true; // Drag acts on the velocity relative to the body. False: relative to the world.
     bool operator==(const SwingChain&) const = default;
 };
 struct SwingSetup {
@@ -205,8 +205,8 @@ class Player {
     bool aim(int bone, glm::vec3 localForward, glm::vec3 target, float maxRadians, float weight = 1);
     // A valid but unreachable target extends/folds the chain without stretching.
     bool reach(int upper, int middle, int end, glm::vec3 target, glm::vec3 pole, float weight = 1);
-    // Change the pose yourself: edit(std::span<Transform> locals, std::span<float> weights). One call for many
-    // joints costs less than one rotate() for each. It lasts until the next sample, like the calls above.
+    // Edit the pose in place: edit(std::span<Transform> locals, std::span<float> weights). One call for many joints
+    // costs less than one rotate() for each. It lasts until the next sample, like the calls above.
     // False, without calling edit, for a player that is not bound.
     template <class Edit> bool amend(Edit&& edit) {
         if (!bound())
@@ -256,15 +256,15 @@ class Player {
     bool align(int bone, glm::vec3 from, glm::vec3 to, float maxRadians, float weight);
 };
 
-// The last touch to a pose, after its clip or graph and before it is drawn: a face, swinging hair or
-// something of your own. Stage::finish keeps one for a copy and calls it in every update.
+// Changes a pose after its clip or graph and before it is drawn, for example a face or swinging hair. Stage::finish
+// keeps one for a copy and calls it in every update.
 class Finish {
   public:
     struct Frame {
-        glm::mat4 at{1};      // Where the character stands in the world.
+        glm::mat4 at{1};      // World matrix of the character.
         float seconds = 0;    // Since the last call.
-        bool jumped = false;  // It was moved to another place or not shown for a while: carry no motion over.
-        float pixels = std::numeric_limits<float>::infinity(); // That a metre covers there at most, to leave out what nobody sees.
+        bool jumped = false;  // It was moved to another place or not shown for a while: reset all motion.
+        float pixels = std::numeric_limits<float>::infinity(); // Maximum pixels per metre at the character, to skip detail that is too small to see.
     };
     Finish() = default;
     Finish(const Finish&) = delete;

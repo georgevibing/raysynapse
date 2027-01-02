@@ -14,7 +14,7 @@ CornerPose cornerPose(uint4 draw,uint corner,uint row) {
     m.z=float4(0.);
     [loop] for(uint k=0;k<most;++k) {
         uint slot=(CLUSTER_WORD(weights+corner*wide+(k>>1))>>(16*(k&1)))&0xffffu,name=slot&31u;
-        if(slot<32u) continue; // It fills the list of a corner with fewer joints.
+        if(slot<32u) continue; // Padding of a corner with fewer joints.
         uint at=first+6*((CLUSTER_WORD(names+(name>>1))>>(16*(name&1)))&0xffffu);
         float w=float(slot>>5)/2047.;
         m.x+=CLUSTER_ROW(at)*w;

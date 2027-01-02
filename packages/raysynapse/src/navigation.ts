@@ -1,6 +1,6 @@
-// Pathfinding for a page: engine/navigation/navigation.hpp and crowd.hpp under the same names. ./volume.ts has those who
-// fly and swim. Import it from
-// 'raysynapse/navigation'. It works without the renderer and downloads its own small module.
+// Pathfinding for a page: engine/navigation/navigation.hpp and crowd.hpp under the same names. ./volume.ts has
+// navigation for flying and swimming. Import it from 'raysynapse/navigation'. It works without the renderer and
+// downloads its own small module.
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';
 import { components } from './math.js';
@@ -28,9 +28,9 @@ export interface Mesh {
   readonly positions: Float32Array | readonly number[];
   /** Three corners a triangle. Without them every three points are one. */
   readonly indices?: Uint32Array | Uint16Array | readonly number[] | null;
-  /** Your number below 32 for this ground, such as mud. {@link Walker.price} says what it costs. @defaultValue 0 */
+  /** Index below 32 of the surface type, such as mud. {@link Walker.price} defines its cost. @defaultValue 0 */
   readonly kind?: number;
-  /** False for what only stands in the way, such as a statue. @defaultValue true */
+  /** False for geometry that only blocks, such as a statue. @defaultValue true */
   readonly walkable?: boolean;
 }
 /** Where something is. A copy from `renderer.spawn` is one. */
@@ -45,7 +45,7 @@ export interface PlaceOn extends Place {
 /** The room that an obstacle, a door or a zone takes, around its place: the size of a box, an upright cylinder, or the points of a convex body, three numbers each. */
 export type Shape = { readonly box: Vec3 } | { readonly height: number; readonly radius: number } | { readonly hull: Float32Array | readonly number[] };
 
-/** Something that the map gave out. The number stays the same when the same calls build the map again, so a save can keep it: `{ type, number, map: map.id }`. */
+/** A handle that the map returned. The number stays the same when the same calls build the map again, so a save can store it: `{ type, number, map: map.id }`. */
 export interface Handle<Type extends HandleType> { readonly type: Type; readonly number: number; readonly map: number }
 export type HandleType = 'ground' | 'obstacle' | 'zone' | 'door' | 'link' | 'platform';
 export type Ground = Handle<'ground'>;
@@ -56,9 +56,9 @@ export type Link = Handle<'link'>;
 /** Ground that moves, such as a ship, a train or a lift. See {@link NavigationMap.platform}. */
 export type Platform = Handle<'platform'>;
 
-/** What this walker may do and likes. */
+/** Abilities and costs of this walker. */
 export interface Walker extends Input<Who> {
-  /** Of a metre on each kind of ground, from kind 0 on. 2 is avoided, and `Infinity` is not entered. What the list leaves out costs 1. */
+  /** Cost factor per metre on each kind of ground, from kind 0 on. 2 is avoided, and `Infinity` is not entered. Omitted kinds cost 1. */
   readonly price?: readonly number[];
 }
 /** A place on the ground. */
@@ -67,9 +67,9 @@ export interface Spot {
   /** For the calls that take a spot. Only until the ground there changes or moves. */
   readonly polygon: number;
   readonly kind: number;
-  /** One has to crouch there. */
+  /** Only a crouched body fits here. */
   readonly low: boolean;
-  /** Null on ground that stays. */
+  /** The platform below, or null on static ground. */
   readonly on: Platform | null;
 }
 export interface Corner {
@@ -103,7 +103,7 @@ export interface Path {
   readonly rest: number;
   /** Polygons that it took. */
   readonly searched: number;
-  /** For {@link NavigationMap.fresh}. */
+  /** Version of the map, for {@link NavigationMap.fresh}. */
   readonly version: number;
   readonly polygons: Uint32Array;
 }
@@ -283,7 +283,7 @@ export class NavigationMap {
   readonly #crowds = new Set<Crowd>();
   readonly #volumes = new Set<Volume>();
   #ways: (NativeWays & Owned) | null;
-  #told = 0; // Problems that the console has seen.
+  #told = 0; // Number of problems already reported on the console.
   /** For handles that a save kept: `{ type: 'door', number, map: map.id }`. */
   readonly id: number;
   /** @internal */
@@ -294,15 +294,15 @@ export class NavigationMap {
     this.id = this.#ways.id();
   }
 
-  /** Put triangles into the ground. They are copied. With a place that has a `scale`, such as a copy from `renderer.spawn`, they are scaled too. */
+  /** Add triangles to the ground. They are copied. With a place that has a `scale`, such as a copy from `renderer.spawn`, they are scaled too. */
   add(mesh: Mesh, place?: PlaceOn & { readonly scale?: Vec3 | number }): Ground {
     const { positions, indices, kind = 0, walkable = true } = mesh, points = floats(positions, 'add: positions');
     const order = !indices ? null : indices instanceof Uint32Array ? indices : Uint32Array.from(indices);
     return this.#handle('ground', this.#lend([points, order, placeOf(place, 'add', true)], (ways, at, corners, where) => ways.add(at!, points.length / 3, corners!, order?.length ?? 0, kind, walkable, where!, ...on(place?.on))));
   }
-  /** Take ground, an obstacle, a zone, a door, a link or a platform with all that is on it away again. */
+  /** Remove ground, an obstacle, a zone, a door, a link or a platform with everything on it. */
   remove(handle: Handle<HandleType>): void { this.#run((ways) => ways.remove(handles.indexOf(handle.type), handle.number, handle.map)); }
-  /** Once in every step of the game: new ground, obstacles and the answers of `find` appear here and nowhere else. */
+  /** Call once in every step of the game. New ground, obstacles and the results of `find` take effect only here. */
   update(): void {
     this.#run((ways) => ways.update());
     for (const [ticket, { done }] of this.#waiting) {
@@ -312,7 +312,7 @@ export class NavigationMap {
     for (const volume of this.#volumes) volume._answer();
     this.#tell();
   }
-  /** Build everything that waits, now. For loading. */
+  /** Build everything that is pending now. For loading. */
   finish(): void { this.#run((ways) => ways.finish()), this.#tell(); }
   /** The finished ground as bytes for {@link load}, so that a page does not have to build it. With an area, only that part. With a platform, what is on that. */
   bake(area?: Area | null, platform?: Platform | null): Uint8Array { return this.#run((ways) => ways.bake(...four(area ?? undefined, 'bake'), ...on(platform))); }
@@ -346,20 +346,20 @@ export class NavigationMap {
   stream(baked: Uint8Array | ArrayBuffer): Report { return this.#read('stream', baked); }
   /** Take out what was loaded there, a few tiles in every `update`. Obstacles, doors and links there wait for its return. Without an area it is everything. */
   unload(area?: Area): void { this.#run((ways) => ways.unload(...four(area, 'unload'))); }
-  /** False if ground that the map knows of is missing around this place. */
+  /** False if ground that the map knows of is not loaded around this place. */
   loaded(point: Vec3, side = 1): boolean { return this.#run((ways) => ways.loaded(...three(point, 'loaded'), side)); }
   /** Regions of about `side` metres and the ways between them, for {@link loadOverview}. Make it while the whole world is there. */
   bakeOverview(side = 100, who?: Walker): Uint8Array { return this.#ask(who, undefined, (ways) => ways.bakeOverview(side)); }
-  /** With it the map knows of ground that is not loaded, and paths over it say `notLoaded`. Without it, it knows only what it had once. */
+  /** Lets the map know about ground that is not loaded, so that paths over it report `notLoaded`. Without it, only ground that was loaded before is known. */
   loadOverview(baked: Uint8Array | ArrayBuffer): Report { return this.#read('loadOverview', baked); }
 
-  /** Nobody walks there, and in the room of a body around it. With `saved` false it is left out of `save`, for what the game puts there again by itself after a load. */
+  /** Exclude the shape and the radius of a body around it. With `saved` false it is left out of `save`, for obstacles that the game recreates after a load. */
   block(shape: Shape, place?: PlaceOn, saved = true): Obstacle { return this.#handle('obstacle', this.#shape('block', shape, place, (ways, kind, at, count, where) => ways.block(kind, at, count, where, ...on(place?.on), saved))); }
   /** Make the ground there another kind, such as mud. */
   mark(shape: Shape, kind: number, place?: PlaceOn): Zone { return this.#handle('zone', this.#shape('mark', shape, place, (ways, form, at, count, where) => ways.mark(form, at, count, where, ...on(place?.on), kind))); }
   /** A door is shut at first. `keys` are bits: whoever has one of them in {@link Who.keys} goes through anyway. */
   door(shape: Shape, place?: PlaceOn, keys = 0): Door { return this.#handle('door', this.#shape('door', shape, place, (ways, kind, at, count, where) => ways.door(kind, at, count, where, ...on(place?.on), keys))); }
-  /** A way that is no ground: a jump, a ladder, a lift. */
+  /** A connection without ground: a jump, a ladder, a lift. */
   link({ fromOn, toOn, ...settings }: LinkOptions): Link { return this.#run((ways) => (this.#desk.give('LinkSettings', settings, 'link'), this.#handle('link', ways.link(...on(fromOn), ...on(toOn))))); }
   /** Open or shut a door or a link. It counts at once. */
   open(handle: Door | Link, open: boolean): void { this.#run((ways) => ways.open(handle.type === 'link', handle.number, handle.map, open)); }
@@ -374,7 +374,7 @@ export class NavigationMap {
   nearest(point: Vec3, reach?: Input<Reach>, who?: Walker): Spot | null { return this.#ask(who, reach, (ways) => this.#spot(ways.nearest(...three(point, 'nearest')))); }
   /** The best way, now. */
   path(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): Path { return this.#ask(who, reach, (ways) => this.#path(ways.path(...three(from, 'path: from'), ...three(to, 'path: to')))); }
-  /** The same for later: it waits its turn in `update`, where `searched` of the map's settings says how much is done in one step. */
+  /** The same as a queued request: it is processed in `update`, where the setting `searched` of the map limits the work of one step. */
   find(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): Promise<Path> {
     const ticket = this.#ask(who, reach, (ways) => ways.find(...three(from, 'find: from'), ...three(to, 'find: to')));
     return new Promise((done, failed) => this.#waiting.set(ticket, { done, failed }));
@@ -387,18 +387,18 @@ export class NavigationMap {
   }
   /** Whether there is a way. Much cheaper than the path. */
   reaches(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): boolean { return this.#ask(who, reach, (ways) => ways.reaches(...three(from, 'reaches: from'), ...three(to, 'reaches: to'))); }
-  /** Straight on over the ground, up to the first wall. */
+  /** Straight line over the ground, up to the first wall. */
   line(from: Spot, to: Vec3, who?: Walker): Hit { return this.#ask(who, undefined, (ways) => this.#hit(ways.line(...three(from.at, 'line: from'), from.polygon, ...three(to, 'line: to')))); }
   /** The nearest wall. */
   wall(at: Spot, within: number, who?: Walker): Hit { return this.#ask(who, undefined, (ways) => this.#hit(ways.wall(...three(at.at, 'wall: at'), at.polygon, within))); }
   /** Move over the ground as far as walls allow, and along them. */
   slide(from: Spot, to: Vec3, who?: Walker): Spot { return this.#ask(who, undefined, (ways) => this.#spot(ways.slide(...three(from.at, 'slide: from'), from.polygon, ...three(to, 'slide: to')))!); }
-  /** Some place, and everywhere is equally likely. Null when there is no ground. */
+  /** A uniformly distributed random place. Null when there is no ground. */
   random(roll: () => number = Math.random, who?: Walker): Spot | null { return this.#ask(who, undefined, (ways) => this.#spot(ways.random(roll, false, 0, 0, 0, 0))); }
-  /** Some place that it can get to from here, no further away than so many metres. For who wanders about or patrols. Null without ground at `from`. */
+  /** A random place that is reachable from here within so many metres, for wandering or patrols. Null without ground at `from`. */
   randomNear(from: Vec3, within: number, roll: () => number = Math.random, who?: Walker): Spot | null { return this.#ask(who, undefined, (ways) => this.#spot(ways.random(roll, true, ...three(from, 'randomNear: from'), within))); }
 
-  /** Many who walk at once. */
+  /** A group of agents that avoid each other. */
   crowd(settings?: Input<CrowdSettings>): Crowd {
     return this.#run((ways) => {
       this.#desk.give('CrowdSettings', settings, 'crowd');
@@ -408,7 +408,7 @@ export class NavigationMap {
     });
   }
 
-  /** Its air or water, for those who fly or swim. `finish` and `update` build it from what `add` brings, and keep it as the map is. */
+  /** Its air or water, for agents that fly or swim. `finish` and `update` build it from what `add` brings, and keep it in step with the map. */
   volume(settings: Input<VolumeSettings>): Volume {
     return this.#run((ways) => {
       this.#desk.give('VolumeSettings', settings, 'volume');
@@ -425,9 +425,9 @@ export class NavigationMap {
     show(to, this.#desk.module, this.#run((ways) => ways.draw()), channel);
   }
   get stats(): Stats { return copyOf(this.#desk, 'Stats', this.#run((ways) => ways.stats())) as Stats; }
-  /** What went wrong while the game played, each once, in words. The console has them too. */
+  /** Runtime problems, each reported once. The console shows them too. */
   get problems(): readonly string[] { return this.#run((ways) => Array.from({ length: ways.problems() }, (_, i) => ways.problem(i))); }
-  /** Its crowds and volumes end with it. */
+  /** Disposes its crowds and volumes too. */
   dispose(): void {
     for (const crowd of this.#crowds) crowd.dispose();
     for (const volume of this.#volumes) volume.dispose();
@@ -495,7 +495,7 @@ export class NavigationMap {
   }
 }
 
-const columns = 20; // Of an agent, as native/navigation.cpp writes them.
+const columns = 20; // Values of an agent, as native/navigation.cpp writes them.
 interface Owner {
   readonly run: <T>(run: (own: NativeCrowd) => T, changed?: Agent | 'all') => T;
   readonly give: (options: AgentOptions, name: string) => void;
@@ -505,12 +505,12 @@ interface Owner {
   readonly rows: () => Float64Array;
 }
 
-/** One who walks. Its places are those of the last `crowd.update`. */
+/** One agent of a crowd. Its places are those of the last `crowd.update`. */
 export class Agent {
   readonly #owner: Owner;
   /** Stays the same in a save. See {@link Crowd.agent}. */
   readonly number: number;
-  /** For your own data. The library never reads it, and a save does not keep it. */
+  /** Custom data. The library never reads it, and a save does not keep it. */
   userData: unknown;
   /** @internal */
   _row = -1;
@@ -521,12 +521,12 @@ export class Agent {
 
   /** On the ground. */
   get at(): Vector3Tuple { return this.#three(2); }
-  /** As it really moved, for its animation. */
+  /** Actual velocity, for the animation. */
   get velocity(): Vector3Tuple { return this.#three(5); }
-  /** As it wants to move, for a body that the game moves. */
+  /** Desired velocity, for a body that the game moves. */
   get wanted(): Vector3Tuple { return this.#three(8); }
   get facing(): Vector3Tuple { return this.#three(11); }
-  /** The number that you gave it. */
+  /** The number that the game assigned. */
   get tag(): number { return this.#one(1); }
   /**
    * - `standing`: it has no goal
@@ -545,7 +545,7 @@ export class Agent {
   get why(): Why { return enums['Why']![this.#one(15)]![0] as Why; }
   /** Metres to the goal. */
   get left(): number { return this.#one(16); }
-  /** Seconds without getting on, for example in a queue. */
+  /** Seconds without progress, for example in a queue. */
   get held(): number { return this.#one(17); }
   /** The platform that it moves with, or null. `velocity` is as seen from there. */
   get on(): Platform | null {
@@ -556,19 +556,19 @@ export class Agent {
   /** It is under a low ceiling, or will be in a moment. For the crouch of a body or an animation. */
   get crouched(): boolean { return this.#one(19) !== 0; }
 
-  /** Give it everything anew but its place. */
+  /** Replace every option except the position. */
   change(options: AgentOptions): void { this.#run((own) => (this.#owner.give(options, 'change'), own.change(this.number))); }
-  /** Walk there. */
+  /** Set a goal. */
   go(goal: Vec3, how?: GoOptions): void { this.#owner.go([this], goal, how); }
   follow(whom: Agent, distance = 1.5): void { this.#run((own) => own.follow(this.number, whom.number, distance)); }
   stop(): void { this.#run((own) => own.stop(this.number)); }
-  /** Put it there without walking. */
+  /** Set its position without walking. */
   place(at: Vec3): void { this.#run((own) => own.place(this.number, ...three(at, 'place'))); }
-  /** Where an agent with `driven` really is. */
+  /** Report the actual position of an agent with `driven`. */
   moved(at: Vec3, velocity: Vec3): void { this.#run((own) => own.moved(this.number, ...three(at, 'moved: at'), ...three(velocity, 'moved: velocity'))); }
   /** It is at the other end of its link. For agents without `crosses`. */
   finish(): void { this.#run((own) => own.finish(this.number)); }
-  /** It fell off its link, or turned back. */
+  /** Report that it left its link early, for example after a fall. */
   abort(at: Vec3): void { this.#run((own) => own.abort(this.number, ...three(at, 'abort'))); }
   remove(): void { this.#owner.run((own) => own.remove(this.number), 'all'); }
 
@@ -580,7 +580,7 @@ export class Agent {
   #three(column: number): Vector3Tuple { return [this.#one(column), this.#one(column + 1), this.#one(column + 2)]; }
 }
 
-/** Many who walk at once: each to its own goal, around each other, through doors and over links. Make it with {@link NavigationMap.crowd}. */
+/** Many agents, each with its own goal, that avoid each other and use doors and links. Make it with {@link NavigationMap.crowd}. */
 export class Crowd {
   readonly #desk: Desk<Module>;
   readonly #owner: Owner;
@@ -615,17 +615,17 @@ export class Crowd {
     };
   }
 
-  /** Add somebody. `who.body` says which body of the map it has, and its radius cannot be more than that one's. */
+  /** Add an agent. `who.body` selects the body of the map, whose radius is the maximum for the agent. */
   add(options: AgentOptions): Agent {
     const number = this.#owner.run((own) => (this.#owner.give(options, 'add'), own.add(...on(options.on))), 'all'), agent = new Agent(this.#owner, number);
     this.#known.set(number, agent);
     return agent;
   }
-  /** Send many together: each to its own place around the goal, at the pace of the slowest. */
+  /** Send a group: each agent to its own place around the goal, at the pace of the slowest. */
   go(agents: readonly Agent[], goal: Vec3, how?: GoOptions): void { if (agents.length) this.#owner.go(agents, goal, how); }
   /** Once in every step of the game, after `map.update()`. */
   update(seconds: number): void { this.#owner.run((own) => own.update(seconds), 'all'); }
-  /** Who is near to this place, such as the camera, is moved with most care. */
+  /** The viewpoint, such as the camera. Agents near it get the most accurate avoidance. */
   look(from: Vec3): void { this.#owner.run((own) => own.look(...three(from, 'look'))); }
   /** In the order of `add`. */
   get agents(): readonly Agent[] { return this.#owner.rows() && this.#list; }
@@ -635,7 +635,7 @@ export class Crowd {
   draw(to: DebugTarget, { distance = 40, channel = 'crowd' }: { readonly distance?: number; readonly channel?: string } = {}): void {
     show(to, this.#desk.module, this.#owner.run((own) => own.draw(...to.eye, distance)), channel);
   }
-  /** Who has begun to cross a link or to jump in the last update. */
+  /** Agents that began to cross a link or to jump in the last update. */
   get crossings(): readonly Crossing[] {
     const at = this.#owner.run((own) => own.crossings()) >> 3, n = this.#desk.memory.HEAPF64.slice(at, at + 1 + this.#desk.memory.HEAPF64[at]! * 12);
     const agents = new Map(this.agents.map((agent) => [agent.number, agent]));
@@ -648,7 +648,7 @@ export class Crowd {
       return { agent: agents.get(agent)!, link: link ? { type: 'link', number: link, map: this.#map } : null, kind, seconds, from: [x, y, z], to: [a, b, c], top, along } satisfies Crossing;
     });
   }
-  /** How many stand in front of a link, on both sides. Then a lift can come. */
+  /** Number of agents that wait for a link, on both sides, for example to call a lift. */
   waiting(link: Link): number { return this.#owner.run((own) => own.waiting(...on(link))); }
   /** Agents, goals and places, but not the map. */
   save(): Uint8Array { return this.#owner.run((own) => own.save()); }

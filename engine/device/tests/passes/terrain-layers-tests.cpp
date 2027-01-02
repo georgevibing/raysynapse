@@ -75,6 +75,23 @@ void contents() {
     check(picture.depth == 4 && picture.parts.size() == 2 && picture.format == rhi::Format::srgb8 && picture.bytes == 4 * MAP &&
               picture.constants.size() == 2 * MAP && picture.constants[MAP] == std::byte(2), "the last map counts for the layers without one");
     check(gpu.loads.back().buffer == shown[4].id, "the factors arrive with the maps");
+    layers.place(gpu, 9, detail::maxTerrainMaterials - 1, pack());
+    check(detail::maxTerrainMaterials == 32 && layers.slot(9) == 32, "the last material gets its own slot");
+}
+
+void wettings() {
+    using render::Wetting;
+    constexpr Wetting said[] = {Wetting::foliage, Wetting::automatic, Wetting::porous, Wetting::sealed};
+    render::TerrainLayers layers;
+    for (const auto wetting : said)
+        layers.layers.push_back({{.base = {.25f, .5f, .75f, .1f}, .wetting = wetting}});
+    const std::vector<float> metres(4);
+    const std::vector<std::uint8_t> weights(4 * 4, 255);
+    const auto packed = detail::packTerrain(layers, render::Terrain({.columns = 2, .rows = 2, .metres = metres, .weights = weights}));
+    for (unsigned i = 0; i < 4; ++i)
+        check(packed.placement.layers[i].base == glm::vec4(.25f, .5f, .75f, float(said[i])), "a layer says how it takes water");
+    for (const auto& layer : detail::terrainDefaultPlacement().layers)
+        check(layer.base == glm::vec4(1, 1, 1, 0), "the white slot says nothing");
 }
 
 void order() {
@@ -173,6 +190,7 @@ void release() {
 
 int main() try {
     contents();
+    wettings();
     order();
     lostFrames();
     edits();

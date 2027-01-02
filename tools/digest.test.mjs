@@ -207,7 +207,7 @@ test('I1: digest preserves units, throws, limits and lifetimes for five named de
   assert(skinningLine.includes('Null with Skin::cpu'), `Stage::skinning missing null contract: ${skinningLine}`);
 
   // Negative controls: changing units ("candela"->"lumens", "radians"->"degrees"), limit (4096->8192)
-  // or contract second sentences in scratch header copies MUST fail checkDigest()!
+  // or contract second sentences in scratch header copies must fail checkDigest().
   for (const [label, relHeader, modFile, from, to] of [
     ['unit candela->lumens', 'engine/render/lights.hpp', 'lights.md', 'candela', 'lumens'],
     ['unit radians->degrees', 'engine/render/lights.hpp', 'lights.md', 'radians from the emission axis', 'degrees from the emission axis'],
@@ -298,7 +298,7 @@ test('I2 + m-a: ALL extracted digest signatures match raw header declarations ve
     );
   }
 
-  // Negative control 1 (I2): dropping a default argument from a parsed signature MUST be caught!
+  // Negative control 1: dropping a default argument from a parsed signature must be caught.
   const withDefault = candidates.find((p) => p.kind === 'func' && p.signature.includes('='));
   assert(withDefault, 'digest must contain at least one function with a default argument');
   const droppedDefault = { ...withDefault, signature: withDefault.signature.replace(/\s*=\s*[^,)]+/, '') };
@@ -309,7 +309,7 @@ test('I2 + m-a: ALL extracted digest signatures match raw header declarations ve
     `Negative control failed: dropped-default signature "${droppedDefault.signature}" unexpectedly matched ${withDefault.file}`,
   );
 
-  // Negative control 2 (m-a): mangling const std::filesystem::path& -> std::filesystem::path MUST be caught!
+  // Negative control 2: mangling const std::filesystem::path& -> std::filesystem::path must be caught.
   const withPathRef = candidates.find((p) => p.kind === 'func' && p.signature.includes('const std::filesystem::path&'));
   assert(withPathRef, 'digest must contain a function taking const std::filesystem::path&');
   const mangledRef = { ...withPathRef, signature: withPathRef.signature.replace('const std::filesystem::path&', 'std::filesystem::path') };
@@ -323,33 +323,33 @@ test('I2 + m-a: ALL extracted digest signatures match raw header declarations ve
 test('M2 + m-f: comments are attributed to the right declarations and MAX_BYTES is namespace-qualified', () => {
   const readMod = (name) => readFileSync(join(root, 'docs/api', `${name}.md`), 'utf8');
 
-  // 1. OutputSwitch.seconds must NOT get the note comment; OutputSwitch.note gets it.
+  // 1. OutputSwitch.seconds must not get the note comment; OutputSwitch.note gets it.
   const hostMd = readMod('host');
   const secLine = hostMd.split('\n').find((l) => l.includes('`float seconds = 0`')) ?? '';
   const noteLine = hostMd.split('\n').find((l) => l.includes('`float note = 0`')) ?? '';
   assert(!secLine.includes('note:'), `OutputSwitch.seconds got note comment: ${secLine}`);
-  assert(noteLine.includes('seconds left'), `OutputSwitch.note missing comment: ${noteLine}`);
+  assert(noteLine.includes('remaining seconds'), `OutputSwitch.note missing comment: ${noteLine}`);
 
-  // 2. Stage::remove must NOT carry the "Every call below" section banner as its own comment.
+  // 2. Stage::remove must not carry the "Every call below" section banner as its own comment.
   const stageMd = readMod('stage');
   const removeLine = stageMd.split('\n').find((l) => l.includes('`bool remove(Object object)`')) ?? '';
   assert(!removeLine.includes('Every call below'), `Stage::remove got section banner: ${removeLine}`);
   assert(stageMd.includes('*Note: Every call below returns false'), 'Stage section note should still be preserved');
 
-  // 3. Effects heading must NOT carry the directional shadow-bounds comment; Effects::extent carries it.
+  // 3. Effects heading must not carry the directional shadow-bounds comment; Effects::extent carries it.
   const pipeMd = readMod('pipeline');
   const effectsHeading = pipeMd.split('\n').find((l) => l.startsWith('### `engine::gpu::Effects`')) ?? '';
   const extentLine = pipeMd.split('\n').find((l) => l.includes('`float extent = 6`')) ?? '';
   assert(!effectsHeading.includes('2*extent/resolution'), `Effects heading got extent comment: ${effectsHeading}`);
   assert(extentLine.includes('2*extent/resolution'), `Effects::extent missing texel formula: ${extentLine}`);
 
-  // 4. Format comment must NOT start mid-sentence ("cross-platform texture support.").
+  // 4. Format comment must not start mid-sentence ("cross-platform texture support.").
   const renderMd = readMod('render');
   const formatLine = renderMd.split('\n').find((l) => l.includes('enum class engine::render::Format')) ?? '';
   assert(!formatLine.includes('— cross-platform'), `Format comment starts mid-sentence: ${formatLine}`);
   assert(formatLine.includes('Values 5..10'), `Format comment missing block-format note: ${formatLine}`);
 
-  // 5. lights::Stats.lights must NOT carry the "references and maxOverlap" comment; references carries it.
+  // 5. lights::Stats.lights must not carry the "references and maxOverlap" comment; references carries it.
   const lightsMd = readMod('lights');
   const statsIdx = lightsMd.indexOf('### `engine::render::lights::Stats`');
   const statsBlock = lightsMd.slice(statsIdx, lightsMd.indexOf('\n\n', statsIdx));
@@ -358,7 +358,7 @@ test('M2 + m-f: comments are attributed to the right declarations and MAX_BYTES 
   assert(!statsLightsLine.includes('references and maxOverlap'), `lights::Stats.lights got references comment: ${statsLightsLine}`);
   assert(statsRefsLine.includes('references and maxOverlap'), `lights::Stats.references missing comment: ${statsRefsLine}`);
 
-  // m-f: both MAX_BYTES constants carry their owning namespace.
+  // Both MAX_BYTES constants carry their owning namespace.
   assert(lightsMd.includes('engine::render::lights::MAX_BYTES = 4 * 1024 * 1024'), 'lights::MAX_BYTES must be qualified');
   assert(lightsMd.includes('engine::render::shadows::MAX_BYTES = 262144'), 'shadows::MAX_BYTES must be qualified');
 });

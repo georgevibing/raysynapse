@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../passes/view-images.hpp"
 #include "../rhi/effects.hpp"
 #include "../rhi/pending.hpp"
 #include "../transport.hpp"
@@ -31,8 +32,8 @@ namespace engine::gpu::vk {
     throw std::invalid_argument("Unknown binding of an effect");
 }
 
-// Effects that are written once, on Vulkan. Tables that live together share a descriptor pool and one buffer for
-// their constants.
+// Vulkan backend of the effects that all graphics APIs share. Tables with a common lifetime share a descriptor pool and
+// one buffer for their constants.
 class EffectContext {
   public:
     static constexpr unsigned flights = Context::maxFlights;
@@ -40,21 +41,21 @@ class EffectContext {
         SetLayout bindings;
         Layout layout;
         Program program;
-        std::vector<Sampler> samplers; // Of the slots that are one, in their order.
+        std::vector<Sampler> samplers; // For the sampler slots, in order.
         std::vector<rhi::Slot> slots;
         VkDeviceSize constantBytes = 0;
         bool clears = false;
     };
-    // One that draws write knows its render pass, and each plane of a depth and stencil image has a view.
+    // A drawn image knows its render pass. Each plane of a depth-stencil image has a view.
     struct Image : vk::Image {
         VkRenderPass pass{};
         Framebuffer frame;
         std::array<View, 2> planes;
-        View array; // Of an image with a single layer, whose own view is flat, and of a cube.
-        std::vector<View> levels; // Of an image with several, and of a cube.
-        std::vector<Framebuffer> frames; // Likewise, for draws.
-        // A level with a second target. A camera has two that take turns, such as those of its history. Another one takes the
-        // place of the older, whose framebuffer stays until submitted work is over.
+        View array; // Array view of an image with a single layer, whose default view is 2D, and of a cube.
+        std::vector<View> levels; // With several levels, and for a cube.
+        std::vector<Framebuffer> frames; // One per entry of `levels`.
+        // Framebuffers of a level with a second target. A camera alternates between two, such as its histories. A new one
+        // replaces the older entry, whose framebuffer is retired until submitted work completes.
         struct Pair {
             std::uint64_t second = 0;
             unsigned level = 0;
@@ -63,18 +64,18 @@ class EffectContext {
         mutable std::array<Pair, 2> pairs;
         mutable unsigned oldest = 0;
         bool volume = false;
-        float alpha = 0; // What draws find there first.
+        float alpha = 0; // Clear value of the alpha channel.
     };
-    // A copy on its way to the processor.
+    // State of a copy for CPU readback.
     struct Return {
         enum { free, recorded, sent } state = free;
         std::uint64_t serial = 0;
     };
     struct Buffer : vk::Buffer {
-        VkDeviceSize stride = 0;      // Of one frame in flight, where the processor writes.
-        std::shared_ptr<Return> back; // Where it reads.
-        bool numbers = false, indirect = false, indices = false, corners = false; // What draws take from it.
-        bool constants = false;                                                   // Tables bind it as a block.
+        VkDeviceSize stride = 0;      // Per frame in flight, for a buffer that the CPU writes.
+        std::shared_ptr<Return> back; // For a buffer that the CPU reads.
+        bool numbers = false, indirect = false, indices = false, corners = false; // Uses by draws.
+        bool constants = false;                                                   // Bound as a uniform buffer.
         using vk::Buffer::Buffer;
     };
     struct Request {
@@ -90,41 +91,43 @@ class EffectContext {
     };
     struct Block {
         Buffer buffer;
-        VkDeviceSize stride = 0, place = 0; // Of the frame that was written last.
+        VkDeviceSize stride = 0, place = 0; // `place`: offset of the frame that was written last.
     };
-    // An image as compute and fragment programs read it, or a buffer. A freed handle can come back for another resource,
-    // so the number of the resource belongs to it.
+    // An image as compute and fragment shaders read it, or a buffer. Vulkan can reuse a freed handle, so the serial
+    // identifies the resource.
     struct Source {
         VkImageView view{};
         VkBuffer buffer{};
         VkDeviceSize offset = 0, bytes = 0;
         std::uint64_t serial = 0;
-        VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // Of an image, while a program reads it.
+        VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // Of an image, while a shader reads it.
         bool operator==(const Source&) const = default;
     };
-    // Depth that the open pass tests and keeps, for its own draws.
+    // Depth that the open pass tests without writing, and that its draws can also read.
     [[nodiscard]] static Source tested(const vk::Image& depth) {
         return {.view = depth.view, .serial = depth.serial, .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     }
-    // The scene leaves its images and buffers readable for compute, so only what an effect writes needs a barrier.
+    // The scene leaves its images and buffers readable for compute, so only resources that an effect writes need a
+    // barrier.
     struct Lent {
         Source source;
         bool written = false;
-        VkImage image{}; // One that programs store into. It rests as they read it, and its content is gone when it is lent.
-        // Of vertices, where earlier frames can still read them, and what writes them now. Everything can read them afterwards.
+        VkImage image{}; // For storage writes. Rests in the layout for reads. Lending discards the content.
+        // For vertices: stages of earlier frames that can still read them, and the stage that writes them now. Afterwards
+        // every stage can read them.
         VkPipelineStageFlags readers = 0, writer = 0;
     };
-    // The pass starts and ends in the layout where the image rests.
+    // The pass starts and ends in the resting layout of the image.
     struct Target {
         VkRenderPass pass{};
         VkFramebuffer frame{};
-        VkExtent2D whole{}; // Of the effect's own.
-        float alpha = 0;    // Likewise, what it starts with.
-        // Of one that is lent as the second target of a draw, instead of both.
+        VkExtent2D whole{}; // For an image that the effect owns.
+        float alpha = 0;    // Clear value of its alpha channel.
+        // For the second target of a draw, instead of the fields above.
         VkImageView view{};
         VkFormat format{};
         std::uint64_t serial = 0;
-        const glm::vec4* background = nullptr; // Of one that is lent with a pass that clears it.
+        const glm::vec4* background = nullptr; // For a pass of the caller that clears the image.
     };
     [[nodiscard]] static Target second(const vk::Image& image) {
         return {.view = image.view, .format = image.format, .serial = image.serial};
@@ -133,14 +136,14 @@ class EffectContext {
         VkCommandBuffer cmd;
         void number(unsigned stencil) const { vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, stencil); }
     };
-    // What the programs of the scene are made for.
+    // Render pass, layouts and sample count for which scene programs are created.
     struct SceneLayout {
         VkRenderPass pass;
         VkPipelineLayout layout;
         VkDescriptorSetLayout bindings;
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-        bool reversed = false; // Its depth.
-        VkRenderPass over = VK_NULL_HANDLE; // For what blends over the colour alone, where that takes a pass of its own.
+        bool reversed = false; // Depth direction.
+        VkRenderPass over = VK_NULL_HANDLE; // For blending over the colour alone on devices without independentBlend.
     };
     struct Backdrop {
         SetLayout bindings;
@@ -156,12 +159,12 @@ class EffectContext {
         VkDeviceSize stride = 0;
         std::vector<VkDescriptorSet> sets;
     };
-    // The open pass of the scene, with its set bound. The recorder orders dispatches and pixels. Where the first stage of a draw
-    // with a table reads what dispatches wrote, whoever opens the pass orders that before it.
+    // The open scene pass with its set bound. The recorder orders dispatches and fragment shaders. If the vertex stage of
+    // a draw with a table reads dispatch results, the caller adds that barrier before opening the pass.
     struct Scene {
         VkCommandBuffer cmd;
 
-        // The program takes the direction of depth from the first vertex.
+        // The shader derives the depth direction from the first vertex index.
         void draw(const Backdrop& backdrop, bool reversed) const {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, backdrop.program);
             if (backdrop.beside)
@@ -177,7 +180,7 @@ class EffectContext {
 
     class Recorder {
       public:
-        // With a timer the effect names its passes. Otherwise whoever records it has done so.
+        // With a timer, the effect names its own passes. Otherwise the caller has already named the pass.
         explicit Recorder(VkCommandBuffer commands, PassTimer* timer = nullptr) : cmd(commands), timing(timer) {}
         [[nodiscard]] VkCommandBuffer commands() const { return cmd; }
         void patch(const Block& block, VkDeviceSize at, const Lent& from, VkDeviceSize offset, VkDeviceSize bytes) {
@@ -294,7 +297,7 @@ class EffectContext {
             region.imageOffset = offset(to, box.to);
             region.imageExtent = {box.size.width, box.size.height, to.volume ? box.depth : 1};
             vkCmdCopyBufferToImage(cmd, from.buffer, to.image, target, 1, &region);
-            settle(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT); // A later write to the buffer waits for the same barrier.
+            settle(to, box.level, target, VK_ACCESS_TRANSFER_WRITE_BIT); // This barrier also covers a later write to the buffer.
             flush();
         }
         void copy(const Source& from, const Buffer& to, VkDeviceSize bytes) {
@@ -317,7 +320,7 @@ class EffectContext {
         }
         void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
             ranges(from, to.source.buffer, to.source.offset, regions);
-            // For the next program that writes the source.
+            // Orders a later write to the source after this read.
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 0, nullptr, 0, nullptr);
         }
         void copy(const Source& from, const Buffer& to, std::span<const rhi::CopyRegion> regions) {
@@ -337,7 +340,7 @@ class EffectContext {
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
                 if (change.from == rhi::State::read && change.to == rhi::State::read)
-                    continue; // The order after the write holds for later frames.
+                    continue; // The barrier after the write also covers later frames.
                 else if (change.image)
                     add(change.image->image, change.from, change.to, change.level);
                 else if (change.lent)
@@ -398,7 +401,6 @@ class EffectContext {
         void end() {}
 
       private:
-        // Vulkan's Y points down, so the height is negative.
         [[nodiscard]] static glm::vec4 start(const Target& target) { return target.background ? *target.background : glm::vec4(0, 0, 0, target.alpha); }
         void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole, glm::vec4 from = {}) {
             const std::array<VkClearValue, 2> clear{VkClearValue{.color = {{from.r, from.g, from.b, from.a}}}};
@@ -410,6 +412,7 @@ class EffectContext {
             pass.pClearValues = clear.data();
             vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
             inside = {};
+            // Vulkan clip space has Y down, so the viewport height is negative.
             const VkViewport view{float(area.left), float(area.top + area.height), float(area.width), -float(area.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &view);
             program = {};
@@ -424,7 +427,7 @@ class EffectContext {
             return {{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
         }
         static constexpr auto reading = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        // For copies. An image goes from its rest to the copy and back.
+        // For copies. An image leaves its resting layout for the copy and returns to it.
         [[nodiscard]] static VkImageSubresourceLayers layers(const Image& image, unsigned level, unsigned first, unsigned count) {
             return {VK_IMAGE_ASPECT_COLOR_BIT, level, image.volume ? 0 : first, image.volume ? 1 : count};
         }
@@ -455,14 +458,14 @@ class EffectContext {
                 vkCmdCopyBuffer(cmd, from.buffer, to, 1, &one);
             }
         }
-        // What earlier work wrote has to be visible. What it read only has to be over.
+        // Access mask for the source of a barrier. After a read, an execution dependency is enough.
         [[nodiscard]] static VkAccessFlags wrote(rhi::State from) {
             return from == rhi::State::write    ? VkAccessFlags(VK_ACCESS_SHADER_WRITE_BIT)
                    : from == rhi::State::filled ? VkAccessFlags(VK_ACCESS_TRANSFER_WRITE_BIT)
                                                 : 0;
         }
         [[nodiscard]] static VkPipelineStageFlags stage(rhi::State state, bool indices) {
-            constexpr auto counts = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT; // Of a dispatch as well.
+            constexpr auto counts = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT; // Includes the arguments of a dispatch.
             return state == rhi::State::write       ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
                    : state == rhi::State::arguments ? (indices ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : counts)
                    : state == rhi::State::both      ? counts | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
@@ -470,7 +473,7 @@ class EffectContext {
                                                     : reading;
         }
         void stages(rhi::State from, rhi::State to, bool indices = false) { before |= stage(from, indices), after |= stage(to, indices); }
-        // For what a dispatch wrote where the effect borrowed it.
+        // For borrowed resources that a dispatch wrote.
         void wait(const Lent& lent, rhi::State to) {
             if (lent.image)
                 add(lent.image, rhi::State::write, to);
@@ -501,18 +504,18 @@ class EffectContext {
             if (to == rhi::State::read)
                 rests(buffer);
         }
-        // Where the draws of an earlier frame can still read it.
+        // Stages in which draws of an earlier frame can still read the buffer.
         [[nodiscard]] static VkPipelineStageFlags drawn(const Buffer& buffer) {
             return (buffer.numbers || buffer.indices ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : 0) |
                    (buffer.indirect ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT : 0) | first(buffer);
         }
-        // The first stage of a draw, where it reads the buffer.
+        // The vertex stage, if it reads the buffer.
         [[nodiscard]] static VkPipelineStageFlags first(const Buffer& buffer) {
             return buffer.corners ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT : 0;
         }
-        // How tables read it beside the ways of all buffers.
+        // Additional access by descriptor tables.
         [[nodiscard]] static VkAccessFlags bound(const Buffer& buffer) { return buffer.constants ? VK_ACCESS_UNIFORM_READ_BIT : 0; }
-        // Lets all that this frame does with the buffer read what the last barrier waits for.
+        // Extends the last barrier to every use of the buffer in this frame.
         void rests(const Buffer& buffer) {
             after |= first(buffer);
             bufferWork[buffers - 1].dstAccessMask |= bound(buffer);
@@ -530,7 +533,8 @@ class EffectContext {
                                      VK_QUEUE_FAMILY_IGNORED, buffer, offset, bytes};
             stages(from, to, indices);
         }
-        // For vertices, which more than programs read. A program that writes a pose can keep parts of the last one.
+        // For vertex data, which fixed-function stages also read. A program that writes a pose can read parts of the
+        // previous one.
         static VkAccessFlags poses(const Lent& lent, bool reads = false) {
             return lent.writer == VK_PIPELINE_STAGE_TRANSFER_BIT ? VK_ACCESS_TRANSFER_WRITE_BIT
                                                                  : VK_ACCESS_SHADER_WRITE_BIT | (reads ? VK_ACCESS_SHADER_READ_BIT : 0u);
@@ -551,7 +555,7 @@ class EffectContext {
         VkCommandBuffer cmd;
         PassTimer* timing;
         VkPipeline program{}; // Of the last draw in the open pass.
-        rhi::Area inside{};   // What the scissors leave there.
+        rhi::Area inside{};   // The current scissor.
         std::array<VkImageMemoryBarrier, 8> imageWork;
         std::array<VkBufferMemoryBarrier, 8> bufferWork;
         std::uint32_t images = 0, buffers = 0;
@@ -559,20 +563,21 @@ class EffectContext {
     };
 
     EffectContext(Context& owner, std::filesystem::path shaders) : context(owner), directory(std::move(shaders)) {}
-    // Asks whether a submission is over. It stands before its first use, which GCC and Clang want of a type that they deduce.
+    // Predicate for completed submissions. Declared before its first use, because GCC and Clang require that for a
+    // deduced return type.
     [[nodiscard]] auto finished() const {
         return [this](std::uint64_t serial) { return context.finished(serial); };
     }
-    // Before the first effect of a frame, with the frame whose submission has completed.
+    // Call before the first effect of a frame. The previous submission of this flight has completed.
     void begin(unsigned flight) {
         current = flight;
         staging.begin(context.submittedSerial(), finished()), retired.begin(context.submittedSerial());
         collect();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
-    // When the list of the frame opens.
+    // Call when the command list of the frame opens.
     void open() { retired.open(); }
-    // After the frame was sent.
+    // Call after the frame was submitted.
     void submitted(std::uint64_t serial) {
         staging.submitted(serial), retired.submitted(serial);
         returning([&](Return& back) { back = {Return::sent, serial}; });
@@ -580,19 +585,19 @@ class EffectContext {
     [[nodiscard]] unsigned flight() const { return current; }
     [[nodiscard]] std::uint64_t extraBytes() const noexcept { return staging.extra(); }
 
-    // Vulkan makes each program here, also those that others compile in the background.
+    // Compiles synchronously, including programs that other backends compile in the background.
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_COMPUTE_BIT);
         made.program = computePipeline(context, made.layout, load(desc.file));
         return made;
     }
-    // The driver compiles while it makes a program, and throws when it cannot.
+    // Vulkan compiles during creation and throws on failure.
     [[nodiscard]] static rhi::Compiled state(const Kernel&) { return rhi::Compiled::ready; }
     [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT | (desc.corners ? VK_SHADER_STAGE_VERTEX_BIT : 0));
         const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer, light = desc.blend == rhi::Blend::light;
-        const bool through = desc.blend == rhi::Blend::through; // Its targets are the effect's own.
+        const bool through = desc.blend == rhi::Blend::through; // The effect owns both targets.
         if (through && !context.features.independentBlend)
             throw std::invalid_argument("Two targets of a Vulkan program that blend apart need independentBlend");
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
@@ -626,7 +631,7 @@ class EffectContext {
             Image made{vk::Image(context, size, format, sampledDepthUsage, VK_IMAGE_ASPECT_DEPTH_BIT | (stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0), 1, 1,
                                  VkSampleCountFlagBits(desc.samples)), pass};
             for (const auto plane : {rhi::Plane::depth, rhi::Plane::stencil}) {
-                if (!stencil) // The whole image is one.
+                if (!stencil) // The view of the whole image covers its only plane.
                     break;
                 VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
                 info.image = made.image;
@@ -684,7 +689,7 @@ class EffectContext {
         auto known = std::ranges::find_if(image.pairs, same);
         if (known == image.pairs.end()) {
             known = image.pairs.begin() + (image.oldest ^= 1u);
-            if (known->second) // This frame may have used it as well.
+            if (known->second) // This frame may already have used it.
                 retired.retire({.frame = std::move(known->frame)}, context.submittedSerial());
             const VkImageView first = image.levels.empty() ? image.view : image.levels.at(level).value;
             known->frame = framebuffer(context.device, both, extent(image, level), std::array{first, second.view});
@@ -693,11 +698,11 @@ class EffectContext {
         return {both, known->frame, extent(image, level), image.alpha};
     }
     [[nodiscard]] Target target(const Image& image, const Image& other) { return target(image, 0, second(other)); }
-    // The pass of a colour that an adapter lends to a screen that blends, for the framebuffer around it.
+    // Render pass for blending into a borrowed colour image. The caller creates the framebuffer with it.
     [[nodiscard]] VkRenderPass over(VkFormat format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
         return pass(format, true, VK_FORMAT_UNDEFINED, samples);
     }
-    // The pass of a depth image, for the programs that mark it.
+    // Render pass for a depth image that programs mark.
     [[nodiscard]] VkRenderPass marks(unsigned samples, bool stencil = true) { return marking(samples, stencil).pass; }
     [[nodiscard]] unsigned texelBytes(rhi::Format format, unsigned samples) {
         const bool wide = format == rhi::Format::depthStencil && marking(samples, true).format != VK_FORMAT_D24_UNORM_S8_UINT;
@@ -730,7 +735,7 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Kernel cover(const SceneLayout& scene, const rhi::CoverDesc& desc) {
-        if (desc.blend != rhi::Blend::none && !context.features.independentBlend) // Otherwise both targets blend alike.
+        if (desc.blend != rhi::Blend::none && !context.features.independentBlend) // Without independentBlend both targets blend alike.
             throw std::invalid_argument(std::string(desc.label) + " needs Vulkan independentBlend");
         auto made = layout(rhi::KernelDesc{desc.vertex, desc.vertexEntry, desc.label, desc.slots},
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, scene.bindings);
@@ -760,7 +765,7 @@ class EffectContext {
             if (!retired.size())
                 throw;
         }
-        idle(); // Those still take memory.
+        idle(); // Retired resources still occupy memory.
         collect();
         return fresh(desc);
     }
@@ -774,8 +779,19 @@ class EffectContext {
         }
     }
     [[nodiscard]] Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
+        // Estimated from the texels, because Vulkan reports the size of an image only after its creation.
+        const passes::view::Sizes sizes;
+        std::uint64_t needed = 0;
+        for (const auto& desc : images)
+            needed += sizes.of(desc);
+        for (const auto& desc : buffers)
+            needed += desc.written || desc.returned ? 0 : sizes.of(desc);
         const auto all = [&]() -> Set {
             Set made, none;
+            if (const auto left = context.optionalRoom(); needed && left && needed > *left) {
+                none.refused = images.empty() ? buffers.front().label : images.front().label;
+                return none;
+            }
             try {
                 for (const auto& desc : images)
                     none.refused = desc.label, made.images.push_back(image(desc));
@@ -787,7 +803,7 @@ class EffectContext {
             return made;
         };
         auto made = all();
-        if (made.state() == rhi::Fit::no && retired.size()) { // As above.
+        if (made.state() == rhi::Fit::no && retired.size()) { // Free retired resources and retry.
             idle();
             collect();
             made = all();
@@ -799,13 +815,13 @@ class EffectContext {
     void retire(Block&& old) { retire(std::move(old.buffer)); }
     void write(Buffer& buffer, VkDeviceSize at, std::span<const std::byte> bytes) {
         if (at + bytes.size() > buffer.stride)
-            throw std::invalid_argument("The processor writes past its buffer");
+            throw std::invalid_argument("A CPU write exceeds the size of its buffer");
         buffer.write(bytes.data(), bytes.size(), std::size_t(current * buffer.stride + at));
     }
     void load(Buffer& to, std::span<const rhi::Piece<EffectContext>> pieces, const char* label) {
         vk::Buffer memory;
         std::vector<VkBufferCopy> regions;
-        const auto send = [&] { copyBufferRegions(context, memory, to, regions), regions.clear(); }; // It waits.
+        const auto send = [&] { copyBufferRegions(context, memory, to, regions), regions.clear(); }; // Waits for completion.
         rhi::turns(pieces, rhi::loadedAtOnce, [&](auto some, VkDeviceSize bytes) {
             if (memory.size < bytes)
                 try {
@@ -824,7 +840,7 @@ class EffectContext {
         });
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
-    // A frame begins after the last one of its view is over, so the speed of the graphics card does not matter.
+    // A frame begins after the previous one of its view has completed, so the result does not depend on GPU speed.
     [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to, bool = false) {
         auto& [state, serial] = *buffer.back;
         if (state != Return::sent || !context.finished(serial))
@@ -834,7 +850,7 @@ class EffectContext {
         return true;
     }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
-        const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // Rows of texels fit it as well.
+        const auto step = (std::max)(VkDeviceSize(256), context.properties.limits.minUniformBufferOffsetAlignment); // 256 is also a valid row pitch for texel data.
         const auto stride = (desc.bytes + step - 1) / step * step;
         Buffer made(context, flights * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         made.corners = desc.corners;
@@ -925,7 +941,8 @@ class EffectContext {
   private:
     [[nodiscard]] Buffer fresh(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
-        // Nothing is copied into what the processor writes, and the memory of a mapped buffer goes by that.
+        // A CPU-written buffer gets no transfer destination usage, which also determines the memory type of a mapped
+        // buffer.
         const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                        (desc.written ? 0 : VK_BUFFER_USAGE_TRANSFER_DST_BIT) |
                                        (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
@@ -951,7 +968,7 @@ class EffectContext {
     static void put(vk::Buffer& memory, VkDeviceSize at, const rhi::Piece<EffectContext>& piece) {
         memory.fill(std::size_t(piece.length()), std::size_t(at), [&](std::span<std::byte> room) { piece.put(room); });
     }
-    // The copies that this frame recorded.
+    // Visits the copies that this frame recorded.
     void returning(auto&& visit) {
         std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
         for (const auto& back : returns)
@@ -959,7 +976,7 @@ class EffectContext {
                 visit(*back);
     }
     std::vector<std::shared_ptr<Return>> returns;
-    rhi::Staging<Buffer> staging; // Where the processor puts what a frame copies.
+    rhi::Staging<Buffer> staging; // Upload memory for the copies of a frame.
     [[nodiscard]] Buffer* stage(VkDeviceSize bytes) {
         return &staging.take(bytes, finished(), [&](VkDeviceSize room) { return Buffer(context, room, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); });
     }
@@ -969,7 +986,7 @@ class EffectContext {
         Pass pass;
     };
     [[nodiscard]] Module load(const char* file) const { return shader(context.device, directory / (std::string(file) + ".spv")); }
-    // With `scene` the bindings are the second set, after that of the scene.
+    // With `scene`, the bindings are descriptor set 1, after the scene set.
     [[nodiscard]] Kernel layout(const auto& desc, VkShaderStageFlags stage, VkDescriptorSetLayout scene = {}) const {
         Kernel made;
         made.slots.assign(desc.slots.begin(), desc.slots.end());
@@ -987,7 +1004,7 @@ class EffectContext {
     [[nodiscard]] static VkExtent2D extent(const Image& image, unsigned level) {
         return {(std::max)(1u, image.extent.width >> level), (std::max)(1u, image.extent.height >> level)};
     }
-    // One that keeps what is there, or one that waits for the programs that read the content it replaces.
+    // Load operation: keep the content, or discard it. Discarding still waits for shaders that read the previous content.
     [[nodiscard]] VkRenderPass pass(VkFormat format, bool keeps, VkFormat second = VK_FORMAT_UNDEFINED,
                                     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
         auto& known = passes[{format, second, keeps, samples}];
@@ -1017,7 +1034,7 @@ class EffectContext {
         constexpr VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         constexpr VkAccessFlags writes = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         constexpr VkPipelineStageFlags programs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        // The frame before can still read the image.
+        // The previous frame can still read the image.
         const VkSubpassDependency dependencies[] = {
             {VK_SUBPASS_EXTERNAL, 0, tests | programs, tests, writes,
              writes | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT, 0},
@@ -1034,15 +1051,14 @@ class EffectContext {
     [[nodiscard]] Sampler sampler(const auto& desc, const rhi::Slot& slot) const {
         const auto wanted = slot.filter.value_or(desc.filter);
         const auto address = slot.repeats ? VK_SAMPLER_ADDRESS_MODE_REPEAT : desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        const bool slopes = wanted == rhi::Filter::anisotropic && context.features.samplerAnisotropy;
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         info.addressModeU = address;
         info.addressModeV = info.addressModeW = slot.across ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : address;
-        info.maxLod = VK_LOD_CLAMP_NONE; // Every level, as on the others.
+        info.maxLod = VK_LOD_CLAMP_NONE; // All levels, as on the other backends.
         if (wanted != rhi::Filter::nearest) {
             info.magFilter = info.minFilter = VK_FILTER_LINEAR;
             info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            info.maxAnisotropy = slopes ? (std::min)(8.f, context.properties.limits.maxSamplerAnisotropy) : 1.f;
+            info.maxAnisotropy = wanted == rhi::Filter::anisotropic ? context.anisotropy : 1.f;
             info.anisotropyEnable = info.maxAnisotropy > 1;
         }
         return Sampler::make(context.device, "Create Vulkan effect sampler", vkCreateSampler, &info);
@@ -1057,7 +1073,7 @@ class EffectContext {
     }
     [[nodiscard]] static VkFormat native(rhi::Format format) {
         switch (format) {
-        case rhi::Format::rg16fStored: // The programs name four channels.
+        case rhi::Format::rg16fStored: // The shaders declare rgba16f.
         case rhi::Format::rgba16f: return hdr;
         case rhi::Format::rg16f: return VK_FORMAT_R16G16_SFLOAT;
         case rhi::Format::rgb9e5: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
@@ -1087,7 +1103,7 @@ class EffectContext {
     Context& context;
     std::filesystem::path directory;
     std::map<std::tuple<VkFormat, VkFormat, bool, VkSampleCountFlagBits>, Pass> passes;
-    std::map<std::pair<unsigned, bool>, Marking> markings; // By their samples, and whether they have a stencil.
+    std::map<std::pair<unsigned, bool>, Marking> markings; // Keyed by sample count and whether the format has a stencil.
     unsigned current = 0;
     struct Retired {
         Buffer buffer{};

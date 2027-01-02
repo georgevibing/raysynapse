@@ -1,11 +1,13 @@
 // A car, a bike, a tank and a trailer on a flat road, on a hill and over bumps.
 #include "vehicle.hpp"
+#include "water.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace {
@@ -20,7 +22,7 @@ void check(bool condition, const std::string& label) {
     }
 }
 constexpr float frame = 1.f / 60;
-constexpr std::uint64_t everywhere = 6324022545169314253u; // Changes when Jolt or our settings change, and then for all platforms together.
+constexpr std::uint64_t everywhere = 11676531927611166389u; // Changes with the version or the settings of Jolt, and then on all platforms.
 enum class Mat : std::uint8_t { road, ice, count };
 
 struct Road {
@@ -208,7 +210,62 @@ void ground() {
     run(world, 5);
     check(slow.speed() < 8 && slow.wheel(2).material == Id(Mat::ice), "Ice does not hold: " + std::to_string(slow.speed()));
 }
-// Somebody lies on the road. Wheels that may not stand there do not climb.
+// The friction of the ground decides how soon a car stops and how far it steers at speed.
+void grips() {
+    const auto place = [](float friction) { return World({.materials = {{.id = Mat::ice, .name = "ground", .friction = friction}}}); };
+    const auto start = [](World& world, Body body) {
+        world.add(box({1000, 1, 1000}), {.at = {0, -.5f, 0}, .motion = Motion::still, .material = Mat::ice});
+        run(world, 1);
+        world.velocity(body, {0, 0, 20});
+    };
+    float way[2]{}, angle[2]{};
+    for (const int i : {0, 1}) {
+        {
+            auto world = place(i ? 2.4f : 1.2f);
+            const auto body = chassis(world, {0, .05f, 0});
+            auto s = four();
+            for (auto& wheel : s.wheels)
+                wheel.grip = .5f, wheel.brake = 4;
+            Vehicle car(world, body, s);
+            start(world, body);
+            const auto from = world.exact(body).at;
+            car.drive(0, 0, 1);
+            for (int step = 0; step < 600 && world.velocity(body).z > .5f; ++step)
+                world.update(frame);
+            way[i] = glm::distance(from, world.exact(body).at);
+        }
+        auto world = place(i ? .6f : .05f);
+        const auto body = chassis(world, {0, .05f, 0});
+        Vehicle car(world, body, four());
+        start(world, body);
+        car.drive(0, 1);
+        run(world, .5f);
+        angle[i] = std::acos(std::clamp(glm::dot(car.wheel(0).pose.turn * vec3(1, 0, 0), world.where(body).turn * vec3(1, 0, 0)), -1.f, 1.f));
+    }
+    check(way[1] < .7f * way[0], "Twice the friction stops a car much sooner: " + std::to_string(way[0]) + " m and " + std::to_string(way[1]) + " m");
+    check(angle[0] < .75f * angle[1], "On ice the aid steers less: " + std::to_string(angle[0]) + " and " + std::to_string(angle[1]));
+}
+// The drag of a car that floats is the same whether the water or the vehicle was created first.
+void floats() {
+    const auto go = [](bool first) {
+        World world;
+        const auto body = chassis(world, {0, -.7f, 0});
+        auto s = four();
+        s.drag = 40;
+        std::optional<Water> lake;
+        if (first)
+            lake.emplace(world);
+        const Vehicle car(world, body, s);
+        if (!first)
+            lake.emplace(world);
+        world.velocity(body, {0, 0, 15});
+        run(world, 1);
+        return world.exact(body);
+    };
+    const auto early = go(true), late = go(false);
+    check(early == late, "A floating car goes as far in either order: " + std::to_string(early.at.z) + " m and " + std::to_string(late.at.z) + " m");
+}
+// A body lies on the road. Wheels do not climb it when its layer is not in `roads`.
 void people() {
     enum class On : std::uint8_t { all, people, count };
     float highest[2]{};
@@ -307,7 +364,7 @@ void topples() {
     car.right();
     run(world, 3);
     check(!car.toppled() && up(world, body) > .99f && car.grounded(), "And is put back on its wheels");
-    // What cannot be.
+    // Invalid settings.
     const auto refused = [&](const std::string& what, const std::function<void()>& make) {
         try {
             make();
@@ -378,7 +435,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {stands, drives, turns, ground, bike, tracks, trailer, topples, people, same})
+    for (const auto test : {stands, drives, turns, ground, grips, floats, bike, tracks, trailer, topples, people, same})
         try {
             test();
         } catch (const std::exception& error) {

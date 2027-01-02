@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 namespace engine::gpu {
 // Decides when to draw from timestamps the host supplies. Deadlines are
@@ -82,14 +83,14 @@ class FramePacer {
 // Empty for a zero-sized (minimised) window. Over either limit, the size shrinks
 // to fit with its aspect kept to the nearest pixel, so read it back from the result.
 // 8192 is the side every WebGPU device supports. D3D12 accepts 16384.
-// maxTargetPixels covers the whole target set, so pass a share when using several.
+// Use maxPixels to bound the memory or the cost of the target.
 [[nodiscard]] inline std::optional<RenderTarget> scaledTarget(unsigned width, unsigned height, float scale,
                                                               unsigned maxSide = 8192,
-                                                              std::uint64_t maxPixels = maxTargetPixels) {
-    if (!(scale > 0 && scale <= 2)) // NaN fails
-        throw std::invalid_argument("Render scale must be above 0 and at most 2");
-    if (!maxSide || !maxPixels || maxPixels > maxTargetPixels)
-        throw std::invalid_argument("Invalid render target limits");
+                                                              std::uint64_t maxPixels = UINT64_MAX) {
+    if (!(scale > 0) || !std::isfinite(scale))
+        throw std::invalid_argument("Render scale is " + std::to_string(scale) + ". It must be finite and above 0");
+    if (!maxSide || !maxPixels)
+        throw std::invalid_argument("The largest side and the pixel count of a scaled target must be at least 1");
     if (!width || !height)
         return std::nullopt;
     const double w = width, h = height;

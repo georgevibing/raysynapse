@@ -61,7 +61,7 @@ export function problemFrom(output, project = '') {
   let said = lines.slice(start < 0 ? 0 : start + 2);
   const end = said.findIndex((line) => /^(FAILED:|ninja: |\[\d+\/\d+\] )/.test(line));
   said = (end < 0 ? said : said.slice(0, end)).map((line) => line.trim()).filter((line) => line && !line.startsWith('RS_PROBLEM ') && !/^[\s|^~'-]+$/.test(line));
-  // A compiler prints the file it works on first. Start at its first error.
+  // A compiler prints the name of the file first. Start at its first error.
   const error = said.findIndex((line) => /\berror\b/i.test(line));
   const picked = said.slice(Math.max(error, 0), Math.max(error, 0) + 4).map((line) => {
     for (const root of project ? [project, project.replaceAll('\\', '/')] : []) line = line.replaceAll(root + '/', '').replaceAll(root + '\\', '');
@@ -215,14 +215,14 @@ export async function develop({ project, folder, player, web, port, extra, make,
   const exe = builtProgram(player), previous = exe.replace(/\.exe$/, '.previous.exe');
   const start = (more = []) => {
     if (web) return;
-    // A new game starts counting again and must not read what the last one was told.
+    // A new game has handled no message yet and would run the last commands of the previous one again.
     rmSync(commands, { force: true });
     rmSync(commands + '.shown', { force: true });
     const mine = child = spawn(exe, [...extra, '--live', commands, ...more], { cwd: project, stdio: quietChild ? ['ignore', 'ignore', 'inherit'] : 'inherit' });
     closed = new Promise((done) => mine.once('exit', (code) => done(code ?? 0)).once('error', () => done(1)));
     closed.then((code) => {
       if (child === mine) child = null;
-      if (!restarting) end(code); // The player closed its window. A restart is ours and goes on.
+      if (!restarting) end(code); // The player closed the window. A restart by this session continues.
     });
   };
 
@@ -322,7 +322,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
       const returned = await back;
       clearTimeout(timer);
       opened = null;
-      return log(returned ? `Restarted. Playing again ${seconds(Date.now() - saved)} after the save.` : 'Built. The page did not come back. Reload it.');
+      return log(returned ? `Restarted. Playing again ${seconds(Date.now() - saved)} after the save.` : 'Built. The page did not reconnect. Reload it.');
     }
     const running = child, gone = closed;
     restarting = true;
@@ -330,7 +330,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
       if (running) {
         rmSync(state, { force: true });
         send([`quit ${state}`]);
-        // Give it a moment to save, then insist.
+        // Allow the game a moment to save before it is terminated.
         if (!(await Promise.race([gone.then(() => true), new Promise((done) => setTimeout(() => done(false), 5000))]))) running.kill();
         await gone;
       }
@@ -340,12 +340,12 @@ export async function develop({ project, folder, player, web, port, extra, make,
     } finally {
       restarting = false;
     }
-    // The first frame of the new game answers.
+    // The first frame of the new game confirms the restart.
     const first = await answer(send(['clear']));
     log(first ? `Restarted. Playing again ${seconds(Date.now() - saved)} after the save.` : 'Built. The game did not start. Read the messages above.');
   }
 
-  // One build at a time. Saves that arrive meanwhile wait for the next round.
+  // One build at a time. Saves that arrive meanwhile are handled in the next round.
   let queued = new Map(), busy = false;
   const work = async () => {
     if (busy) return;
@@ -372,7 +372,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
     ? { target: 'web', url: `http://127.0.0.1:${site.server.address().port}/`, port: site.server.address().port, player }
     : { target: 'windows', window: 'open', program: exe, childPid: child?.pid ?? null });
   log(web ? `\nOpen http://127.0.0.1:${site.server.address().port}/ in desktop Chrome or Edge.` : '');
-  log('Save a model, a shader, a sound or game.json and the running game has it. Save C++ and it restarts where it was. Press Ctrl+C to stop.');
+  log('Saving a model, a shader, a sound or game.json updates the running game. Saving C++ restarts it at the same place. Press Ctrl+C to stop.');
   const interrupt = () => end(0);
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);

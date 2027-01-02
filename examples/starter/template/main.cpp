@@ -1,4 +1,4 @@
-// Your game. Change this file first. Window, input and loading code is in host/.
+// Game code: start here. The window, input and loading code is in host/.
 #include "actions.hpp"
 #include "host/game.hpp"
 #include "host/hud.hpp"
@@ -20,24 +20,24 @@ using glm::vec2, glm::vec3, glm::vec4;
 
 class MyGame final : public host::Game {
     using Look = looks::Look;
-    static constexpr float walkSpeed = 4.f, arenaLimit = 14.f; // Metres/s and +-X/Z arena clamp in metres.
+    static constexpr float walkSpeed = 4.f, arenaLimit = 14.f; // Speed in m/s. Half the side of the arena in metres.
 
     gpu::Config config;
     std::filesystem::path content;
     std::unique_ptr<host::World> world; // The ground or the level, and every model in models/, as game.json arranges them.
-    std::vector<stage::Object> copies; // Left behind with Space.
-    Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
+    std::vector<stage::Object> copies; // Copies of the player, oldest first. Space adds one.
+    Moves moves; // Animation of the player: blends Idle, Walk and Turn and turns the head to the camera. See moves.hpp.
     input::Actions player{*host::devices, actions()}; // Keyboard, gamepad and touch. See actions.hpp.
     host::Overlay hud;
     sound::Mixer sounds; // Plays the files in sounds/ by name. See docs/sound.md in the RaySynapse repository.
     sound::Voice motor;
-    vec3 position{0}; // Of the player. WASD moves it.
+    vec3 position{0}; // World position of the player in metres.
     float heading = .5f, time = 0, resting = 0;
     Look look = looks::standard;
     raster::Controls controls;
     stage::UpdateReport animation;
     float lookTime = 0; // Seconds since the look changed.
-    materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
+    materials::Environment sky = host::makeSky(); // Image-based ambient light, read while the pipeline is constructed.
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::unique_ptr<Views> views; // The follow camera, the cameras of the level and free flight. See views.hpp.
 
@@ -52,32 +52,32 @@ class MyGame final : public host::Game {
         hud.prompts(player);     // {copy} in game.json shows "Space", "A" or "Cross".
         world->start(position, heading); // The level's node with spawn = "player", if it has one.
         views = std::make_unique<Views>(*world, copies);
-        views->update({}, *world, position, 0); // The first picture may come before the first update.
+        views->update({}, *world, position, 0); // draw() can run before the first update().
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName(), views->cameras.why()); }
     void state(host::StateWriter& out) const override { out.json("sound", sounds.json()); }
     void choose() override { controls.choose(*pipeline, problem); }
 
-    // ./dev calls this when you save a model, a shader, a sound or game.json while the game runs.
-    // Position, camera and look stay. A file that cannot be used throws and nothing changes.
+    // ./dev calls this after a model, a shader, a sound or game.json is saved while the game runs.
+    // Position, camera and look are kept. An unusable file throws and nothing changes.
     void reload(host::Saved saved) override {
         if (saved == host::Saved::sounds) {
-            sounds.reload(); // Heard from the next time each one is played.
+            sounds.reload(); // Takes effect the next time each sound is played.
             return;
         }
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
-        std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
+        std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Handles of removed models.
         const auto& scene = world->stage.scene();
         if (saved == host::Saved::shaders || raster::needsLobes(*pipeline, scene) || raster::needsReflections(*pipeline, scene))
             controls.reload(pipeline, *world, config, sky);
     }
-    // Kept when a C++ edit restarts the game. Add what your game must not lose.
+    // State that survives the restart after a C++ edit. Extend it together with restore().
     std::vector<float> save() const override { return {position.x, position.z, heading, float(look), time}; }
     void restore(std::span<const float> saved) override {
         if (saved.size() == 5)
             position = {saved[0], 0, saved[1]}, heading = saved[2], look = Look(int(saved[3])), time = saved[4];
-        views->hero.teleport(position); // The camera jumps along. Do the same for a respawn.
+        views->hero.teleport(position); // Cut the camera instead of easing it. A respawn needs the same call.
     }
 
     void update(const host::Input& input, float seconds) override {
@@ -95,7 +95,7 @@ class MyGame final : public host::Game {
         choose(Do::standard, looks::standard);
         choose(Do::toon, looks::toon);
         choose(Do::dissolve, looks::third(look));
-        world->update(input, *pipeline); // The level: C picks its cameras in turn, and its lamps light.
+        world->update(input, *pipeline); // Level cameras (key C) and level lights.
 
         const bool flying = views->flies(input);
         const vec2 move = flying ? vec2(0) : player.stick(Do::move);
@@ -108,7 +108,7 @@ class MyGame final : public host::Game {
             heading += turn * std::min(1.f, 10 * seconds);
             resting = 0;
         } else if ((resting += seconds) > 1) {
-            heading += .6f * seconds; // Show every side while nobody plays.
+            heading += .6f * seconds; // Turntable rotation after one second without input.
         }
         // The copy action puts a copy of the player behind it and removes the oldest of eight. The stage
         // adds and removes models at any time. See docs/stage.md in the RaySynapse repository.
@@ -117,20 +117,20 @@ class MyGame final : public host::Game {
             const vec3 behind = position - vec3(std::sin(heading), 0, std::cos(heading)) * 1.2f;
             copies.push_back(world->stage.spawn(hero.model, world->placed(hero, behind, heading)));
             (void)world->stage.tint(copies.back(), vec3(.5f, .75f, 1));
-            sounds.play("copy", {.at = behind}); // From where it stands.
+            sounds.play("copy", {.at = behind});
             if (copies.size() > 8) {
                 (void)world->stage.remove(copies.front());
                 copies.erase(copies.begin());
             }
         }
-        // The motor follows the speed. It repeats without a gap and is silent while the player stands.
+        // Looping motor sound. Its volume and pitch follow the walking speed.
         if (!sounds.playing(motor))
             motor = sounds.play("motor", {.volume = 0, .loop = true, .at = position});
         sounds.volume(motor, .35f * speed, .12f);
         sounds.pitch(motor, .7f + .4f * speed, .2f);
         sounds.move(motor, position);
         views->update(input, *world, position, seconds);
-        // The camera hears from which side a sound comes, and the player how near it is. In free flight the camera does both.
+        // The camera sets the direction of a sound and the player its distance. In free flight the camera sets both.
         const auto shot = views->cameras.frame(1, 1);
         sounds.listen(shot.camera, shot.number, flying ? std::nullopt : std::optional(position));
         sounds.update(seconds);
@@ -138,7 +138,7 @@ class MyGame final : public host::Game {
         const float turning = seconds > 0 ? (heading - was) / seconds : 0; // Radians per second, left positive.
         for (std::size_t i = 0; i < world->models.size(); ++i) {
             auto& model = world->models[i];
-            // A player without animation hops instead. Scenery stands where game.json puts it.
+            // Procedural hop for a player without animation. Scenery keeps its position from game.json.
             const float hop = model.animated || i ? 0 : std::abs(std::sin(time * 9)) * .08f * speed;
             const vec3 at = i ? model.at : position + vec3(0, hop, 0);
             world->place(model, at, i ? model.turn : heading);
@@ -157,12 +157,12 @@ class MyGame final : public host::Game {
         const auto light = raster::lighting(*world);
         auto effects = raster::frame(position, controls.motionFilter, controls.output, *pipeline);
         const auto shot = views->cameras.frame(width, height);
-        effects.finish.blur(shot.blur); // Nothing until a lens has a stop or a shutter.
+        effects.finish.blur(shot.blur); // No effect unless the shot sets a lens stop or a shutter.
         const render::ViewInput view{.camera = shot.camera, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal, .shot = shot.number};
         pipeline->resize(width, height);
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed before HUD and draw.
-        if (!host::quiet && sounds.state().status == sound::Status::blocked) // Browsers wait for the player.
+        if (!host::quiet && sounds.state().status == sound::Status::blocked) // Until the first user gesture.
             hud.text("Click, tap or press a key for sound", {34, host::Overlay::safeTop}, 18, vec4(1, 1, 1, .8f));
         pipeline->setHud(hud.draw(width, height, time, world->text, controls.motionFilter, animation, problem,
                                   controls.status(*pipeline)));

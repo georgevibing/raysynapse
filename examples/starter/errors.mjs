@@ -327,7 +327,7 @@ export const CODES = Object.freeze({
     category: 'Run',
     summary: 'Command timed out',
     cause: 'A build or player run did not finish within the configured timeout (for example due to an infinite loop in update()).',
-    fix: 'Check for an infinite loop or stall in update()/draw(), or raise --timeout if a cold build needs longer.',
+    fix: 'Check for an infinite loop or stall in update()/draw(), or raise --timeout for a first build or a long script.',
   },
   'RS-MEASURE-SLOWER': {
     category: 'Measure',
@@ -637,7 +637,7 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
   const lines = text.split('\n');
   const rawProblems = [];
 
-  // 0. Structured RS_PROBLEM markers emitted by import.mjs / publish.mjs (M5).
+  // 0. Structured RS_PROBLEM markers emitted by import.mjs / publish.mjs.
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('RS_PROBLEM ')) continue;
@@ -720,7 +720,7 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
     return { stage: 'import', problems, dropped };
   }
 
-  // 2. Slang shader errors (M6: preserve the caret annotation with the offending identifier).
+  // 2. Slang shader errors (preserve the caret annotation with the offending identifier).
   for (let i = 0; i < lines.length; ++i) {
     const line = lines[i];
     const slangArrow = /^\s*-->\s*(.+?\.slang):(\d+)(?::(\d+))?\s*$/i.exec(line);

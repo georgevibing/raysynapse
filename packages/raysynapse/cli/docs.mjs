@@ -26,7 +26,7 @@ export function read(folder = root) {
   });
 }
 
-// Words that people use for a section whose text says it otherwise.
+// Synonyms for sections that use other words.
 export const also = {
   'Find the way': 'enemy npc monster chase follow patrol path ai navmesh',
   'Let things fall, collide and break': 'collision collider gravity jump wall rigid body ragdoll car vehicle explosion',
@@ -81,7 +81,7 @@ export function find(pages, words) {
     return { ...section, score: (score * met) / (stems.length || 1) * (section.page.settings ? 0.6 : 1) };
   }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score);
   const best = scored.filter(({ score }) => score > scored[0].score * 0.35);
-  // One plain word, such as smoke, is more often a wish than a name.
+  // A single plain word, such as smoke, is usually a topic and not a name.
   if (pieces.length && /^[a-z]+$/.test(asked) && best[0] && !best[0].page.settings && bare(`${best[0].title} ${also[best[0].title] ?? ''}`).includes(stems[0])) pieces.unshift(best.shift());
   for (const section of best.slice(0, pieces.length ? 1 : 3)) add(section);
   return { pieces, more: scored.filter((section) => !pieces.some(({ title, page }) => title === section.title && page === section.page)).slice(0, 6) };
@@ -90,7 +90,7 @@ export function find(pages, words) {
 export function answer(words, { all = false } = {}) {
   if (!words.length) return { ok: true, text: readFileSync(join(root, 'index.md'), 'utf8').trim(), data: read().map(({ id, title, sections }) => ({ id, title, sections: sections.map((section) => section.title) })) };
   const pages = read(), { pieces, more } = find(pages, words);
-  if (!pieces.length) throw new Trouble(`Nothing here is about ${words.join(' ')}.`, 'Run npx raysynapse docs for the list. The feature guides at https://raysynapse.com/docs/features/ say more.');
+  if (!pieces.length) throw new Trouble(`No page is about ${words.join(' ')}.`, 'Run npx raysynapse docs for the list. The feature guides at https://raysynapse.com/docs/features/ say more.');
   let room = all ? Infinity : most;
   const lines = [];
   for (const { page, title, text } of pieces) {

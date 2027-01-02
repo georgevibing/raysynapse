@@ -10,7 +10,8 @@
 #include "diffuse-grid.slang"
 #include "cloud-shade.slang"
 #ifdef CLOUD_SHADE
-// A cell of a wide ground is larger than a cloud, and has one light. Its sun is that of its place nearest to the camera.
+// A cell of a large ground can be larger than a cloud, but has one light value. It uses the sun at its nearest place to
+// the camera.
 float3 nearEye(SurfaceBound b,uint k,uint2 size,float3 p) {
     float3 reach=b.radii();
     reach[k]=0.;
@@ -55,7 +56,7 @@ uint linkedCell(uint base,uint self,float3 p,float3 d) {
         if(dot(b.local(d)/b.radii(),r)>=0.) return miss;
         r/=max(.0001,abs(r[face/2u]));
     } else {
-        // A sheet has no rim. A ray meets the side that looks at it.
+        // A sheet has no rim. A ray meets the side that faces it.
         float3 v=b.local(d);
         r=select(b.radii()<.00011,select(v<0.,float3(2.),float3(-2.)),r);
         face=gridFace(r);
@@ -201,9 +202,8 @@ void snapshotField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     }
 }
 
-// One point on an emitter's broad face. Returns its mean light over the probe's sphere. Most lamps
-// are small and far away. Where one cannot add as much as faint, in any colour, nobody could see
-// its shadow either and no ray looks for one.
+// One point on an emitter's broad face. Returns its mean light over the probe's sphere. An emitter that contributes
+// less than faint in every colour is skipped without a shadow ray.
 float3 fieldEmitter(uint base,uint emitter,float3 p,float2 xi,float3 faint,out float3 d) {
     float distance,solid;
     float3 light=emitterPoint(base,emitter,p,xi,d,distance,solid);
@@ -231,8 +231,8 @@ uint fieldPack(float3 v) {
     return m.x|(m.y<<9u)|(m.z<<18u)|(uint(e)<<27u);
 }
 uint2 halves(float4 v) { return uint2(f32tof16(v.x)|(f32tof16(v.y)<<16u),f32tof16(v.z)|(f32tof16(v.w)<<16u)); }
-// Things that moved lately, as boxes around all the places they had. The words behind word 23 of the
-// header hold them from word 31 on: how many, then two corners of four words each.
+// Recently moved objects, as boxes around all their positions. The words behind word 23 of the header hold them from
+// word 31 on: how many, then two corners of four words each.
 uint fieldMovers(uint base,float3 p,float s) {
     uint info=diffuseData[base+23u],near=0u;
     [loop] for(uint i=0u;i<diffuseData[info+31u];++i) {
@@ -313,8 +313,8 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     float3 d,n,light;
     float distance;
     bool back;
-    // Rays at something that moves go every time. Beside new ones, old ones would still see it where
-    // it was and draw specks. The lanes share these rays, then each takes its own turn.
+    // Rays at moving objects are traced in every update, because older hits at earlier positions would cause visible
+    // specks. The lanes share these rays, then each takes its own turn.
     uint movers=known?fieldMovers(base,p,s):0u,asked=0u;
     // Keep the age only with a complete replacement for every stored direction.
     bool relocated=false;
@@ -388,7 +388,7 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         if(!sampled) light+=gridRGB(at+20u);
     }
     uint2 normal=uint2(octahedral(dot(n,d)>0.?-n:n)*255.+.5);
-    // An animated mesh moves on before the probe looks again, so fieldSees must not take it for a wall.
+    // An animated mesh moves before the next update of the probe, so fieldSees must not treat it as a wall.
     bool animated=id!=miss && diffuseData[gridShape(base,id)+30u]>=diffuseData[diffuseData[base+23u]+27u];
     // Never rewrite a mature plane during this solve, even if an incomplete
     // walk needed a retry. The old position stays visible until the barrier.
@@ -506,7 +506,7 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     if(!step) next=moved;
     uint3 code=uint3(next*(1024./s)+512.5);
     diffuseData[slot+266u]=code.x|(code.y<<10u)|(code.z<<20u);
-    // From its new place it has seen nothing yet.
+    // No direction is traced from the new position yet.
     if(step) { diffuseData[slot+1u]=(steps+1u)<<16u; return; }
     diffuseData[slot+2u]=h0.x;
     diffuseData[slot+3u]=h0.y;

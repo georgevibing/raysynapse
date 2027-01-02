@@ -17,11 +17,13 @@ void require(bool ok, const char* message) {
         throw std::runtime_error(message);
 }
 
-template <class Op> void rejects(Op&& action) {
+template <class Op> void rejects(Op&& action, std::string_view words = {}) {
     try {
         action();
         throw std::runtime_error("Invalid local light set went undetected");
-    } catch (const std::invalid_argument&) {
+    } catch (const std::invalid_argument& error) {
+        if (!std::string_view(error.what()).contains(words))
+            throw std::runtime_error("The refusal lacks \"" + std::string(words) + "\": " + error.what());
     }
 }
 
@@ -126,11 +128,12 @@ void negatives() {
     invalid.viewProjection[2][2] = 1;
     invalid.eyeTime.x = nan;
     rejects([&] { assign(invalid, l); });
-    rejects([&] { assign(view, l, {.tileSize = 45}); });
-    rejects([&] { assign(view, l, {.tileSize = 8}); });
-    rejects([&] { assign(view, l, {.maxPerTile = 0}); });
-    rejects([&] { assign(view, l, {.method = Method(100)}); });
-    rejects([&] { set.build(view, std::vector<Light>(MAX_LIGHTS + 1)); });
+    rejects([&] { assign(view, l, {.tileSize = 45}); },
+            "Options::tileSize must be a power of two from 16 to 256, not 45");
+    rejects([&] { assign(view, l, {.tileSize = 8}); }, "Options::tileSize");
+    rejects([&] { assign(view, l, {.maxPerTile = 0}); }, "Options::maxPerTile must be from 1 to 4096, not 0");
+    rejects([&] { assign(view, l, {.method = Method(100)}); }, "Options::method");
+    rejects([&] { set.build(view, std::vector<Light>(MAX_LIGHTS + 1)); }, "4097 lights. The limit is 4096");
     require(std::ranges::equal(prior, set.words()), "Failed update mutated previous upload");
     set.build({}, {});
     require(std::ranges::equal(set.words(), std::array<uint32_t, 4>{}) && !set.stats().lights,
@@ -146,8 +149,8 @@ void pressure() {
     set.build(view, lights);
     require(!set.stats().gridFallback && !set.stats().overflow && set.stats().maxOverlap == MAX_LIGHTS,
             "Premature fallback or wrong overlap");
-    // The short walk of a camera program reads one tile and one slice. Every list that has more, or
-    // has no tiles, must ask for the general one, or its lights would go missing.
+    // The fast path of a camera program reads one tile and one slice. Lists that have more, or no tiles,
+    // must select the general path.
     require(!detail::general(set), "A full tile alone needs no general walk");
     for (uint32_t i = 0; i < MAX_LIGHTS; ++i)
         require(contains(set.words(), i, 836, 470, 5), "Missing coincident source");
@@ -590,14 +593,14 @@ int main(int argc, char** argv) {
                     std::abs(inverse * (edge - (2 - 2 * std::cos(double(spot.inner)))) - 1) < 1.e-6,
                 "Reconstructed broad spot must preserve the photometric cone");
     }
-    { // The channel of a baked shadow fills a word that was always zero.
+    { // The channel of a baked shadow uses a word that was previously zero.
         Set set;
         for (const int channel : {-1, 0, 3}) {
             const Light lamp{.bakedLamp = channel};
             set.build(frame(camera, 0), std::span(&lamp, 1));
             require(set.words()[8 + 15] == uint32_t(channel + 1), "Baked lamp channel");
         }
-        // The same word names the layers a lamp leaves out, so an ordinary lamp keeps its old bits.
+        // The same word holds the excluded layers, so a light with default layers is unchanged.
         for (const uint32_t layers : {EVERY_LAYER, LAYERS, 1u, ~2u, 0u}) {
             const Light lamp{.bakedLamp = 2, .layers = layers};
             set.build(frame(camera, 0), std::span(&lamp, 1));

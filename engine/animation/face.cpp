@@ -39,8 +39,8 @@ std::vector<glm::mat4> restWorld(const Rig& rig) {
     throw std::invalid_argument("Face: " + why);
 }
 
-// A name without its spelling: small letters and digits only, and the side it is for. "eyeBlink_L", "EyeBlinkLeft"
-// and "left eye blink" are the same.
+// A normalized name: small letters and digits only, and its side. "eyeBlink_L", "EyeBlinkLeft" and "left eye blink"
+// are the same.
 struct Plain {
     std::string text;
     int side = 0; // 1 is left, 2 is right.
@@ -86,7 +86,7 @@ Plain plain(std::string_view name) {
 bool anyOf(std::string_view text, std::initializer_list<std::string_view> names) {
     return std::ranges::find(names, text) != names.end();
 }
-// How the 15 mouth shapes are made of ARKit's.
+// The 15 mouth shapes as combinations of ARKit shape keys.
 struct Move {
     std::string_view key;
     std::array<float, 15> of; // sil PP FF TH DD kk CH SS nn RR aa E ih oh ou
@@ -106,7 +106,7 @@ constexpr std::array<Move, 13> ARKIT{{
     {"mouthshrugupper", {0, .1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
     {"tongueout", {0, 0, 0, .25f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
 }};
-// And of the five vowels that a VRM avatar has.
+// The same for the five vowels of a VRM avatar.
 constexpr std::array<Move, 5> VOWELS{{
     {"aa", {0, 0, 0, .15f, .1f, .2f, 0, 0, .08f, 0, .9f, .15f, 0, 0, 0}},
     {"ih", {0, 0, .15f, .1f, .2f, 0, 0, .35f, .14f, 0, 0, 0, .85f, 0, 0}},
@@ -114,10 +114,10 @@ constexpr std::array<Move, 5> VOWELS{{
     {"ee", {0, 0, 0, 0, 0, .05f, 0, .05f, 0, 0, 0, .75f, 0, 0, 0}},
     {"oh", {0, 0, 0, 0, 0, 0, 0, 0, 0, .05f, 0, 0, 0, .85f, 0}},
 }};
-// The names of the 15 shapes. Not a local of findFace: Visual Studio gives a lambda a second copy of a constexpr local,
-// and then an iterator of one copy minus the begin() of the other is no index.
+// The names of the 15 shapes. Not a local of findFace: MSVC gives a lambda a second copy of a constexpr local, and
+// iterators of two copies cannot be subtracted.
 constexpr std::array<std::string_view, 15> SHAPES{"sil", "pp", "ff", "th", "dd", "kk", "ch", "ss", "nn", "rr", "aa", "e", "ih", "oh", "ou"};
-// How wide a jaw without shape keys opens, 1 is the widest.
+// Opening of the jaw joint where no shape key opens the mouth. 1 is the widest.
 constexpr std::array<float, 15> JAW{0, 0, .1f, .28f, .26f, .34f, .2f, .08f, .24f, .26f, 1, .6f, .4f, .72f, .32f};
 } // namespace
 
@@ -210,7 +210,7 @@ FaceSetup findFace(const Rig& rig) {
             (void)add(out.lookLeft[i], ways[i], 1), (void)add(out.lookRight[i], ways[i], 2);
     }
 
-    // The mouth: shapes made for it, then ARKit's, then the vowels of an avatar. The jaw alone is left for the rest.
+    // The mouth, in order of preference: its own shapes, ARKit's, the vowels of an avatar, the jaw joint.
     std::size_t found = 0;
     for (std::size_t i = 1; i < 15; ++i) {
         const std::string name(SHAPES[i]);
@@ -277,6 +277,8 @@ Face::Face(const Rig& rig, FaceSetup setup) : setup_(std::move(setup)), random_(
             refuse("a joint does not exist. Use Rig::bone, or -1 for none");
     if (!finite(setup_.forward) || !finite(setup_.up) || !(glm::length(glm::cross(setup_.up, setup_.forward)) > 1e-4f))
         refuse("forward and up need two different directions");
+    if (!(setup_.pixels >= 0) || !std::isfinite(setup_.pixels))
+        refuse("FaceSetup::pixels must be 0 or more and finite");
     const glm::vec3 forward = glm::normalize(setup_.forward), left = glm::normalize(glm::cross(setup_.up, forward));
     axes_ = {left, glm::cross(forward, left), forward};
     parents_.reserve(rig.bones.size());
@@ -371,7 +373,7 @@ void Face::set(std::string_view name, float amount, float seconds) {
         refuse("\"" + std::string(name) + "\" needs a finite amount, and seconds from 0");
     const auto start = [&](Look& look) {
         if (look.to == amount && (look.passed < look.seconds || look.shown == amount))
-            return; // On its way already. The game may call this every frame.
+            return; // Already on its way. set() can be called every frame.
         look.from = look.shown, look.to = amount, look.seconds = seconds, look.passed = 0;
         if (seconds == 0)
             look.shown = amount;
@@ -411,7 +413,7 @@ std::vector<std::string> Face::names() const {
 
 void Face::look(const glm::vec3& at) {
     if (!finite(at))
-        refuse("look needs a finite place");
+        refuse("look() needs a finite position");
     target_ = at;
 }
 void Face::lookAhead() {
@@ -423,17 +425,17 @@ void Face::blink() {
 }
 void Face::mouth(std::span<const float> shapes) {
     if (shapes.size() != wanted_.size())
-        refuse("mouth takes 15 numbers, one for each of MOUTH_SHAPES");
+        refuse("mouth() was given " + std::to_string(shapes.size()) + " numbers. It takes 15, one for each of MOUTH_SHAPES");
     for (std::size_t i = 0; i < wanted_.size(); ++i)
         wanted_[i] = std::isfinite(shapes[i]) ? glm::clamp(shapes[i], 0.f, 1.f) : 0;
     speaking_ = true;
 }
 
-// How far the lids are shut.
+// How far the lids are shut, 0 to 1.
 float Face::lids(float seconds) {
     const auto& how = setup_.blink;
     if (how.every > 0 && (blinkIn_ -= seconds) <= 0) {
-        // Never sooner than a third of the time, sometimes much later.
+        // Exponential distribution, with a minimum of 0.35 times `every`.
         blinkIn_ = again_ ? 0 : how.every * (.35f - .65f * std::log(1 - .98f * chance()));
         if (blinkAt_ < 0)
             blinkAt_ = 0;
@@ -473,7 +475,7 @@ void Face::turnHead(Player& player, const Frame& frame, float amount) {
     if (frame.jumped || fresh_) {
         head_ = goal, headSpeed_ = glm::vec2(0);
     } else {
-        // Speeds up and slows down softly and never swings past.
+        // Critically damped spring, solved exactly for the time step. It does not overshoot.
         const float pace = 3.9f / std::max(setup_.gaze.seconds, .02f), left = std::exp(-pace * frame.seconds);
         const glm::vec2 away = head_ - goal, step = (headSpeed_ + pace * away) * frame.seconds;
         head_ = goal + (away + step) * left;
@@ -485,7 +487,7 @@ void Face::turnHead(Player& player, const Frame& frame, float amount) {
         const glm::quat own = glm::angleAxis(head_.x * share, axes_[1]) * glm::angleAxis(-head_.y * share, axes_[0]);
         return pose * own * glm::conjugate(pose);
     };
-    // The neck takes a part of it, so that the throat does not twist in one place.
+    // The neck takes 40% of the turn, which spreads the twist over the throat.
     const glm::quat whole = turned(1), low = setup_.neck < 0 ? glm::quat(1, 0, 0, 0) : turned(.4f);
     const auto above = [&](int bone) {
         const int parent = parents_[std::size_t(bone)];
@@ -519,7 +521,7 @@ void Face::turnEyes(Player& player, const Frame& frame, float amount) {
     };
     const bool sees = target_ && std::abs(angles(middle, to).x + head_.x) <= setup_.gaze.lost;
 
-    // Eyes rest on one spot for a moment and jump to the next. On a face those are the eyes and the mouth.
+    // The eyes fixate a point and then jump to the next. On a face these are the eyes and the mouth.
     bool jump = false;
     if ((fixed_ -= frame.seconds) <= 0) {
         const float way = chance(), more = chance(), side = chance() - .5f, up = chance() - .5f;
@@ -563,7 +565,7 @@ void Face::turnEyes(Player& player, const Frame& frame, float amount) {
         for (std::size_t i = 0; i < 2; ++i)
             eyes_[i].off = eyes_[i].shown - want[i];
         const float far = std::max(glm::length(eyes_[0].off), glm::length(eyes_[1].off));
-        jump_ = 0, jumpSeconds_ = .021f + .0022f * glm::degrees(far); // As human eyes do.
+        jump_ = 0, jumpSeconds_ = .021f + .0022f * glm::degrees(far); // Duration of a saccade: 21 ms, and 2.2 ms for each degree.
         if (far > glm::radians(12.f) && setup_.blink.every > 0 && chance() < .6f)
             blink();
     }
@@ -617,14 +619,15 @@ void Face::apply(Player& player, const Frame& frame) {
             spoken_[i] = 0;
         jaw += spoken_[i] * JAW[i];
     }
-    // Eyes that are 5 pixels apart show no blink and no gaze, and such a face keeps its shape from frame to frame.
+    // With the eyes closer together in the picture than setup_.pixels, the shape keys of blinks, gaze and speech are left
+    // out, so that the keys stay the same from frame to frame. The joints of the eyes, the head and the jaw still turn.
     const float apart = std::max(glm::distance(eyes_[0].centre, eyes_[1].centre), .03f);
     const float grown = std::cbrt(std::abs(glm::determinant(glm::mat3(frame.at))));
-    if (!(apart * grown * frame.pixels < 5)) {
+    if (!(apart * grown * frame.pixels < setup_.pixels)) {
         for (std::size_t i = 0; i < 2; ++i) {
             const auto& eye = eyes_[i];
             add(eye.lids, shut);
-            // The lids go with the eyes, until they shut.
+            // The lids follow the eyes, less the further they close.
             const float in = i == 0 ? -eye.shown.x : eye.shown.x, open = 1 - shut;
             const auto share = [&](float angle, Way way) { return glm::clamp(angle / std::max(setup_.range[way].turn, 1e-4f), 0.f, 1.f); };
             add(eye.look[inward], share(in, inward) * (eyeKeysTurn_ || eye.bone < 0 ? 1 : open));
@@ -643,7 +646,7 @@ void Face::apply(Player& player, const Frame& frame) {
     const glm::quat pose = turnOf(setup_.head < 0 ? glm::mat4(1) : player.joints()[std::size_t(setup_.head)]) * glm::conjugate(headRest_);
     const auto weigh = [&](std::span<float> weights) {
         for (std::size_t i = 0; i < weights.size(); ++i)
-            if (added_[i] != 0) // Never further than the key itself goes, whatever comes together.
+            if (added_[i] != 0) // The sum of all contributions to a key is limited to 1.
                 weights[i] = added_[i] > 0 ? std::max(weights[i], std::min(weights[i] + added_[i], 1.f)) : weights[i] + added_[i];
     };
     (void)player.amend([&](std::span<Transform> locals, std::span<float> weights) {

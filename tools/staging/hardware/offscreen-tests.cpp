@@ -138,7 +138,7 @@ void success() {
     Work work;
     auto& device = work.device;
     const auto all = work.alive();
-    refused<std::logic_error>("Nothing with this ticket", [&] { (void)device.poll({}, work.pixels); });
+    refused<std::logic_error>("No pending work has this ticket", [&] { (void)device.poll({}, work.pixels); });
     const auto first = device.submit(work.frame);
     require(first.serial == 1 && device.state() == QueueState::submitted, "The frame is on its way");
     // Every handle goes before the end. What the graphics card reads stays, and another frame has to wait.
@@ -149,8 +149,8 @@ void success() {
     work.make();
     refused<std::logic_error>("occupied", [&] { (void)device.submit(work.frame); });
     auto wrong = first;
-    refused<std::logic_error>("Nothing with this ticket", [&] { ++wrong.serial, (void)device.poll(wrong, work.pixels); });
-    refused<std::logic_error>("Nothing with this ticket", [&] { wrong = first, ++wrong.domain.device, (void)device.poll(wrong, work.pixels); });
+    refused<std::logic_error>("No pending work has this ticket", [&] { ++wrong.serial, (void)device.poll(wrong, work.pixels); });
+    refused<std::logic_error>("No pending work has this ticket", [&] { wrong = first, ++wrong.domain.device, (void)device.poll(wrong, work.pixels); });
     refused<std::length_error>("tight RGBA8 rows", [&] { (void)device.poll(first, std::span(work.pixels).first(4)); });
     for (unsigned i = 0; i < 5; ++i)
         require(!device.poll(first, work.pixels) && work.quiet(), "A pending picture touched the destination");
@@ -161,10 +161,10 @@ void success() {
     require(work.alive() == 2 * all, "Released what nobody has seen complete");
     require(device.poll(first, work.pixels) && std::ranges::all_of(work.pixels, [](auto value) { return value == std::byte{7}; }), "The picture did not come");
     require(device.state() == QueueState::idle && work.alive() == all, "The end of a frame releases what only it used");
-    refused<std::logic_error>("Nothing with this ticket", [&] { (void)device.poll(first, work.pixels); });
+    refused<std::logic_error>("No pending work has this ticket", [&] { (void)device.poll(first, work.pixels); });
     const auto second = device.submit(work.frame);
     require(second.serial == 2 && second.domain == first.domain, "The second frame has the next ticket");
-    refused<std::logic_error>("Nothing with this ticket", [&] { (void)device.poll(first, work.pixels); });
+    refused<std::logic_error>("No pending work has this ticket", [&] { (void)device.poll(first, work.pixels); });
     work.card().done = true;
     require(device.poll(second, work.pixels), "The second picture did not come");
 }
@@ -216,7 +216,7 @@ void losses() {
                     item.back = Recorded::Item::free;
         refused<std::runtime_error>(gone ? "was lost" : "did not return", [&] { (void)work.device.poll(ticket, work.pixels); });
         require(work.quiet(), "A lost picture touched the destination");
-        refused<std::logic_error>("Nothing with this ticket", [&] { (void)work.device.poll(ticket, work.pixels); });
+        refused<std::logic_error>("No pending work has this ticket", [&] { (void)work.device.poll(ticket, work.pixels); });
         uncertain(work, all);
     }
 }

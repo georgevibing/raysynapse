@@ -8,7 +8,7 @@
 #include <cstring>
 
 namespace engine::gpu::passes::field {
-// The programs that a host supplies: one new value for each record, or a kernel of a graph that works in place.
+// Bindings of a host program: one that computes a new value per record, or the kernels of a graph that works in place.
 inline constexpr rhi::Slot STEP[]{{.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
                                   {.number = 1, .access = rhi::BindingAccess::storageRead},
                                   {.number = 2, .access = rhi::BindingAccess::storageRead, .place = 1},
@@ -17,12 +17,12 @@ inline constexpr rhi::Slot GRAPH[]{{.number = 0, .access = rhi::BindingAccess::u
                                    {.number = 1, .access = rhi::BindingAccess::storageRead},
                                    {.number = 2, .access = rhi::BindingAccess::storageReadWrite}};
 
-// A program of the host and the records that it keeps on the graphics card from frame to frame. They have coordinates of
-// their own, so neither a cut nor new render targets change them. One view steps and shows them.
+// A host program and the records that it keeps on the GPU between frames. The records have their own coordinates, so camera
+// cuts and new render targets do not affect them. One view steps and shows them.
 //
-// prepare() refuses a wrong frame before anything is written. record() puts all of it into the list that also shows it, and
-// submitted() makes its result the start of the next frame, as soon as the queue has that list. A picture that fails later
-// takes nothing back. A list that never gets there changed nothing, so the host can ask for the same step and tag again.
+// prepare() rejects an invalid frame before anything is written. record() adds all work to the list that also draws the
+// result, and submitted() makes it the start of the next frame once the queue has accepted the list. A later presentation
+// failure does not revert it. An abandoned list changes nothing, so the host can repeat the same step and tag.
 template<rhi::EffectDevice Gpu>
 class Simulation {
   public:
@@ -36,7 +36,7 @@ class Simulation {
         kernel = gpu.kernel({.file = of.graph ? "field-graph" : "field-step", .entry = "csField", .label = "Field", .slots = slots});
         for (auto& state : held())
             state = gpu.buffer({.bytes = of.states * RECORD, .label = "Field state", .zeroed = true});
-        tables.create(gpu, buffers(), FieldFrame::maxSteps, slots, 0); // The states swap with the parity of the first step.
+        tables.create(gpu, buffers(), FieldFrame::maxSteps, slots, 0); // The states alternate with the parity of the first step.
     }
 
     // Borrows the inputs until the frame is recorded.
@@ -52,7 +52,7 @@ class Simulation {
         }
     }
 
-    // Before the resolve. Then what shown() names rests in `read`.
+    // Call before the resolve. The sources of shown() are then in `read`.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder) {
         using enum rhi::State;
         schedule.check(plan);
@@ -72,7 +72,7 @@ class Simulation {
         for (std::size_t i = 0; i < steps.size(); ++i)
             rows[i].work = steps[i].dispatch;
         if (plan.copySlot)
-            rows[0].receipt += 0x9e3779b9; // No small number, which a record of a graph could hold in the same place.
+            rows[0].receipt += 0x9e3779b9; // A large increment, so that the value differs from data that a graph could store in the same place.
         Source numbers;
         if (!steps.empty() || plan.copySlot)
             numbers = gpu.write(constants, std::as_bytes(std::span(rows).first(std::max<std::size_t>(1, steps.size()))), false);
@@ -81,7 +81,7 @@ class Simulation {
             return rhi::Change<Gpu>{.buffer = &states[state], .from = from, .to = to};
         };
         recorder.begin("Field");
-        // The first use in this list, unless zeros went there. A graph then works in place.
+        // The first use in this list, unless it was cleared. A graph then works in place.
         const bool arena = program.graph && !steps.empty();
         if (plan.clearStates && arena)
             recorder.order(std::array{change(0, read, write)});
@@ -115,14 +115,14 @@ class Simulation {
         recorded = true;
     }
 
-    // What the resolve reads: the inputs and one of the states. That of this frame is result().
+    // Inputs of the resolve: the host inputs and one of the states. The state of this frame is result().
     [[nodiscard]] std::array<Source, 2> shown(const Gpu& gpu, unsigned state) const { return {gpu.source(inputs), gpu.source(states[state])}; }
     [[nodiscard]] unsigned result() const { return plan.result; }
     [[nodiscard]] unsigned buffers() const { return program.graph ? 1 : 2; }
-    // Whether this frame leaves something behind that later frames or the host rely on.
+    // Whether later frames or the host depend on the results of this frame.
     [[nodiscard]] bool lasting() const { return plan.clearStates || !plan.steps.empty() || plan.copySlot; }
 
-    // Once the queue has the list. A frame that was not recorded changes nothing.
+    // Call after submission. Has no effect if nothing was recorded.
     void submitted() noexcept {
         if (!std::exchange(recorded, false))
             return;
@@ -131,7 +131,7 @@ class Simulation {
             snapshots[*plan.copySlot].here = !snapshots[*plan.copySlot].publish(copy);
     }
 
-    // False while the records are on their way. Nobody waits.
+    // Copies the records of a tag. Returns false while they are in flight. Never blocks.
     bool poll(Gpu& gpu, std::uint64_t tag, std::span<glm::vec4> to) {
         auto& snapshot = detail::fieldCopyForPoll(snapshots, tag, to.size());
         if (!arrived(gpu, snapshot))
@@ -140,8 +140,8 @@ class Simulation {
         snapshot.consume();
         return true;
     }
-    // For an API that takes a list and can drop it later: looks at every snapshot that came back, before the next frame builds on
-    // a state that nobody knows. After the first one that is wrong it always throws.
+    // For an API that can drop a list after accepting it: checks every returned snapshot before the next frame continues
+    // from an unknown state. Once a snapshot is invalid, this always throws.
     void confirm(Gpu& gpu) {
         for (auto& snapshot : snapshots)
             if (snapshot.ticket.tag && !snapshot.here && !gpu.free(snapshot.buffer))
@@ -155,20 +155,20 @@ class Simulation {
   private:
     static constexpr std::uint64_t RECORD = sizeof(glm::vec4), PAGE = 1u << 20;
     static constexpr auto PAGES = std::size_t((FieldProgram::maxRecords * RECORD + PAGE - 1) / PAGE);
-    // The constants of one step start at a multiple of 256. The first ones also hold a number for the snapshot of the frame.
+    // Constants of one step, aligned to 256 bytes. The first ones also hold the receipt for the snapshot of the frame.
     struct Row {
         detail::FieldDispatch work;
         std::uint32_t receipt = 0;
         std::array<std::byte, 44> rest{};
     };
     static_assert(sizeof(Row) == 256 && offsetof(Row, receipt) % 4 == 0);
-    // Records on their way to the host, with the receipt of their frame behind them. The memory of a list that was dropped can
-    // come back as well, and then it still has an older one. It stays with its slot, whatever the frames in flight do.
+    // A readback for the host, followed by the receipt of its frame. The buffer of a dropped list can be returned too, with
+    // an older receipt. Snapshots are assigned to slots, independent of the frames in flight.
     struct Snapshot : detail::FieldTicket {
         typename Gpu::Buffer buffer;
         std::uint64_t bytes = 0;
         std::uint32_t receipt = 0;
-        std::vector<std::uint32_t> words; // Those that are here.
+        std::vector<std::uint32_t> words; // The words that have been read back.
         bool here = false;
     };
 
@@ -210,13 +210,13 @@ class Simulation {
     Plan plan;
     std::span<const glm::vec4> values;
     typename Gpu::Buffer inputs, zeros;
-    std::array<typename Gpu::Buffer, 2> states; // A graph has one.
+    std::array<typename Gpu::Buffer, 2> states; // A graph uses only one.
     typename Gpu::Block constants;
     std::array<Row, FieldFrame::maxSteps> rows{};
     typename Gpu::Kernel kernel;
     rhi::LiveTables<Gpu> tables;
     std::array<Snapshot, FieldCopy::slots> snapshots;
-    bool recorded = false;  // The plan is in the list of this frame.
-    bool uncertain = false; // A list with a snapshot never ran.
+    bool recorded = false;  // The plan is recorded in the list of this frame.
+    bool uncertain = false; // A list with a snapshot was dropped.
 };
 } // namespace engine::gpu::passes::field

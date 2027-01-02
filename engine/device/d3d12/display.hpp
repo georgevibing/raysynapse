@@ -16,18 +16,18 @@ class Display {
   public:
     ~Display();
     void create(Context& context, HWND window, UINT width, UINT height);
-    // A size that the card refuses leaves the old images in use.
+    // If the allocation fails, the old images stay in use.
     void resize(Context& context, Descriptors& rtvs, UINT width, UINT height,
                 const D3D12_CLEAR_VALUE* offscreenClear = nullptr);
     void present(Context& context, bool vsync);
-    // Context::end() for a device with a display. A window holds the queue until its last image goes.
+    // Context::end() for a device with a display. A swap chain keeps the queue alive until its last image is released.
     void end(Context& context);
     [[nodiscard]] UINT acquire() const { return swap ? swap->GetCurrentBackBufferIndex() : 0; }
     [[nodiscard]] ID3D12Resource& surface(UINT index) const { return *images[index].Get(); }
     [[nodiscard]] ComPtr<IDXGISwapChain3>& chain() { return swap; }
 
-    // Switch between 8-bit sRGB and FP16 scRGB. Drains the queue when the format changes. A change that the card or the
-    // window refuses leaves the old images in use.
+    // Switches between 8-bit sRGB and FP16 scRGB. Drains the queue when the format changes. If the device or the window
+    // refuses the change, the old images stay in use.
     void encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_CLEAR_VALUE& hint);
     [[nodiscard]] bool hdr() const { return format == HDR_FORMAT; }
     // HDR state of the display that holds most of the window, or of the nearest
@@ -36,8 +36,8 @@ class Display {
     detail::DisplayProbe probe() noexcept;
 
   private:
-    [[nodiscard]] HRESULT attach(Context& context, Descriptors& rtvs); // Takes the buffers of the swap chain.
-    Context* vendorContext = nullptr; // Context outlives its display.
+    [[nodiscard]] HRESULT attach(Context& context, Descriptors& rtvs); // Gets the buffers of the swap chain.
+    Context* vendorContext = nullptr; // The context must outlive the display.
     ComPtr<IDXGISwapChain3> swap;
     std::array<Resource, FRAME_COUNT> images;
     DXGI_FORMAT format = OUTPUT_FORMAT;

@@ -1,6 +1,6 @@
 #pragma once
-// Volumetric fog for gpu::Pipeline: the medium a host describes, the froxel grid that lights it
-// and the constants both devices upload. Header-only and GPU-free, so the portable tests check
+// Volumetric fog for gpu::Pipeline: the medium described by the host, the froxel grid that lights it
+// and the constants every backend uploads. Header-only and GPU-free, so the portable tests check
 // the same depth distribution and integration the shaders use. See docs/fog.md.
 #include <algorithm>
 #include "../render/camera.hpp"
@@ -38,8 +38,8 @@ struct Fog {
     float layerHeight = 0;     // World Y in metres where the layer has layerExtinction. Constant below.
     float layerFalloff = 10;   // Metres per e-fold of the layer above layerHeight.
     float distance = 64;       // Metres of view depth the grid covers. Beyond it the fog holds its last value.
-    float ambientScale = 1;    // Scales the ambient the fog scatters: Lighting::ambient plus the environment's
-                               // mean. Lower it indoors, where walls hide the sky the environment describes.
+    float ambientScale = 1;    // Scales the scattered ambient light: Lighting::ambient plus the environment mean. Lower it
+                               // indoors, where the environment is occluded.
     std::array<FogVolume, maxFogVolumes> volumes{};
     unsigned volumeCount = 0; // Volumes in use, from the start of the array.
     bool operator==(const Fog&) const = default;
@@ -127,13 +127,14 @@ inline double fogExtinction(const Fog& fog, glm::dvec3 p) {
     return sum;
 }
 
-// What the weather puts into the air, per metre. Constants of weather-air.slang, filled in by weather.hpp. All zero is
-// dry and clear.
+// Weather contribution to the medium, per metre. Constants of weather-air.slang, filled in by weather.hpp. All zero
+// disables it.
 struct WeatherAirFrame {
-    glm::vec4 layer{0}; // Extinction of the fog, y of its top, 1 / the metres over which it thins, extinction of haze.
-    glm::vec4 fall{0};  // Extinction of rain and of snow, then the metres from the eye between which it takes over from the streaks.
-    glm::vec4 dust{0};  // Share that dust scatters, extinction.
-    glm::vec4 more{0};  // y of the ground of haze and dust, 1 / their height, y from which it rains or snows, metres along the view before which the froxels hold all of this.
+    glm::vec4 layer{0}; // Fog extinction, top of the fog layer (world y), 1 / its falloff in metres, haze extinction.
+    glm::vec4 fall{0};  // Rain extinction, snow extinction, start and end of the blend from streaks to extinction in metres from the eye.
+    glm::vec4 dust{0};  // Dust scattering albedo, dust extinction.
+    glm::vec4 more{0};  // World y of the haze and dust base, 1 / their falloff in metres, world y of the precipitation top, view depth in metres up
+                        // to which the froxels include the weather.
     bool operator==(const WeatherAirFrame&) const = default;
 };
 static_assert(sizeof(WeatherAirFrame) == 64);
@@ -154,7 +155,7 @@ struct alignas(16) FogFrame {
     glm::vec4 ambient;    // Lighting::ambient plus the environment mean, in radiance, then the ratio of this gain to the history's.
     glm::vec4 shapes;     // Volume count, bit mask of spheres, frame index, AirTable::bits.
     std::array<glm::vec4, 2 * maxFogVolumes> volumes; // Centre and extinction, size and falloff.
-    WeatherAirFrame weather; // Read where its last value is above zero.
+    WeatherAirFrame weather; // Enabled when the last component of `more` is above zero.
 };
 static_assert(sizeof(FogFrame) == 576);
 
@@ -240,7 +241,7 @@ enum FogCut : unsigned {
 };
 inline constexpr float fogJumpShare = 1.f / 16, fogTurnCosine = .7071f, fogExposureStep = 2;
 
-// What the fog remembers of the last frame it drew for a view.
+// Fog state of the last frame drawn for a view.
 struct FogMemory {
     bool valid = false;
     glm::uvec2 size{0};
@@ -269,24 +270,24 @@ inline unsigned fogCut(const FogMemory& last, bool host, glm::uvec2 size, const 
 inline constexpr unsigned fogHeaderWords = 16;
 inline constexpr std::uint64_t fogSampleOffset = fogHeaderWords * sizeof(std::uint32_t);
 
-// What Quality::openSky puts behind the froxels of that volume, AIR_ in fog.slang. Every program of the camera reads
-// the volume already, so a new part needs no binding. A part that is missing costs one test of a bit.
+// Data of Quality::openSky stored behind the froxels of that volume, AIR_ in fog.slang. Every camera program already
+// binds the volume, so a new part needs no binding. An absent part costs one bit test.
 enum class AirPart : unsigned {
-    clear,   // The air between the camera and a surface, for one view.
-    clouds,  // What clouds leave of the sun around the camera.
-    shelter, // Heights of what keeps rain and snow away from the ground around the camera.
-    ground,  // How wet the ground is, its puddles and its snow.
-    weather  // Rain, snow, dust and a layer of fog in the air beyond the froxels.
+    clear,   // Aerial perspective between the camera and a surface, per view.
+    clouds,  // Cloud shadow of the sun around the camera.
+    shelter, // Heights of the surfaces that block rain and snow around the camera.
+    ground,  // Ground wetness, puddles and snow cover.
+    weather  // Rain, snow, dust and a fog layer beyond the froxels.
 };
-inline constexpr std::size_t airParts = 8; // Room in the header.
-// Where the parts lie in the volume of a view, in elements of 8 bytes.
+inline constexpr std::size_t airParts = 8; // Capacity of the header.
+// Offsets of the parts in the volume of a view, in elements of 8 bytes.
 struct AirTable {
-    std::array<std::uint32_t, airParts> at{}; // 0 for a part that is missing.
-    std::uint32_t bits = 0;                   // Of the first word of the header, without that of the froxels.
-    std::uint64_t bytes = 0;                  // Of the whole volume with its header.
+    std::array<std::uint32_t, airParts> at{}; // 0 for an absent part.
+    std::uint32_t bits = 0;                   // First header word, without the froxel bit.
+    std::uint64_t bytes = 0;                  // Size of the whole volume with its header.
     bool operator==(const AirTable&) const = default;
 };
-// `froxels` and `parts` in bytes, 0 for none.
+// `froxels` and `parts` are sizes in bytes, 0 when absent.
 inline AirTable airTable(std::uint64_t froxels, const std::array<std::uint64_t, airParts>& parts) {
     AirTable t;
     std::uint64_t at = fogSampleOffset / 8 + (froxels + 7) / 8;
@@ -300,7 +301,7 @@ inline AirTable airTable(std::uint64_t froxels, const std::array<std::uint64_t, 
     t.bytes = 8 * at;
     return t;
 }
-// What the volume starts with before any pass writes froxels.
+// Initial header of the volume, before any pass writes froxels.
 inline std::array<std::uint32_t, fogHeaderWords> airHeader(const AirTable& table) {
     std::array<std::uint32_t, fogHeaderWords> words{table.bits};
     std::ranges::copy(table.at, words.begin() + fogHeaderWords - airParts);

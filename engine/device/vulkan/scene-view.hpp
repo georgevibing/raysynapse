@@ -11,37 +11,37 @@
 
 namespace engine::gpu::vk {
 
-// What a pass at a place needs. Its programs all have this layout, and `set` is what they read beside a material.
+// Render pass, attachments and bindings of a place. All of its programs share the layout. `set` is set 0.
 struct ScenePlace {
     VkRenderPass pass{};
     VkFramebuffer frame{};
     VkExtent2D size{};
     VkPipelineLayout layout{};
     VkDescriptorSet set{};
-    uint32_t colours = 2; // Before the depth, among the attachments of the pass.
-    float empty = 1;      // What a cleared depth holds.
-    VkExtent2D part{};    // What draws cover of a size that is not used up.
+    uint32_t colours = 2; // Number of colour attachments, which precede the depth attachment.
+    float empty = 1;      // Depth clear value.
+    VkExtent2D part{};    // Drawn area, if smaller than the attachments.
     glm::vec4 clear{0};
 };
 
-// What a view of the scene records with. `materials` are the tables of the maps.
+// Recording state of a view. `materials` contains set 1 of each material.
 struct SceneFrame {
     const Context& context;
-    const VkCommandBuffer& commands; // Those of the frame can go on in others.
+    const VkCommandBuffer& commands; // A reference, because the frame can continue in another command buffer.
     PassTimer& timing;
     const DrawSources& sources;
     const Geometry& geometry;
     std::span<const VkDescriptorSet> materials;
 };
 
-// passes::scene::SceneView. `Places` gives the ScenePlace of an opening and `Looks` the SceneLook of a look for this view.
-// It can draw with the programs of another look. An own depth write lets rhi::Look::behind use those of `whole`.
-// Both are asked once for each pass and list. `Lends` is passes::scene::Lends, or nothing for a view without effects.
+// passes::scene::SceneView. `Places` returns the ScenePlace of an opening, and `Looks` the SceneLook of a look for this
+// view. A look can use the programs of another one: with dynamic depth write, rhi::Look::behind uses those of `whole`.
+// Both are called once per pass and list. `Lends` is passes::scene::Lends, or nothing for a view without effects.
 template<class Places, class Looks, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
     using Recorder = SceneRecorder<>;
-    using Programs = const SceneLook; // Of every shader. A material with a program of its own finds it with its surface.
+    using Programs = const SceneLook; // Covers all shaders. A surface selects the program of its material.
 
     SceneView(const SceneFrame& frame, const passes::SceneDraws& draws, Places at, Looks of, const Lends& lends = {})
         : Lends(lends), from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
@@ -70,9 +70,10 @@ class SceneView : public Lends {
         drawing.reset();
         vkCmdEndRenderPass(from.commands);
     }
-    // A run holds draws of every shader, so this answers for the look alone, and a draw without its program throws. No draw
-    // gets there: each shader has the looks that its quality allows, but for the depth of one that sees the scene behind it.
-    // That one waits for the copy of the scene, and a view without the copy draws no depth first.
+    // A run contains draws of every shader, so the result depends only on the look. A draw without a program throws. This
+    // does not occur: each shader has a program for every look that the quality settings enable, except the depth look of
+    // shaders that read the scene behind a surface. Those draws are deferred until the scene copy exists, and a view
+    // without a copy has no depth prepass.
     Programs* programs(rhi::Look look, const passes::material::Program&, std::span<const unsigned>) {
         auto& with = asked[std::size_t(look)] = looks(look);
         if (!with.from->has(with.look))

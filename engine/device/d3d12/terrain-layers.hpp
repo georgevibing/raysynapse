@@ -12,7 +12,7 @@ class TerrainLayerSet : public passes::terrain::Layers<EffectContext> {
     static constexpr UINT DESCRIPTORS = VIEWS * SLOTS;
     UINT base = 0; // First descriptor of the block in the reserved prefix.
 
-    // Writes the views of every slot into the reserved block of `table`, also after each place().
+    // Writes the views of every slot into the reserved block of `table`. Call again after each place().
     void views(ID3D12Device& gpu, const EffectContext& effects, const Descriptors& table) const {
         for (UINT s = 0; s < SLOTS; ++s) {
             const auto shown = sources(effects, s);

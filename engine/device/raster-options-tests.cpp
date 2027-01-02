@@ -42,8 +42,9 @@ static void checkProgrammableOptions() {
     refuse(frameOptions(rasterOptions({.photometric = true}), fx, false), "Effects::resolve");
 }
 
-// What copies the scene, glass or a host shader that looks behind its surface, has no place for the copy beside the picture of an
-// atmosphere: see cameraTable in passes/scene-table.hpp. Every device relies on this refusal.
+// Passes that copy the scene, glass or a host shader that reads the scene behind its surface, have no binding for the
+// copy beside the image of an atmosphere: see cameraTable in passes/scene-table.hpp. Every backend relies on this
+// refusal.
 static void checkCopiesInAtmosphere() {
     const engine::render::atmosphere::Atlas air;
     Quality copies[2]{{.photometric = true}, {.photometric = true}};

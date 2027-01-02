@@ -1,19 +1,19 @@
 #pragma once
-// From one open sky to another: blend(a, b, t) for a change of weather, of the hour or of taste. See docs/open-sky.md.
+// Interpolation between two open skies for changes of weather, time of day or look. See docs/open-sky.md.
 #include "open-sky.hpp"
 
 namespace engine::render {
 namespace detail {
 inline float mixed(double a, double b, double t) { return float(a * (1 - t) + b * t); }
 inline glm::vec3 mixed(glm::vec3 a, glm::vec3 b, double t) { return {mixed(a.x, b.x, t), mixed(a.y, b.y, t), mixed(a.z, b.z, t)}; }
-// Strengths of faint light go in equal ratios, which looks even.
+// Geometric interpolation for intensities of faint light, perceptually even.
 inline float mixedRatio(double a, double b, double t) { return a > 0 && b > 0 ? float(a * std::pow(b / a, t)) : mixed(a, b, t); }
-// How much of what is there comes from the second one, so that something new does not start with the shape of nothing.
+// Weight of the second sky in the mix. Parameters of a component that is absent in one sky follow the other.
 inline double shareOf(double a, double b, double t) {
     const double all = a * (1 - t) + b * t;
     return all > 0 ? b * t / all : t;
 }
-// Along the shorter arc. Opposite ones go over the top.
+// Spherical interpolation along the shorter arc. Opposite directions pass through the zenith.
 inline glm::vec3 mixedWay(glm::vec3 from, glm::vec3 to, double t) {
     const glm::dvec3 a = glm::normalize(glm::dvec3(from)), b = glm::normalize(glm::dvec3(to));
     if (a == b)
@@ -27,10 +27,10 @@ inline glm::vec3 mixedWay(glm::vec3 from, glm::vec3 to, double t) {
     const double angle = std::atan2(glm::length(glm::cross(a, b)), c) * t, length = glm::length(side);
     return length > 0 ? glm::vec3(a * std::cos(angle) + side * (std::sin(angle) / length)) : glm::vec3(a);
 }
-// What changes its kind and not only its amount goes away until the middle, and the other one comes from there.
+// Crossfade through zero for properties that cannot be interpolated.
 struct SkyTurn {
-    bool second; // The other one is there.
-    double much; // Of the one that is there, 1 at both ends and 0 in the middle.
+    bool second; // True in the second half.
+    double much; // Amount of the active one: 1 at both ends, 0 in the middle.
 };
 inline SkyTurn turnOver(double t) { return {t >= .5, std::abs(1 - 2 * t)}; }
 
@@ -45,7 +45,8 @@ inline SkyStorm blendStorm(const SkyStorm& a, const SkyStorm& b, double t, bool 
         s.rain = mixed(a.rain, b.rain, t), s.flashes = mixed(a.flashes, b.flashes, t);
         return s;
     }
-    // Each lives its life. When one follows on another, or both kinds of cloud differ, they share the time.
+    // Independent storms grow or decay on their own. If one replaces another, or the cloud seeds differ, each takes
+    // half of the transition.
     const bool halves = apart || (first && second), dies = halves ? t < .5 : first;
     SkyStorm s = dies ? a : b;
     if (s.radius <= 0)
@@ -54,7 +55,7 @@ inline SkyStorm blendStorm(const SkyStorm& a, const SkyStorm& b, double t, bool 
     if (dies) {
         s.age = mixed(1, a.age, there);
     } else {
-        s.age = float(b.age * there); // A young storm has a foot already, so that grows as well.
+        s.age = float(b.age * there); // Young storms already have a base, so scale the radius as well.
         s.radius = float(b.radius * std::min(1., 3 * there) * std::min(1., 3 * there) * (3 - 2 * std::min(1., 3 * there)));
     }
     s.flashes = float(s.flashes * there);
@@ -84,7 +85,7 @@ inline SkyClouds blendClouds(const SkyClouds& a, const SkyClouds& b, double t) {
     c.streets = mixed(a.streets, b.streets, w), c.rolls = mixed(a.rolls, b.rolls, w), c.ragged = mixed(a.ragged, b.ragged, w);
     c.shear = mixed(a.shear, b.shear, w), c.ceiling = mixed(a.ceiling, b.ceiling, w);
     c.wind = {mixed(a.wind.x, b.wind.x, w), mixed(a.wind.y, b.wind.y, w)};
-    const double root = mixed(a.cover > 0 ? std::sqrt(a.rain) : 0, b.cover > 0 ? std::sqrt(b.rain) : 0, apart ? w : double(t)); // The root of rain looks even.
+    const double root = mixed(a.cover > 0 ? std::sqrt(a.rain) : 0, b.cover > 0 ? std::sqrt(b.rain) : 0, apart ? w : double(t)); // Square root for a perceptually even change of rain.
     c.rain = std::min(300.f, float(root * root));
     c.snow = mixed(a.snow, b.snow, snow);
     for (std::size_t i = 0; i < c.storms.size(); ++i)
@@ -136,7 +137,7 @@ inline SkyAir blendAir(const SkyAir& a, const SkyAir& b, double t) {
     c.visibility = std::clamp(float(1 / (thick * (1 - t) + other * t)), 20.f, 1e7f);
     c.hazeHeight = mixed(a.hazeHeight, b.hazeHeight, w), c.hazeSize = mixedRatio(a.hazeSize, b.hazeSize, w);
     c.hazeSlope = mixed(a.hazeSlope, b.hazeSlope, w), c.hazeColor = mixed(a.hazeColor, b.hazeColor, w);
-    // 0 is haze without an end, so its height goes down from far above.
+    // A hazeTop of 0 means unbounded, so interpolate its inverse.
     const double end = mixed(a.hazeTop > 0 ? 1 / a.hazeTop : 0, b.hazeTop > 0 ? 1 / b.hazeTop : 0, t);
     c.hazeTop = end > 1 / 30000. ? float(1 / end) : 0;
     c.density = mixed(a.density, b.density, t), c.color = mixed(a.color, b.color, t);
@@ -173,16 +174,16 @@ inline LightningLook blendLightning(const LightningLook& a, const LightningLook&
 }
 } // namespace detail
 
-// From one sky to another, for a share t from 0 to 1, without a jump. Tier, time and drift are always those of `a`.
-// - What is physical is mixed: haze by how much light it takes and not by its visibility, the wind as a vector, the root
-//   of rain, and faint light by ratio. Sun, moon and pole go along the shorter arc, and the stars turn the shorter way.
-// - What is missing on one side takes its shape from the other. A layer then thickens where it will lie.
-// - A cloud of one `seed` cannot become one of another. Where both skies have clouds and their seeds differ, the first
-//   clear up until the middle and the others grow from there. Give both the same seed to go straight over. For high
-//   clouds the same holds for seed, trailLength, tufts and direction.
-// - Storms are taken by their place in the list. Two that stand closer than their radius become one another. Any other
-//   grows from nothing, and an old one ends its life by age. When both are there, the old one is gone by the middle.
-// - Lightning flickers on the way only when both skies ask for it, because some players must not see it.
+// Continuous interpolation between two skies for t in [0, 1]. Tier, time and drift are those of `a`.
+// - Physical quantities: haze by extinction instead of visibility, wind as a vector, rain by square root, faint light
+//   geometrically. Sun, moon, pole and star rotation follow the shorter arc.
+// - A component that is absent on one side takes its shape from the other.
+// - Clouds with different `seed` values cannot be interpolated. If both skies have clouds, the first set dissolves in
+//   the first half and the second grows in the other. Equal seeds interpolate directly. The same applies to the seed,
+//   trailLength, tufts and direction of high clouds.
+// - Storms are matched by index. Two that are closer than the larger of their radii are interpolated. Otherwise one
+//   decays by age and the other grows. If both exist, the first has gone at the midpoint.
+// - Lightning flicker is enabled only if both skies enable it, for the safety of photosensitive players.
 [[nodiscard]] inline OpenSky blend(const OpenSky& a, const OpenSky& b, float t) {
     if (!(t >= 0 && t <= 1))
         throw std::invalid_argument("render::blend needs a share in [0, 1]");

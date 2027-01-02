@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Document, NodeIO, TextureInfo } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRTextureTransform } from '@gltf-transform/extensions';
@@ -16,6 +16,7 @@ import {
 } from './fidelity-reference.mjs';
 import { compileScene } from './gltf.mjs';
 import { writePack } from './pack.mjs';
+import { checkSurfaceBounds } from './surface-bounds.mjs';
 
 const dir = process.argv[2];
 assert(dir, 'Usage: node fidelity-tests.mjs out/control');
@@ -347,4 +348,30 @@ for (const k of [3, 6, 9, 13]) {
 mesh.materials[0].factors[5] = Number.MAX_VALUE;
 assert.throws(() => writePack(output, mesh), /numeric record/);
 assert.deepEqual(readFileSync(output), previous);
+
+// Counts end where the stored numbers do, and the length of a file bounds them.
+mesh.materials[0].factors[5] = 0;
+const wide = path('counts.pack'), matrix = mesh.nodes[0].matrix;
+writePack(wide, {
+  ...mesh,
+  nodes: Array.from({ length: 65537 }, () => ({ name: 'n', parent: -1, matrix })),
+  draws: Array.from({ length: 65537 }, (_, i) => ({ ...mesh.draws[0], node: i })),
+  materials: Array.from({ length: 16385 }, () => mesh.materials[0]),
+});
+const counts = readFileSync(wide), countsAt = 24 + counts.readUInt32LE(20);
+assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => counts.readUInt32LE(countsAt + 4 * i)), [65537, 65537, 16385, 0, 3, 3]);
+rmSync(wide);
+// An image has the size that its mip levels need. The largest one takes 1 GiB.
+const pictured = (side, mip) => () => writePack(wide, { ...mesh, textures: [{ name: 'wall', width: side, height: side, format: 1, mips: [mip] }] });
+assert.throws(pictured(16384, new Uint8Array(4)), /Mip level 0 of the image wall has 4 bytes\. At 16384 x 16384 pixels it needs 1073741824$/);
+assert.throws(pictured(16385, new Uint8Array(4)));
+pictured(2, new Uint8Array(16))();
+rmSync(wide);
+const zeros = (count, stored) => checkSurfaceBounds({
+  json: { buffers: [{ uri: 'a.bin', byteLength: stored }], accessors: [{ type: 'SCALAR', componentType: 5121, count }] },
+  resources: { 'a.bin': new Uint8Array(stored) },
+});
+zeros(96_000_001, 100_000);
+assert.throws(() => zeros(0xffffffff, 100_000), /exceed the stored data/);
+assert.throws(() => zeros(2 ** 32, 2 ** 23), /accessor size/);
 console.log('Surface import controls passed');

@@ -31,7 +31,6 @@ inline DXGI_FORMAT mapFormat(render::Format pixel) {
 template <class Device>
 detail::MapCharge measureMaps(Device& gpu, const detail::MapSet& plan, UINT prefix,
                               render::CompressionSupport support = {.bc = true}) {
-    static_assert(detail::MapSet::limit == detail::MapCharge::generation);
     constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
     if (prefix > limit || plan.table.size() > limit - prefix)
         throw std::invalid_argument("Invalid replacement descriptor count");
@@ -46,8 +45,8 @@ detail::MapCharge measureMaps(Device& gpu, const detail::MapSet& plan, UINT pref
                                        D3D12_RESOURCE_FLAG_NONE, static_cast<UINT16>(image->levels));
         UINT64 bytes{};
         gpu.GetCopyableFootprints(&texture, 0, image->levels, 0, nullptr, nullptr, nullptr, &bytes);
-        if (!bytes || bytes > detail::MapSet::limit)
-            throw std::invalid_argument("Invalid replacement footprint");
+        if (!bytes || bytes == UINT64_MAX)
+            throw std::invalid_argument("Direct3D 12 cannot create the replacement map " + image->name);
         const auto buffer = bufferDesc(bytes, D3D12_RESOURCE_FLAG_NONE);
         const auto local = gpu.GetResourceAllocationInfo(0, 1, &texture);
         const auto upload = gpu.GetResourceAllocationInfo(0, 1, &buffer);

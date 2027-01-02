@@ -1,6 +1,6 @@
 // Quality::openSky, for the map of cloud shadow. See cloudSun in fog.slang.
-//        csCloudHead  writes its head, once the texels are there
-//   TURN csCloudTurn  mixes two maps while the shadow of one weather goes over to that of the next
+//        csCloudHead  writes its head, after the texels
+//   TURN csCloudTurn  mixes two maps during a change of the weather
 #define FOG_PASS 1
 #include "types.slang"
 #include "fog.slang"
@@ -17,7 +17,8 @@ void csCloudTurn(uint3 group:SV_GroupID,uint member:SV_GroupIndex) {
     uint2 a=before[i], b=after[i];
     float4 low=shadeLow(a), next=shadeLow(b); float high=shadeHigh(a), above=shadeHigh(b);
     float share=evenShare(low.w*high+.1,next.w*above+.1,turn.share.x); // The light of the sky adds about a tenth to that of the sun.
-    // Light gets through about one over the depth. A few hundredths of a closed layer would still be a closed one.
+    // Transmission falls with about one over the depth, so depths are mixed by it. A linear mix would stay opaque with
+    // a few hundredths of a closed layer.
     float2 deep=1./lerp(1./(1.+low.yz),1./(1.+next.yz),share)-1.;
     mixed[i]=cloudPack(float4(lerp(low.x,next.x,share),deep,lerp(low.w,next.w,share)),lerp(high,above,share));
 }
@@ -30,13 +31,13 @@ struct CloudHead { uint4 words[4], flash[3]; };
 
 [numthreads(1,1,1)]
 void csCloudHead() {
-    // One place in many gives the mean share, which holds where the map ends.
+    // A sparse sample of the texels gives the mean share, which applies beyond the map.
     uint n=head.words[1].z; float sum=0.;
     [loop] for(uint i=0u;i<256u;++i) {
         uint2 v=shadowOut[CLOUD_HEADER+(2u*(i&15u)+1u)*(n/32u)+n*((2u*(i>>4u)+1u)*(n/32u))];
         sum+=shadeLow(v).w*shadeHigh(v);
     }
-    // Even light that low clouds let through from everywhere, and what they send up into the air above them.
+    // Diffuse light that low clouds transmit from all directions, and what they reflect into the air above them.
     bool low=head.words[3].z!=0u;
     float4 grey=low ? skylight[16] : float4(0,0,0,1); float3 above=low ? skylight[17].rgb : 0.;
     shadowOut[0]=head.words[0].xy; shadowOut[1]=head.words[0].zw;

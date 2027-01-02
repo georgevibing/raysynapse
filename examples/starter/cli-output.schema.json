@@ -90,6 +90,7 @@
         "project": { "type": "string" },
         "targets": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["windows", "web"] } },
         "timeoutSeconds": { "type": "number", "minimum": 1 },
+        "deletedRuns": { "type": "array", "items": { "type": "string" } },
         "players": {
           "type": "object",
           "additionalProperties": false,
@@ -137,6 +138,7 @@
         "stage": { "type": ["string", "null"], "enum": ["setup", "import", "build", "start", "run", "shot", null] },
         "outDir": { "type": "string" },
         "timeoutSeconds": { "type": "number", "minimum": 1 },
+        "deletedRuns": { "type": "array", "items": { "type": "string" } },
         "frames": { "type": "integer", "minimum": 0 },
         "medianMs": { "type": "number", "minimum": 0 },
         "worstMs": { "type": "number", "minimum": 0 },
@@ -177,6 +179,7 @@
         "stage": { "type": ["string", "null"], "enum": ["setup", "import", "build", "start", "run", "measure", null] },
         "outDir": { "type": "string" },
         "timeoutSeconds": { "type": "number", "minimum": 1 },
+        "deletedRuns": { "type": "array", "items": { "type": "string" } },
         "adapter": { "type": "string" },
         "softwareAdapter": { "type": "boolean" },
         "width": { "type": "integer", "minimum": 16 },

@@ -1,13 +1,13 @@
 #pragma once
-// Debug shapes in gpu::Pipeline: what a view needs of a render::DebugDraw. Header-only and GPU-free, so the
-// portable tests check the numbers that both devices upload. See docs/debug-draw.md.
+// Debug shapes in gpu::Pipeline: per-view data of a render::DebugDraw. Header-only and GPU-free, so the
+// portable tests check the data that the devices upload. See docs/debug-draw.md.
 #include "../render/debug-draw.hpp"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
 
 namespace engine::gpu::detail {
-// The constants of shaders/debug-draw.slang.
+// Constants of shaders/debug-draw.slang.
 struct DebugFrame {
     glm::vec4 eye{0}, right{0}, up{0}, forward{0}, size{0};
 };
@@ -23,9 +23,9 @@ static_assert(sizeof(DebugFrame) == 80);
             .size = {float(size.x), float(size.y), hdrWhite, float(lens.farClip)}};
 }
 
-// The shapes of one view, ready for a device.
+// Debug shapes of one view, ready for upload.
 struct DebugWork {
-    DebugFrame frame{}; // size.z is left to the device.
+    DebugFrame frame{}; // size.z is set by the device.
     std::vector<render::DebugRecord> records;
     render::DebugDrawStats stats{};
     [[nodiscard]] bool active() const noexcept { return !records.empty(); }

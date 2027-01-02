@@ -126,7 +126,7 @@ export function stateExample(markdown) {
   return state;
 }
 
-// Recursive key-equality check across every nested object of a state snapshot (G3-m4).
+// Recursive key-equality check across every nested object of a state snapshot.
 // Returns mismatch descriptions (empty array means exact match). Skips the contents of
 // top-level `game` (caller-defined fields), while still requiring the top-level `game` key.
 export function diffStateKeys(expected, actual, path = '$') {

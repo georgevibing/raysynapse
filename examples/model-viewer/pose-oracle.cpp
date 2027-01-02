@@ -333,7 +333,7 @@ int runSelfTests() {
     auto rejectCase = [&](const Rig& r, std::string_view needle, const char* name) {
         return require(!verifyRig(r, rep, err) && (needle.empty() || err.find(needle) != std::string::npos), name);
     };
-    // 0.3f is slightly longer than 18/60, so sample at 18/60 AND at the exact end.
+    // 0.3f is slightly longer than 18/60, so sample at 18/60 and at the exact end.
     if (!require(verifyRig(rig, rep, err) && rep.failures == 0 && rep.ticks == 31 + 20 + 30, "good+crossfade")) {
         rep.print("self-test-good");
         return 1;

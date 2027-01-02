@@ -61,7 +61,7 @@ const windows = {
   stars: [`width=480 height=270 ev=22 lobes=0 sun=-50 moon=-40 stars-turn=4.9 pole-azimuth=180 galaxy-light=3 pitch=30 fov=74 tier=3 frames=4`, 'checked'], // Without a moon.
   above: [`${solid} sun=35 clouds=.4 y=3500 pitch=-15 tier=2 frames=8`],
   rain: [`${solid} sun=35 clouds=1 rain=10 wind=3 wet=1 puddles=.4 lamps=1 frames=4`, 'checked', 'weather'],
-  strike: [`width=480 height=270 ev=-2 lobes=0 sun=-25 moon=-30 clouds=1 rain=12 wind=2 wet=1 puddles=.6 storm=2600 storm-x=412 storm-z=0 flashes=10 flash-number=4 flash=.06 strength=1000 tier=2 frames=4`, 'checked', 'weather'], // Behind the houses.
+  strike: [`width=480 height=270 ev=-2 lobes=0 sun=-25 moon=-30 clouds=1 rain=12 wind=2 wet=1 puddles=.6 storm=2600 storm-x=6 storm-z=-16 flashes=10 flash-number=6 flash=.06 strength=1000 tier=2 frames=4`, 'checked', 'weather'], // Behind the houses.
   many: [`${solid} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
   partners: [`${solid} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],
   bounce: [`${under} probes=1 ao=2 frames=40`, 'checked'], // The probes still hold the light from before the clouds in the first frames.

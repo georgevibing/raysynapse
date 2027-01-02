@@ -1,5 +1,5 @@
-// The echo of a room: sixteen delays of different lengths that feed each other. Each pass through them loses a
-// little, high tones more. After a few passes there are thousands of echoes a second, as between real walls.
+// Room reverb: early reflections, then a feedback delay network of 16 lines with a Hadamard matrix and a one-pole
+// low-pass filter in each line.
 #include "core.hpp"
 #include "four.hpp"
 
@@ -9,17 +9,17 @@
 
 namespace engine::sound::core {
 namespace {
-constexpr float SPEED = 343; // Metres a second.
-// Lengths of the delays, in sizes of the room. No two of them have a small common factor.
+constexpr float SPEED = 343; // Of sound, in metres a second.
+// Lengths of the delay lines, in sizes of the room. Their ratios avoid small common factors.
 constexpr std::array<float, Echo::LINES> SPREAD{.451f, .497f, .539f, .587f, .641f, .683f, .743f, .797f, .853f, .911f, .983f, 1.049f, 1.129f, 1.213f, 1.301f, 1.399f};
-// The first walls the sound meets: when, in sizes of the room, for each speaker.
+// Early reflections: their delays for each speaker, in sizes of the room.
 constexpr std::array<std::array<float, 4>, SPEAKERS> FIRST{{{.53f, .91f, 1.37f, 1.83f}, {.61f, 1.03f, 1.21f, 1.97f}, {.71f, .97f, 1.49f, 1.73f}, {},
                                                            {.83f, 1.13f, 1.51f, 2.03f}, {.79f, 1.19f, 1.43f, 2.11f}, {.67f, 1.07f, 1.31f, 1.89f}, {.59f, 1.09f, 1.39f, 1.93f}}};
-constexpr std::array<unsigned, 4> SPREADERS{142, 107, 379, 277}; // Samples of the filters that make one echo many.
-constexpr float EARLY = .3f; // Share of the first walls in the power of the echo.
-constexpr unsigned FADE = 16; // Blocks to go from one length to another.
+constexpr std::array<unsigned, 4> SPREADERS{142, 107, 379, 277}; // Lengths of the all-pass diffusers, in samples.
+constexpr float EARLY = .3f; // Share of the early reflections in the power of the reverb.
+constexpr unsigned FADE = 16; // Blocks of the crossfade between two sets of lengths.
 
-// Which delays a speaker hears the other way around. Different for each, so the echo surrounds the listener.
+// Sign of a delay line in a speaker. The patterns differ, which decorrelates the speakers.
 constexpr float side(unsigned channel, unsigned line) { return std::popcount((channel * 2 + 5) & line) & 1 ? -1.f : 1.f; }
 } // namespace
 
@@ -32,7 +32,7 @@ Echo::Echo() : lines(LINES * LONGEST), first(EARLIEST) {
 void Echo::set(const Room& to) {
     room = to;
     left = std::uint32_t(std::max(to.glide, 0.f) * float(RATE));
-    if (now.volume == 0) // Nobody hears how it gets there.
+    if (now.volume == 0) // Inaudible, so no transition is needed.
         now.seconds = to.seconds, now.treble = to.treble, now.size = to.size, changed = true;
 }
 void Echo::reset() {
@@ -41,7 +41,7 @@ void Echo::reset() {
         std::ranges::fill(s, 0.f);
     low = {}, rumble = 0, ringing = 0;
 }
-// What each delay loses, for the room as it is now.
+// Gain and low-pass coefficient of each delay line, from the current room.
 void Echo::tune() {
     const float size = std::clamp(now.size, 2.f, 37.f) * (float(RATE) / SPEED);
     const double c = std::cos(2 * std::numbers::pi * double(std::clamp(now.treble, 200.f, 20000.f)) / RATE);
@@ -49,11 +49,11 @@ void Echo::tune() {
     for (unsigned k = 0; k < LINES; ++k) {
         wanted[k] = std::clamp(unsigned(size * SPREAD[k]) | 1u, BLOCK, LONGEST - BLOCK);
         const double g = std::pow(10., -3. * lengths[k] / (std::max(now.seconds, .05f) * RATE)), a = 1 - g * g, b = 1 - g * g * c;
-        const double p = (b - std::sqrt(std::max(b * b - a * a, 0.))) / a; // High tones die twice as fast at `treble`.
+        const double p = (b - std::sqrt(std::max(b * b - a * a, 0.))) / a; // Half the decay time at `treble`.
         loss[k] = float(g * (1 - p)), smooth[k] = float(p);
         kept += g * g / LINES;
     }
-    // As loud however long it lasts.
+    // Constant power for every decay time.
     level = float(std::sqrt((1 - EARLY) * (1 - kept) / kept));
 }
 
@@ -83,13 +83,13 @@ void Echo::process(const float* in, bool any, float* out, unsigned channels) {
     if (!fading && std::abs(float(wanted[8]) - float(lengths[8])) > .04f * float(lengths[8]))
         former = lengths, lengths = wanted, fading = FADE, tune();
 
-    // Deep tones would boom.
+    // High-pass at about 80 Hz, against a build-up of low frequencies.
     std::array<float, BLOCK> x;
     for (unsigned i = 0; i < BLOCK; ++i)
         rumble += (in[i] - rumble) * .0104f, x[i] = in[i] - rumble;
     rumble = std::abs(rumble) < 1e-15f ? 0.f : rumble;
 
-    // One echo becomes many.
+    // All-pass diffusion.
     for (std::size_t s = 0; s < spreaders.size(); ++s) {
         auto& ring = spreaders[s];
         auto& place = places[s];
@@ -101,7 +101,7 @@ void Echo::process(const float* in, bool any, float* out, unsigned channels) {
         }
     }
 
-    // The first walls.
+    // Early reflections.
     for (unsigned i = 0; i < BLOCK; ++i)
         first[(at + i) & (EARLIEST - 1)] = x[i];
     const float reach = std::clamp(now.size, 2.f, 37.f) * (float(RATE) / SPEED), reachBefore = std::exchange(walls, reach);
@@ -125,7 +125,7 @@ void Echo::process(const float* in, bool any, float* out, unsigned channels) {
         }
     }
 
-    // Out of the delays, through the losses.
+    // Read the delay lines and apply their losses.
     alignas(16) std::array<std::array<float, BLOCK>, LINES> y;
     for (unsigned k = 0; k < LINES; ++k) {
         const float* ring = lines.data() + k * LONGEST;
@@ -166,7 +166,7 @@ void Echo::process(const float* in, bool any, float* out, unsigned channels) {
                 }
             }
 
-    // Each delay feeds all others, without loss.
+    // Lossless feedback through a Hadamard matrix.
     for (unsigned step = 1; step < LINES; step *= 2)
         for (unsigned k = 0; k < LINES; ++k)
             if (!(k & step))

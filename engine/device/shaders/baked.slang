@@ -16,7 +16,7 @@ uint bakedWord(float f) {
     uint v=asuint(f);
     return (v&0x7fffffu)|((((v>>23)&255u)-1u)<<23)|((v>>31)<<30);
 }
-// How much of the light reaches a surface that faces n. 1 when the draw has no lean.
+// Factor on the baked light for a surface that faces n. It can exceed 1. Equal to 1 when the draw has no lean.
 float bakedLean(uint bits,float3 n) {
     int3 lean=int3(bits&63u,(bits>>6)&63u,(bits>>12)&63u)-31;
     return max(0.,1.+dot(float3(lean),n)*(1.5/31.));

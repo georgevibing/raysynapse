@@ -6,7 +6,7 @@
 //  - a flat card is within 1 code of the card without bloom (constant-field response);
 //  - the black field more than 400 pixels from the emitter stays at code 0 (no dark leakage);
 //  - every refused combination names both options.
-// Added in the first review round, before their first run:
+// Added later, before their first run:
 //  - the 1x and 4x profiles of Quality::alternateRaster, switched during the pan both ways,
 //    keep the same 3% limit across all 32 frames;
 //  - after the local filter, a resize and a resize back, the pyramid's next frame is byte for
@@ -235,7 +235,7 @@ export function checkBloom(dir) {
   for (const expected of ['requires Quality::bloomPyramid', 'Quality::bloomPyramid requires Quality::outputPass',
     'pyramid cannot be combined with Finish::coverageBloom', 'pyramid cannot be combined with Effects::measurement',
     'measurement at bloom 0: accepted', 'Finish::sharpen requires Quality::outputPass',
-    'Finish::sharpen cannot be combined with Effects::measurement', 'sharpen 1.5: Invalid display finish'])
+    'Finish::sharpen cannot be combined with Effects::measurement', 'sharpen 1.5: Finish::sharpen is 1.5. Use 0 to 1'])
     assert(refusals.includes(expected), `Missing refusal: ${expected}\n${refusals}`);
   results.push('refusals: ' + refusals.trim().split('\n').join('; '));
   return { results, table };

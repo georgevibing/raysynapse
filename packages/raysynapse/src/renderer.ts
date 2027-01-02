@@ -25,38 +25,38 @@ export interface RendererOptions {
   readonly canvas: HTMLCanvasElement;
   /** `'auto'` picks a level for the device and lowers it when frames take too long. @defaultValue 'auto' */
   readonly quality?: Level | 'auto';
-  /** The sky and the light it gives. By default a clear day lights the scene in front of the plain colour `lighting.clear`. */
+  /** The sky and its light. By default a clear day lights the scene in front of the plain colour `lighting.clear`. */
   readonly sky?: SkySource;
   readonly skyOptions?: SkyOptions;
   readonly effects?: Input<Effects>;
   readonly lighting?: Input<Lighting>;
-  /** How much the scene may hold. See `Budget`. */
+  /** Capacity of the scene. See `Budget`. */
   readonly budget?: Input<Budget>;
-  /** Settings that are fixed when the pipeline is made. You rarely need them: effects reserve what they use by themselves. */
+  /** Settings that are fixed when the pipeline is created. Rarely needed: effects reserve their resources automatically. */
   readonly pipeline?: Input<Quality>;
   /** Address of the file with your own surface shaders, which `npx raysynapse shaders` writes, such as `'./shaders.json'`. A material names one in `shader`. */
   readonly shaders?: string | URL;
   /** At most two pictures that your surface shaders read as `hostPicture0` and `hostPicture1`. {@link Renderer.paint} changes them while the game runs. */
   readonly pictures?: readonly PaintedPicture[];
-  /** Where animated copies are posed. `'gpu'` suits crowds. @defaultValue 'gpu' */
+  /** Where animated copies are skinned. `'gpu'` suits crowds. @defaultValue 'gpu' */
   readonly animation?: 'gpu' | 'cpu';
   /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
   readonly resize?: 'auto' | 'manual';
-  /** Keep a list of what lies in graphics memory, by name, for {@link Renderer.memory}. For development. @defaultValue false */
+  /** Track graphics memory by name for {@link Renderer.memory}. For development. @defaultValue false */
   readonly trackMemory?: boolean;
   /** Folder that serves `raysynapse.wasm`, `shaders/` and `codecs/`, for example on a CDN. Beside the script by default. */
   readonly assetBase?: string | URL;
-  /** Stop creating the renderer, or dispose it later. */
+  /** Cancels the creation, or disposes the renderer later. */
   readonly signal?: AbortSignal;
-  /** Called for an error outside your own calls, such as a lost device. `console.error` by default. */
+  /** Receives errors outside direct calls, such as a lost device. `console.error` by default. */
   readonly onError?: (error: RaySynapseError) => void;
 }
-/** Where a ray meets the scene. */
+/** Intersection of a ray with the scene. */
 export interface Hit {
   readonly object: SceneObject;
   /** Which part of the model, for {@link SceneObject.showPart}. */
   readonly part: number;
-  /** Metres from the start of the ray. */
+  /** Distance along the ray, in metres. */
   readonly distance: number;
   readonly position: Vector3Tuple;
   readonly normal: Vector3Tuple;
@@ -72,7 +72,7 @@ export interface Projected {
   /** False when the point is outside the picture. */
   readonly inside: boolean;
 }
-/** What the renderer does now. A copy that does not change later. */
+/** A snapshot of the renderer state. */
 export interface RendererStats {
   readonly quality: Level;
   readonly width: number;
@@ -89,44 +89,44 @@ export interface RendererStats {
   readonly reflections: Structs['ReflectionState'] | null;
   readonly lightPoints: Structs['LightPointState'] | null;
   readonly outlines: Structs['OutlineState'] | null;
-  /** What the fires of `addFire` cost, and which technique draws them. */
+  /** Cost of the fires of `addFire`, and the active technique. */
   readonly fires: Structs['VolumeState'] | null;
-  /** Which sky of `effects.openSky` draws, and the light that it gives. */
+  /** The active technique of `effects.openSky`, and the light that it gives. */
   readonly openSky: Structs['OpenSkyState'] | null;
-  /** What followed from `effects.weather`, and why drops do not draw. */
+  /** Derived state of `effects.weather`, and the reason when drops are not drawn. */
   readonly weather: Structs['WeatherState'] | null;
-  /** What `virtualGeometry` does for packs imported with it. */
+  /** State of `virtualGeometry` for packs imported with it. */
   readonly geometry: Structs['GeometryState'] | null;
-  /** The images of packs made with `--stream`. */
+  /** State of streamed images, for packs made with `--stream`. */
   readonly images: Structs['ImageState'] | null;
-  /** What `occlusionCulling` leaves out. */
+  /** Statistics of `occlusionCulling`. */
   readonly culling: Structs['CullingState'] | null;
   readonly output: Structs['OutputState'] | null;
   /** The last measured brightness, with automatic exposure. */
   readonly exposure: Structs['ExposureReading'] | null;
   readonly storage: Structs['RasterStorage'] | null;
   readonly textures: Structs['TextureStats'] | null;
-  /** Whether the graphics driver refused a shader, and what draws instead. */
+  /** Whether the graphics driver rejected a shader, and the active fallback. */
   readonly programs: Structs['ProgramState'] | null;
-  /** The indirect light that draws, which can be a simpler one than you asked for. */
+  /** The active technique for indirect light, which can be a simpler one than requested. */
   readonly indirectLight: { readonly technique: string; readonly limited: boolean; readonly bytes: number };
-  /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
+  /** The active subsurface scattering: `'none'` in view, a softer shadow `'edge'`, or a `'blur'`. */
   readonly scatter: 'none' | 'edge' | 'blur';
-  /** What blurs the parts out of focus: `'none'` while everything is sharp, else soft layers or a simpler `'compact'` filter. */
+  /** The active depth of field: `'none'` while everything is sharp, soft layers, or a simpler `'compact'` filter. */
   readonly focus: 'none' | 'compact' | 'layered';
-  /** Whether `contactShadows` draw. False where the shadow map alone does. */
+  /** Whether `contactShadows` are drawn. False when only the shadow map is used. */
   readonly contactShadows: boolean;
-  /** How many lamps have them, at most `ContactShadows.lamps`. */
+  /** Number of lamps with contact shadows, at most `ContactShadows.lamps`. */
   readonly contactLamps: number;
 }
-/** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
+/** A mesh from vertex data. The front side of a triangle has its corners anticlockwise. */
 export interface MeshInput {
   readonly name?: string;
   /** Three numbers a vertex, in metres. */
   readonly positions: Float32Array | readonly number[];
   /** Three corners a triangle. Without them every three vertices are one. */
   readonly indices?: Uint32Array | Uint16Array | readonly number[];
-  /** Three numbers a vertex. Worked out by default, when every vertex is part of a triangle and no triangle is flat. */
+  /** Three numbers a vertex. Computed by default, when every vertex is part of a triangle and no triangle is degenerate. */
   readonly normals?: Float32Array | readonly number[];
   /** Two numbers a vertex. */
   readonly uvs?: Float32Array | readonly number[];
@@ -161,8 +161,8 @@ export interface LoadOptions {
   /** A name for messages and `model.name`. The file name by default. */
   readonly name?: string;
   /**
-   * The other files of a model that somebody chose or dropped, such as its pictures. Give the whole
-   * list. A model with an address finds the files next to it by itself.
+   * The companion files of a model that the player chose or dropped, such as its textures. Give the whole list. A model
+   * with an address finds the files next to it automatically.
    */
   readonly files?: Iterable<File>;
   /**
@@ -171,19 +171,19 @@ export interface LoadOptions {
    */
   readonly pages?: string | URL;
   /**
-   * Keep the skeleton of a model without clips, for `face`, `swing` and poses of your own. VRM avatars
-   * and models with shape keys on a skeleton keep it anyway.
+   * Keep the skeleton of a model without clips, for `face`, `swing` and custom poses. VRM avatars and models with shape
+   * keys on a skeleton always keep it.
    */
   readonly animated?: boolean;
   readonly signal?: AbortSignal;
 }
-/** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
+/** Settings of the sun shadows that follow the camera. Omitted fields come from the quality level. */
 export interface SunShadows {
-  /** Metres from the camera to the last detailed shadow, and the last of anything that moves. */
+  /** Distance from the camera to the end of the detailed shadows, and of all shadows of moving objects, in metres. */
   readonly distance?: number;
-  /** Metres around the camera with coarse shadows of what stands still. 0 ends them at `distance`. */
+  /** Radius around the camera with coarse shadows of static objects, in metres. 0 ends all shadows at `distance`. */
   readonly reach?: number;
-  /** One to four steps of detail. */
+  /** Number of cascades, from one to four. */
   readonly cascades?: number;
 }
 
@@ -196,7 +196,7 @@ const floats = (value: Float32Array | readonly number[] | undefined, name: strin
   return out;
 };
 
-/** Name the first number that a mesh cannot have. */
+/** Name the first invalid number of a mesh. */
 const strange = (values: Float32Array | null, name: string, size: number, most: number): string | null => {
   const at = values?.findIndex((value) => !(value <= most && value >= (name === 'colours' ? 0 : -most))) ?? -1;
   return at < 0 ? null : `${name} of vertex ${Math.floor(at / size)} has the number ${values![at]}${name === 'colours' ? '. A colour goes from 0 to 1. For something that shines, set emissive in its material' : ''}`;
@@ -216,35 +216,37 @@ const fetchFile = async (source: string | URL | ArrayBuffer | Uint8Array | Blob,
 /** Draws one scene into one canvas. Make it with {@link createRenderer}. */
 export class Renderer {
   readonly canvas: HTMLCanvasElement;
-  /** Where the picture is taken from. Set it yourself, or let `cameras` do it. */
+  /** The camera of the picture. Set it directly, or use `cameras`. */
   readonly camera = new Camera();
-  /** Cameras that follow, blend, cut and stay out of walls, and film shots. */
+  /** Camera control: follow, blend, cut, collision and film shots. */
   readonly cameras: Cameras;
   /** The sun and the colour behind the scene. `direction` points towards the sun. It starts as a clear day. */
   readonly lighting: Lighting;
-  /** Everything that can change from one frame to the next: fog, bloom, exposure, reflections and more. */
+  /** Settings that can change every frame: fog, bloom, exposure, reflections and more. */
   readonly effects: Effects;
-  /** How a view is sampled over time. */
+  /** Temporal sampling of the view. */
   readonly view: ViewSettings;
-  /** HDR output and the brightness of white. */
+  /** HDR output and the luminance of white. */
   readonly output: Output;
-  /** How lamps are sorted for drawing. */
+  /** Settings of the light grid, which culls the lamps. */
   readonly lightGrid: LightGrid;
-  /** Lines, boxes, words and other shapes for whoever makes the game. */
+  /** Debug drawing of lines, boxes, text and other shapes. */
   readonly debug: Debug;
-  /** Where the time of a frame goes. */
+  /** Timings of the parts of a frame. */
   readonly profiler: Profiler;
-  /** The soft shade around characters. It draws when `bodyShadeDistance` is above 0. */
+  /** Ambient occlusion of characters. Drawn when `bodyShadeDistance` is above 0. */
   readonly bodyShade: BodyShade;
   /** What {@link checkSupport} found for this device. */
   readonly support: Support;
   /** The graphics device, for example to share it with your own WebGPU code. */
   readonly device: Device;
-  /** Settles when the first frame can be drawn. `start` waits for it by itself. */
+  /** Resolves when the first frame can be drawn. `start` waits for it. */
   readonly ready: Promise<void>;
   /** @internal */
   readonly _inside: {
     readonly native: Native; readonly moved: SceneObject[]; readonly touch: () => void;
+    /** `maxTextureDimension2D` of the device. */
+    readonly textureLimit: number;
     remove(id: number): void; unload(model: Model, id: number): void; forget(models: readonly Model[]): void;
     /** For cli/page.js: whether something is still on its way to the picture, a place to look from that the game does not know of, frames that
      *  only play, and one level instead of 'auto', so that a busy computer changes no picture. */
@@ -264,9 +266,9 @@ export class Renderer {
   readonly #refused = new Set<string>();
   readonly #reported = new Set<string>();
   readonly #penumbra: number;
-  /** Whether a level may use bounce light. */
+  /** Whether the quality level allows bounce light. */
   #bounce = true;
-  /** Whether the level chose how the picture is exposed, not the game. */
+  /** Whether the exposure comes from the level and not from the game. */
   #meters = true;
   #rests = false; // Frames play without a picture, and a cut among them waits for the next picture.
   #cutWaits = false;
@@ -290,8 +292,8 @@ export class Renderer {
   #height = 16;
   #centre: Vector3Tuple | null = null;
   readonly #pictures: readonly (PaintedPicture & PaintedPart)[];
-  #ground = false; // Whether terrain with layers was made.
-  #loading = 0; // Models, levels and skies on their way.
+  #ground = false; // Whether terrain with layers was created.
+  #loading = 0; // Number of models, levels and skies that are loading.
 
   private constructor(options: RendererOptions, started: Started, native: Native, ending: { ending: boolean; done: Promise<void> }) {
     const touch = (): void => { this.#touched = true; };
@@ -307,7 +309,7 @@ export class Renderer {
     this.#limit = started.device.limits.maxTextureDimension2D;
     this.#onError = options.onError ?? ((error) => console.error(error));
     this._inside = {
-      native, moved: [], touch,
+      native, moved: [], touch, textureLimit: this.#limit,
       remove: (id) => { native.run('remove', id); this.#objects.delete(id); },
       unload: (model, id) => {
         native.run('unload', id);
@@ -344,7 +346,7 @@ export class Renderer {
       native.run('useBudget');
     }
     assign(this.#quality, reserved);
-    // Made at once where the level draws with it. Another level asks for it later.
+    // Created at once when the quality level uses it. Another level requests it later.
     this.#bounce = bouncesWith(options.pipeline);
     this.#quality.diffuseGrid = this.#bounce && levels[this.#level].bounceLight;
     assign(this.#quality, options.pipeline);
@@ -355,7 +357,7 @@ export class Renderer {
     if (options.effects) {
       const { finish, exposure, ...rest } = options.effects;
       assign(this.effects, rest);
-      // Keep the look for fields that are not given.
+      // Omitted fields keep their current values.
       if (finish) assign(this.effects.finish, finish);
       if (exposure) assign(this.effects.exposure, exposure);
       this.#meters = exposure?.mode === undefined;
@@ -366,7 +368,7 @@ export class Renderer {
     this.#first = { settle, broke };
     void started.device.lost.then((info) => {
       if (this.#disposed) return;
-      this.#lost = new RaySynapseError('device-lost', `The browser took the graphics device away${info.message ? `: ${info.message.replace(/\.+$/, '')}` : ''}. Dispose this renderer and make a new one`);
+      this.#lost = new RaySynapseError('device-lost', `The graphics device was lost${info.message ? `: ${info.message.replace(/\.+$/, '')}` : ''}. Dispose this renderer and make a new one`);
       this.stop();
       this.#first.broke(this.#lost);
       this.#onError(this.#lost);
@@ -386,9 +388,9 @@ export class Renderer {
       if (options[name] !== undefined && !(allowed as readonly string[]).includes(options[name]!)) fail('option', `${name} takes ${allowed.map((v) => `'${v}'`).join(', ')}, not '${options[name]}'`);
     signal?.throwIfAborted();
     const surfaces = options.shaders === undefined ? null : fetchSurfaces(options.shaders);
-    surfaces?.catch(() => {}); // Asked for early and looked at later.
+    surfaces?.catch(() => {}); // Loading starts early. Errors are handled at the later await.
 
-    // A canvas has one renderer at a time. One that is on its way out finishes first.
+    // A canvas has one renderer at a time. Wait until the previous one is disposed.
     const before = owners.get(canvas);
     if (before && !before.ending) fail('option', 'This canvas already has a renderer. Dispose it first, or use another canvas');
     let finished!: () => void;
@@ -419,7 +421,8 @@ export class Renderer {
       register(renderer);
       renderer.#finished = finished;
       await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, assetBase, signal);
-      // Clouds belong to a pipeline, and a second one would make them again while the player looks. So the first has it all.
+      // Clouds belong to a pipeline, and a second pipeline would recompute them visibly. The first one therefore
+      // reserves everything.
       if (renderer.#quality.openSky) renderer.#reserve([...renderer.#missing(), ...(levels[level].reflections ? ['screenReflections'] : [])]);
       await native.shaders(groupsFor(renderer.#quality, native.run('drawsSky'), false, native.names.behind));
       signal?.throwIfAborted();
@@ -468,7 +471,7 @@ export class Renderer {
     this.#touched = true;
     return new Model(this, id, title, notes);
   }
-  /** Make a model from your own vertices. */
+  /** Make a model from vertex data. */
   createMesh(input: MeshInput): Model {
     this.#alive();
     const name = input.name ?? 'mesh', positions = floats(input.positions, 'positions', 3)!, count = positions.length / 3;
@@ -480,7 +483,7 @@ export class Renderer {
       id = this.#native.lend([positions, floats(input.normals, 'normals', 3, count), uvs, colours, indices],
         (p, n, u, c, i) => this.#native.run('createMesh', name, count, p!, n!, u!, c!, indices?.length ?? 0, i!));
     } catch (error) {
-      // The engine says that a number is wrong, but not which one.
+      // The error of the engine does not name the invalid number, so check here.
       const wrong = strange(positions, 'positions', 3, 1e12) ?? strange(uvs, 'uvs', 2, 1e12) ?? strange(colours, 'colours', 4, 1);
       if (wrong) fail('option', `The mesh ${name} cannot be used: ${wrong}`);
       throw error;
@@ -544,8 +547,8 @@ export class Renderer {
     return this.#lights.add((light) => assign(light, settings));
   }
   /**
-   * Add fire or smoke that burns in a box, with `sources` where the gas comes in. It moves around
-   * `solids`, and its `lamps` flicker with it. Change its fields at any time. At most 16 burn at once.
+   * Add simulated fire or smoke in a box, with `sources` where the gas enters. It flows around `solids`, and its `lamps`
+   * flicker with it. Change its fields at any time. At most 16 can burn at once.
    */
   addFire(options: FireOptions): Fire {
     this.#alive();
@@ -564,9 +567,9 @@ export class Renderer {
     if (layers.length > 4) fail('option', `Terrain has at most four layers, not ${layers.length}`);
     if (layers.length && !weights) fail('option', 'Layers need weights: four bytes for each height, which say how much of each layer lies there');
     if (layers.length && material) fail('option', 'createTerrain takes one material or layers, not both');
-    const pictures = await Promise.all(layers.map(({ colour, normalMap, surface }) => Promise.all(([colour, normalMap, surface] as const).map((source, map) => (source === undefined ? null : readImage(source, map === 0))))));
+    const pictures = await Promise.all(layers.map(({ colour, normalMap, surface }) => Promise.all(([colour, normalMap, surface] as const).map((source, map) => (source === undefined ? null : readImage(source, map === 0, this.#limit))))));
     this.#alive();
-    // Everything up to makeGround happens in one go, because the drafts are shared.
+    // No await up to makeGround, because the drafts are shared.
     const draft = (): void => {
       native.run('clearLayers');
       layers.forEach(({ tiling = 4, colour: _c, normalMap: _n, surface: _s, ...settings }, i) => {
@@ -581,7 +584,7 @@ export class Renderer {
       native.run('clearLayers');
       this.#ground = true;
     }
-    // The program for layers comes with a pipeline of its own. Ground that drew before it would have no picture.
+    // Layers need a pipeline with their own shader. Ground drawn before that would have no material.
     while (layers.length && !native.run('layersReady')) {
       await this.ready;
       await this.#remake();
@@ -614,7 +617,7 @@ export class Renderer {
     this.#alive();
     const native = this.#native, id = native.lend([bytes], (at) => native.attempt('asset', 'readLevel', at!, bytes.length, title, String(pages ?? address?.replace(/\.pack(?=[?#]|$)/, '.pages') ?? '')));
     try {
-      // A few models a frame, so that the picture does not stop.
+      // A few models a frame, to avoid a long frame.
       while (!native.attempt('asset', 'buildLevel', id, 4)) {
         await wait(0);
         signal?.throwIfAborted();
@@ -651,22 +654,22 @@ export class Renderer {
     const [x, y, z] = components(north, 3, 'north') as [number, number, number];
     this.#native.run('placeSky', latitude, longitude, x, y, z, year, month, day, hour);
   }
-  /** Whether the clouds and the air of `effects.openSky` follow `effects.weather`. Settings that you changed yourself stay. */
+  /** Whether the clouds and the air of `effects.openSky` follow `effects.weather`. Settings changed by the game stay. */
   get skyFollowsWeather(): boolean { return this.#follows; }
   set skyFollowsWeather(value: boolean) {
     if (typeof value !== 'boolean') fail('option', `skyFollowsWeather takes true or false, not ${String(value)}`);
     this.#native.run('followWeather', value);
     this.#follows = value;
   }
-  /** Let `effects.groundWater` get wet, dry, gather snow and melt it as `effects.weather` does in so many seconds. A `pace` of 0.1 is as slow as real ground. */
+  /** Advance wetness, drying, snow cover and melting of `effects.groundWater` by so many seconds of `effects.weather`. A `pace` of 0.1 corresponds to real ground. */
   settleGround(seconds: number, pace = 1): void {
     if (!(seconds >= 0 && pace >= 0)) fail('option', 'settleGround takes seconds and a pace from 0');
     this.#native.run('settleGround', seconds, pace);
   }
   /**
-   * Put `effects.openSky`, `weather` and `groundWater` between two skies. `share` goes from 0, the first one, to 1. Call it in
-   * each frame of the change, with a `weatherShare` of its own when clouds should close before it rains. Clocks and `tier` stay
-   * as they are, and `skyFollowsWeather` goes off, since each sky brings the clouds of its weather.
+   * Blend `effects.openSky`, `weather` and `groundWater` between two skies. `share` goes from 0, the first one, to 1.
+   * Call it in each frame of the transition, with a separate `weatherShare` when clouds should close before it rains.
+   * Clocks and `tier` stay as they are, and `skyFollowsWeather` is turned off, since each sky has the clouds of its weather.
    */
   blendSky(from: SkyMood, to: SkyMood, share: number, weatherShare = share): void {
     this.#alive();
@@ -681,14 +684,14 @@ export class Renderer {
     this.#native.run('blendSky', share, weatherShare);
     this.skyFollowsWeather = false;
   }
-  /** What in `effects.weather` and its sky does not go together, in plain words. An empty list is good. */
+  /** Conflicts between `effects.weather` and its sky, as text. Empty when there are none. */
   inspectWeather(): readonly string[] { return this.#native.run('inspectWeather').split('\n').filter(Boolean); }
-  /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
+  /** Flat emissive surfaces that light the room around them. An empty list removes them. */
   async setIndirectSurfaces(surfaces: readonly Input<IndirectSurface>[]): Promise<void> {
     this.#alive();
     this.#list('IndirectSurface', 'surfacesAt', surfaces);
     if (!surfaces.length || this.#quality.indirectSurfaces) return;
-    // They replace the light that a level bounces off the scene.
+    // They replace the bounce light of the quality level.
     if (this.#bounce) [this.#bounce, this.#quality.diffuseGrid, this.effects.diffuseLight] = [false, false, 'off'];
     this.#quality.indirectSurfaces = true;
     await this.#remake();
@@ -700,7 +703,7 @@ export class Renderer {
     if (planes.length) this.#quality.screenReflections = true;
     await this.#remake();
   }
-  /** Make room for this much geometry now, so that later loads do not pause the game. */
+  /** Reserve memory for this much geometry, so that later loads do not cause a pause. */
   reserve({ vertexBytes = 0, draws = 0 }: { vertexBytes?: number; draws?: number }): void { this.#alive(); this.#native.run('reserve', vertexBytes, draws); }
 
   // ---- Quality ----
@@ -718,12 +721,12 @@ export class Renderer {
     replace(makeView(native, 'Upscale', () => native.run('root', 'upscale'), 'Upscale'), settings);
     native.attempt('option', 'setUpscale');
   }
-  /** Owned snapshot of the last completed picture and current request; never waits for the GPU. */
+  /** Owned snapshot of the last completed picture and current request. Never waits for the GPU. */
   upscaleState(): Structs['UpscaleState'] {
     this.#alive();
     return snapshot(this.#native, 'UpscaleState', this.#native.run('state', 'upscale'));
   }
-  /** Change the level while the game runs. `'auto'` starts from the level for this device again. */
+  /** Change the level while the game runs. `'auto'` begins with the level for this device again. */
   setQuality(level: Level | 'auto'): void {
     this.#alive();
     if (level !== 'auto' && !Object.hasOwn(levels, level)) fail('option', `setQuality takes 'auto', 'low', 'medium' or 'high', not '${String(level)}'`);
@@ -731,7 +734,7 @@ export class Renderer {
     this.#auto = level === 'auto' ? tuner(next) : null;
     this.#useLevel(next);
   }
-  /** Change how far sun shadows reach. A field that is left out follows the quality level. */
+  /** Change the distance of the sun shadows. Omitted fields follow the quality level. */
   setSunShadows(settings: SunShadows): void {
     const { distance, cascades, reach } = settings;
     if (distance !== undefined && !(distance > 0 && Number.isFinite(distance))) fail('option', 'The distance of sun shadows takes metres above 0');
@@ -740,14 +743,14 @@ export class Renderer {
     this.#sun = { ...settings };
     if (this.#started) this.#select();
   }
-  /** Metres from the camera within which characters shade the ground and each other softly. 0 switches it off. */
+  /** Distance from the camera in metres within which characters occlude the ambient light of the ground and of each other. 0 turns it off. */
   get bodyShadeDistance(): number { return this.#shadeDistance; }
   set bodyShadeDistance(value: number) {
     if (!(value >= 0 && Number.isFinite(value))) fail('option', 'bodyShadeDistance takes metres from 0');
     this.#native.run('setShadeDistance', value);
     this.#shadeDistance = value;
   }
-  /** Copies smaller than this many pixels on the screen use a simpler shape. 0 always draws the full one. */
+  /** Copies smaller than this many pixels on the screen use a simpler level of detail. 0 always draws the full one. */
   get detail(): number { return this.#native.run('detail'); }
   set detail(pixels: number) { this.#native.run('setDetail', pixels >= 0 ? pixels : fail('option', 'detail takes pixels from 0')); }
 
@@ -788,7 +791,7 @@ export class Renderer {
       this.#report(error); // The last good picture stays, and the next frame tries again.
     }
   };
-  /** Advance animations by `seconds` and draw one frame. Only for a loop of your own instead of {@link start}. */
+  /** Advance animations by `seconds` and draw one frame. For a custom loop instead of {@link start}. */
   render(seconds = 0): void {
     if (!this.#callback) this.profiler._frame();
     this.#draw(seconds, false);
@@ -809,7 +812,7 @@ export class Renderer {
     const wrong = this.#fires.flush();
     if (wrong) this.#report(new RaySynapseError('option', wrong));
     if (this.#touched) this.#provide();
-    // An exposure of the game wins over the meter of the level.
+    // An exposure set by the game has priority over the meter of the level.
     if (this.#meters && this.lighting.exposure !== 1) [this.#meters, this.effects.exposure.mode] = [false, 'manual'];
     if (!this.#rests) native.run('draw', this.#width, this.#height, cut, this.camera._shot);
   }
@@ -822,7 +825,7 @@ export class Renderer {
     this.#width = width;
     this.#height = height;
   }
-  /** Forget earlier frames after a change that should not blend in. For a camera jump use `camera.cut()`. */
+  /** Reset the temporal history after a change that should not blend in. For a camera jump use `camera.cut()`. */
   resetHistory(): void { this.#alive(); if (this.#started) this.#native.run('resetHistory'); }
 
   // ---- Questions ----
@@ -844,7 +847,7 @@ export class Renderer {
     this.#flush();
     return this.#hit(this.#native.run('cast', x, y, z, way[0]! / length, way[1]! / length, way[2]! / length, reach));
   }
-  /** Where a point of the scene is on the page, or null when it is behind the camera. */
+  /** Position of a scene point on the page, or null when it is behind the camera. */
   project(point: Vec3): Projected | null {
     this.#alive();
     const [x, y, z] = components(point, 3, 'project') as [number, number, number];
@@ -874,7 +877,7 @@ export class Renderer {
     });
   }
 
-  /** What lies in graphics memory, by name with the option `trackMemory`. It sorts a list, so ask once a second and not in every frame. */
+  /** Graphics memory in use, by name with the option `trackMemory`. It sorts a list, so call it about once a second and not in every frame. */
   memory(): MemoryReport | null {
     this.#alive();
     const text = this.#started ? this.#native.run('memory') : '';
@@ -897,7 +900,7 @@ export class Renderer {
     this.#objects.clear();
     this.#first.broke(new RaySynapseError('disposed', 'This renderer was disposed before its first frame'));
     void (async () => {
-      // Frames on their way to the screen still read what is freed here.
+      // Frames in flight still read the resources freed here.
       if (!this.#lost) await Promise.race([(this.device as GPUDevice).queue.onSubmittedWorkDone().catch(() => {}), wait(1000)]);
       this.#native.delete();
       (this.device as GPUDevice).destroy();
@@ -922,7 +925,7 @@ export class Renderer {
     if (this.#disposed) fail('disposed', 'This renderer was disposed. Make a new one with createRenderer');
     if (this.#lost) throw this.#lost;
   }
-  /** Tell the page once about each problem that no call can throw. */
+  /** Pass each problem that no call can throw to `onError`, once. */
   #report(error: RaySynapseError): void {
     if (this.#disposed || this.#reported.has(error.message)) return;
     if (this.#reported.size > 100) this.#reported.clear();
@@ -950,7 +953,7 @@ export class Renderer {
     const { HEAPF32: f, HEAPF64, HEAPU32 } = this.#native.memory, object = this.#objects.get(HEAPF64[at >> 3]!), i = at >> 2;
     return object ? Object.freeze({ object, part: HEAPU32[i + 2]!, distance: f[i + 3]!, position: Object.freeze([f[i + 4]!, f[i + 5]!, f[i + 6]!] as const), normal: Object.freeze([f[i + 7]!, f[i + 8]!, f[i + 9]!] as const), uv: Object.freeze([f[i + 10]!, f[i + 11]!] as const) }) : null;
   }
-  // The one sun map and the local fog follow the view until the game sets the centre itself.
+  // A single sun map and the local fog follow the view until the game sets the centre.
   #centreShadows(): void {
     const now = this.effects.center;
     if (this.#centre ? now.some((n, i) => n !== this.#centre![i]) : now.some((n) => n !== 0)) return;
@@ -965,7 +968,7 @@ export class Renderer {
     target[second ?? first] = value;
   }
   #useLevel(next: Level): void {
-    // Leave alone what the game changed since the last level was set.
+    // Keep fields that the game changed since the last level was applied.
     const old = effectsOf(this.#level, this.#penumbra, this.#bounce);
     effectsOf(next, this.#penumbra, this.#bounce).forEach(([path, value], i) => {
       const [first, second] = path.split('.') as [string, string?], group = this.effects as unknown as Record<string, unknown>;
@@ -980,7 +983,7 @@ export class Renderer {
     const preset = levels[this.#level], index = (name: string, value: string): number => enums[name]!.find((entry) => entry[0] === value)![1];
     const pages = this.#quality.shadowPages, cascades = preset.cascades ? Math.min(this.#sun.cascades ?? preset.cascades, Math.max(1, pages)) : 0;
     const distance = cascades ? (this.#sun.distance ?? preset.sunDistance) : 0, wanted = this.#sun.reach ?? preset.sunReach;
-    // The wide maps need pages of their own and something to add to the cascades.
+    // The far maps need their own atlas pages and at least one cascade.
     const reach = cascades && wanted > distance && cascades + wideMaps <= pages ? wanted : 0;
     this.#native.run('select', cascades, distance, reach, preset.pageSize, index('TemporalScale', preset.scale), index('TemporalHistory', preset.history), preset.reflections);
     this.#touched = true;
@@ -990,7 +993,7 @@ export class Renderer {
   #follow(): void {
     const { canvas } = this, box = canvas.getBoundingClientRect();
     this.#fit();
-    // A canvas without a size in CSS grows with its own pixels. Hold the size it had.
+    // A canvas without a CSS size would grow with its pixel size. Fix its current size.
     const after = canvas.getBoundingClientRect();
     if (box.width && (Math.abs(after.width - box.width) > 0.5 || Math.abs(after.height - box.height) > 0.5)) {
       canvas.style.width = `${box.width}px`;
@@ -1004,7 +1007,7 @@ export class Renderer {
     const size = renderSize({ width, height, ratio: globalThis.devicePixelRatio, tier: this.#level, limit: this.#limit });
     if (size.width === this.#width && size.height === this.#height && this.canvas.width === size.width && this.canvas.height === size.height) return;
     this.resize(size.width, size.height);
-    // Setting the size clears the canvas. Draw at once, so nobody sees it empty.
+    // Setting the size clears the canvas. Draw in the same task to avoid an empty frame.
     if (this.#started && this.#frame) this.#jobs.length || this.#redraw();
   }
   #redraw(): void {
@@ -1052,7 +1055,7 @@ export class Renderer {
   #make(when: (run: () => void) => void | Promise<void>): Promise<void> {
     return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky'), this.#ground, this.#native.names.behind), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false, this.#tracked)));
   }
-  /** Make another pipeline while this one keeps drawing, and change over between two frames. */
+  /** Create another pipeline while this one keeps drawing, and switch between two frames. */
   async #remake(): Promise<void> {
     if (this.#preparing) {
       this.#rebuild = true;
@@ -1081,7 +1084,7 @@ export class Renderer {
       this.#touched = true;
     }
   }
-  /** Run a change right before the next picture, or now when nothing draws by itself. */
+  /** Run a change right before the next picture, or now when no loop is running. */
   #between(change: () => void): Promise<void> {
     if (this.#disposed || this.#lost) return Promise.reject(this.#lost ?? new RaySynapseError('disposed', 'This renderer was disposed'));
     if (!this.#frame || document.hidden) {

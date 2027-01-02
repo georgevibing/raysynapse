@@ -78,7 +78,7 @@ Scene strip(unsigned quads, unsigned parts, unsigned side, float height) {
     return s;
 }
 
-// Remembers what a device would hold, and rejects what a real one must never be asked to draw.
+// Records what a device would hold, and rejects draws that are invalid on a real one.
 struct Device {
     const Scene& scene;
     std::vector<std::uint8_t> vertices, indices, textures;
@@ -680,7 +680,7 @@ void gpuBudget(const std::vector<std::byte>& rig) {
               stage.pendingEditBytes() == bytes && stage.sync(device),
           "Reuse the hole at the GPU limit and charge the replacement's skin");
 
-    // A costume swap and a respawn can share one batch. Only the last image reaches the device.
+    // A material change and a respawn can share one batch. Only the last image reaches the device.
     check(stage.remove(replacement), "Release the replacement");
     const auto actor = stage.spawn(model);
     const auto name = stage.materials(model).front().name;
@@ -855,7 +855,7 @@ void animated(const std::vector<std::byte>& rig) {
     check(view.frame().size() == 80, "Only the planks are left");
 }
 
-// Faces, swinging parts and touches of the game's own, on both ways to pose.
+// Faces, swinging parts and pose edits by the caller, with both skinning modes.
 void living(const std::vector<std::byte>& rig, stage::Skin mode) {
     stage::Stage stage({}, mode);
     View view(stage);
@@ -1459,7 +1459,7 @@ void picking(const std::vector<std::byte>& rig) {
     check(console.run("what") == "Nothing", "Nothing there");
     stage::Hit old = *hit;
     old.object = {};
-    check(stage::describe(stage, old) == "It is gone", "A stale hit");
+    check(stage::describe(stage, old) == "The object was removed", "A stale hit");
     check(!stage.pick(down(.4f, .3f)), "The back of a one-sided surface is passed over");
     for (auto& m : stage.materials(plank))
         m.doubleSided = true;
@@ -1645,10 +1645,8 @@ void mirrored(const std::vector<std::byte>& rig) {
         check(facing(actors, id) * pose > 0, "An actor moved through the mirror faces out");
 }
 
-// A distant copy draws the simpler triangles a model came with. The scene, its bounds and the copy
-// next to the eye stay as they are.
-// Models with clusters for Quality::virtualGeometry: every draw of a part names its mesh, and the mesh goes with
-// its model.
+// Models with clusters for Quality::virtualGeometry: every draw of a part names its mesh, and the mesh goes with its
+// model.
 void clustered() {
     const auto model = [] {
         auto mesh = strip(1, 1, 0, 0);
@@ -1685,6 +1683,8 @@ void clustered() {
     check(stage.reshape(second, 0, std::span(corners).first(1)) && count(1) == 0, "A reshaped model draws its own triangles");
 }
 
+// A distant copy draws the simpler triangles a model came with. The scene, its bounds and the copy next to the eye stay
+// as they are.
 void distant() {
     const auto model = [] {
         auto mesh = strip(1, 1, 0, 0);

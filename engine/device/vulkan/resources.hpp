@@ -40,7 +40,7 @@ struct Buffer {
     enum class Placement { mapped, local };
     VkBuffer buffer{};
     VkDeviceSize size{};
-    std::uint64_t serial{}; // Of this buffer alone. Vulkan may give a freed handle to the next one.
+    std::uint64_t serial{}; // Unique per buffer. Vulkan can reuse a freed handle.
 
     Buffer() = default;
     Buffer(Context&, VkDeviceSize size, VkBufferUsageFlags usage, Placement placement = Placement::mapped);
@@ -48,7 +48,7 @@ struct Buffer {
     Buffer(Buffer&&) noexcept;
     Buffer& operator=(Buffer&&) noexcept;
     void write(const void* src, size_t bytes, size_t offset = 0);
-    // The same for bytes that `put` writes where they go.
+    // Same, for bytes that `put` writes in place.
     void fill(size_t bytes, size_t offset, const auto& put) {
         if (offset > size || bytes > size - offset || !mapped)
             throw std::invalid_argument("Invalid Vulkan buffer write range");
@@ -80,11 +80,11 @@ struct Buffer {
     [[nodiscard]] VkMappedMemoryRange range(size_t offset, size_t bytes) const;
 };
 
-// Indirect draws that the processor writes for one frame in flight.
+// Indirect draw commands that the CPU writes for one frame in flight.
 class JoinedDraws {
   public:
-    // Once the GPU no longer reads this frame. Keeps what is there where there is no memory for more, and on a device that
-    // cannot send several commands with one call or name their first instance.
+    // Call when the GPU no longer reads this frame. Keeps the present buffer without memory for a larger one. Allocates
+    // nothing on a device without multiDrawIndirect or drawIndirectFirstInstance.
     void reserve(Context& context, size_t draws);
     [[nodiscard]] VkBuffer handle() const noexcept { return buffer.buffer; }
     [[nodiscard]] VkDeviceSize size() const noexcept { return buffer.size; }
@@ -93,7 +93,7 @@ class JoinedDraws {
 
   private:
     Buffer buffer;
-    size_t asked = 0; // Also where there was no memory, so that not every frame asks again.
+    size_t asked = 0; // Also set after a refused allocation, so that later frames do not repeat it.
 };
 
 constexpr VkDeviceSize maxStagingBytes = 16ull << 20;
@@ -139,7 +139,7 @@ struct Image {
     VkExtent2D extent{};
     VkFormat format{};
     VkSampleCountFlagBits sampleCount{};
-    std::uint64_t serial{}; // As that of a buffer.
+    std::uint64_t serial{}; // See Buffer::serial.
 
     Image() = default;
     Image(Context&, VkExtent2D, VkFormat, VkImageUsageFlags,
@@ -166,7 +166,7 @@ struct Image {
 [[nodiscard]] VkFormat imageFormat(render::Format);
 [[nodiscard]] bool filterable(const Context&, VkFormat);
 
-// A picture, the coarsest level of each layer last. The last piece counts for the layers that have none.
+// Texture data, from the finest to the coarsest level of each layer. Layers without data use the last entry.
 [[nodiscard]] Image uploadedImage(Context&, VkExtent2D, uint32_t mips, uint32_t layers, VkFormat,
                                   std::span<const std::span<const std::byte>>, const char* name);
 [[nodiscard]] inline Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, VkFormat format, std::span<const std::byte> texels) {

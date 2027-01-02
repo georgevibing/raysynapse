@@ -1,4 +1,4 @@
-// A page that is played with, for page.test.mjs. It counts what the actions said.
+// Test page for page.test.mjs. It counts the events of the actions.
 #include "../input.hpp"
 
 #include <emscripten.h>

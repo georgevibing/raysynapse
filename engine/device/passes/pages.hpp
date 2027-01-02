@@ -45,7 +45,7 @@ class Batch {
         return count;
     }
 
-    // The constants of each change, by its index.
+    // Writes the constants of each change, by its index.
     template<class Frame, class Write>
     void constants(float packed, float time, Write write) const {
         for (std::size_t i = 0; i < changes.size(); ++i) {

@@ -15,9 +15,8 @@ import { ImportError } from './model-report.mjs';
 
 export const SHOT_TAG = 'SHOT';
 export const SHOT_VERSION = 1;
-export const SHOT_LIMITS = Object.freeze({ name: 256, shots: 4096, keys: 1 << 20 });
 const STEP = 1 / 24; // No two keys lie further apart, so a turn between them follows the file.
-const DEPTH = 10;    // Metres to what is sharp, when the file does not say.
+const DEPTH = 10;    // Focus distance in metres, when the file does not give one.
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (v) => v.map((x) => x / Math.hypot(...v));
@@ -153,7 +152,7 @@ export function cameraShots(json, element) {
       const m = world(carried, time), eye = m.slice(12, 15), back = unit(m.slice(8, 11));
       let forward = back.map((x) => -x), up = m.slice(4, 7);
       up = unit(up.map((x, i) => x - dot(up, forward) * forward[i]));
-      // Straight up or down has no heading. A thousandth to the top of the picture gives it one.
+      // A view straight up or down has no heading. An offset of a thousandth toward the top of the picture defines one.
       if (Math.hypot(forward[0], forward[2]) < 1e-3) forward = unit(forward.map((x, i) => x - Math.sign(forward[1]) * 1e-3 * up[i]));
       const flat = Math.hypot(forward[0], forward[2]), side = [-forward[2] / flat, 0, forward[0] / flat];
       const top = [-forward[1] * side[2], flat, forward[1] * side[0]];
@@ -183,9 +182,6 @@ export function cameraShots(json, element) {
   if (baked.length) notes.push(`${baked.map((shot) => `"${shot.name}"`).join(', ')} have keys for the same ${(baked[0].end - baked[0].start).toFixed(1)} s, so each lasts as long. Add the custom properties "start" and "seconds" to cut them.`);
   // In the order they begin on the timeline, as an editor would lay them out.
   shots.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name, 'en', { numeric: true }));
-  const total = shots.reduce((sum, shot) => sum + shot.keys.length, 0);
-  if (shots.length > SHOT_LIMITS.shots || total > SHOT_LIMITS.keys)
-    throw new ImportError(`The moving cameras have ${total} keys in ${shots.length} shots. A level takes ${SHOT_LIMITS.keys} in ${SHOT_LIMITS.shots}.`, 'Shorten the cameras in Blender or export them as several levels.');
   // An object whose keys are all the same stands still.
   for (const i of nodes.keys()) if (parts([i]).length && parts([i]).every((key) => tracks.get(key).still)) serves.add(i);
   return { shots, notes, serves };
@@ -210,16 +206,15 @@ export function shotSection(shots) {
   return [{ tag: SHOT_TAG, version: SHOT_VERSION, flags: 0, payload }];
 }
 
-// The other way. fail(what) throws for a damaged chunk. nodes are those of the level.
+// Decodes the chunk. fail(what) throws if it is damaged. nodes are those of the level.
 export function readShots(payload, nodes, cameras, fail) {
   let p = 0;
   const need = (n) => p + n <= payload.length || fail('its film shots are truncated');
   const u32 = () => (need(4), (p += 4), payload.readUInt32LE(p - 4)), f32 = () => (need(4), (p += 4), payload.readFloatLE(p - 4));
   const count = u32(), shots = [];
-  if (count > SHOT_LIMITS.shots) fail(`film shot count ${count} is over ${SHOT_LIMITS.shots}`);
+  need(count * 24);
   for (let i = 0; i < count; ++i) {
     const length = u32();
-    if (length > SHOT_LIMITS.name) fail('the name of a film shot is too long');
     need(length);
     const name = payload.toString('utf8', p, (p += length)), node = u32();
     const [seconds, handheld, frame] = [f32(), f32(), f32()], n = u32();
@@ -229,7 +224,7 @@ export function readShots(payload, nodes, cameras, fail) {
       key.focal >= 0.0099 && key.stop >= 0 && Math.hypot(...key.eye.map((x, c) => x - key.target[c])) > 1e-6 && (k ? key.at > keys[k - 1].at : key.at === 0));
     if (!n || !sound || cameras[nodes[node]?.camera]?.type !== 'perspective' || ![seconds, handheld, frame].every((x) => x >= 0 && x <= 1e6) ||
       !(seconds > 0 || keys.at(-1).at > 0))
-      fail(`the film shot ${name} has keys or a length a camera cannot follow`);
+      fail(`the film shot ${name} has an invalid length, key or camera`);
     shots.push({ name, node, seconds, handheld, frame, keys });
   }
   if (p !== payload.length) fail('its film shots have bytes after the last one');

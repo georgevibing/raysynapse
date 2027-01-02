@@ -1,7 +1,7 @@
 #pragma once
-// Which mip levels of its images a Stage has in memory. An image that streams (render::Texture::finer) always keeps
-// its last levels. The others come from a file when a view needs them and go when the texture budget is short.
-// A Stage does all of this by itself. How it works: docs/engineering/how-it-works.md#images-that-stream.
+// Residency of the mip levels of streamed images on a Stage. An image that streams (render::Texture::finer) always
+// keeps its last levels. The others are read from a file when a view needs them and released when the texture budget is
+// short. A Stage runs this automatically. See docs/engineering/how-it-works.md#images-that-stream.
 
 #include "../render/scene.hpp"
 #include <algorithm>
@@ -17,30 +17,30 @@
 #include <vector>
 
 namespace engine::stage {
-// The images that stream. See Stage::images().
+// Streamed images of a stage. See Stage::images().
 struct ImageState {
-    std::uint32_t images = 0;  // How many there are.
-    // Those that draw with fewer levels than the last frames asked for. A new one counts as well until a view has looked
-    // at the whole stage once, which takes eight frames. While no view draws the stage, nobody asks for anything.
+    std::uint32_t images = 0;  // Number of streamed images.
+    // Those that draw with fewer levels than the last frames asked for. A new one counts as well until every draw was
+    // visited once, which takes eight frames. Without a view that draws the stage nothing is requested.
     std::uint32_t waiting = 0;
-    std::uint32_t failed = 0;  // Levels that a .pages file did not give. They are tried again.
-    std::uint64_t used = 0;    // Bytes that all of them take on the graphics card.
+    std::uint32_t failed = 0;  // Levels that could not be read from a .pages file. They are tried again.
+    std::uint64_t used = 0;    // Bytes of all of them in GPU memory.
     std::uint64_t wanted = 0;  // Bytes that the last frames asked for.
     std::uint64_t room = 0;    // Bytes that Budget::textureBytes leaves for them.
-    std::string error;         // Why the last level failed, or empty.
+    std::string error;         // Error of the last failed level, or empty.
 };
 
 namespace detail {
-// How densely a mesh wears its texture: texels of an image with one texel per unit of area in UV, along a local unit.
-// Where the surface stretches the image most, a view needs the finest level, so this is the value that a quarter of the
-// area stays below. An average would blur a mesh that gives a part of itself more texels. 0 when nothing has an area in UV. `aspect` is the width of the image divided by its height.
+// Texel density of a mesh: texels of an image with one texel per unit of area in UV, along a local unit. Returns the
+// lower quartile by area, because the most stretched regions need the finest level and a mean would blur a mesh with
+// uneven density. 0 when nothing has an area in UV. `aspect` is the width of the image divided by its height.
 inline float texelDensity(std::span<const render::Vertex> vertices, std::span<const std::uint32_t> indices, float aspect) {
-    constexpr std::size_t MOST = 4096; // Triangles looked at.
+    constexpr std::size_t MOST = 4096; // Triangles sampled.
     const std::size_t count = indices.size() / 3, step = count / MOST + 1;
     const float root = std::sqrt(aspect);
     const glm::vec2 shape{root, 1.f / root};
-    // The bits of the density and of the area. Those of positive numbers have the same order. All lists of this library
-    // sort pairs of these types, because a browser game carries the code of every other kind of sort.
+    // Bit patterns of the density and of the area. Those of positive floats sort in the same order. Every list here
+    // sorts pairs of these types, so a browser build holds only one instance of the sort.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> found;
     found.reserve(count ? (count - 1) / step + 1 : 0);
     double whole = 0;
@@ -50,11 +50,11 @@ inline float texelDensity(std::span<const render::Vertex> vertices, std::span<co
         const float length = glm::length(e), area = glm::length(glm::cross(e, f));
         if (!(length > 0) || !(area > 0))
             continue;
-        // The triangle in its own plane, then how UV changes along the two axes of that plane.
+        // The triangle in its own plane, then the derivatives of UV along the two axes of that plane.
         const float x = glm::dot(f, e) / length, y = area / length;
         const glm::vec2 u = (b.uv - a.uv) * shape, v = (c.uv - a.uv) * shape;
         const glm::vec2 across = u / length, up = (v - across * x) / y;
-        // The smaller of its two stretches.
+        // Smaller singular value of the UV mapping.
         const float sum = glm::dot(across, across) + glm::dot(up, up), det = across.x * up.y - across.y * up.x;
         const float least = std::sqrt((std::max)(0.f, .5f * (sum - std::sqrt((std::max)(0.f, sum * sum - 4 * det * det)))));
         if (!(least > 0) || !std::isfinite(least))
@@ -70,27 +70,27 @@ inline float texelDensity(std::span<const render::Vertex> vertices, std::span<co
     return 0;
 }
 
-// What the images may use.
+// Limits for the streamed images.
 struct ImageLimits {
-    std::uint64_t room = 0;             // Bytes on the graphics card for all of them.
+    std::uint64_t room = 0;             // GPU memory for all of them, in bytes.
     std::uint64_t edit = UINT64_MAX;    // Bytes that one edit may send, Budget::editBytes.
-    std::uint64_t now = UINT64_MAX;     // What is left of it in this one.
-    std::uint32_t side = UINT32_MAX;    // Texels along a side that the device takes.
+    std::uint64_t now = UINT64_MAX;     // The part of it that is left for this one.
+    std::uint32_t side = UINT32_MAX;    // Largest side that the device supports, in texels.
 };
 
 class ImageLevels {
   public:
     static constexpr std::uint32_t NONE = UINT32_MAX;
-    static constexpr std::uint32_t ROUND = 8;            // Frames in which every draw is looked at once.
-    static constexpr std::uint64_t PACE = 8ull << 20;    // Bytes taken from the file in a frame, and for the card, or one image.
+    static constexpr std::uint32_t ROUND = 8;            // Frames in which every draw is visited once.
+    static constexpr std::uint64_t PACE = 8ull << 20;    // Bytes read from the file and bytes uploaded in a frame, or one image.
     static constexpr std::uint64_t CONVERT = 128ull << 10; // Bytes of universal blocks converted in a frame, about 1 ms.
-    static constexpr std::uint64_t FLIGHT = 64ull << 20; // Bytes read or waiting at a time.
+    static constexpr std::uint64_t FLIGHT = 64ull << 20; // Bytes that are being read or wait for the upload.
     static constexpr std::uint64_t RETRY = 60;           // Frames until a failed read is tried again. Doubles each time.
 
     [[nodiscard]] bool empty() const { return live == 0; }
     [[nodiscard]] std::uint64_t clock() const { return frame; }
 
-    // Follow a new image of the scene. Returns its number here, or NONE for one that is whole.
+    // Registers a new image of the scene. Returns its number here, or NONE for one that is not streamed.
     // Expects dense slot indices (as from Stage's textureSlots arena); `bySlot` grows to `slot + 1`.
     std::uint32_t add(std::uint32_t slot, const render::Texture& image) {
         if (slot == NONE || !image.finer || image.finer->away.empty())
@@ -146,7 +146,7 @@ class ImageLevels {
         ++unlooked;
         return id;
     }
-    // The image left the scene.
+    // Releases the entry of an image that left the scene.
     void remove(std::uint32_t slot) {
         const auto id = find(slot);
         if (id == NONE)
@@ -194,16 +194,16 @@ class ImageLevels {
     [[nodiscard]] std::uint32_t find(std::uint32_t slot) const {
         return slot != NONE && slot < bySlot.size() ? bySlot[slot] : NONE;
     }
-    // The image as its file brought it, whatever levels it has now. Null for one that is whole.
+    // The image as loaded from its file, whatever levels it has now. Null for one that is not streamed.
     [[nodiscard]] const render::Texture* loaded(std::uint32_t slot) const {
         const auto id = find(slot);
         return id == NONE ? nullptr : &images[id].tail;
     }
-    // A view looks at the draws of this frame. The first call of a frame counts.
+    // Marks that a view visits the draws of this frame. Only the first call of a frame counts.
     void looked() {
         if (std::exchange(looking, true))
             return;
-        if (!watched) // The last turn() did not know that anybody looks.
+        if (!watched) // No view had drawn before the last turn().
             state.waiting = (std::min)(live, state.waiting + unknown());
         if (!unlooked)
             return;
@@ -213,22 +213,22 @@ class ImageLevels {
                 --unlooked;
         }
     }
-    // Something new wears the image.
+    // Another part uses the image.
     void worn(std::uint32_t id) {
         auto& image = images[id];
-        if (!((std::max)(image.want, image.round) > 0)) { // Nobody did.
+        if (!((std::max)(image.want, image.round) > 0)) { // It was not in use.
             if (image.looks >= ROUND)
                 ++unlooked;
             image.looks = 0;
         }
     }
-    // A view shows the image with this many texels for a unit of UV.
+    // Requests the level for this many texels per unit of UV.
     void ask(std::uint32_t id, float texels, bool inView) {
         auto& image = images[id];
         image.round = (std::max)(image.round, texels);
         image.viewed |= inView;
     }
-    // Bytes on the graphics card now, and with only what never leaves.
+    // GPU memory in use now, and the minimum that is always kept.
     [[nodiscard]] std::uint64_t used(render::CompressionSupport support) const {
         if (supportCached && cachedSupport == support)
             return cachedUsed;
@@ -245,7 +245,7 @@ class ImageLevels {
             all += bytes(images[id], images[id].levelCount, support);
         return all;
     }
-    // Every image goes back to what its file brought, for a device with other formats.
+    // Resets every image to its loaded levels, for a device with other formats.
     void reset(std::span<render::Texture> textures, std::vector<std::uint32_t>& changed) {
         std::size_t toChange = 0;
         for (const auto id : active)
@@ -271,8 +271,8 @@ class ImageLevels {
         }
     }
 
-    // The device refused an edit with these images. They go back to what their file brought, which is in `textures` for the
-    // next edit, and the levels that were too much wait for a while.
+    // The device refused an edit with these images. They are reset to their loaded levels, which are in `textures` for
+    // the next edit, and the refused levels are blocked for a while.
     void refused(std::span<render::Texture> textures, std::span<const std::uint32_t> slots, const char* why) {
         std::string reason = why ? why : "";
         for (const auto slot : slots) {
@@ -282,7 +282,7 @@ class ImageLevels {
             auto& image = images[id];
             const auto last = image.levelCount;
             if (image.first == last)
-                continue; // As its file brought it.
+                continue; // Already at its loaded levels.
             auto tailCopy = image.tail; // Allocate before mutating this image or textures[slot].
             forget(image, last);
             image.finest = (std::min)(image.first + 1, last);
@@ -298,9 +298,9 @@ class ImageLevels {
         state.error = std::move(reason);
     }
 
-    // Once a frame. Reads what the views asked for, keeps all of them within the limits and writes the images that
-    // got other levels into `textures` and their numbers into `changed`. `prepare` converts an image of universal
-    // blocks for the device. Without `converts` the images keep them.
+    // Once a frame. Reads the requested levels, keeps all images within the limits and writes those with other levels
+    // into `textures` and their numbers into `changed`. `prepare` converts an image of universal blocks for the device.
+    // Without `converts` the images keep them.
     template <class Prepare>
     void turn(std::span<render::Texture> textures, const ImageLimits& limits, render::CompressionSupport support, bool converts,
               const Prepare& prepare, std::vector<std::uint32_t>& changed) {
@@ -321,8 +321,8 @@ class ImageLevels {
         state.room = room;
         bool trouble = false;
         std::uint64_t taken = 0, now = cachedUsed, converted = 0, flying = 0, arrived = 0;
-        // Levels go only where another image or a new model needs their room. All at once would be a long frame.
-        // What is out of view goes first, then what gives the most.
+        // Levels are released only where another image or a new model needs the memory, which spreads the cost. Images
+        // out of view come first, then the largest saving.
         constexpr auto LAST = std::uint64_t(1) << 63;
         spare.clear();
         if (choice.anyShrink) {
@@ -372,7 +372,7 @@ class ImageLevels {
                             clearBusy(image);
                     }
                 }
-                if (image.aim < image.first) // What is in view first, then what is blurred most.
+                if (image.aim < image.first) // Images in view come first, then the largest difference in sharpness.
                     ranked.emplace_back((image.inView ? 0 : LAST) + (LAST - 1 - (image.first - image.aim)), id);
             }
             if (ranked.size() > 1)
@@ -390,7 +390,7 @@ class ImageLevels {
                     continue;
                 if (!level.reading && level.got.empty()) {
                     if (frame < level.again) {
-                        forget(image, number); // The finer ones are of no use without it, and others need the room.
+                        forget(image, number); // The finer levels depend on it, and their memory is needed.
                         break;
                     }
                     if (flying && flying + away.words * 4ull > FLIGHT)
@@ -420,7 +420,7 @@ class ImageLevels {
                 ++state.waiting;
                 continue;
             }
-            // Wait a little for the finest one, so that the card does not get the image once for each level.
+            // Wait briefly for the finest level, which avoids an upload of the image for each level.
             const auto readyBytes = bytesOf(image, ready);
             const auto more = readyBytes - image.firstBytes;
             const auto send = taken + readyBytes;
@@ -485,7 +485,7 @@ class ImageLevels {
         if (!state.failed && !trouble)
             state.error.clear();
     }
-    // The same for a device that cannot take other levels.
+    // The same for a device that cannot change levels.
     void refuse(const char* why) {
         std::string reason = why ? why : "";
         ++frame;
@@ -503,10 +503,10 @@ class ImageLevels {
         if (v.size() == v.capacity())
             v.reserve((std::max)(v.capacity() * 2, v.size() + 1));
     }
-    struct Level { // One that is not in the texture yet.
-        std::vector<std::uint32_t> got;  // From the file.
-        std::vector<std::uint8_t> bytes; // What is converted, for a device that needs it.
-        std::size_t at = 0;              // How much of `got` that was.
+    struct Level { // A level that is not in the texture yet.
+        std::vector<std::uint32_t> got;  // As read from the file.
+        std::vector<std::uint8_t> bytes; // Converted blocks, for a device that needs them.
+        std::size_t at = 0;              // Converted part of `got`.
         std::uint32_t words = 0;
         bool reading = false, done = false;
         std::uint32_t fails = 0;
@@ -538,14 +538,14 @@ class ImageLevels {
         std::uint32_t levelCount = 0;    // Cached `levels.size()`.
         std::uint32_t maxSide = 0;       // Cached `max(finer.width, finer.height)`.
         std::uint32_t first = 0;         // The first level that the texture has.
-        std::uint32_t goal = 0, aim = 0; // What the views ask for, and what there is room for.
+        std::uint32_t goal = 0, aim = 0; // Level that the views ask for, and the one that the limits allow.
         std::uint32_t held = 0;          // Frames in which some levels waited for finer ones.
-        std::uint32_t finest = 0;        // The device refused what is finer than this level,
-        std::uint32_t refusals = 0;      // so many times,
-        std::uint32_t looks = 0;         // Frames in which a view looked, up to a whole round. Before that nobody knows the goal.
+        std::uint32_t finest = 0;        // Levels finer than this one were refused by the device.
+        std::uint32_t refusals = 0;      // Number of refusals, for the backoff.
+        std::uint32_t looks = 0;         // Frames with a view, up to a whole round. The goal is unknown before that.
         std::uint32_t lastFine = 0;      // Cached `level(image, lastTexels)`.
         std::uint32_t lastCoarse = 0;    // Cached `level(image, lastTexels * 1.25f)`, or NONE until needed.
-        float round = 0, want = 0;       // Texels for a unit of UV, in this round and in the last whole one.
+        float round = 0, want = 0;       // Texels per unit of UV, in this round and in the last complete one.
         float lastTexels = 0;            // Last `max(want, round)` evaluated in choose().
         double diagSqrt = 0;             // Cached `sqrt(double(finer.width) * finer.height)`.
         std::uint64_t until = 0;         // Refusal backoff deadline frame.
@@ -554,7 +554,7 @@ class ImageLevels {
         bool viewed = false, inView = false;
         bool direct = false;             // Reads blocks that need no conversion.
         bool anyBusy = false;            // At least one entry in `levels` may be reading/converting/ready.
-        render::Texture tail;            // As it was loaded.
+        render::Texture tail;            // As loaded.
         std::vector<Level> levels;
     };
     std::vector<Image> images;
@@ -562,7 +562,7 @@ class ImageLevels {
     std::vector<std::uint32_t> active;
     std::vector<std::uint32_t> bySlot;
     std::vector<std::uint32_t> order;
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked; // What goes first has the smallest number.
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked; // The smallest number comes first.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> spare;  // Persistent shrink candidates.
     std::uint32_t live = 0;
     std::uint32_t unlooked = 0;
@@ -571,7 +571,7 @@ class ImageLevels {
     std::uint64_t cachedUsed = 0, cachedLeast = 0;
     render::CompressionSupport cachedSupport{};
     bool supportCached = false;
-    bool looking = false, watched = false; // A view has looked since the last turn(), and before it.
+    bool looking = false, watched = false; // A view has drawn since the last turn(), and before it.
     ImageState state;
 
     void markBusy(Image& image) noexcept {
@@ -594,7 +594,7 @@ class ImageLevels {
                 return;
         clearBusy(image);
     }
-    // Those that would not count as waiting although a view may still ask for more.
+    // Images that are not counted as waiting although a view may still ask for more.
     [[nodiscard]] std::uint32_t unknown() const {
         if (!unlooked)
             return 0;
@@ -677,7 +677,7 @@ class ImageLevels {
         image.firstBytes = first < image.levelCount ? image.levels[first].chainBytes : image.tailBytes;
         image.held = 0;
     }
-    // Let go of what was read of the levels before this one.
+    // Discards the data of the levels before this one.
     void forget(Image& image, std::uint32_t end) {
         if (!image.anyBusy)
             return;
@@ -694,7 +694,7 @@ class ImageLevels {
         else
             refreshBusy(image);
     }
-    // Take what the file gave. Returns whether nothing went wrong.
+    // Takes the result of a read. False on a failure.
     bool arrive(Level& level, const render::clusters::Away& away, render::clusters::Source& source) {
         using State = render::clusters::Source::State;
         const auto got = source.take(away.at, level.got);
@@ -703,7 +703,7 @@ class ImageLevels {
         level.reading = false;
         if (got == State::none) {
             level.release();
-            return true; // Another stage took it.
+            return true; // Another stage took the result.
         }
         if (got == State::ready && level.got.size() == away.words && render::clusters::checksum(level.got) == away.sum)
             return true;
@@ -717,7 +717,7 @@ class ImageLevels {
     bool convert(Level& level, const render::FinerLevels& finer, std::uint32_t number, render::Format target,
                  const Prepare& prepare, std::uint64_t& converted) {
         if (target != finer.format) {
-            // In bands of whole rows of blocks, so that a large image takes a few frames and none of them waits.
+            // In bands of whole block rows, which spreads a large image over several frames.
             const std::span from(reinterpret_cast<const std::uint8_t*>(level.got.data()), level.got.size() * 4);
             const std::uint32_t across = (std::max)(finer.width >> number, 1u);
             const std::uint32_t down = (std::max)(finer.height >> number, 1u);
@@ -753,7 +753,7 @@ class ImageLevels {
         level.fails = 0;
         return true;
     }
-    // What the views ask for, and what of it there is room for.
+    // Selects the level for each image: what the views ask for, within the limits.
     struct Choice {
         std::uint64_t wanted = 0;
         std::uint32_t refusedFailed = 0;
@@ -775,7 +775,7 @@ class ImageLevels {
             }
             const float texels = (std::max)(image.want, image.round);
             image.inView |= image.viewed;
-            // Finer at once and coarser a little later, so that a small move back and forth changes nothing.
+            // Hysteresis: refine at once, coarsen later.
             if (texels != image.lastTexels) {
                 image.lastTexels = texels;
                 image.lastFine = level(image, texels);
@@ -808,7 +808,7 @@ class ImageLevels {
             if (to > image.first)
                 out.anyShrink = true;
         };
-        // First what nobody asks for any more, out of view before in view.
+        // Release levels that no view asks for, out of view first.
         if (anyExcess) {
             for (const bool seen : {false, true}) {
                 if (total <= room)
@@ -821,7 +821,7 @@ class ImageLevels {
                     }
             }
         }
-        // Then a level at a time from the largest, and of the same size from one that is still to be read.
+        // Then one level at a time, from the largest. Among equal sizes the one that is not read yet comes first.
         for (const bool seen : {false, true}) {
             if (total <= room)
                 break;

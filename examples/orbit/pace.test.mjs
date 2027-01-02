@@ -114,7 +114,8 @@ test("a calm stretch does not lead above the highest step that the page allows",
     assert(moves.some(({reason}) => reason === "slow") && pace.step === 1, JSON.stringify(moves))
 })
 test("a film does not live with a few late frames for long", () => {
-    // About one frame in twenty comes a refresh late. A game may keep that, a film asks for less.
+    // About one frame in twenty is one refresh late. That is acceptable for a game, and too much for a
+    // film.
     const cost = share => 17.6 * share, film = {often: .04}
     const [game, sizes] = start()
     assert.deepEqual(play(game, sizes, {seconds: 60, cost}).moves, [])

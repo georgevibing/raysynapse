@@ -83,7 +83,7 @@ float3 emitterPoint(uint base,uint emitter,float3 p,float2 xi,out float3 d,out f
     float area=4.*r[u]*r[v];
     uint root=GRID[at+31u];
     if(root>2u) {
-        // A small glow in a large part shines with its own area, not with its box.
+        // Uses the area of the emissive part, not of the bounding box.
         SurfaceBound object=gridBound(at+28u);
         float2 h=float2(object.radii()[u],object.radii()[v]);
         area*=saturate(asfloat(GRID[root-1u])*(emission.w!=0.?1.:.5)/max(4.*h.x*h.y,1.e-12));
@@ -92,23 +92,20 @@ float3 emitterPoint(uint base,uint emitter,float3 p,float2 xi,out float3 d,out f
     solid=area*projected/max(d2*sqrt(d2),1.e-9);
     return emission.xyz;
 }
-// A field of light probes in nested boxes around the camera. Each box has the same number of
-// probes at twice the spacing of the one inside it. Probes keep their place in the world: when the
-// camera moves, only those that enter at the border start again. Nothing here belongs to a surface
-// or a draw, so no surface pattern shows and a moving character reads the same smooth light.
-// A probe always looks in the same 256 directions, the texels of a 16x16 octahedral map. It
-// remembers the plane each ray met and the light that came back, so a still scene gives a still
-// picture and a thin wall stays a wall. It takes 527 words: its world cell, its age (bit 31 when
-// inside a solid, bits 16 to 18 its steps), 16 halves of first-order spherical harmonics (light and
-// open sky), the 256 planes as a half distance and an octahedral normal, its step out of a nearby
-// surface, the 256 colours, the brightness and colour that come straight from emitters and the shape of
-// the light, fieldShape. Word 23 of the header leads to 28 words: the centre and the inner spacing,
-// then the distant sky's irradiance over pi as a mean and three slopes, the sun, and the strengths that
-// the traced occlusion pass needs. Word 31 counts the boxes behind it, fieldMovers.
-// Probes start at word 27.
+// A field of light probes in nested boxes around the camera. Each box has the same number of probes at twice the
+// spacing of the one inside it. Probes are fixed in the world: when the camera moves, only those that enter at the
+// border start again. They do not depend on surfaces or draws, so static and moving geometry read the same field. A
+// probe traces the same 256 directions every time, the texels of a 16x16 octahedral map. It stores the plane that each
+// ray hit and the returned light, which keeps a static scene stable and limits leaks through thin walls. It takes 527
+// words: its world cell, its age (bit 31 when inside a solid, bits 16 to 18 its steps), 16 halves of first-order
+// spherical harmonics (light and open sky), the 256 planes as a half distance and an octahedral normal, its step out of
+// a nearby surface, the 256 colours, the brightness and colour of the direct light from emitters and the shape of the
+// light, fieldShape. Word 23 of the header leads to 28 words: the centre and the inner spacing, then the distant sky's
+// irradiance over pi as a mean and three slopes, the sun, and the strengths that the traced occlusion pass needs. Word
+// 31 counts the boxes behind it, fieldMovers. Probes start at word 27.
 static const int3 fieldSize=int3(16,8,16);
 static const uint fieldProbes=2048u,fieldStride=527u,fieldLevels=4u;
-// Floors and walls often stand on whole metres. Keep the probes off them.
+// Offset of the probes from whole metres, where floors and walls often lie.
 static const float3 fieldShift=float3(.37,.31,.43);
 float fieldSpacing(uint base,uint level) { return asfloat(GRID[GRID[base+23u]+3u])*float(1u<<level); }
 int3 fieldOrigin(uint base,uint level) {
@@ -181,13 +178,12 @@ int2 fieldTexel(int2 c) {
 #endif
 }
 #include "light-shape.slang"
-// How much of a place a probe sees. The four nearest rays each met a plane. The place is hidden
-// from a ray when it lies behind that plane by more than a curved or bent surface would explain.
-// A flat wall explains less. The place was lifted from a surface at foot with the normal n. A wall that
-// stands in front of that surface hides the place sooner. It takes all rays that met something to say
-// so, and no normals that turn a little from ray to ray, which tell of a curve. An animated mesh is
-// never a wall: it has moved on since the ray met it, and left a dark spot there. A ray that met nothing
-// passes beside the place, so it goes by the wall as well.
+// Visibility of a place from a probe. The four nearest rays each hold the plane of their hit. A ray counts the place as
+// hidden when it lies behind that plane by more than the tolerance for a curved or bent surface. The tolerance for a
+// flat wall is smaller. The place was offset from a surface at foot with the normal n, so a wall in front of that
+// surface hides the place sooner. The wall test needs agreement of all rays with a hit, and normals that do not vary
+// between them, which would indicate a curve. An animated mesh never counts as a wall, because it has moved since the
+// ray was traced. A ray without a hit passes beside the place, so it uses the wall test as well.
 // Return interpolation weight, transmitted light and evidence of a nearby blocker.
 float3 fieldSees(uint slot,float3 probe,float3 p,float3 foot,float3 n) {
     float2 uv=octahedral(normalize(p-probe))*16.-.5;
@@ -233,7 +229,7 @@ float3 fieldSees(uint slot,float3 probe,float3 p,float3 foot,float3 n) {
         float thick=(plane&fieldAnimated)!=0u?0.:behind-max(0.,dot(foot-hit,n));
         walls+=w*smoothstep(.05,.15,thick/far);
         agree+=w*smoothstep(0.,.05,thick);
-        // A fixed end: the compiler for Direct3D 12 cannot unroll up to k.
+        // Fixed bound: the Direct3D 12 compiler cannot unroll a loop that ends at k.
         [unroll] for(int j=0;j<3;++j) {
             if(j>=k) break;
             float turn=dot(m,facing[j].xyz);
@@ -254,7 +250,7 @@ float3 fieldSees(uint slot,float3 probe,float3 p,float3 foot,float3 n) {
 #else
     float transmission=1.,cover=0.;
 #endif
-    // One ray in four is no sight. In a closed white room even a sliver would bounce on for ever.
+    // One ray of four does not count as visible. In a closed white room a small leak would accumulate over all bounces.
     seen=saturate(seen*1.5-.5);
     return float3(seen*seen,transmission,cover);
 }
@@ -305,16 +301,16 @@ float fieldSkyWindow(uint slot,float3 probe,float3 p,float s,float3 slope,float 
     return lerp(1.,fieldSkyTransmission(crossing,narrow),horizon);
 }
 #endif
-// Light arriving at a surface from others, as irradiance over pi, and the open share of the sky.
-// Traced occlusion takes the emitters' own light apart from the rest.
+// Light arriving at a surface from others, as irradiance over pi, and the open share of the sky. Traced occlusion
+// handles the direct light of the emitters separately.
 #if defined(FIELD_ONLY) || defined(LIGHT_POINTS) || (defined(OCCLUSION) && !defined(DIFFUSE_CAPTURE))
 #define FIELD_SPLIT 1
 static const bool fieldSplits=true;
 #elif defined(PHOTOMETRIC) && !defined(DIFFUSE_CAPTURE) && !defined(BARE_CAMERA)
 #define FIELD_SPLIT 1
-static const bool fieldSplits=bodyPass; // Only bodies ask, shadePanels.
+static const bool fieldSplits=bodyPass; // Only body passes call shadePanels.
 #endif
-// Points that differ by more than this in the share of the emitters' light do not stand for a pixel.
+// Largest spread of the emitters' share between points that can still be interpolated for a pixel.
 static const float panelSpread=.06;
 struct FieldLight {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_SKY_HISTORY
@@ -323,16 +319,16 @@ struct FieldLight {
     float3 bounce;
     float sky;
 #ifdef FIELD_SPLIT
-    float rest;  // The brightness of the bounce without what comes straight from emitters.
-    float3 lamp; // The colour of those, at any brightness.
-    float panels; // The share of it that bodies leave, or below 0 where a surface has to ask shadePanels.
+    float rest;  // Luminance of the bounce without the direct light of emitters.
+    float3 lamp; // Colour of that direct light, at arbitrary brightness.
+    float panels; // Share of it that bodies leave, or below 0 where a surface has to evaluate shadePanels.
 #endif
 #ifdef FIELD_ONLY
     // As a mean and three slopes, the bounce of `rest` and the open share of the sky. fieldToward reads them.
     float4 far,open;
 #endif
 };
-// What the probes give a place as light from all sides, turned to a normal later. See points.slang.
+// Light of the probes at a place from all directions. The normal is applied later. See points.slang.
 struct FieldPoint {
     float skyContrast; // Excess of linear over perceptual interpolation.
     float reach; // Local to the fill pass. The spacings blended here, in metres.
@@ -345,8 +341,8 @@ struct FieldPoint {
 float fieldLampMean(uint slot,uint word) {
     return (word&0x8000u)!=0u?dot(fieldUnpack(GRID[slot+525u]),fieldGrey):f16tof32(word&65535u);
 }
-// The mean light of the nearest probes, whether they see the place or not, and the open share of the sky.
-// Rest: the brightness of that light without what comes straight from emitters.
+// Mean light of the nearest probes, without a visibility test, and the open share of the sky. Rest: the luminance of
+// that light without the direct light of emitters.
 float4 fieldAround(uint base,float3 p,out float rest) {
     float4 sum=0.;
     float weights=0.;
@@ -413,8 +409,8 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     [loop] for(uint level=0u;level<fieldLevels;++level) {
         float s=fieldSpacing(base,level);
         int3 origin=fieldOrigin(base,level);
-        // Look from a point lifted off the surface toward the viewer. Right at the foot of a wall the
-        // floor before and behind it look alike.
+        // Visibility is tested from a point offset from the surface toward the viewer. At the foot of a wall the
+        // surface point itself does not tell the two sides apart.
         float3 seen=p+n*(.15*s)+v*min(.3*s,clear),at=p+n*(.1*s),q=at/s-fieldShift,inside=q-float3(origin);
         float3 border=min(inside,float3(fieldSize-1)-inside);
         float fade=saturate(min(border.x,min(border.y,border.z)));
@@ -448,12 +444,12 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
         uint flags=GRID[base+10u],axis=(flags>>12u)&3u;
         uint column=(flags>>(16u+4u*level))&15u;
 #endif
-        // Beside a ball the lifted point can lie inside it, where few probes see it. Then look once more
-        // from straight above the surface. Both looks share one mean, so neither leaves an edge.
+        // Beside a curved object the offset point can lie inside it, where few probes see it. A second test then uses a
+        // point straight above the surface. Both tests share one mean, which avoids an edge.
         [loop] for(uint look=0u;look<2u && trust>0.;++look) {
             [loop] for(uint k=0u;k<8u;++k) {
                 int3 o=int3(int(k&1u),int((k>>1u)&1u),int(k>>2u)),cell=lo+o;
-                // A new probe waits until it has looked everywhere once.
+                // A new probe is not used before all of its directions are traced.
 #ifdef DIFFUSE_FIELD
                 uint slot;
                 if(axis==0u) slot=start+stride*(fieldIndex(level,cell)-(updating?first:0u));
@@ -528,7 +524,7 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                 around[1]+=w*float4(b.y,c,h.y);
                 around[2]+=w*float4(d,e.x,j.x);
                 around[3]+=w*float4(e.y,g,j.y);
-                // Probes lean different ways, so their shapes add up as moments and not as numbers.
+                // The shapes of the probes have different directions, so they are summed as moments and not as numbers.
                 float bright=dot(float3(a,b.x),fieldGrey);
                 float3 lean=float3(dot(float3(b.y,c),fieldGrey),dot(float3(d,e.x),fieldGrey),dot(float3(e.y,g),fieldGrey)),gap=float3(h.y,j);
                 spreadAround[0].add(lean/max(length(lean),1.e-9),w*bright*shape.x);
@@ -542,7 +538,8 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #ifdef FIELD_SPLIT
                 if(fieldSplits) {
                 light.lamp+=w*fade*gain*fieldUnpack(GRID[slot+525u]);
-                // Take the lamps away before the curve: a lamp alone bends more than the whole.
+                // Emitters are subtracted before the nonlinear response, which is stronger for an emitter alone than
+                // for the whole.
                 float3 grey=float3(.2126,.7152,.0722);
                 float4 other=float4(dot(float3(a,b.x),grey),dot(float3(b.y,c),grey),dot(float3(d,e.x),grey),dot(float3(e.y,g),grey))-
                              gain*float4(fieldLampMean(slot,lampWord),f16tof32(lampWord>>16u),fieldHalf(GRID[slot+524u]));
@@ -606,11 +603,11 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
             break;
         }
     }
-    // How far to trust probes that barely see the place, from none at a weight of 1e-6 to all at 1e-3.
+    // Trust in probes with low visibility of the place, from none at a weight of 1e-6 to all at 1e-3.
     float known=smoothstep(0.,1.,log2(max(hidden,1.e-6)*1.e6)*.1);
-    // In a corner that probes barely see, those share their light, so no dark line follows the foot
-    // of a wall. A place fully behind a wall gets none of it, only fieldUnseen of the light around it.
-    // Beyond the field the sky is open. A probe's own rays get neither, or light would leak on and on.
+    // In a corner with low visibility the visible probes share their light, which avoids a dark line at the foot of a
+    // wall. A place fully behind a wall gets only fieldUnseen of the light around it. Beyond the field the sky is open.
+    // The rays of a probe use neither, because the leak would accumulate over the bounces.
 #ifndef DIFFUSE_CAPTURE
     float4 around=0.;
     float aroundRest=0.;
@@ -653,8 +650,8 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     point.shape.x=spread[0].narrow(bright,float3(dot(rows[1].rgb,fieldGrey),dot(rows[2].rgb,fieldGrey),dot(rows[3].rgb,fieldGrey)));
     point.shape.y=spread[1].narrow(rows[0].w,float3(rows[1].w,rows[2].w,rows[3].w));
     point.shape.z=saturate((lampsAll+shared*lampsGuess)/max(bright,1.e-9));
-    // Every probe bends its own light. The blend bends a little less, so scale it until it gives the
-    // surface itself exactly the light above.
+    // Every probe applies its own nonlinear response. The response of the blend is slightly weaker, so it is scaled to
+    // match the light above for the normal of the surface.
     float4 own=fieldBend(rows[0],rows[1],rows[2],rows[3],point.shape.xxxy,point.shape.z,n),exact=float4(light.bounce,light.sky);
     float4 scale=select(own>1.e-6,min(exact/max(own,1.e-6),4.),1.);
     point.mean=rows[0]*scale;
@@ -665,13 +662,13 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     return light;
 }
 #ifdef FIELD_ONLY
-// What a mean and three slopes say of one direction, with half the lean of a straight line. The whole
-// lean takes too much away beside a bright opening and leaves a dim room dark.
+// Evaluates a mean and three slopes for one direction, with half the slope of a linear reconstruction. The full slope
+// darkens surfaces beside a bright opening too much.
 float fieldToward(float4 field,float3 d) { return max(0.,field.x+1.5*dot(field.yzw,d)); }
 #endif
 #if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY)
-// Open share of the emitters' own light behind the bodies near this place, body-shade.slang. Each
-// emitter counts by what it would send here, and its shadow is as soft as it looks wide.
+// Open share of the emitters' own light behind the bodies near this place, body-shade.slang. Each emitter is weighted
+// by its unoccluded light at this place, and its penumbra follows its apparent width.
 float shadePanels(uint base,float3 p,float3 n) {
     uint emitters=GRID[base+3u];
     float sum=0.,open=0.;
@@ -778,7 +775,7 @@ FieldLight fieldPoints(uint base,PointView view,float3 n
 #ifdef FIELD_SPLIT
     light.rest=rest*scale*dot(arriving.rgb,float3(.2126,.7152,.0722));
     light.lamp=lamp.rgb*scale;
-    // Where a body touches the ground its shadow is sharper than the points are close.
+    // Where a body touches the ground its shadow is sharper than the spacing of the points.
     light.panels=most-least>panelSpread?-1.:lamp.a*scale;
 #endif
     return light;

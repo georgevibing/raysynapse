@@ -6,6 +6,7 @@ import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isModel } from '../../engine/assets/convert.mjs';
 import { coded } from './errors.mjs';
+import { GAME_RULES } from './game-schema.mjs';
 import { failure, ImportError, importForGame, importLevelForGame, levelReport, pagesBeside, PLAYER_KEY_FILE, readGame, report } from './import.mjs';
 
 // Each line names a pack. The installed list can add the player's actions after tabs.
@@ -52,7 +53,9 @@ function levelRoster(folder) {
 //   sky     r g b
 //   sun     x y z r g b                      toward the sun, then its light
 //   model   size x y z turn | pack | action=clip ...
-//   material mask r g b a roughness metallic r g b | pack | name      mask 1 colour, 2 roughness, 4 metallic, 8 glow
+//   material mask r g b a roughness metallic r g b | pack | name | wetting
+//                                            mask 1 colour, 2 roughness, 4 metallic, 8 glow. The wetting is a number
+//                                            of engine::render::Wetting, left out when game.json has none
 //   text    when x y size | words            when 0 always, 1 wide, 2 narrow
 //   level   | file                             the level game.json names, from levels/
 export function describeScene(names, stage, game, levels = []) {
@@ -72,7 +75,7 @@ export function describeScene(names, stage, game, levels = []) {
     if (!have.includes(object.model)) throw missing(object.model, 'in "scene.objects"');
     lines.push(row('model', [object.size, ...object.at, object.turn * Math.PI / 180], packOf(object.model)));
   }
-  // A model nobody placed stands behind the player, left and right in turn.
+  // Models without a position stand behind the player, alternating left and right.
   const placed = new Set([player.model, ...scene.objects.map((object) => object.model)]);
   have.filter((file) => !placed.has(file)).forEach((file, i) =>
     lines.push(row('model', [1.6, Math.ceil((i + 1) / 2) * (i % 2 ? -2.4 : 2.4), 0, -2, 0], packOf(file))));
@@ -87,7 +90,8 @@ export function describeScene(names, stage, game, levels = []) {
     }
     const { colour = [1, 1, 1, 1], roughness = 0, metallic = 0, glow = [0, 0, 0] } = material;
     const mask = (material.colour ? 1 : 0) | (material.roughness !== undefined ? 2 : 0) | (material.metallic !== undefined ? 4 : 0) | (material.glow ? 8 : 0);
-    lines.push(row('material', [mask, ...colour, ...(colour.length === 3 ? [1] : []), roughness, metallic, ...glow], packOf(material.model), material.name));
+    lines.push(row('material', [mask, ...colour, ...(colour.length === 3 ? [1] : []), roughness, metallic, ...glow], packOf(material.model), material.name,
+      ...(material.wetting ? [GAME_RULES.wetting.indexOf(material.wetting)] : [])));
   }
   for (const line of text) lines.push(row('text', [['always', 'wide', 'narrow'].indexOf(line.when), ...line.at, line.size], line.words));
   if (game.level) {
@@ -112,7 +116,7 @@ export function gameList(names, stage, game) {
   return [first, ...names.filter((name) => name !== wanted)].join('\n') + '\n';
 }
 
-// How many letters differ, to tell a typing mistake from another word.
+// Edit distance, to tell a typing mistake from another word.
 function distance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; ++i) {
@@ -243,7 +247,7 @@ export function publishModels(stage, output, project, required, retained = new S
   const extra = game ? { 'scene.txt': describeScene(names, stage, game, levels) } : {};
   // Projects made before levels have no levels.txt and get none.
   if (existsSync(join(stage, 'levels.txt'))) extra['levels.txt'] = levels.map((name) => name + '\n').join('');
-  // With the detail that streams, for those that have some.
+  // Include the streamed detail of the models that have some.
   const updates = [...names, ...levels].filter(name => !retained.has(name))
     .flatMap((name) => (existsSync(join(stage, pagesBeside(name))) ? [name, pagesBeside(name)] : [name]));
   const old = [...(existsSync(join(output, 'list.txt')) ? roster(output) : []), ...levelRoster(output)];

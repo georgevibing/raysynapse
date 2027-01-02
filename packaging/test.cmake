@@ -18,7 +18,7 @@ run("${CMAKE_COMMAND}" -S "${root}" -B "${work}/sdk" -DRAYSYNAPSE_INSTALL=ON -DE
 run("${CMAKE_COMMAND}" --build "${work}/sdk" --config Release)
 run("${CMAKE_COMMAND}" --install "${work}/sdk" --config Release --prefix "${work}/original")
 
-# Keep the old prefix unavailable when resolving includes and target paths.
+# Move the SDK, so that no include or target path can resolve to the original prefix.
 string(RANDOM LENGTH 8 id)
 set(prefix "${work}/moved ${id}")
 file(RENAME "${work}/original" "${prefix}")
@@ -36,11 +36,11 @@ if(status EQUAL 0 OR NOT error MATCHES "Missing component 'device'")
     message(FATAL_ERROR "Core-only install did not reject a missing device as expected: ${error}")
 endif()
 
-# Saved games, and ways and crowds, without the headers that are not public.
+# The private headers of engine::save and engine::navigation must not be installed.
 if(EXISTS "${prefix}/include/engine/save/storage.hpp" OR EXISTS "${prefix}/include/engine/navigation/map.hpp" OR EXISTS "${prefix}/include/engine/navigation/recast")
-    message(FATAL_ERROR "The SDK has a header of engine::save or engine::navigation that is not public")
+    message(FATAL_ERROR "The SDK installs a private header of engine::save or engine::navigation")
 endif()
-# A header that is left out must not be needed by one that stays. A whole module can be absent.
+# An installed header must not include a header that an installed module leaves out. A whole module can be absent.
 file(GLOB_RECURSE headers "${prefix}/include/engine/*.hpp" "${prefix}/include/engine/*.inl")
 foreach(header IN LISTS headers)
     cmake_path(GET header PARENT_PATH folder)
@@ -50,7 +50,7 @@ foreach(header IN LISTS headers)
             cmake_path(ABSOLUTE_PATH CMAKE_MATCH_1 BASE_DIRECTORY "${folder}" NORMALIZE OUTPUT_VARIABLE needed)
             cmake_path(GET needed PARENT_PATH module)
             if(EXISTS "${module}" AND NOT EXISTS "${needed}")
-                message(FATAL_ERROR "The SDK has ${header} without ${needed}")
+                message(FATAL_ERROR "The SDK installs ${header}, but not ${needed}, which it includes")
             endif()
         endif()
     endforeach()
@@ -66,7 +66,7 @@ foreach(module IN ITEMS save navigation)
     run(ctest --test-dir "${work}/consumer-${module}" -C Release -V --no-tests=error)
 endforeach()
 
-# Physics brings Jolt inside its own archive. A consumer sees neither its headers nor its name.
+# The physics archive contains Jolt. No header or other file of Jolt may be installed.
 set(jolt "${root}/out/core/_deps/jolt-src")
 if(EXISTS "${jolt}/Jolt/Jolt.h")
     run("${CMAKE_COMMAND}" -S "${root}" -B "${work}/sdk-physics" -DRAYSYNAPSE_INSTALL=ON -DENGINE_BUILD_PHYSICS=ON
@@ -76,7 +76,7 @@ if(EXISTS "${jolt}/Jolt/Jolt.h")
     run("${CMAKE_COMMAND}" --install "${work}/sdk-physics" --config Release --prefix "${work}/physics ${id}")
     file(GLOB_RECURSE leaked "${work}/physics ${id}/*olt*")
     if(leaked OR NOT EXISTS "${work}/physics ${id}/share/raysynapse/licenses/physics.txt")
-        message(FATAL_ERROR "The SDK shows files of Jolt or lacks its licence: ${leaked}")
+        message(FATAL_ERROR "The SDK installs files of Jolt or lacks its licence: ${leaked}")
     endif()
     file(COPY "${root}/packaging/physics" DESTINATION "${work}/projects")
     run("${CMAKE_COMMAND}" -S "${work}/projects/physics" -B "${work}/consumer-physics" -DCMAKE_BUILD_TYPE=Release

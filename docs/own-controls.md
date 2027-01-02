@@ -60,8 +60,8 @@ Nothing while nobody changes anything. A change takes a few microseconds. The sa
 
 `load` never throws. It returns a line for each thing that it could not use, and that part stays as the game made it:
 
-- **These are no saved controls, so nothing changed.** The text is empty or damaged. The controls in use stay.
-- **"bind jump: Pad.leftStick" makes no sense here.** The action changed its type since, or the file was edited.
+- **The text is not a saved control set.** It is empty or damaged. The controls in use stay.
+- **"bind jump: Pad.leftStick" is not valid here.** The action changed its type since, or the file was edited.
 - **An action of another version of your game** is not used and not lost. The next `save` writes its line again.
 - **`bind` returned false.** The action was changed after the player was asked. Ask again.
 - **Nothing is there after a restart.** `host::settings().problems()` says why: the disk or the storage of the page is full or turned off.

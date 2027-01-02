@@ -1,11 +1,14 @@
-// CPU contracts for lightning: the same flashes for the same time, never two within a second, one rise and one fall, a bolt
-// that reaches the ground, the settings of its look, light and thunder by distance.
+// CPU contracts for lightning: deterministic flashes, at most one a second also while the rates change, one rise and one
+// decay per flash, bolts that reach the ground, look settings, and light and thunder by distance.
 #include "lightning.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string>
+#include <vector>
 
 namespace {
 using namespace engine::render;
@@ -28,8 +31,8 @@ void settings() {
     expect(flashes({}, 0, 1e4).empty(), "the default never flashes");
     const auto rejects = [](const std::string& field, const std::function<void(Storm&)>& set) {
         Storm s = storm();
-        set(s);
         try {
+            set(s);
             (void)flashes(s, 0, 1);
         } catch (const std::invalid_argument& e) {
             expect(std::string(e.what()).starts_with(field), "the message names " + field);
@@ -45,35 +48,55 @@ void settings() {
     rejects("Storm::ground", [](auto& s) { s.ground = 5000; });
     rejects("Storm::anvil", [](auto& s) { s.anvil = 1e6; });
     rejects("LightningLook::color", [](auto& s) { s.look.color.g = -1; });
-    rejects("LightningLook::strength", [](auto& s) { s.look.strength = 2e6f; });
+    rejects("LightningLook::strength", [](auto& s) { s.look.strength = std::numeric_limits<float>::infinity(); });
     rejects("LightningLook::bolts", [](auto& s) { s.look.bolts = 2; });
     rejects("LightningLook::crawlers", [](auto& s) { s.look.crawlers = -1; });
     rejects("LightningLook::forks", [](auto& s) { s.look.forks = 2; });
     rejects("LightningLook::line", [](auto& s) { s.look.line = -1; });
     rejects("LightningLook::width", [](auto& s) { s.look.width = 0; });
-    rejects("LightningLook::glow", [](auto& s) { s.look.glow = 11; });
+    rejects("LightningLook::glow", [](auto& s) { s.look.glow = std::numeric_limits<float>::infinity(); });
     rejects("LightningLook::branches", [](auto& s) { s.look.branches = 4; });
     rejects("LightningLook::reach", [](auto& s) { s.look.reach = 4; });
     rejects("LightningLook::crooked", [](auto& s) { s.look.crooked = 3; });
     rejects("LightningLook::clouds", [](auto& s) { s.look.clouds = -1; });
     rejects("LightningLook::rain", [](auto& s) { s.look.rain = std::numeric_limits<float>::quiet_NaN(); });
-    rejects("LightningLook::ground", [](auto& s) { s.look.ground = 11; });
+    rejects("LightningLook::ground", [](auto& s) { s.look.ground = -1; });
     rejects("LightningLook::duration", [](auto& s) { s.look.duration = .1f; });
-    rejects("Storm::count", [](auto& s) { s.count = 0; });
-    rejects("Storm::index", [](auto& s) { s.index = 2, s.count = 2; });
+    rejects("Storm::total", [](auto& s) { s.total = 61; });
+    rejects("Storm::before", [](auto& s) { s.before = 25, s.total = 30; }); // 25 and the rate of 10 exceed 30.
+    rejects("flashes needs times", [](auto& s) { (void)flashes(s, 0, 1e13); });
+    rejects("flashes needs times", [](auto& s) { (void)flashes(s, std::numeric_limits<double>::quiet_NaN(), 1); });
+    rejects("flashes needs a range", [](auto& s) { (void)flashes(s, 0, 86401); });
+    rejects("flashes needs a range", [](auto& s) { (void)thunder(s, {}, 0, 1e9); });
+    // The light stays finite at the upper ends of all factors.
+    auto bright = storm(mostFlashes);
+    bright.look.color = glm::vec3(1e6f), bright.look.strength = 1e6f;
+    bright.look.line = bright.look.glow = bright.look.clouds = bright.look.rain = bright.look.ground = 1e6f;
+    validateStorm(bright);
+    float most = 0;
+    for (int i = 0; i < 600; ++i)
+        most = std::max(most, flashLights(bright, i / 60.).intensity);
+    expect(most > 1e12f && std::isfinite(most * bright.look.color.x * bright.look.ground), "finite light at the upper ends");
+}
+void expectApart(const std::vector<double>& starts, const std::string& where) {
+    for (std::size_t i = 1; i < starts.size(); ++i)
+        if (starts[i] - starts[i - 1] < 1 - 1e-6) {
+            expect(false, "a second between two flashes " + where);
+            return;
+        }
 }
 
 void times() {
-    for (float rate : {2.f, 10.f, 30.f, 60.f}) {
+    for (float rate : {2.f, 10.f, 30.f, 45.f, mostFlashes}) {
         const auto s = storm(rate);
         const auto all = flashes(s, 0, 1000);
-        double gap = 1e9;
-        for (std::size_t i = 1; i < all.size(); ++i)
-            gap = std::min(gap, all[i].start - all[i - 1].start);
-        expect(gap >= detail::flashLong, "a second between flashes at " + std::to_string(rate));
-        const double wanted = std::min(rate, 30.f) * 1000 / 60;
+        std::vector<double> starts;
+        for (const auto& f : all)
+            starts.push_back(f.start);
+        expectApart(starts, "at " + std::to_string(rate));
+        const double wanted = rate * 1000. / 60;
         expect(std::abs(double(all.size()) - wanted) < 4 * std::sqrt(wanted) + 1, "about as many as asked at " + std::to_string(rate));
-        // Asking frame by frame, or from the middle, gives the same flashes.
+        // Evaluation per frame, or from any start time, gives the same flashes.
         std::size_t n = 0;
         for (int f = 0; f < 60000; ++f)
             for (const auto& one : flashes(s, f / 60., (f + 1) / 60.)) {
@@ -83,10 +106,14 @@ void times() {
         expect(n == all.size(), "none lost and none twice");
     }
     expect(flashes(storm(), 1e9, 1e9 + 600).size() > 50 && flashes(storm(), -1e6, -1e6 + 600).size() > 50, "far from the start as well");
+    // The longest range is complete.
+    const auto day = flashes(storm(), 0, 86400);
+    expect(day.size() > 13500 && day.size() < 15300 && day[0].start == flashes(storm(), 0, 100)[0].start, "all flashes of a day");
     auto other = storm();
     other.seed = 8;
-    expect(flashes(storm(), 0, 100)[0].start != flashes(other, 0, 100)[0].start, "another seed, another storm");
-    // The storm moves and its flashes with it.
+    expect(!std::ranges::equal(flashes(storm(), 0, 1000), flashes(other, 0, 1000), {}, &Flash::start, &Flash::start), "another seed, other times");
+    expect(flashes(storm(), 0, 100)[0].place != flashes(other, 0, 100)[0].place, "and other places");
+    // Flashes move with the storm.
     auto moved = storm();
     moved.centre = {5000, -3000};
     const auto a = flashes(storm(), 0, 100), b = flashes(moved, 0, 100);
@@ -97,19 +124,117 @@ void times() {
 
 void turns() {
     std::vector<double> starts;
-    for (std::uint32_t i = 0; i < 4; ++i) {
+    for (const auto& rates : {std::array{15.f, 15.f, 15.f, 15.f}, std::array{10.f, 20.f, 2.5f, 27.5f}}) {
+        starts.clear();
+        float before = 0;
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            auto s = storm(rates[i]);
+            s.seed = 40 + i, s.before = before, s.total = 60;
+            before += rates[i];
+            const auto mine = flashes(s, -400, 600);
+            const double wanted = rates[i] * 1000. / 60;
+            expect(std::abs(double(mine.size()) - wanted) < 4 * std::sqrt(wanted) + 1, "each storm keeps its rate: " + std::to_string(mine.size()));
+            for (const auto& f : mine)
+                starts.push_back(f.start);
+        }
+        // 60 a minute use all places, one second apart, and each belongs to exactly one storm.
+        expect(starts.size() == 1000, "60 a minute for all: " + std::to_string(starts.size()));
+        std::sort(starts.begin(), starts.end());
+        expectApart(starts, "from four storms");
+    }
+    // A sum that rounding lifts above the limit keeps the spacing.
+    starts.clear();
+    for (std::uint32_t i = 0; i < 2; ++i) {
         auto s = storm(30);
-        s.seed = 40 + i, s.index = i, s.count = 4;
-        const auto mine = flashes(s, -400, 600); // 500 cells of 2 seconds from a multiple of four on, some before the start.
-        expect(mine.size() == 125, "a quarter of 30 a minute for each of four: " + std::to_string(mine.size()));
-        for (const auto& f : mine)
+        s.seed = 40 + i, s.before = 30.f * float(i), s.total = std::nextafter(mostFlashes, 1000.f);
+        for (const auto& f : flashes(s, 0, 600))
             starts.push_back(f.start);
     }
     std::sort(starts.begin(), starts.end());
-    double gap = 1e9;
-    for (std::size_t i = 1; i < starts.size(); ++i)
-        gap = std::min(gap, starts[i] - starts[i - 1]);
-    expect(gap >= detail::flashLong, "four storms never flash within the same second: " + std::to_string(gap));
+    expectApart(starts, "with a rounded sum");
+}
+
+// A blend of two skies changes the rates in every frame. Flashes are evaluated frame by frame with the rates of that
+// frame, as the pipeline does. The storms differ in the strength and the kind of their flashes, so a flash that passes
+// from one storm to another changes its brightness. More than three flashes in a second can trigger seizures in
+// photosensitive viewers. WCAG 2.2, success criterion 2.3.1.
+void blends() {
+    using Rates = std::array<double, 4>; // Flashes per minute of each storm.
+    const std::array looks{LightningLook{.strength = 1, .bolts = 1}, LightningLook{.strength = 3, .bolts = 0, .crawlers = 1},
+                           LightningLook{.strength = .5f, .bolts = 0, .crawlers = 0}, LightningLook{.strength = 2}};
+    // `passes`: whether flashes pass to another storm.
+    const auto drive = [&](const std::string& name, double seconds, bool passes, const std::function<Rates(double)>& rates) {
+        int passed = 0;
+        for (int run = 0; run < 40; ++run) {
+            const double from = 1000. * run + .053 * run; // Another phase of a cell in each run.
+            const auto at = [from](int frame) { return from + frame / 60.; };
+            std::vector<double> starts, rises;
+            std::map<double, std::size_t> owners; // Storm of each flash by its start.
+            float lowest = 0, highest = 0;
+            double since = from;
+            bool bright = false;
+            for (int frame = 0; at(frame) < from + seconds; ++frame) {
+                const auto now = rates(at(frame) - from);
+                float total = 0;
+                for (const double rate : now)
+                    total += float(rate);
+                float before = 0, light = 0;
+                for (std::size_t i = 0; i < now.size(); ++i) {
+                    auto s = storm(float(now[i]));
+                    if (!(s.flashRate > 0))
+                        continue;
+                    s.seed = 40 + std::uint32_t(i), s.look = looks[i], s.before = before, s.total = total;
+                    before += s.flashRate;
+                    for (const auto& f : flashes(s, at(frame), at(frame + 1)))
+                        starts.push_back(f.start);
+                    for (const auto& f : flashes(s, at(frame) - detail::flashLong, at(frame))) {
+                        light += s.look.strength * f.strength * flashGlow(f, at(frame) - f.start, s.look);
+                        auto& owner = owners.try_emplace(f.start, i).first->second;
+                        passed += owner != i, owner = i;
+                    }
+                }
+                // WCAG counts a change of a tenth of the full brightness, which is 1 here. A rise counts from its start.
+                light = std::min(light, 1.f);
+                if (bright) {
+                    highest = std::max(highest, light);
+                    if (light < highest - .1f)
+                        bright = false, lowest = light, since = at(frame);
+                } else {
+                    if (light <= lowest)
+                        lowest = light, since = at(frame);
+                    if (light > lowest + .1f)
+                        bright = true, highest = light, rises.push_back(since);
+                }
+            }
+            expect(!starts.empty() && !rises.empty(), "flashes during " + name);
+            expectApart(starts, "during " + name);
+            for (std::size_t i = 3; i < rises.size(); ++i)
+                expect(rises[i] - rises[i - 3] >= 1 - 1e-6, "at most three rises in any second during " + name);
+        }
+        expect((passed > 0) == passes, std::to_string(passed) + " flashes pass to another storm during " + name);
+    };
+    const auto part = [](double t, double seconds) { return std::min(1., t / seconds); };
+    const auto blend = [&](const Rates& a, const Rates& b, double seconds) {
+        return [=](double t) {
+            Rates now{};
+            for (std::size_t i = 0; i < now.size(); ++i)
+                now[i] = a[i] + (b[i] - a[i]) * part(t, seconds);
+            return now;
+        };
+    };
+    drive("a steady 60", 8, false, blend({60}, {60}, 1));
+    drive("a rise to 60 in 3 s", 6, false, blend({}, {60}, 3));
+    drive("a rise to 60 in 15 s", 16, false, blend({}, {60}, 15));
+    drive("a fall from 60 in 8 s", 9, false, blend({60}, {}, 8));
+    drive("a step from 60 to 15", 6, false, [](double t) { return Rates{t < 2 ? 60. : 15.}; });
+    drive("a step from 15 to 60", 6, false, [](double t) { return Rates{t < 2 ? 15. : 60.}; });
+    drive("four storms that grow", 6, false, blend({}, {10, 25, 5, 20}, 4));
+    drive("four storms that fade", 6, false, blend({10, 25, 5, 20}, {}, 4));
+    drive("a second storm at once", 6, true, [](double t) { return Rates{30, t < 2 ? 0. : 30.}; });
+    drive("a storm that gives way to another in 4 s", 6, true, blend({60}, {0, 60}, 4));
+    drive("a storm that gives way to another in 8 s", 9, true, blend({60}, {0, 60}, 8));
+    drive("two of three storms that fade", 9, true, [&](double t) { return Rates{20 * (1 - part(t, 8)), 20, 20 * (1 - part(t, 5))}; });
+    drive("four storms that change places", 6, true, blend({30, 0, 20, 10}, {0, 25, 5, 30}, 4));
 }
 
 void ofSky() {
@@ -125,14 +250,14 @@ void ofSky() {
     expect(a.anvil == -20 + sky.clouds.ceiling && glm::dot(a.anvilReach, sky.clouds.wind) > 0, "its anvil spreads where the wind goes");
     sky.clouds.storms[1].age = .2f, sky.lightning.bolts = .7f;
     expect(skyStorm(sky, 1).anvil == 0 && skyStorm(sky, 1).look == sky.lightning, "a young one has none, and it looks as the sky says");
-    expect(a.index == 0 && b.index == 1 && a.count == 2 && b.count == 2 && a.seed != b.seed, "two that flash take turns");
+    expect(a.before == 0 && b.before == 12 && a.total == 16 && b.total == 16 && a.seed != b.seed, "two that flash share one sequence");
     for (const std::size_t other : {0u, 2u, 4u})
         expect(skyStorm(sky, other).flashRate == 0 && flashes(skyStorm(sky, other), 0, 600).empty(), "no lightning where there is none");
     expect(!flashes(a, 0, 600).empty() && !flashes(b, 0, 600).empty(), "and both flash");
 }
 
 void glow() {
-    // One way up and one way down: what the rule for people who are sensitive to light asks for.
+    // One rise and one decay per flash, as required for photosensitive viewers.
     for (const auto kind : {FlashKind::bolt, FlashKind::crawler})
         for (const float duration : {.3f, 1.f, 2.f}) {
             int turns = 0;
@@ -213,7 +338,7 @@ double bends(const BoltPath& path) {
 void path() {
     auto s = storm();
     s.look.bolts = 1;
-    std::size_t one = 0, more = 0;
+    std::size_t one = 0, more = 0, full = 0;
     double branches = 0, bare = 0, near = 0, wide = 0;
     for (const auto& f : flashes(s, 0, 3000)) {
         s.look = {.bolts = 1};
@@ -235,7 +360,7 @@ void path() {
         const double bend = bends(bolt);
         expect(bend > 10 && bend < 28, "it bends by about 16 degrees at each step: " + std::to_string(bend));
         expect(boltPath(s, f).pieces[all.size() / 2].to == all[all.size() / 2].to, "the same path each time");
-        // What the game chooses.
+        // Settings of the host.
         const auto far = [&](const BoltPath& p) {
             double sum = 0;
             for (const auto& piece : p.pieces)
@@ -246,6 +371,7 @@ void path() {
         s.look.branches = 0;
         const auto plain = boltPath(s, f);
         bare += far(plain);
+        expect(!plain.cut, "a bolt without branches is complete");
         std::vector<glm::vec3> with, without; // The channels alone.
         for (const auto& piece : all)
             if (piece.main)
@@ -262,10 +388,17 @@ void path() {
         s.look.crooked = 1.8f;
         expect(bends(boltPath(s, f)) > 1.4 * bend, "and sharper with more");
         s.look = {.bolts = 1, .branches = 3, .reach = 3, .crooked = 2};
-        expect(boltPath(s, f).pieces.size() <= 2048, "never too many");
+        const auto dense = boltPath(s, f);
+        expect(dense.pieces.size() <= boltSegments && (!dense.cut || dense.pieces.size() > boltSegments - 8), "never too many");
+        std::size_t channels = 0;
+        for (std::size_t i = 0; i < dense.pieces.size(); ++i)
+            channels += dense.pieces[i].main && (!i || !dense.pieces[i - 1].main || dense.pieces[i - 1].to != dense.pieces[i].from);
+        expect(channels <= boltChannels, "a few channels: " + std::to_string(channels));
+        full += dense.cut;
         if (one + more >= 200)
             break;
     }
+    expect(full > 0, "a path reports that segments are missing");
     expect(float(more) > .3f * float(one + more) && float(more) < .5f * float(one + more), "four in ten strike several places: " + std::to_string(more));
     expect(branches > 0 && bare == 0 && near < .7 * branches && wide > 1.2 * branches, "as many branches as asked, and as long");
 
@@ -316,7 +449,7 @@ void sound() {
 }
 } // namespace
 
-// Numbers of one flash of each kind, so that every compiler draws the same channels.
+// Reference values of one flash of each kind, to verify identical results across compilers.
 void everywhere() {
     struct Shape {
         FlashKind kind;
@@ -339,6 +472,7 @@ int main() {
     settings();
     times();
     turns();
+    blends();
     ofSky();
     glow();
     kinds();

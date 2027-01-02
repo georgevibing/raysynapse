@@ -22,9 +22,9 @@ constexpr rhi::Slot block(unsigned number, unsigned place) {
     return {.number = number, .access = rhi::BindingAccess::uniform, .place = place, .block = true};
 }
 
-// Quality::openSky: the tables of the air, the light that the sky gives to surfaces, the clouds and the draws. All views share the images
-// and the two buffers, which rest readable between two views. A view is recorded after the one before it, never beside it.
-// Everything here exists only with that setting. See docs/open-sky.md.
+// Quality::openSky: atmosphere tables, sky lighting, clouds and the draws. All views share the images and the two buffers,
+// which are in `read` between views. Views are recorded one after another, never in parallel. Exists only with that
+// setting. See docs/open-sky.md.
 template<rhi::EffectDevice Gpu>
 class OpenSky {
     using Image = typename Gpu::Image;
@@ -38,17 +38,18 @@ class OpenSky {
   public:
     using Inputs = detail::SkyWork::Inputs;
 
-    // What a frame starts from, and what its plan makes of it. After a frame that never ran it is as before, see lost().
+    // The state that a frame starts from, with the work planned for it. Restored if the frame is not submitted, see lost().
     detail::SkyWork work;
-    unsigned newest = 0; // Of the two tables of repeated scattering.
-    bool blank = true;   // The atlases have no table yet.
+    unsigned newest = 0; // Index of the newer multiple scattering table.
+    bool blank = true;   // The atlases have no content yet.
 
-    // The open pass of a scene, and the one that lays the clouds over it: the same targets, but its depth stays.
+    // The open pass of a scene, and the pass that composites the clouds over it: same targets, and its depth is kept.
     struct Passes {
         typename Gpu::SceneLayout open, over;
     };
     // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
-    // Quality::probeEnvironment, or empty. `count`: views. `scenes`: one for each number of samples that a scene can have.
+    // Quality::probeEnvironment, or empty. `count`: number of views. `scenes`: one entry per sample count that a scene can
+    // have.
     void create(Gpu& gpu, unsigned side, std::span<const std::uint16_t> local, unsigned count, std::span<const Passes> scenes) {
         const rhi::Extent atlas{4 * side, 3 * side};
         if (!local.empty() && local.size() != 4ull * atlas.width * atlas.height)
@@ -111,51 +112,53 @@ class OpenSky {
 
     // The atlas that surfaces read while the sky is on.
     [[nodiscard]] const Image& atlas() const { return shown; }
-    // The light of the sky for others, in elements of 16 bytes: four values for probes in the unit of the atlas, then the light
-    // from everywhere. It rests readable after record().
+    // Sky lighting for other passes, in elements of 16 bytes: four values for probes in the unit of the atlas, then the
+    // ambient light. Readable after record().
     [[nodiscard]] const Buffer& shares() const { return distant; }
-    // The atlas holds light times this. Known after plan().
+    // The atlas stores light multiplied by this factor. Valid after plan().
     [[nodiscard]] float scale() const { return work.stored; }
     [[nodiscard]] std::uint64_t memory() const { return bytes + graph.memory(); }
-    // The light of a flash at this moment around the camera, from everywhere, for drops. Fog, smoke and haze have it in shares().
+    // Ambient light of a lightning flash around the camera, for rain drops. Fog, smoke and haze read it from shares().
     [[nodiscard]] glm::vec3 lightning() const { return work.lightning(); }
-    // A bolt may strike at any moment.
+    // Whether lightning can occur.
     [[nodiscard]] bool mayFlash() const { return work.clouds.mayFlash; }
-    // The channel of a bolt below the cloud.
+    // The part of a lightning channel below the cloud.
     [[nodiscard]] detail::FlashHead strike() const { return detail::flashHead(work.clouds.lightning); }
-    // The map of what the clouds leave of the sun, as fog.slang reads it, or nothing without clouds.
+    // Sun transmittance of the clouds, in the layout that fog.slang reads. Null without clouds.
     [[nodiscard]] const Buffer* shadow() const { return work.clouds.on ? &graph.buffer(detail::CLOUD_SHADOW) : nullptr; }
-    // This view has clouds of its own, which are drawn after its surfaces.
+    // Whether this view has its own clouds, which are drawn after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
     [[nodiscard]] glm::vec2 carried() const { return work.clouds.carried(); }
-    // Clouds are in the picture, also those that the game took away a moment ago.
+    // Whether clouds are visible, including those that are fading out after their removal.
     [[nodiscard]] bool cloudy() const { return work.clouds.on; }
-    // Clouds are wanted, and what draws them is still on its way.
+    // Whether clouds are requested but their programs are not ready.
     [[nodiscard]] bool waits() const { return work.waits(); }
-    // The next view of this slot has to be a cut. Asked before its plan, which may find that the last one never ran.
+    // Whether the next view in this slot has to be a cut. Call before its plan(), which may find that the last one was not
+    // submitted.
     [[nodiscard]] bool arrives(unsigned slot) const { return (planned ? before.work : work).clouds.arrives(slot); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
-    // Has the programs of the clouds made beside the frames. Whether they are there. Without this call prepare() makes them.
+    // Starts compiling the cloud programs in the background. Returns whether they are ready. Otherwise prepare() compiles
+    // them.
     [[nodiscard]] bool want(Gpu& gpu) {
         const bool shows = draws.arrival.want(gpu, draws.covers, [&] { cover(gpu, true); });
         return graph.want(gpu) && shows;
     }
-    // Why clouds that are wanted never come. Empty while there is hope.
+    // The error that keeps requested clouds from drawing. Empty while they can still become ready.
     [[nodiscard]] std::string fault() const { return !waits() ? "" : graph.fault().empty() ? draws.arrival.fault() : graph.fault(); }
 
-    // What the draws of this view read, from prepare() on.
+    // Constants that the draws of this view read. Valid from prepare() on.
     [[nodiscard]] Source frame(Gpu& gpu) const { return gpu.part(views[current].constants, 0, sizeof(detail::SkyFrame)); }
     [[nodiscard]] Source over(Gpu& gpu) const { return gpu.part(views[current].constants, OVER, sizeof(detail::CloudOver)); }
     [[nodiscard]] Source cloud(Gpu& gpu, std::uint32_t id) const { return graph.source(gpu, id); }
-    // The picture on the far plane: light through the air, the view, its haze, the milky way, then high clouds and shafts of light.
-    // A `plain` view has no clouds of its own, such as the one in a mirror.
+    // Images for the background on the far plane: atmospheric transmittance, the sky view, its haze, the milky way, then
+    // high clouds and light shafts. A `plain` view, such as a mirror, has no clouds of its own.
     [[nodiscard]] std::array<Source, 6> pictures(Gpu& gpu, bool plain) const {
         const auto& clouds = work.clouds;
         const auto high = [&](std::uint32_t id) { return own() && !plain ? cloud(gpu, id) : gpu.source(none); };
         return {gpu.source(through), gpu.source(view), gpu.source(haze), gpu.source(drawn ? galaxy : none), high(clouds.high), high(clouds.shafts)};
     }
     [[nodiscard]] bool own() const { return work.clouds.on && work.clouds.own; }
-    // What moves in the high clouds, for upscaling. `read` gives what an adapter binds for a source.
+    // Motion of the high clouds, for upscaling. `read` converts a source to the binding type of a backend.
     template<class Moving, class Read>
     [[nodiscard]] Moving moving(Gpu& gpu, Read read) const {
         const auto& clouds = work.clouds;
@@ -170,10 +173,10 @@ class OpenSky {
         return out;
     }
 
-    // The device has the list of the frame that plan() began.
+    // Call after the frame of plan() was submitted.
     void submitted() noexcept { planned = false; }
-    // It never gets that list, which changed no image, so the sky goes on from the frame before. An adapter says so at once, or
-    // leaves it to the next plan(). Without such a frame nothing happens.
+    // Restores the state from before plan() when its frame is not submitted. Such a frame has changed no image. Called by
+    // the backend, or else by the next plan(). Has no effect without a planned frame.
     void lost() noexcept {
         if (!std::exchange(planned, false))
             return;
@@ -187,26 +190,26 @@ class OpenSky {
         if (graph.lost())
             forget();
     }
-    // Takes the scenes of another sky and their programs. That one is as large and lent the same things, and nothing is on its way.
+    // Takes the scenes of another sky and their programs. Both must have the same size and inputs, and no work in flight.
     void adopt(OpenSky& other) noexcept {
         std::swap(draws, other.draws);
         for (auto* sky : {this, &other})
             for (auto& each : sky->views) // Its tables belong to those programs.
                 each.looks = {};
     }
-    // What this frame of a view has to do. After it scale() is known. prepare() and record() must follow, and then submitted() or
-    // lost(). `ready` says whether clouds can be drawn, and is asked only when something wants them.
+    // Plans the work of this frame for a view. scale() is valid afterwards. prepare() and record() must follow, and then
+    // submitted() or lost(). `ready` tells whether clouds can be drawn, and is called only if something requests them.
     template<class Ready>
     void plan(Gpu& gpu, unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in, Ready ready) {
         lost();
         next(gpu);
-        work.clouds.list.clear(), work.clouds.bolts.clear(); // Each plan fills them anew, so the copy leaves them out.
+        work.clouds.list.clear(), work.clouds.bolts.clear(); // Each plan fills them again, so the copy leaves them out.
         before.work = work;
         planned = true;
         current = slot;
         schedule.plan(work, slot, sky, camera, in, newest, blank, ready);
     }
-    // Makes what is missing, and takes the constants of this frame in flight.
+    // Creates missing resources, and writes the constants of this frame.
     void prepare(Gpu& gpu) {
         const auto& now = work.now;
         const auto& clouds = work.clouds;
@@ -225,14 +228,14 @@ class OpenSky {
             cover(gpu, false);
 
         auto& mine = views[current];
-        if (!mine.few.ready()) { // Made last, since there may be no room for all.
+        if (!mine.few.ready()) { // Created last, because this allocation may fail.
             mine.block = gpu.block({SIZE, "Sky constants"});
             mine.many.create(gpu, 1, WHOLES, wholeSlots, 0);
             mine.few.create(gpu, 1, TABLES, most, sizeof(detail::AirFarFrame));
         }
         if (!mine.looks.ready())
             mine.looks.create(gpu, 1, LOOKS, lookSlots, 0);
-        if (clouds.mayFlash && !mine.stormy) { // Before the first bolt, which must not wait.
+        if (clouds.mayFlash && !mine.stormy) { // Before the first bolt, to avoid a stall when it strikes.
             mine.bolts = gpu.buffer({.bytes = BOLTS_SIZE, .label = "Lightning", .written = true});
             mine.stormy = true, bytes += BOLTS_SIZE;
         }
@@ -246,14 +249,14 @@ class OpenSky {
             std::memcpy(&values[OVER], &clouds.over, sizeof(clouds.over));
         mine.constants = gpu.write(mine.block, values, false);
     }
-    // First in the frame of a view: whatever else reads the light of the sky comes after it.
+    // Call first in the frame of a view, before anything that reads the sky lighting.
     void record(Gpu& gpu, Recorder& recorder) {
         const auto& clouds = work.clouds;
         first(gpu, recorder);
         recorder.begin("Open sky");
         for (const auto& op : schedule.atmosphere())
             atmosphere(gpu, recorder, op);
-        if (clouds.on || !clouds.list.before.empty()) { // The maps are made before there is anything to show.
+        if (clouds.on || !clouds.list.before.empty()) { // The maps are created before clouds are visible.
             recorder.end();
             graph.run(gpu, recorder, clouds.list.before, "Clouds and their light");
             recorder.begin("Light of the open sky");
@@ -262,8 +265,8 @@ class OpenSky {
             light(gpu, recorder, op);
         recorder.end();
     }
-    // The clear air of the view that record() drew last, behind the froxels of `air`. That buffer rests as this writes it, so the
-    // adapter orders this with the work around it.
+    // Writes the clear air behind the froxels of `air` for the view last recorded. The buffer rests in the state of this
+    // write, so the backend synchronizes it with the work around it.
     void farAir(Gpu& gpu, Recorder& recorder, const typename Gpu::Lent& air, const detail::AirTable& table) {
         const auto values = detail::airFarFrame(table);
         const typename Gpu::Lent* const loans[]{&air};
@@ -274,25 +277,25 @@ class OpenSky {
         recorder.end();
         recorder.give(loans);
     }
-    // The clouds of this view, once its surfaces have written their depth, which `depth` reads.
+    // Ray marches the clouds of this view. Call after its surfaces wrote their depth, which `depth` reads.
     void march(Gpu& gpu, Recorder& recorder, const Source& depth) {
         graph.give(detail::CLOUD_DEPTH, depth);
         graph.run(gpu, recorder, work.clouds.list.after, "Clouds");
-        graph.give(detail::CLOUD_DEPTH, {}); // Nothing else holds on to it but the tables.
+        graph.give(detail::CLOUD_DEPTH, {}); // Only the tables still refer to it.
     }
-    // Let go of the depth that a view lent. Submitted work must not read it.
+    // Forgets the borrowed depth of a view. Submitted work must not be reading it.
     void unbind(unsigned slot) {
         graph.release(slot);
         if (slot < views.size())
             views[slot].looks.unbind();
     }
-    // The volume of the air is another one now. Of what binds these tables, only farAir() may follow in this frame.
+    // Call after the air volume was replaced. Of the passes that bind it, only farAir() may follow in this frame.
     void unbindAir() {
         for (auto& each : views)
             each.few.unbind();
     }
-    // After the opaque draws, in the open pass of the scene: the picture where nothing wrote depth, and its stars. A `plain` view
-    // has no clouds of its own, such as the one in a mirror, and shows those of the whole sky.
+    // Draws the background where no depth was written, and its stars. Call after the opaque draws, in the open scene pass.
+    // A `plain` view, such as a mirror, has no clouds of its own and shows those of the whole sky.
     void draw(Gpu& gpu, typename Gpu::Scene& scene, unsigned samples, bool reversed, bool plain) {
         const auto& clouds = work.clouds;
         const auto* const programs = &draws.skies[SKIES * place(samples)];
@@ -308,8 +311,7 @@ class OpenSky {
         const auto& laid = draws.covers[COVERS * place(samples) + WHOLE];
         scene.draw(laid, looks.tables, looks.bind(gpu, 0, LOOK_WHOLE, laid, {}, std::array{from, cloud(gpu, clouds.whole[0]), cloud(gpu, clouds.whole[1]), last}), {}, reversed);
     }
-    // The clouds of this view after march(), in front of all that `depth` has, and lightning over them. The pass tests that and
-    // keeps it.
+    // Composites the clouds of march() and the lightning over the scene. The pass tests `depth` and does not write it.
     void lay(Gpu& gpu, typename Gpu::Scene& scene, const Source& depth, unsigned samples, bool reversed) {
         const auto& clouds = work.clouds;
         const auto* const programs = &draws.covers[COVERS * place(samples)];
@@ -326,9 +328,9 @@ class OpenSky {
                                     std::array{from, read(clouds.picture[clouds.flashes]), read(clouds.distances[clouds.flashes]), gpu.source(views[current].bolts), last});
         scene.draw(programs[BOLTS], looks.tables, lit, {6, unsigned(clouds.bolts.size())}, false);
     }
-    // Only while no submitted work can read what the view bound.
+    // Submitted work must not be reading anything that the view bound.
     void release(unsigned slot) {
-        lost(); // Otherwise that would bring the view back.
+        lost(); // Otherwise restoring that frame would bring the view back.
         work.release(slot);
         graph.release(slot);
         if (slot >= views.size())
@@ -340,12 +342,12 @@ class OpenSky {
   private:
     using enum rhi::BindingAccess;
     static constexpr auto half = rhi::Format::rgba16f;
-    static constexpr unsigned TEXEL = 8, TEXELS = 4; // Bytes of one, and of one of the milky way.
-    // The constants of a view: SkyFrame, a step for each tile and one for everything else, and CloudOver.
+    static constexpr unsigned TEXEL = 8, TEXELS = 4; // Bytes per texel, of most images and of the milky way.
+    // The constants of a view: SkyFrame, one step per tile and one for everything else, then CloudOver.
     static constexpr std::size_t STEP = 256, STEPS = (sizeof(detail::SkyFrame) + STEP - 1) / STEP * STEP,
                                  OVER = STEPS + STEP * detail::SkyWork::STEPS, SIZE = OVER + STEP;
     static_assert(sizeof(detail::SkyLightStep) <= STEP && sizeof(detail::CloudOver) <= STEP);
-    // One table for each use of a program. Two where it reads one of the two tables of repeated scattering.
+    // One table for each use of a program. Two where it reads one of the two multiple scattering tables.
     enum Table : unsigned {
         AT_THROUGH,
         AT_AGAIN,
@@ -361,7 +363,7 @@ class OpenSky {
         TABLES
     };
     static constexpr unsigned WHOLES = 4; // Without clouds, and with each of their three pictures.
-    // The tables of the draws, and the programs of one scene. Those of the clouds come when something needs them.
+    // The tables of the draws, and the programs of one scene. Cloud programs are created on demand.
     enum Look : unsigned { LOOK_OWN, LOOK_PLAIN, LOOK_WHOLE, LOOK_RAYS, LOOK_BOLTS, LOOKS };
     enum Drawn : unsigned { PICTURE, STARS, SKIES };
     enum Cover : unsigned { WHOLE, PLANE, SURFACES, BOLTS, COVERS };
@@ -393,9 +395,9 @@ class OpenSky {
     static constexpr std::array lobesSlots{stepSlot, reads(3, 0, rhi::Shape::layers), rhi::Slot{.number = 8, .access = storageWrite}};
     static constexpr std::array blendSlots{stepSlot, reads(3, 0), reads(4, 1), outSlot};
     static constexpr std::array shineSlots{stepSlot, rhi::Slot{.number = 3, .access = storageRead}, rhi::Slot{.number = 8, .access = storageWrite}};
-    // All that one table of these has at most, but for the one of the whole sky.
+    // The largest number of resources in one of these tables, except for that of the whole sky.
     static constexpr std::array most{frameSlot, stepSlot, smoothSlot, reads(3, 0), reads(4, 1), outSlot, outSlot, shineSlots[1], shineSlots[2]};
-    // The draws, beside the constants of the scene. What lies over surfaces reads their depth, and packed rays.
+    // Bindings of the draws, in addition to the scene constants. Draws over surfaces read their depth, and packed rays.
     static constexpr rhi::Slot eyeSlot = block(0, 2), boltSlot{.number = 4, .access = storageRead, .place = 3};
     static constexpr std::array pictureSlots{eyeSlot, wholeSlots[1], wholeSlots[2], reads(3, 1), reads(4, 2), reads(5, 3),
                                              reads(6, 4), reads(7, 5), reads(8, 6), block(9, 3)};
@@ -411,12 +413,12 @@ class OpenSky {
     struct View {
         typename Gpu::Block block;
         Source constants;
-        rhi::LiveTables<Gpu> few, many, looks; // Two by the number of images in a table, and those of the draws.
-        typename Gpu::Buffer bolts;            // The pieces of lightning, made with the first storm.
+        rhi::LiveTables<Gpu> few, many, looks; // `few`, `many`: by the number of images in a table. `looks`: for the draws.
+        typename Gpu::Buffer bolts;            // Lightning segments, created with the first storm.
         bool stormy = false;
     };
 
-    // The frame before was submitted, and what it replaced can go.
+    // Call after the previous frame was submitted. Releases what it replaced.
     void next(Gpu& gpu) {
         if (before.drawn)
             gpu.retire(std::move(before.galaxy));
@@ -443,7 +445,7 @@ class OpenSky {
             throw std::logic_error("The sky has no programs for a scene with this many samples");
         return std::size_t(found - draws.scenes.begin());
     }
-    // What draws the clouds and lightning, once. Only a sky with clouds needs it.
+    // Creates the programs for clouds and lightning once. Only a sky with clouds needs them.
     void cover(Gpu& gpu, bool beside) {
         if (draws.covered)
             return;
@@ -468,7 +470,7 @@ class OpenSky {
         }
         draws.covered = true;
     }
-    // Until a list with this was submitted.
+    // Initial clears and uploads, repeated until a list with them was submitted.
     void first(Gpu& gpu, Recorder& recorder) {
         if (before.changed)
             recorder.zero(galaxy);
@@ -564,7 +566,7 @@ class OpenSky {
             run(gpu, recorder, runs.smaller, AT_SMALLER + op.input, std::array{gpu.source(whole, op.input), gpu.source(whole, op.output)}, op.groups);
             order(recorder, whole, State::write, State::read, op.output);
             break;
-        case Light::tile: // They never touch each other.
+        case Light::tile: // Tiles are disjoint and need no barrier in between.
             if (op.first)
                 order(recorder, atlases[op.output], State::read, State::write);
             run(gpu, recorder, runs.tile, AT_TILE + op.snapshot, std::array{values, gpu.source(whole), gpu.source(atlases[op.output])}, op.groups);
@@ -598,32 +600,32 @@ class OpenSky {
         Kernel through, again, view, galaxy, beyond, whole, smaller, tile, table, lobes, blend, shine;
     } runs;
     Image through, view, haze, none, whole, shown, galaxy;
-    std::array<Image, 2> again; // Each comes from the other.
+    std::array<Image, 2> again; // Each is computed from the other.
     std::array<Image, 3> atlases;
     Buffer lobes, distant;
-    glm::uvec2 across{0};         // Texels of the milky way, once it has its image.
-    std::uint64_t drawn = 0;      // All of them.
-    std::vector<std::byte> fixed; // The lower half of the atlas, until the graphics card has it.
-    typename Gpu::Block lower;    // Takes it there.
+    glm::uvec2 across{0};         // Size of the milky way in texels. Zero without its image.
+    std::uint64_t drawn = 0;      // Texel count of that image.
+    std::vector<std::byte> fixed; // The lower half of the atlas, until it is uploaded.
+    typename Gpu::Block lower;    // Its upload buffer.
     std::vector<View> views;
     struct {
         std::vector<Passes> scenes;
-        std::vector<Kernel> skies, covers; // Of each, see Drawn and Cover.
-        Arrival<Gpu> arrival;              // Of the second ones.
-        bool covered = false;              // They were asked for.
+        std::vector<Kernel> skies, covers; // One per entry of Drawn and of Cover.
+        Arrival<Gpu> arrival;              // Of `covers`.
+        bool covered = false;              // `covers` were requested.
     } draws;
     std::uint64_t bytes = 0;
     unsigned current = 0; // The view of this frame.
-    bool zeroed = false;  // A list has cleared everything here.
-    bool planned = false; // The device has no list of this frame yet.
+    bool zeroed = false;  // The initial clears are recorded.
+    bool planned = false; // The planned frame is not submitted yet.
     struct {
         detail::SkyWork work;
-        Image galaxy; // The one that this frame replaced.
+        Image galaxy; // The image that this frame replaced.
         glm::uvec2 across{0};
         std::uint64_t drawn = 0;
         unsigned newest = 0;
         bool blank = true, zeroed = false, changed = false;
-    } before; // All that a frame changes here, as it was.
+    } before; // The state before this frame, for lost().
 };
 
 } // namespace engine::gpu::passes::sky

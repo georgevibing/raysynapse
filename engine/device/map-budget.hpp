@@ -1,9 +1,11 @@
 #pragma once
 
+#include "map-set.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -12,29 +14,24 @@ namespace engine::gpu::detail {
 // Charges count resources, upload storage and descriptor address space.
 // They do not estimate the private memory used by a particular driver.
 struct MapCharge {
-    static constexpr uint64_t generation = 96ull << 20;
-    static constexpr uint64_t ceiling = 512ull << 20;
     uint64_t textures{}, staging{}, descriptors{};
     bool operator==(const MapCharge&) const = default;
 
     static MapCharge table(uint64_t count, uint64_t stride) {
-        if (!count || !stride || count > ceiling / stride)
+        if (!count || !stride || count > UINT32_MAX || stride > UINT32_MAX)
             throw std::invalid_argument("Invalid descriptor footprint");
         constexpr uint64_t page = 65536;
         return {0, 0, (count * stride + page - 1) / page * page};
     }
     void image(uint64_t texture, uint64_t upload) {
-        if (!texture || !upload || textures > generation || staging > generation ||
-            texture > generation - textures || upload > generation - staging)
-            throw std::invalid_argument("Invalid or oversized replacement resource");
+        // A driver reports UINT64_MAX for a resource that it cannot create.
+        if (!texture || !upload || texture > UINT64_MAX / 4 - textures || upload > UINT64_MAX / 4 - staging)
+            throw std::invalid_argument("The device cannot create a replacement map of this size and format");
         textures += texture;
         staging += upload;
     }
-    uint64_t bytes() const {
-        if (textures > ceiling || staging > ceiling || descriptors > ceiling)
-            throw std::invalid_argument("Invalid replacement charge");
-        return textures + staging + descriptors;
-    }
+    uint64_t bytes() const { return textures + staging + descriptors; }
+    uint64_t local() const { return textures + descriptors; } // Staging is system memory.
 };
 
 // One render thread. A successful build must transfer sole ownership of
@@ -50,7 +47,6 @@ template <class Resources, size_t Slots> class MapBudget {
     };
     Entry live, spare;
     std::array<Entry, Slots> held;
-    uint64_t limit;
     bool unsent = false, poisoned = false, building = false;
 
     void check() const {
@@ -81,10 +77,7 @@ template <class Resources, size_t Slots> class MapBudget {
     }
 
   public:
-    explicit MapBudget(uint64_t available = MapCharge::ceiling) : limit(available) {
-        if (!limit || limit > MapCharge::ceiling)
-            throw std::invalid_argument("Invalid aggregate map allowance");
-    }
+    MapBudget() = default;
     MapBudget(const MapBudget&) = delete;
     MapBudget& operator=(const MapBudget&) = delete;
     Resources* active() const { return live.resources.get(); }
@@ -107,20 +100,26 @@ template <class Resources, size_t Slots> class MapBudget {
     }
     void fail() noexcept { poisoned = true; }
 
-    template <class Build> void replace(MapCharge next, Build&& build) {
+    // `free`: local memory that the driver reports, without the sets that this object holds.
+    template <class Build> void replace(MapCharge next, std::optional<uint64_t> free, Build&& build) {
         check();
-        if (!next.textures || !next.staging || !next.descriptors || next.textures > MapCharge::generation ||
-            next.staging > MapCharge::generation)
-            throw std::invalid_argument("Invalid generation charge");
-        const auto required = next.bytes();
-        const auto pinned = owners(false).bytes();
-        if (required > limit - pinned)
-            throw std::length_error("Live map budget exceeded");
-
-        // A shape change can allocate before it drops the old resources.
-        // Assume no alias savings, or release a completed spare up front.
-        if (spare.resources && spare.charge.bytes() > limit - pinned - required)
-            spare = {};
+        if (!next.textures || !next.staging || !next.descriptors)
+            throw std::invalid_argument("A replacement of material maps needs at least one image");
+        if (free) {
+            // The memory of a completed spare is available. One of another size is released up front if both do not fit.
+            const auto room = optionalShare(*free);
+            requireMaps(next.local(), room + (spare.resources ? spare.charge.local() : 0));
+            if (next.local() > room && spare.charge != next)
+                spare = {};
+        } else {
+            const auto pinned = owners(false).bytes();
+            const auto room = pinned < mapBudget ? mapBudget - pinned : 0;
+            requireMaps(next.bytes(), room);
+            // A shape change can allocate before it drops the old resources.
+            // Assume no alias savings, or release a completed spare up front.
+            if (spare.resources && spare.charge.bytes() > room - next.bytes())
+                spare = {};
+        }
         building = true;
         try {
             auto cached = std::move(spare.resources);

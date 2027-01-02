@@ -23,7 +23,7 @@ try {
 
 On Windows it reads like this:
 
-> The graphics card stopped: one piece of work took longer than Windows allows, or used memory that it must not (DXGI_ERROR_DEVICE_HUNG, the name of the card). It was working on: Fog. Just before: Depth, Shadow page (4). Still to come: Bloom, Output, HUD.
+> The graphics device was lost: a GPU command took longer than Windows allows, or accessed memory outside its resources (DXGI_ERROR_DEVICE_HUNG, the name of the card). It was working on: Fog. Just before: Depth, Shadow page (4). Still to come: Bloom, Output, HUD.
 
 A browser does not tell how far the card came, so there you get the steps of the last frame. In the starter's page, `game.deviceLost` has the report.
 
@@ -95,8 +95,8 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 
 ## When it fails
 
-- **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md).
-- **`The graphics card has too little free memory for ...` in a browser.** The game [goes on with less](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
+- **`The GPU has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md).
+- **`The GPU has too little free memory for ...` in a browser.** The game [goes on with less](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
 - **`WebGPU refused the images of the window` or `the shadow pages`.** The first ones of a new `Pipeline` did not fit. Choose a smaller size.
 - **`WebGPU rejected a view update`.** Mostly an effect found no memory in a browser. Make a new `Pipeline`, smaller or with a lower [quality](reach.md).
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
@@ -107,5 +107,5 @@ Old and new images briefly need room together. Without it, make a new `Pipeline`
 - **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
 - **`The graphics driver refused ... Its surfaces may be missing`.** Only surfaces of that program are missing. Make the named shader shorter, or turn off a setting that its material uses. Wait with the first frame until `pipeline->compiling()` is 0, as the starter does. A program that is needed sooner and refused stops the graphics card.
 - **`memory access out of bounds` in a browser.** In a build of your own the stack may be too small. Link with [`-sSTACK_SIZE=1048576`](../engine/device/webgpu/README.md#browser-startup-and-lifetime), as the starter does.
-- **`The software adapter of this Windows has no Shader Model 6.5`.** Use a newer Windows.
+- **`The Windows software adapter does not support Shader Model 6.5`.** Use a newer Windows.
 - **`The software adapter cannot draw material lobes together with shadow pages`.** This is a warning, and the game goes on with [plainer surfaces](surfaces.md#limits). To see the full look with `--software`, leave out `Quality::sunCascades` and `Quality::sunDistance`.

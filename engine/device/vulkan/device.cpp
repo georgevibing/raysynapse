@@ -13,7 +13,7 @@ namespace engine::gpu {
 namespace fw = passes::forward;
 namespace {
 using namespace vk;
-// An image that a view draws to, the window among them.
+// Render target of a view, or the window.
 struct Target {
     Image color, depth;
     View albedo;
@@ -47,8 +47,8 @@ static_assert(offsetof(cull::Indexed, firstInstance) == offsetof(VkDrawIndexedIn
 
 } // namespace
 
-// The part of gpu::Device that is Vulkan. See passes/forward-device.hpp for its calls. Each view is a submission, and the next
-// one waits for it.
+// Vulkan backend of gpu::Device. See passes/forward-device.hpp for its interface. Every view is a separate submission,
+// and the next one waits for it.
 struct ForwardAdapter {
     using Gpu = EffectContext;
     using Recorder = SceneRecorder<>;
@@ -63,7 +63,7 @@ struct ForwardAdapter {
     const bool offscreen;
     VkFormat depth;
     Pass display, sample;
-    Pass composite; // Of a present, with its background.
+    Pass composite; // For a present with a background.
     SetLayout frameLayout;
     Layout layout;
     Buffer constants;
@@ -72,11 +72,11 @@ struct ForwardAdapter {
     VkDescriptorSet frame{};
     std::array<Program, 4> pipelines; // One-sided and two-sided, then both with blending.
     std::unique_ptr<Target> window;
-    Framebuffer behind; // The window for a HUD.
+    Framebuffer behind; // The window, for a HUD.
     std::vector<Feed> feeds;
     Geometry::Bindings monitors;
     fw::Lease flight;
-    bool viewed = false; // The open commands have a view.
+    bool viewed = false; // The command buffer contains a view.
     VkCommandBuffer cmd{};
 
     ForwardAdapter(render::Scene& scene, const Config& cfg)
@@ -92,7 +92,7 @@ struct ForwardAdapter {
         layout = pipelineLayout(d, {frameLayout, geometry.materials});
         pool = descriptorPool(d, 1, {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1}});
         constants = Buffer(context, sizeof(Uniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-        wrap = sampler(d, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+        wrap = sampler(d, VK_SAMPLER_ADDRESS_MODE_REPEAT, context.anisotropy);
         frame = allocate(d, pool, frameLayout);
         bindBuffer(d, frame, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, constants);
         bindBuffer(d, frame, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, geometry.instances);
@@ -109,8 +109,8 @@ struct ForwardAdapter {
         const bool small = cull::GROUP > limits.maxComputeWorkGroupSize[0] || cull::GROUP > limits.maxComputeWorkGroupInvocations ||
                            limits.maxPerStageDescriptorStorageBuffers < 4;
         return {.bytes = limits.maxStorageBufferRange, .groups = limits.maxComputeWorkGroupCount[0],
-                .missing = !context.features.drawIndirectFirstInstance ? "The graphics card has no drawIndirectFirstInstance"
-                           : small                                     ? "The compute passes of the graphics card are too small"
+                .missing = !context.features.drawIndirectFirstInstance ? "The GPU does not support drawIndirectFirstInstance"
+                           : small                                     ? "The compute limits of the GPU are too small for culling"
                                                                        : nullptr};
     }
     template<class Handle>
@@ -118,7 +118,11 @@ struct ForwardAdapter {
     [[nodiscard]] static std::uint64_t number(const EffectContext::Buffer& buffer) { return id(buffer.buffer); }
 
     [[nodiscard]] std::string adapterName() const { return context.properties.deviceName; }
-    [[nodiscard]] TextureStats textureStats() const { return geometry.textures.stats; }
+    [[nodiscard]] TextureStats textureStats() const {
+        auto stats = geometry.textures.stats;
+        stats.anisotropy = unsigned(context.anisotropy);
+        return stats;
+    }
     [[nodiscard]] unsigned compiling() const noexcept { return 0; }
     [[nodiscard]] rhi::Extent size() const { return {window->color.extent.width, window->color.extent.height}; }
     [[nodiscard]] bool mapped() const { return config.materialMaps; }
@@ -129,6 +133,7 @@ struct ForwardAdapter {
         return std::min({limits.maxImageDimension2D, limits.maxFramebufferWidth, limits.maxFramebufferHeight,
                          limits.maxViewportDimensions[0], limits.maxViewportDimensions[1]});
     }
+    [[nodiscard]] std::optional<std::uint64_t> free() const { return context.headroom(); }
     [[nodiscard]] unsigned firstSkinned() const { return geometry.skin.firstDraw(); }
     [[nodiscard]] fw::Mesh mesh() const {
         return {geometry.draws, geometry.runs, {id(geometry.vertices.buffer), geometry.vertexBytes},
@@ -146,7 +151,7 @@ struct ForwardAdapter {
     }
 
     void check() const {}
-    void failed() noexcept {} // The next turn starts its commands again.
+    void failed() noexcept {} // The next turn resets the command buffer.
     void finish() noexcept {
         try {
             context.wait();
@@ -244,7 +249,7 @@ struct ForwardAdapter {
     }
 
     [[nodiscard]] fw::Lease& lease() { return flight; }
-    // Without a view the last one keeps its lease, even when the queue refuses a HUD after it.
+    // Without a view, the previous view keeps its lease, even if the submission of a following HUD fails.
     [[nodiscard]] std::span<fw::Lease> leases() { return {&flight, viewed}; }
     // The queue can accept work and then fail to present it. A minimized
     // swapchain can also skip presentation while producing a valid capture.

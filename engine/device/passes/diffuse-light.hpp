@@ -11,8 +11,8 @@
 
 namespace engine::gpu::passes::lighting {
 
-// Every step has the constants of the view and the light buffer. One whose rays hit something in the sun also reads what
-// the clouds leave of it. The last three are for hardware rays.
+// Every step binds the view constants and the light buffer. Steps that shade ray hits also bind the sun transmittance of
+// the clouds. The last three are for hardware rays.
 inline constexpr std::array<rhi::Slot, 6> bounceSlots{{
     {.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
     {1, rhi::BindingAccess::storageReadWrite},
@@ -22,8 +22,8 @@ inline constexpr std::array<rhi::Slot, 6> bounceSlots{{
     {5, rhi::BindingAccess::storageRead, 3},
 }};
 
-// Light that bounces once or more, with Quality::diffuseGrid only. All views share the light buffer, which holds the probes
-// and the surface grid. See shaders/diffuse.slang and docs/diffuse-lighting.md.
+// Quality::diffuseGrid: indirect diffuse light with one or more bounces. All views share the light buffer, which holds the
+// probes and the surface grid. See shaders/diffuse.slang and docs/indirect-light.md.
 template<rhi::EffectDevice Gpu>
 class BouncePass {
     using Bound = typename Gpu::Source;
@@ -31,20 +31,20 @@ class BouncePass {
 
   public:
     struct Loans {
-        Bound frame; // The constants of the view.
+        Bound frame; // View constants.
         typename Gpu::Lent light;
-        Bound clouds{};                 // For programs that know them.
-        std::span<const Bound> scene{}; // For hardware rays, three buffers. Otherwise the triangles in the light buffer.
+        Bound clouds{};                 // For programs that support clouds.
+        std::span<const Bound> scene{}; // For hardware rays, three buffers. Otherwise the triangles in the light buffer are used.
     };
 
-    // `prefix` names the programs that let rays hit something, and `clouds` says that they know the clouds of an open sky.
+    // `prefix` selects the programs that shade ray hits. `clouds`: they read the clouds of an open sky.
     void create(Gpu& gpu, std::string prefix, bool clouds) {
         air = std::move(prefix), shaded = clouds;
-        kernels[field] = make(gpu, field); // So that a game can change to probes without a wait for the large one.
+        kernels[field] = make(gpu, field); // Created in advance, because compiling this large program would delay a switch to probes.
         tables.create(gpu, 1, 2, std::span(bounceSlots).first(3), 0);
     }
     [[nodiscard]] bool ready() const { return tables.ready(); }
-    // The other programs of the probes, or those of the surface grid. Asking again costs nothing.
+    // Creates the other programs for the probes, or those for the surface grid. Repeated calls have no effect.
     void add(Gpu& gpu, bool probes) {
         auto& there = probes ? probing : surface;
         if (there)
@@ -56,7 +56,7 @@ class BouncePass {
                 kernels[one] = make(gpu, one);
         there = true;
     }
-    // The program that follows hardware rays in the place of the first step, on an API that has one.
+    // The hardware ray version of the first step, if the API has one.
     void addTraced(Gpu& gpu, bool probes) {
         if (tracing[probes])
             return;
@@ -67,11 +67,12 @@ class BouncePass {
         tracing[probes] = true;
     }
 
-    // Let go of what the last solves read, or only of the scene of hardware rays. Submitted work must not read it.
+    // Forgets the resources of the last solves, or only the scene for hardware rays. Submitted work must not be reading
+    // them.
     void unbind() { tables.unbind(), releaseScene(); }
     void releaseScene() { tracedTables.unbind(); }
 
-    // After the uploads to the light buffer. Returns the bytes behind the grid that this solve used for a while.
+    // Call after the uploads to the light buffer. Returns the number of scratch bytes used after the grid.
     std::uint64_t record(Gpu& gpu, typename Gpu::Recorder& recorder, const Loans& in, const Bounce& all) {
         const bool probes = all.scratch() != 0, hardware = !in.scene.empty();
         const auto work = all.traced(hardware);
@@ -79,7 +80,7 @@ class BouncePass {
         bound[0] = in.frame, bound[1] = in.light.source, bound[2] = in.clouds;
         std::ranges::copy(in.scene, bound.begin() + 3);
         if (hardware && bound[2] == Bound{})
-            bound[2] = in.scene[1]; // Their table has a place for the clouds, also for programs that do not know them.
+            bound[2] = in.scene[1]; // Their table has a slot for the clouds even if the program does not read them.
         unsigned plain = 0, rays = 0;
         bool begun = false;
         const typename Gpu::Lent* const loans[]{&in.light};
@@ -118,7 +119,7 @@ class BouncePass {
     bool shaded = false, probing = false, surface = false;
     std::array<bool, 2> tracing{};
     std::array<Kernel, lighting::count> kernels;
-    std::array<Kernel, 2> traced; // Of the surface grid and of the probes.
+    std::array<Kernel, 2> traced; // For the surface grid, then for the probes.
     rhi::LiveTables<Gpu> tables, tracedTables;
 };
 

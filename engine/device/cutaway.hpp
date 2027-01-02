@@ -1,6 +1,6 @@
 #pragma once
-// Soft holes in what hides a place from the camera, for gpu::Pipeline: the setting a host gives and its
-// checks. Header-only and GPU-free. See docs/cutaways.md.
+// Cutaways for gpu::Pipeline: soft holes in surfaces that hide a position from the camera. The caller's
+// setting and its validation. Header-only and GPU-free. See docs/cutaways.md.
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -10,14 +10,14 @@
 
 namespace engine::gpu {
 
-// A round hole in every draw with render::DrawStyle::cutaway that stands between the camera and `position`.
-// It depends on places alone and on no time, so it slides over a roof as somebody walks below it.
+// A round hole in every draw with render::DrawStyle::cutaway that lies between the camera and `position`.
+// It depends only on the camera and `position`, not on time.
 struct Cutaway {
-    glm::vec3 position{0}; // What has to stay in sight, in the world. The middle of a body suits.
-    float radius = 0;      // Metres around it that stay in sight, up to 1000. Zero opens nothing.
-    float softness = .5f;  // The share of the radius over which the edge fades, 0.01 to 1.
-    float margin = .5f;    // Metres in front of `position` that stay whole, 0 to 1000.
-    float strength = 1;    // How much of the surface goes in the middle, 0 to 1.
+    glm::vec3 position{0}; // World-space position that stays visible, typically the centre of a character.
+    float radius = 0;      // Visible radius in metres, 0 to 1000. Zero disables the cutaway.
+    float softness = .5f;  // Edge fade width as a fraction of the radius, 0.01 to 1.
+    float margin = .5f;    // Distance in front of `position` that is not cut, in metres, 0 to 1000.
+    float strength = 1;    // Fraction of the surface removed at the centre, 0 to 1.
     bool operator==(const Cutaway&) const = default;
     [[nodiscard]] bool opens() const noexcept { return radius > 0 && strength > 0; }
 };
@@ -34,16 +34,16 @@ inline void validateCutaways(std::span<const Cutaway> cutaways) {
                                         "metres, a softness from 0.01 to 1 and a strength from 0 to 1");
 }
 
-// What the shaders read of one hole.
+// Shader data of one cutaway.
 struct CutawayData {
     glm::vec4 place{0}; // Position and radius.
-    glm::vec4 shape{0}; // Softness, margin, strength and the turn of the grain.
+    glm::vec4 shape{0}; // Softness, margin, strength and dither phase.
     bool operator==(const CutawayData&) const = default;
 };
 static_assert(sizeof(CutawayData) == 32);
 
-// The holes that open, one after the other, so that the first without a radius ends the list. `turn` moves
-// the grain of their edge, 0 to 1.
+// Packs the enabled cutaways without gaps. The shader stops at the first entry with a zero radius. `turn`
+// is the dither phase of the edges, 0 to 1.
 [[nodiscard]] inline std::array<CutawayData, maxCutaways> cutawayData(std::span<const Cutaway> cutaways, float turn = 0) {
     std::array<CutawayData, maxCutaways> data{};
     std::size_t count = 0;

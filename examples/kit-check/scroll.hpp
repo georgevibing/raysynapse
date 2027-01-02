@@ -183,7 +183,7 @@ struct Check {
         addPair("cluster-detail", Kind::clusterDetail, 10, false, true);
         addPair("cluster-off", Kind::clusterOff, 10, false, false);
         addPair("max-pool", Kind::maxPool, 6);
-        // REVIEW-2 new cases: fog with mover, saved still depth (movingShadows), 90-deg corner on 128^2.
+        // Fog with mover, saved still depth (movingShadows), 90-deg corner on 128^2.
         addPair("fog-mover-step", Kind::fogMover, 5, true);
         addPair("fog-mover-end", Kind::fogMover, 9, false);
         addPair("moving-shadows-in", Kind::movingShadows, 6, true, true);
@@ -221,7 +221,7 @@ struct Check {
         boxModel = solid(render::box(1.4f, 1.4f, 1.4f), paint("Crate", {.32f, .46f, .58f}));
 
         if (kind == Kind::fogMover) {
-            // REVIEW-2 #4: volumetric fog with +Y sun, elevated blocker inside fine XY, marked mover in coarse only.
+            // Volumetric fog with +Y sun, elevated blocker inside fine XY, marked mover in coarse only.
             const auto blocker = solid(render::box(3.0f, .15f, 3.0f), paint("FogBlocker", {.45f, .32f, .24f}));
             (void)place->spawn(blocker, at({0.f, .2f, -7.2f}));
             const auto before = unsigned(place->scene().draws.size());
@@ -229,7 +229,7 @@ struct Check {
             movingDrawId = before;
             movingActive = true;
         } else if (kind == Kind::corner90Min) {
-            // REVIEW-2 #3: 90-degree camera, 128^2 single cascade, visible top-right corner receiver + sunward blocker.
+            // 90-degree camera, 128^2 single cascade, visible top-right corner receiver + sunward blocker.
             const auto panel = solid(render::box(2.6f, 2.6f, .2f), paint("CornerRecv", {.62f, .60f, .56f}));
             const auto block = solid(render::box(1.2f, 1.2f, .3f), paint("CornerBlock", {.45f, .25f, .20f}));
             (void)place->spawn(ground, at({0, -1.f, -5}));
@@ -238,7 +238,7 @@ struct Check {
             (void)place->spawn(panel, at({15.8f, 8.8f, -9.85f}));
             (void)place->spawn(block, at({15.8f - .707f, 8.8f + .707f, -9.85f}));
         } else if (kind == Kind::streamOffcam) {
-            // REVIEW-2 #5: ONLY clustered objects are static off-camera streamed casters behind the camera.
+            // The only clustered objects are static streamed casters behind the camera.
             (void)place->spawn(ground, at({0, -.1f, -10}));
             ringModel = loadPack("ring", true);
             crownModel = loadPack("crown", true);
@@ -274,7 +274,7 @@ struct Check {
             movingActive = true;
         }
         if (kind == Kind::movingShadows) {
-            // REVIEW-2 #6: saved static depth + clustered ring + actor that enters, exits, and re-enters cascade 0.
+            // Saved static depth + clustered ring + actor that enters, exits, and re-enters cascade 0.
             ringModel = loadPack("ring", false);
             place->materials(ringModel)[0].base = {.52f, .30f, .20f, 1};
             (void)place->spawn(ringModel, at({1.4f, .9f, -4.5f}, {.9f, .9f, .9f}));
@@ -545,7 +545,7 @@ struct Check {
             eye = {-1.0f + .12f * float(i), 2.4f, 3.0f};
             break;
         case Kind::fogMover:
-            // REVIEW-2 #4: volumetric fog, +Y sun, camera steps down and sideways while mover moves in coarse cascade.
+            // Volumetric fog, +Y sun, camera steps down and sideways while mover moves in coarse cascade.
             l.direction = {0.f, 1.f, 0.f};
             e.fog.extinction = .06f;
             fov = glm::radians(90.f);
@@ -560,7 +560,7 @@ struct Check {
                 (void)place->move(movingObj, at({8.5f + .2f * float(i), 0.f, -10.0f}));
             break;
         case Kind::movingShadows:
-            // REVIEW-2 #6: saved static depth with actor entering (3..5), exiting (6..9), re-entering (10..12), exiting (13..14).
+            // Saved static depth with actor entering (3..5), exiting (6..9), re-entering (10..12), exiting (13..14).
             eye = {-1.2f + .06f * float(i), 2.3f, 2.8f};
             if (stepScene) {
                 float xPos = 18.0f;
@@ -572,7 +572,7 @@ struct Check {
             }
             break;
         case Kind::corner90Min:
-            // REVIEW-2 #3: zoom from 94 deg to 90 deg at 128^2 single cascade with visible corner receivers.
+            // Zoom from 94 deg to 90 deg at 128^2 single cascade with visible corner receivers.
             l.direction = glm::normalize(glm::vec3(-1.f, 1.f, 0.f));
             eye = {.08f, .08f, 0.f};
             lookDir = {0.f, 0.f, -1.f};
@@ -668,7 +668,7 @@ struct Check {
         return false;
     }
 
-    // Separate Windows negative test (REVIEW-2 #1 & #2): atomically creates a unique scratch shader
+    // Separate Windows negative test: atomically creates a unique scratch shader
     // folder without page-ps.dxil, requires Pipeline construction to throw naming that file,
     // then constructs and renders with the intact directory and removes only the owned scratch folder.
     void runMissingShaderCheck() {

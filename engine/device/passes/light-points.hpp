@@ -7,21 +7,21 @@
 
 namespace engine::gpu::passes::lighting {
 
-// The samples of the depth image are part of the binding.
+// The sample count of the depth image is part of the binding.
 template<bool four>
 inline constexpr std::array<rhi::Slot, 4> pointSlots{{
     {0, rhi::BindingAccess::uniform},
     {.number = 1, .access = rhi::BindingAccess::sample, .texel = rhi::Texel::exact, .multisampled = four},
-    {3, rhi::BindingAccess::storageReadWrite}, // The light buffer. The camera reads the points there.
+    {3, rhi::BindingAccess::storageReadWrite}, // The light buffer, from which the camera reads the points.
     {7, rhi::BindingAccess::sampler},
 }};
 
-// Smooth light at a few points of the picture, for probe light, ambient occlusion or both. Compute between the depth of
-// a view and its colour. Terms that are off cost nothing. See shaders/light-points.slang.
+// Lighting at sparse screen-space points, for smooth probe light, ambient occlusion or both. Compute passes between the
+// depth and the colour of a view. Disabled terms have no cost. See shaders/light-points.slang.
 template<rhi::EffectDevice Gpu>
 class PointPass {
   public:
-    // The programs for a camera with this many samples, for the terms that the pipeline reserves.
+    // Creates the programs for a camera with this sample count, for the terms that the pipeline reserves.
     void add(Gpu& gpu, unsigned views, unsigned samples, bool probes, bool occlusion) {
         const bool four = samples > 1;
         const std::span<const rhi::Slot> slots = four ? pointSlots<true> : pointSlots<false>;
@@ -44,7 +44,7 @@ class PointPass {
     }
     [[nodiscard]] bool ready(unsigned samples) const { return kinds[samples > 1].ready; }
 
-    // After the depth draws of the view.
+    // Call after the depth draws of the view.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned view, unsigned samples, const typename Gpu::Lent& depth,
                 const typename Gpu::Lent& light, const detail::PointFrame& frame, const PointDraws& draws) {
         const auto& kind = kinds[samples > 1];
@@ -53,7 +53,7 @@ class PointPass {
         const std::array loans{&depth, &light};
         recorder.borrow(loans);
         recorder.begin("Light points");
-        // Each step reads what the one before wrote. The second layer has its own groups.
+        // Each step reads the output of the previous one. The second layer has its own groups.
         draws.record(kind.place, kind.probes, kind.shade, kind.smooth,
                      [&](const auto& program, glm::uvec2 groups, unsigned layers, bool after) {
                          if (after)
@@ -64,14 +64,14 @@ class PointPass {
         recorder.give(loans);
     }
     void release(unsigned view) { tables.release(view); }
-    void unbind() { tables.unbind(); } // The light buffer is another one now.
+    void unbind() { tables.unbind(); } // Call when the light buffer is replaced.
 
   private:
     struct Kind {
         typename Gpu::Kernel place, probes, shade, smooth;
         bool ready = false;
     };
-    std::array<Kind, 2> kinds; // One sample, then four.
+    std::array<Kind, 2> kinds; // For one sample, then for four.
     rhi::LiveTables<Gpu> tables;
 };
 

@@ -48,7 +48,7 @@ float traced(const shade::Capsule& c, vec3 p, vec3 n) {
 
 void sky() {
     const vec3 up(0, 1, 0);
-    // Beside and under a leg, a lying limb, a ball and a leaning trunk, at the distances that show.
+    // Beside and below a limb, a horizontal limb, a sphere and an inclined capsule, at relevant distances.
     const shade::Capsule leg{{0, .1f, 0}, .06f, {0, .9f, 0}}, lying{{-.5f, .2f, 0}, .08f, {.5f, .2f, 0}},
         ball{{0, .5f, 0}, .2f, {0, .5f, 0}}, trunk{{0, .9f, 0}, .16f, {.15f, 1.4f, .1f}};
     float worst = 0;
@@ -73,7 +73,7 @@ void sky() {
         }
 }
 
-// A trunk under a wide sleeve. A body shades its own cloth less than the floor and other bodies.
+// A capsule inside a wider sleeve. A body occludes its own surface less than the floor and other bodies.
 void own() {
     const std::vector<shade::Capsule> body{{{0, .9f, 0}, .16f, {0, 1.4f, 0}, 1}, {{.31f, 1.3f, 0}, .14f, {.6f, 1.2f, 0}, 1}};
     const auto open = [](std::span<const shade::Capsule> list, vec3 p, vec3 n, float self) {
@@ -93,7 +93,7 @@ void own() {
     require(std::abs(open(pair, trunk, side, 0) - full) < 1.e-3f, "The arm of another body");
 }
 
-// From afar one capsule stands in for the limbs. It must hide what they hide, whatever the shape.
+// At a distance a single capsule replaces the limbs and must occlude the same amount, for any shape.
 void afar() {
     const auto limb = [](vec3 a, vec3 b, float r) { return shade::Capsule{a, r, b, 1}; };
     const std::vector<std::vector<shade::Capsule>> shapes{

@@ -87,6 +87,7 @@ struct Adapter {
     [[nodiscard]] const auto& formats() const { return textures; }
     [[nodiscard]] std::size_t materialCount() const { return scene.materials.size(); }
     [[nodiscard]] unsigned limit() const { return 4096; }
+    [[nodiscard]] static std::optional<std::uint64_t> free() { return {}; }
     [[nodiscard]] unsigned firstSkinned() const { return UINT32_MAX; }
     [[nodiscard]] fw::Mesh mesh() const { return {scene.draws, false, {1, 4096}, {2, 4096}, 3}; }
     [[nodiscard]] fw::Material<RecordedDraws> material(bool blended, unsigned slot, bool monitored) const {
@@ -260,7 +261,7 @@ template<bool Together> void window() {
     require(device->canCapture(), "The new size draws");
 }
 
-// The boxes go to the graphics card once, and again when their list never got there.
+// The boxes are uploaded once, and again if their list was discarded.
 template<bool Together> void culling() {
     Device<Together> device({.gpuCulling = true});
     device.packet.gpuDriven = true;
@@ -287,7 +288,7 @@ template<bool Together> void culling() {
     require(device.diary.alive == 3, "The device waits for its work before it frees what that reads");
 }
 
-// An option that the graphics card cannot follow is no refusal. The processor culls the packets, and the device says why.
+// Culling that the device does not support is not an error. The CPU culls the packets, and the device reports the reason.
 template<bool Together> void withoutCulling() {
     const Steps plain = join({{"turn", "write", "list", "window"}, drawn, {"present"}});
     Device<Together> device({.gpuCulling = true}, true);
@@ -304,7 +305,7 @@ template<bool Together> void withoutCulling() {
 
     glm::mat4 aside(1);
     aside[3].x = 100;
-    for (const auto& [limits, why] : {std::pair{gpu::cull::Limits{.groups = 0}, "The scene has more draws than the graphics card tests"},
+    for (const auto& [limits, why] : {std::pair{gpu::cull::Limits{.groups = 0}, "The scene has more draws than the GPU can cull"},
                                       std::pair{gpu::cull::Limits{.missing = "No such draws"}, "No such draws"}}) {
         Adapter<Together>::limits = limits;
         device.start({.gpuCulling = true});
@@ -343,7 +344,7 @@ template<bool Together> void targets() {
     require(device.taken() == join({{"turn", "write"}, Together ? Steps{} : Steps{"list"}, {"view 0"}, drawn, Together ? Steps{} : Steps{"send"}}),
             "The monitor itself reads the plain materials");
 
-    // The HUD fails for want of memory. The views stay, so the next call shows them.
+    // The HUD allocation fails. The views are kept, so the next call shows them.
     device.adapter().card->refuse = 1;
     refuses<std::runtime_error>([&] { device->present(hud, {}); }, "No memory for the quads");
     require(device.taken() == Steps{"turn", "failed"}, "Nothing was sent");

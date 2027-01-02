@@ -38,7 +38,8 @@ bool visible(std::span<const IndirectSurface> surfaces, const IndirectSurface& f
     return true;
 }
 
-// The light that a surface sends out, and behind it the share that comes from the sun, which clouds take away.
+// Radiance that a surface emits and reflects. w: the part that comes from the sun, which cloud shadow
+// attenuates.
 vec4 outgoing(std::span<const IndirectSurface> surfaces, const IndirectSurface& s, vec3 p,
               const Lighting& light, std::span<const render::lights::Light> locals) {
     if (s.albedo == vec3(0))

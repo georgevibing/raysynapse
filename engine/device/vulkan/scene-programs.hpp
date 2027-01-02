@@ -7,21 +7,20 @@
 #include <functional>
 #include <memory>
 
-// The programs of the scene as Vulkan has them. passes/scene-programs.hpp says which there are and what is in each.
+// Vulkan pipelines of the scene. passes/scene-programs.hpp lists the variants and their contents.
 namespace engine::gpu::vk {
 struct Geometry;
 
-// Which of them this device draws with. `settings` comes without its traits.
+// Variants that this device uses. The function sets the traits of `settings`.
 [[nodiscard]] std::vector<passes::programs::Program> sceneProgramList(const Context&, const std::filesystem::path& shaders,
                                                                       passes::programs::Settings settings);
 
-// Sets 0 to 2 of a pass that draws the scene: what the pass reads, a material, and what the program of the material adds.
-// These are its lobe maps with `lobes`, and otherwise the layers of a terrain or the pictures of the host. The programs of
-// collected clusters have clusterCorners() as set 3.
+// Pipeline layout of a scene pass. Set 0: resources of the pass. Set 1: material. Set 2: lobe maps with `lobes`,
+// otherwise terrain layers or host pictures. Set 3: clusterCorners(), only for collected clusters.
 [[nodiscard]] Layout materialLayout(VkDevice, VkDescriptorSetLayout pass, const Geometry&, bool lobes = false, bool clusters = false);
 [[nodiscard]] SetLayout clusterCorners(VkDevice);
 
-// One entry of the list in the words of Vulkan. `parts` points into it.
+// Pipeline state of one list entry. `parts` references the arrays of this object, so it cannot be copied.
 struct SceneState {
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     std::array<VkVertexInputBindingDescription, 5> streams{};
@@ -36,22 +35,22 @@ struct SceneState {
     SceneState& operator=(const SceneState&) = delete;
 };
 
-// The pipelines of a list, found by look, surface and version. Most are there from the start. With Quality::fixedMaterials,
-// and for the clusters, the first draw makes them.
+// Pipelines by look, surface and version. Created at startup, except with Quality::fixedMaterials and for clusters, where
+// the first draw creates them.
 class ScenePrograms {
   public:
     using Entry = passes::programs::Program;
     using Look = rhi::Look;
     using Version = passes::programs::Version;
 
-    // Where the programs of an entry draw. Without a pass the entry belongs to another set of programs.
+    // Render pass and layouts of an entry. Entries without a pass belong to another set of programs.
     struct Place {
         VkRenderPass pass{};
-        VkPipelineLayout layout{}; // Of the program.
-        VkPipelineLayout sets{};   // Sets 0 and 1 are bound with this one, which other programs of the pass share.
-        bool setsDepth = false;    // Each list says whether it writes depth.
+        VkPipelineLayout layout{}; // Used by the pipeline.
+        VkPipelineLayout sets{};   // Used to bind sets 0 and 1. Shared by the programs of the pass.
+        bool setsDepth = false;    // Depth write is dynamic and set per list.
     };
-    // One look of a surface with one kind of corners.
+    // One look of a surface for one vertex source.
     class Form {
         friend class ScenePrograms;
         struct Recipe;
@@ -60,24 +59,25 @@ class ScenePrograms {
 
       public:
         Place place{};
-        bool maps = false, lobes = false; // Whether set 1 is bound, and whether set 2 holds the lobe maps.
+        bool maps = false, lobes = false; // `maps`: set 1 is bound. `lobes`: set 2 holds the lobe maps.
         [[nodiscard]] VkPipeline get(bool both) const;
         [[nodiscard]] explicit operator bool() const { return place.pass; }
     };
 
     ScenePrograms(const Context&, std::filesystem::path shaders, const Quality&);
-    // Makes the entries that `where` has a place for. On failure nothing changes.
+    // Creates the entries for which `where` returns a pass. On failure the programs are unchanged.
     void add(std::span<const Entry>, const std::function<Place(const Entry&)>& where);
-    // Quality::fixedMaterials: makes at once what the materials of the scene draw with, as a browser does.
+    // With Quality::fixedMaterials, compiles the pipelines for the materials of the scene. Matches the startup of the
+    // browser backend.
     void warm(const render::Scene&, bool packed, bool captured) const;
 
     [[nodiscard]] int shaders() const { return hosts; }
     [[nodiscard]] bool has(Look look) const { return looks[unsigned(look)] & 1; }
-    // Whether clusters can stand in for draws with this look.
+    // True if clusters can replace the draws of this look.
     [[nodiscard]] bool gathers(Look look) const { return looks[unsigned(look)] & 2; }
-    // Of a material. A step that ignores its lobes says so. `packed` is how the scene keeps the lobe maps.
+    // Program of a material. `lobes` is false for a step that ignores lobes. `packed`: the scene stores packed lobe maps.
     [[nodiscard]] const Form& find(Look, const render::Material&, bool lobes, bool packed, Version) const;
-    // That of every material without a host shader and without lobes, for draws that have a list. Null without one.
+    // Program of materials without a host shader and without lobes, with vertex streams. Null if there is none.
     [[nodiscard]] const Form* stock(Look, Version) const;
 
   private:
@@ -94,20 +94,20 @@ class ScenePrograms {
     std::array<std::uint8_t, rhi::looks.size()> looks{};
 };
 
-// What the draws of a list have in common.
+// Settings that all draws of a list share.
 struct SceneLook {
     const ScenePrograms* from{};
     rhi::Look look{};
-    ScenePrograms::Version version{}; // Its corners are those of collected clusters. Other draws have a list.
-    bool lobes = false;               // Materials keep their lobes.
-    bool prepassed = false;           // Their depth is there, so they do not write it again.
-    VkDescriptorSet scene{};          // Set 0, where it is not that of the place.
-    // ScenePrograms::stock, where a view asks for it ahead of a list. The draws of a large scene change the material
-    // thousands of times, and nearly all of those materials draw with this one.
+    ScenePrograms::Version version{}; // Its vertex source applies to collected clusters. Other draws use vertex streams.
+    bool lobes = false;               // Use the lobes of the materials.
+    bool prepassed = false;           // Depth was already written. Disables the depth write.
+    VkDescriptorSet scene{};          // Replaces set 0 of the place.
+    // ScenePrograms::stock, cached for a list. Large scenes change the material thousands of times per frame, mostly
+    // between materials that share this program.
     const ScenePrograms::Form* stock{};
     [[nodiscard]] const ScenePrograms::Form& form(const render::Material&, bool packed, bool collected) const;
 };
-// Fills in what a pass binds for a material. `maps` holds set 1 of each. `collected`: clusters stand in for the draws.
+// Fills in the bindings of a material. `maps` contains set 1 of each material. `collected`: the draws use clusters.
 void surface(rhi::Surface<SceneRecorder<>>&, const SceneLook&, const Geometry&, std::span<const VkDescriptorSet> maps, unsigned material,
              bool collected);
 } // namespace engine::gpu::vk

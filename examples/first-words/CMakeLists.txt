@@ -9,11 +9,11 @@ set(ENGINE_BUILD_TEXT ON)
 set(ENGINE_BUILD_INPUT ON)
 set(ENGINE_BUILD_SAVE ON)
 set(ENGINE_BUILD_SOUND ON)
-set(ENGINE_BASIS_TRANSCODER ON) # Her pictures travel compressed.
+set(ENGINE_BASIS_TRANSCODER ON) # The textures of the speaker are Basis compressed.
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
-# The window, the keyboard and the web page are the starter's. main.cpp, shore.hpp, the model and the voice are this scene.
+# Window, input and web page come from the starter. main.cpp, shore.hpp, the model and the voice belong to this scene.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
 set(GAME_TITLE "First Words")
 set(GAME_DOWNLOAD "")
@@ -47,7 +47,7 @@ file(GLOB compiler CONFIGURE_DEPENDS "${RAYSYNAPSE_ROOT}/engine/assets/*.mjs" "$
 add_custom_command(OUTPUT "${content}/speaker.rig"
     COMMAND "${WORDS_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/speaker.glb" "${content}/speaker" --textures compressed --no-virtual-geometry
     DEPENDS speaker.glb ${compiler} COMMENT "Importing her" VERBATIM)
-# The sky of Salt Flats, at half its size.
+# The sky of Salt Flats at half the resolution.
 set(flats "${RAYSYNAPSE_ROOT}/examples/worlds/flats")
 add_custom_command(OUTPUT "${content}/evening.hdr"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${content}"

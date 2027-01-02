@@ -76,16 +76,17 @@ sounds.headphones(sound::Headphones::on); // Or off, or automatic.
 - **7.1.** Windows only. A browser gets up to 5.1.
 - **Height.** Heard with headphones. Speakers have no height.
 - **Walls.** They muffle a sound when you [answer what stands between](sound-rooms.md#muffle-what-is-behind-walls).
+- **Pitch.** `doppler` and `Play::pitch` together reach 16 times the recorded speed.
 - **One listener.** A split screen shares it.
 
 Surround speakers were tested as numbers in a buffer and not yet in a room.
 
 ## When it fails
 
-- **Sounds have a place, but nobody listens.** Call `listen` every frame, before `update`.
+- **`Sounds have a position, but no listener is set`.** Call `listen` every frame, before `update`.
 - **Everything is too quiet in a game seen from behind.** Pass the character as the body.
 - **A sound cannot be heard.** It may be further away than `reach`.
-- **`play() got a place that is not a number`.** The position was not finite. The sound was skipped.
+- **`Play::at or Play::facing is not finite`.** The sound was skipped. Look for a division by zero in the position.
 - **The pitch jumps when something is teleported.** Moves faster than sound are ignored. For a shorter jump change `shot` or start the sound again.
 - **Left and right are swapped.** Check that `forward` points into the picture and `up` points up.
 

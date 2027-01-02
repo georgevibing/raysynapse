@@ -181,7 +181,7 @@ struct Recorded {
         using Own::Own;
     };
     struct Request {
-        Buffer buffer; // Empty after a no.
+        Buffer buffer; // Empty after a refusal.
         std::shared_ptr<World> world;
         long asked = 0;
         [[nodiscard]] rhi::Fit state() const {
@@ -918,7 +918,7 @@ struct Recorded {
         for (unsigned level = 0; level < desc.levels; ++level)
             bytes += rhi::rows(desc.format, desc.size, level).all();
         world->require(bytes && !texels.empty() && texels.size() <= desc.depth &&
-                           std::ranges::all_of(texels, [&](auto layer) { return layer.size() == bytes; }), "A picture needs all its texels");
+                           std::ranges::all_of(texels, [&](auto layer) { return layer.size() == bytes; }), "An image has fewer bytes than its size and format require");
         Image made(make(bytes * desc.depth), desc.size, world);
         auto& item = world->items.at(made.id);
         item.parts.resize(desc.levels), item.write(true), item.keep();

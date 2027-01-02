@@ -6,15 +6,16 @@
 <style>body{margin:0}canvas{display:block}</style>
 <canvas id="view" width="384" height="256" aria-label="The picture of the running profile"></canvas>
 <script type="module">
-// ?profile=<name> draws one profile of engine/device/vulkan and keeps its pictures. ?option=<argument> passes one more argument.
+// ?profile=<name> draws one profile of engine/device/vulkan and keeps its images. ?option=<argument> passes
+// one more argument.
 const query = new URLSearchParams(location.search), profile = query.get('profile') ?? '';
 const canvas = document.querySelector('#view'), copy = document.createElement('canvas');
 const flat = copy.getContext('2d', {willReadFrequently: true});
 const lines = window.lines = [], errors = window.errors = [];
 let device, shown = null, kept = null;
 
-// The browser takes a picture away between tasks, so copy it before the profile waits. The copy comes from the
-// texture that the renderer drew, with its alpha, as a native capture does.
+// The browser discards the canvas image between tasks, so it is copied before the profile waits. The copy is
+// taken from the rendered texture, including alpha, as in a native capture.
 const next = GPUCanvasContext.prototype.getCurrentTexture;
 GPUCanvasContext.prototype.getCurrentTexture = function () { return shown = next.call(this); };
 const configure = GPUCanvasContext.prototype.configure, unconfigure = GPUCanvasContext.prototype.unconfigure;
@@ -24,7 +25,7 @@ GPUCanvasContext.prototype.configure = function (settings) {
   return configure.call(this, {...settings, usage: (settings.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC});
 };
 GPUCanvasContext.prototype.unconfigure = function () { forget(); return unconfigure.call(this); };
-const label = 'page picture'; // Tells these commands from those of the renderer.
+const label = 'page picture'; // Distinguishes these commands from those of the renderer.
 const keep = () => {
   if (!shown) return;
   kept?.buffer.destroy();
@@ -38,7 +39,7 @@ const keep = () => {
   kept = {buffer, width, height, format, row};
   shown = null;
 };
-// Eight bits per channel, and in `raw` what an HDR canvas holds.
+// Eight bits per channel. `raw` holds the unclamped values of an HDR canvas.
 const read = async () => {
   if (kept.pixels) return kept;
   const {buffer, width, height, format, row} = kept, wide = format === 'rgba16float';
@@ -47,7 +48,7 @@ const read = async () => {
   if (wide) kept.raw = new Float32Array(4 * width * height);
   for (let y = 0; y < height; ++y) {
     const line = new (wide ? Float16Array : Uint8Array)(data, y * row, 4 * width);
-    if (wide) { // The canvas holds sRGB codes, where 1 is paper white. An eight-bit picture ends there.
+    if (wide) { // The canvas holds sRGB codes, where 1 is paper white. The eight-bit image is clamped there.
       kept.raw.set(line, 4 * width * y);
       for (let i = 0; i < line.length; ++i) pixels[4 * width * y + i] = Math.round(255 * Math.min(Math.max(line[i], 0), 1));
       continue;
@@ -56,7 +57,7 @@ const read = async () => {
     if (format === 'bgra8unorm') for (let i = 4 * width * y; i < 4 * width * (y + 1); i += 4) [pixels[i], pixels[i + 2]] = [pixels[i + 2], pixels[i]];
   }
   buffer.unmap();
-  if (!wide) { // The player sees the canvas, which must show the same colours.
+  if (!wide) { // The displayed canvas must have the same colours.
     const seen = flat.getImageData(0, 0, width, height).data;
     const wrong = pixels.findIndex((value, i) => i % 4 < 3 && value !== seen[i]);
     if (wrong >= 0) errors.push(`The canvas shows ${seen[wrong]} for ${pixels[wrong]} at value ${wrong} of ${width}x${height}`);
@@ -82,7 +83,7 @@ async function png({width, height, pixels}) {
   head.set([8, 6], 8);
   return new Blob([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), chunk('IHDR', head), chunk('IDAT', packed), chunk('IEND', new Uint8Array())]).bytes();
 }
-// Linear scRGB as a native HDR surface holds it, where 1 is 80 cd/m². The bottom row comes first.
+// Linear scRGB as in a native HDR surface, where 1 is 80 cd/m². The bottom row comes first.
 const pfm = ({width, height, raw}, paperWhite) => {
   const head = new TextEncoder().encode(`PF\n${width} ${height}\n-1\n`), out = new Uint8Array(head.length + 12 * width * height);
   const view = new DataView(out.buffer), linear = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
@@ -106,7 +107,7 @@ canvas.settle = async () => {
   await device.queue.onSubmittedWorkDone();
   await new Promise(done => setTimeout(done));
 };
-// Only time passes. The work of the graphics card may still run, as behind a native sleep.
+// Waits for time only. GPU work may still be running, as after a native sleep.
 canvas.rest = async milliseconds => {
   keep();
   await new Promise(done => setTimeout(done, milliseconds));
@@ -116,14 +117,15 @@ window.ready = (async () => {
   if (!/^[a-z0-9-]+$/.test(profile)) throw Error('Name a profile in the address, for example ?profile=compare');
   const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
   if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
-  // What the page of a new game asks for, and culling on the graphics card.
+  // The features a new game's page requests, and the one for GPU culling.
   const requiredFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'timestamp-query', 'texture-formats-tier1',
     'indirect-first-instance']
     .filter(feature => adapter.features.has(feature));
   const requiredLimits = Object.fromEntries(['maxBufferSize', 'maxStorageBufferBindingSize'].map(name => [name, Math.min(adapter.limits[name], 2 ** 30)]));
   device = await adapter.requestDevice({requiredFeatures, requiredLimits});
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
-  device.lost.then(lost => (lost.reason === 'destroyed' ? lines : errors).push('Device lost. ' + lost.message)); // A profile may end its device.
+  device.lost.then(lost => (lost.reason === 'destroyed' ? lines : errors).push('Device lost. ' + lost.message)); // A profile may destroy its
+                                                                                                                 // device.
   const response = await fetch(`${profile}/shaders.json`);
   if (!response.ok) throw Error(`No programs for the profile ${profile}`);
   const shaders = await response.json();
@@ -133,8 +135,8 @@ window.ready = (async () => {
     print: line => lines.push(line), printErr: line => lines.push(line)});
   program.FS.mkdir('/shaders');
   for (const [name, text] of Object.entries(shaders)) program.FS.writeFile('/shaders/' + name, text);
-  const {vendor, architecture, description} = adapter.info;
-  return {program, adapter: {vendor, architecture, description}};
+  const {vendor, architecture, description, isFallbackAdapter} = adapter.info;
+  return {program, adapter: {vendor, architecture, description, isFallbackAdapter}};
 })();
 // Resolves with the exit code, everything the program printed and its files.
 window.run = async () => {

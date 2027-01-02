@@ -21,11 +21,11 @@
 #else
 [[vk::binding(12,0)]] Texture2D<float> sceneDepth : register(t7);
 #endif
-// Nothing was drawn where the depth is that of an empty pixel, however near the far plane of the camera is. That is 1, or 0
-// where the depth is reversed: there the values come close to 0 with the distance, and in a parallel view they fall.
+// Texels at the clear depth are empty, regardless of the far plane of the camera: 1, or 0 for reversed depth, where the
+// values approach 0 with the distance.
 float metres(float z) { if(z==(lamp.depth.x>.5*lamp.depth.z ? 1. : 0.)) return 1e9; float d=(lamp.depth.y-z*lamp.depth.w)/(z*lamp.depth.z-lamp.depth.x); return d>0. && d<1e6 ? d : 1e9; }
-// Kilometres to the farthest surface of a texel, and to the one that the ray of this frame meets. Twelve bits each for
-// their powers of two, a two hundredth from step to step.
+// Kilometres to the farthest surface of a texel, and to the one that the ray of this frame meets. Logarithmic, twelve
+// bits each, in steps of 0.5 %.
 float coverPack(float2 far) { uint2 v=uint2(clamp((log2(max(far,1e-3))+10.)*136.5+float2(.99,.5),0.,4095.)); return float(v.x|v.y<<12u); }
 [[vk::binding(30,0)]] [format("r32f")] WTexture2D<float> coverOut : register(u0);
 [numthreads(8,8,1)]
@@ -55,8 +55,8 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(14,0)]] StructuredBuffer<float4> skylight : register(t9);
 #endif
 #if defined(WHOLE) || defined(SHAFTS)
-// The tables of the air show land in the light of a clear sky. This is what clouds make of it where a ray ends there: light
-// to add, exposed, and the share of the light in the table that stays.
+// The tables of the air hold land in the light of a clear sky. This corrects them for clouds where a ray ends on land:
+// light to add, exposed, and the share of the light in the table that stays.
 float4 landUnder() {
     float3 beam=landBeam(), clear=beam+landSky(), now=beam*skylight[17].w+landSky()*skylight[16].w+SKY_PI*skylight[16].rgb, share=now/max(1e-20,clear);
     float even=min(1.,min(share.x,min(share.y,share.z)));
@@ -87,7 +87,7 @@ float2 cloudSpan(float h,float mu,float2 l) {
     }
     return float2(from,to);
 }
-// The same for all clouds.
+// The same over the levels of all clouds.
 float2 cloudSpan(float h,float mu) { return cloudSpan(h,mu,cloudLevels()); }
 float3 skylightAt(uint first,float k) {
     float x=clamp(k*8.-.5,0.,7.); uint a=uint(x), b=min(a+1u,7u);
@@ -95,20 +95,20 @@ float3 skylightAt(uint first,float k) {
 }
 // The place t kilometres along a ray, and how long a step is there.
 float3 cloudOn(float h,float2 eye,float3 d,float t) { return float3(eye.x+d.x*t,skyHeight(h,d.y,t),eye.y+d.z*t); }
-// It is made for a view 60 degrees high. A longer lens shows smaller things.
+// For a vertical field of view of 60 degrees. Shorter for a narrower one.
 float cloudStride(float t) { return (.003+.0037*clamp(length(sky.up.xyz)/.577,.25,1.)*t)*lamp.march.y; }
 struct CloudRay {
     float3 light; // Exposed, in the colours of the scene, with the air that lies before the cloud.
     float left;   // Share of what is behind.
     float place, first; // Kilometres to the middle of what is seen, and to the first of it, 1e4 without a cloud.
-    float flash;  // Light of a lightning that gives one thousand lux at one kilometre.
+    float flash;  // Response to a flash that gives 1000 lux at one kilometre.
 };
-// Light of the air from the eye to `end` kilometres under and between the clouds. `less`: 1 for what they change in it.
-// The sum follows shade and sky light in proportion, so a part needs one step of the air and many looks at the shade.
-// Under a low sun shadows lie in the air like level sheets, and each look would draw the edge of one as a line across the
-// picture. The disc of the sun blurs such an edge by .0046 of its way, so the looks spread over that height, more of them
-// then. Each ray moves its looks by less than the gap between them: enough to hide the lines, too little for grain.
-static float airTurn=.5; // From 0 to 1, for each ray of the picture another.
+// Light of the air from the eye to `end` kilometres under and between the clouds. `less`: 1 for only the change by the
+// clouds. The sum is linear in shade and sky light, so a section needs one step of the air and several samples of the
+// shade. Under a low sun the layers of shadow are nearly level, and each sample would draw an edge as a line. The disc
+// of the sun blurs such an edge by .0046 of its distance, so the samples spread over that height, and there are more of
+// them. The jitter of a ray is smaller than the gap between samples, which hides the lines without visible grain.
+static float airTurn=.5; // Jitter of the ray, 0 to 1.
 float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 open) {
     AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
     float2 l=cloudLevels(); float3 air=0; skyReach=less>0. ? 1. : sky.airTint.w;
@@ -129,15 +129,15 @@ float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 op
     air*=skyBand(h,d); // As in the sky behind, and the taste for what lies in front.
     return less>0. ? air : air*skyVeil(open.g);
 }
-// The sky is drawn without the shade of clouds. This is what they change in it along a ray, exposed: less than zero in
-// a shaft of shade. Gaps between clouds get it, and nothing in front of land, whose air knows the shade already.
+// The sky is drawn without the shade of clouds. This is the change by the clouds along a ray, exposed: negative in a
+// shaft of shade. It applies to gaps between clouds, not in front of land, whose air already includes the shade.
 float3 cloudShafts(float h,float2 eye,float3 d,float end) {
     if(end<=0. || skyGround(h,d.y)>0.) return 0;
     end=max(end,min(24./max(.16,d.y),150.)); // Clouds light the air high above them too.
     float3 open=1., c=airUnder(h,eye,d,end,1.,open);
     return sky.clock.w*float3(dot(sky.colour[0].rgb,c),dot(sky.colour[1].rgb,c),dot(sky.colour[2].rgb,c));
 }
-// The storms whose squares are within `aside` kilometres of a ray, a bit each.
+// Bit mask of the storms whose squares are within `aside` kilometres of a ray.
 uint stormsNear(float2 eye,float3 d,float end,float aside) {
     uint near=0u;
     [loop] for(int i=0;i<4;++i) {
@@ -160,8 +160,8 @@ uint anvilsNear(float2 eye,float3 d,float2 way,float aside) {
     return near;
 }
 #ifdef MARCH
-// The rays of a group lie in one narrow beam. Before they start, each thread asks the maps about one section of it, so no
-// ray looks where the whole beam is surely empty, and a beam without any cloud is done at once.
+// The rays of a group form one narrow beam. Each thread first tests one section of it against the maps, so rays skip
+// sections that are empty for the whole beam, and a beam without any cloud ends at once.
 static const int BEAM_PARTS=64;
 groupshared float4 beamWays[4]; groupshared float2 beamIces[4]; // Spans of the rays at its corners.
 groupshared Atomic<uint> beamClear[2]; // A bit for each section without cloud.
@@ -174,7 +174,7 @@ void beamLook(uint part,float h,float2 eye,float3 d,float wide) {
     if(all.y<=all.x) return;
     beamSpan=all;
     float a=beamStart(part), b=beamStart(part+1.), s=.5*(a+b);
-    // Rays between the corners can enter a layer a little sooner.
+    // Rays between the corners can enter a layer slightly earlier.
     CloudWay way; way.low=low.y>low.x ? low*float2(.98,1.02) : low; way.ice=ice.y>ice.x ? ice*float2(.98,1.02) : ice;
     cloudStorms=cloud.reach.w>0. ? stormsNear(eye,d,all.y,1.+wide*all.y) : 0u;
     cloudIces=anvilsNear(eye,d,way.ice,1.+wide*all.y); if(cloudIces==0u) way.ice=float2(0,-1);
@@ -204,7 +204,7 @@ float beamNext(float t) {
 CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps,RainRay falls) {
     float range=lamp.march.z, c=dot(d,lamp.toLight.xyz);
     CloudLook look=cloudLook(c); float peak=cloudPeak(c);
-    // SkyLook::silver. Only what goes on forward gets it, and of that only what has turned once or twice: the rims.
+    // SkyLook::silver. Applies to light that is scattered forward after one or two scattering events, at the rims.
     [branch] if(sky.cloudShade.w!=1.) { float rim=lerp(1.,sky.cloudShade.w,pow(look.along,16.)); look.once*=rim; look.twice*=rim; peak*=sky.cloudShade.w; }
     float2 l=cloudLevels();
     float left=1., t=span.x, first=1e4, weights=0., places=0., flash=0.;
@@ -216,8 +216,8 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         cloudIces=anvilsNear(eye,d,way.ice,1.); if(cloudIces==0u) way.ice=float2(0,-1);
         cloudStorms=stormsNear(eye,d,span.y,1.); // A look toward the light may leave the ray by a kilometre.
     }
-    // Rays of a group wait for each other. So there is one loop and one look at the clouds in it, and every ray does
-    // with it what it needs next: a step toward a cloud, its front, a step inside, or a look toward the light.
+    // The threads of a group run in lockstep, so one loop with one sample of the clouds serves all states of a ray: a
+    // step toward a cloud, its front, a step inside, or a step toward the light.
     const int OUTSIDE=0, FRONT=1, INSIDE=2, SUN=3;
     int state=OUTSIDE, k=0;
     float2 before=0, inner=0; // The last place outside and how far the surface was from it, and the first inside.
@@ -228,7 +228,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
 #ifdef MARCH
         if(state==OUTSIDE) { float next=beamNext(t); if(next>t) { t=next; before=float2(t,.0005); } }
 #endif
-        // Late steps grow, as those of a wide lens do, so that nobody runs out of looks before the end of the way.
+        // Late steps grow, so that the number of samples covers the whole range.
         float ds=cloudStride(t), late=max(used-.6*steps,.3*(i-300)), width=max(foot*t,.012);
         float least=.7*(ds+(.003+.0037*t)*lamp.march.y*(exp2(max(0.,late)/(.1*steps))-1.));
         float3 p;
@@ -248,14 +248,15 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         if(state==OUTSIDE && about.reach>max(.5*ds,.05)) { before=float2(t,about.reach); t+=max(about.reach,least); continue; }
         if(state==SUN && k==live) {
             state=INSIDE;
-            // Light wanders some 200 metres inside a cloud, so what is smaller shades softly and only a whole cloud has a
-            // dark side. A ball turns the same at all three distances.
+            // Light diffuses over some 200 metres inside a cloud, so smaller shapes have soft shading and only a whole
+            // cloud has a dark side. A sphere has the same response at all three distances.
             float slope=.45*fine+.35*middle+.2*clamp((gap-rawAt)/max(.3,2.*at),-1.,1.);
-            // The wide texels of far clouds would mix the dark inside into a surface that light grazes. What is seen
-            // faces the eye, so a place beside the light's way and nearer to the eye is out of the body.
+            // The wide texels of far clouds would mix the dark interior into a surface at grazing light. A visible
+            // surface faces the eye, so the lookup moves out of the body: beside the direction of the light and toward
+            // the eye.
             float3 aside=1.6*max(0.,cloudDepthsWidth(q)-.375)*(c*sun-d);
-            // Its mean over a texel would also put the dark inside on a lit front, so the last section reaches half a texel
-            // farther before the volume takes over.
+            // The mean over a texel would also darken a lit front, so the last section reaches half a texel farther
+            // before the volume takes over.
             float reach=.5*cloudDepthsWidth(q);
             float4 beyond=cloudDepths(depths,q+sun*(at+reach)+aside), around=cloudDepths(depths,q);
             float own=deep+last*reach+beyond.x, all=max(own,around.y), rest=max(0.,around.y-around.x);
@@ -263,19 +264,19 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float tilt=clamp(((sky.ground.w+h)*sun.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
             float glow=cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
-            // The look of a game, see render::SkyLook. A real sky takes none of these ways, so no bit of it changes.
+            // Controls of render::SkyLook. Neutral values skip these branches and leave the result unchanged.
             [branch] if(any(sky.cloudColor.rgb!=1.)) beam*=sky.cloudColor.rgb;
             [branch] if(sky.cloudColor.w!=1.) glow*=pow(clamp(glow/cloudGlow(look,.5,all,1.,abs(tilt),beyond.w),1e-4,1.),sky.cloudColor.w-1.);
             source=CLOUD_AUREOLE*beam*glow;
             behind=beam*beyond.w;
-            // Droplets take nothing away, so even light stays even, in a crease as on a billow.
-            // What comes out below a closed layer comes from deep inside, so it is more than twice as bright overhead as
-            // near the horizon. Fitted to light traced through closed layers.
+            // Droplets do not absorb, so uniform light stays uniform. Light below a closed layer comes from deep inside
+            // and is more than twice as bright overhead as near the horizon. Fitted to light traced through closed
+            // layers.
             float4 sent=skylight[26]; float falls=lerp(max(.2,.55+.75*d.y),1.,around.z);
             source=max(source,sent.rgb*(around.z*falls));
             float3 even=lerp(skylightAt(8,up),skylightAt(0,up)*lerp(lerp(sent.w*falls,1.,around.z),1.,cloud.rain.w),around.z);
-            // Under a low sun the horizon is far brighter on its side. That light comes in by what lies in its way on both
-            // sides, and goes on forward.
+            // Under a low sun the horizon is far brighter on its side. That light is attenuated by what lies on both
+            // sides and scatters forward.
             even+=around.z*skylightAt(18,up)*((rest-own)/(own+rest+11.8)+.5*c);
             [branch] if(any(sky.cloudShade.rgb!=1.)) even*=sky.cloudShade.rgb;
             source+=even;
@@ -292,11 +293,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
                 inner=float2(t,min(here.gap,-.0005)); k=0;
                 state=before.y>0. ? FRONT : INSIDE;
             } else {
-                if(.8*here.gap<ds) ++used; // Only looks that hold a ray up count.
+                if(.8*here.gap<ds) ++used; // Counts only samples that limit the step.
                 before=float2(t,here.gap); t+=max(least,.8*here.gap);
             }
         } else if(state==FRONT) {
-            // Close in on the front with all its detail. A straight line between the two places would paint rings.
+            // Refines the front with full detail. Linear interpolation between the two places would cause bands.
             if(here.loss>.02) inner=float2(s,min(here.gap,-.0005)); else before=float2(s,max(here.gap,.0005));
             if(++k==3) { t=inner.x; state=INSIDE; }
         } else if(state==INSIDE) {
@@ -307,9 +308,9 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(weights<=0.) first=s;
             w=left*opaque; weights+=w; places+=w*s;
             left*=1.-opaque;
-            // What adds little takes the light of the step before it.
+            // Small contributions reuse the light of the previous step.
             if(s-first<.5) front+=w*float3(s,1,here.fold);
-            else { // Behind a gap begins another cloud. The mean of both would lie in the air between them.
+            else { // A gap starts another cloud. The mean of both would lie in the air between them.
                 if(s*rest.y-rest.x>.5*rest.y) rest.xz=rest.y*float2(s,here.fold);
                 rest+=w*float3(s,1,here.fold);
             }
@@ -317,27 +318,27 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(since<.08 && weights>w) { light+=w*source; continue; }
             since=0.; q=p;
             gapAt=here.gap; rawAt=gap; deep=0.; at=0.; k=0;
-            // The first is short enough for a billow, and all together reach past a texel of the light volume.
+            // The first section resolves a billow, and all together reach past a texel of the light volume.
             longer=max(max(.012,.35*foot*s),.08*cloudDepthsWidth(q));
             state=SUN;
         } else { // Sections toward the light, each longer than the last.
             last=here.loss*CLOUD_TURNED; deep+=last*longer; at+=longer;
-            // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
+            // The change of the distance to the surface toward the light gives the orientation of the surface.
             middle=clamp((here.gap-gapAt)/(at-.5*longer),-1.,1.);
             if(k<2) fine=middle;
             longer*=grows; ++k;
         }
     }
-    // The answer to a flash, for what is seen first and for what lies behind it. Once each, after all rays are done.
+    // The response to a flash, for the front and for what lies behind it. Once each, after all rays are done.
     [branch] if(flashes() && weights>0.) {
         flash=front.y*cloudFlash(cloudOn(h,eye,d,front.x/front.y),front.z/front.y);
         if(rest.y>.02) flash+=rest.y*cloudFlash(cloudOn(h,eye,d,rest.x/rest.y),rest.z/rest.y);
     }
     CloudRay o;
-    // A ray that ran out of light early lets nothing through.
+    // A ray that ended early counts as opaque.
     o.left=left<.01 ? 0. : (left-.01)/.99;
     light+=behind*peak*o.left*(1.-o.left);
-    // Rain hangs before the clouds for all who stand below them, and behind them for all who fly above.
+    // Rain is in front of the clouds for an eye below them, and behind them for an eye above.
     [branch] if(falls.left<1.) {
         float hidden=1.-falls.left, seen=falls.behind ? o.left : 1.;
         if(!falls.behind) { light*=falls.left; flash*=falls.left; weights*=falls.left; places*=falls.left; }
@@ -358,9 +359,9 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
 #endif
 
 #if defined(MARCH) || defined(WHOLE)
-// Along the horizon a ray comes to the clouds so far away that none are drawn. They do not end there, or the bright air
-// behind them would lie on the land as a line of light. Seen this flat they close at once: one even grey, as far as there
-// are any. `reach`: kilometres to where the ray comes to them. Only from below.
+// Near the horizon a ray reaches the clouds beyond the distance at which they are drawn. They continue there as a
+// uniform grey layer, which covers the bright air behind them. `reach`: kilometres to where the ray comes to them. Only
+// from below.
 void cloudsBeyond(inout CloudRay o,float h,float2 eye,float3 d,float reach) {
     float range=lamp.march.z, share=smoothstep(.8*range,range,reach), gaps=skylight[17].w;
     gaps*=gaps; share*=o.left*(1.-gaps*gaps);
@@ -372,11 +373,11 @@ void cloudsBeyond(inout CloudRay o,float h,float2 eye,float3 d,float reach) {
 }
 #endif
 
-// Which frame a ray is of, in the last lane of tracePlaces. 0 stands for land in front of all clouds. A frame may leave out
-// rays: what the last ray there found stays, and only a ray of this frame counts as new.
+// Number of the frame of a ray, in the last component of tracePlaces. 0 stands for land in front of all clouds. A frame
+// may skip rays: the last result stays, and only a ray of this frame counts as new.
 float cloudStamp() { return 1.+float(uint(sky.clock.z)&63u); }
 static const float RAY_NEAR=100.; // More than that for a ray that ended at a surface nearer than RAY_LAND.
-// Exposure now over that of the frame with this stamp. Automatic exposure moves on while rays wait for their turn.
+// Exposure now over that of the frame with this stamp. Automatic exposure can change while rays are skipped.
 float exposedSince(float stamp) { return lamp.exposed[min(3u,(uint(sky.clock.z)-uint(max(1.,stamp>=RAY_NEAR ? stamp-RAY_NEAR : stamp)-1.))&63u)]; }
 
 #ifdef MARCH
@@ -385,13 +386,13 @@ float exposedSince(float stamp) { return lamp.exposed[min(3u,(uint(sky.clock.z)-
 float2 coverRead(int2 at) { uint v=uint(cover.Load(int3(at,0))); float2 far=exp2(float2(v&4095u,v>>12u)/136.5-10.); return select(far>5e5,float2(1e6),far); } // See coverPack.
 [[vk::binding(20,0)]] Texture2D<uint2> lastRays : register(t14); // What the last frame kept, and where its clouds were.
 [[vk::binding(21,0)]] Texture2D<float4> lastPlaces : register(t15);
-// Groups of rays take turns where the picture that lasts knows the clouds already. A group with any place that is new in
-// the picture, or was behind something, takes no break, unless lamp.block.z is below 0: that picture is not seen yet. What a
-// ray that waits would write stays as it was.
-groupshared Atomic<uint> wanted; // Is there such a place?
+// Groups of rays alternate where the history already holds the clouds. A group with any place that is new or was
+// occluded is never skipped, unless lamp.block.z is below 0: that history is not displayed yet. A skipped ray keeps its
+// stored values.
+groupshared Atomic<uint> wanted; // Set when there is such a place.
 bool turnNow(uint2 group) {
     uint turns=max(1u,uint(abs(lamp.block.z))), frame=uint(sky.clock.z);
-    // Each place under a ray gets its own ray in turn, so the turns move on by one when all of them had theirs.
+    // The places under a ray are traced in turn. The order advances by one after each full cycle.
     uint2 under=max(1u,uint2(lamp.rebuilt.xy/lamp.trace.xy+.5));
     uint k=((group.x+group.y)&1u)+2u*(group.x&1u);
     return (frame+k+frame/(under.x*under.y))%turns==0u;
@@ -404,14 +405,14 @@ float2 rayBefore(uint2 id,float3 d) {
     float2 was=float2(dot(v,sky.previousRight.xyz)/dot(sky.previousRight.xyz,sky.previousRight.xyz),dot(v,sky.previousUp.xyz)/dot(sky.previousUp.xyz,sky.previousUp.xyz))/max(z,1e-6)*float2(.5,-.5)+.5;
     return z<=0. || any(was<=0.) || any(was>=1.) ? -1. : was;
 }
-// Does the place that this ray goes through have a ray from before, of land for a ray that ends there?
+// Whether the place that this ray goes through has an earlier ray, of land for a ray that ends there.
 bool rayKept(uint2 id,float3 d,bool land) {
     float2 was=rayBefore(id,d);
     if(was.x<0.) return false;
     CloudKept k=cloudUnpack(lastRays.Load(int3(int2(was*lamp.rebuilt.xy),0))); return k.age>=.9 && (k.land>0.)==land;
 }
-// Kilometres along this ray that were clear in the last frame, also for the rays around it. Every fourth turn of a group
-// looks at all of the way, for clouds that are new in it. 0 where anything is not known.
+// Kilometres along this ray that were clear in the last frame, also for the rays around it. Every fourth turn of a
+// group marches the full range to find new clouds. 0 if unknown.
 float rayClear(uint2 id,float3 d,uint2 group) {
     uint turns=max(1u,uint(abs(lamp.block.z)));
     if(((uint(sky.clock.z)/turns+group.x+2u*group.y)&3u)==0u) return 0.;
@@ -429,7 +430,7 @@ float rayClear(uint2 id,float3 d,uint2 group) {
 }
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
 [[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> tracePlacesOut : register(u1);
-// Sixteen rays that lie beside each other look for the rain together, each in three of the steps. Two bits for each.
+// Sixteen adjacent rays share the search for the rain, each with three of the steps. Two bits for each.
 groupshared uint falling[64];
 RainPart rainClear(float h,uint2 corner,out float3 d,out float2 beside) {
     float2 step=sky.screen.xy/lamp.trace.xy, span=float2(1e4,-1);
@@ -453,12 +454,12 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     float2 pixel=(float2(id.xy)+lamp.trace.zw)*step;
     float3 ray=skyRay(pixel); float stretch=length(ray); float3 d=ray/stretch;
     float2 span=cloudSpan(h,d.y); float reach=span.y>span.x ? span.x : 0.; span.y=min(span.y,lamp.march.z);
-    // Surfaces in front of every cloud hide them. Nothing else shortens a ray, or the outline of a hill would stay
-    // behind in the picture that lasts.
+    // Surfaces in front of every cloud hide them. Nothing else shortens a ray, because the history would keep the
+    // outline of a hill.
     float far=0.;
     [loop] for(int i=0;i<9;++i) far=max(far,coverRead(clamp(int2(id.xy)+int2(i%3,i/3)-1,0,int2(lamp.trace.xy)-1)).x);
-    // Rain hangs before land and clouds behind it, and one ray cannot tell which is which later. So it ends at the land.
-    // Close to the eye, where rain begins, it ends too, or it would know one mean place for that rain and for clouds behind.
+    // Rain may hang before land with clouds behind it, and one ray cannot separate them later, so it ends at the land.
+    // Near the eye, where rain begins, it ends too, which keeps that rain and the clouds behind it apart.
     float land=1e6; bool near=false;
     [branch] if(rainFalls()) {
         land=coverRead(int2(id.xy)).y*stretch; near=far*stretch<RAY_LAND;
@@ -518,20 +519,20 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
 
 #ifdef SHAFTS
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> shaftsOut : register(u0);
-// One value for two traced rays along each axis. Everything in it is wide.
+// One value for two traced rays along each axis. All of its content is smooth.
 [numthreads(8,8,1)]
 void csCloudShafts(uint3 id:SV_DispatchThreadID) {
     float2 size=ceil(.5*lamp.trace.xy);
     if(any(float2(id.xy)>=size)) return;
     float3 d=normalize(skyRay((id.xy+.5)/size*sky.screen.xy)); float h=max(.0005,sky.eye.w);
-    if(skyGround(h,d.y)>0.) { float4 land=landUnder(); shaftsOut.Store(id.xy,float4(land.rgb,land.a-1.)); return; }
-    shaftsOut.Store(id.xy,float4(cloudShafts(h,float2(sky.eye.x,sky.eye.z)*.001,d,min(cloudSpan(h,d.y).y,lamp.march.z)),0));
+    if(skyGround(h,d.y)>0.) { float4 land=landUnder(); shaftsOut.Store(id.xy,float4(min(land.rgb,60000.),land.a-1.)); return; }
+    shaftsOut.Store(id.xy,float4(clamp(cloudShafts(h,float2(sky.eye.x,sky.eye.z)*.001,d,min(cloudSpan(h,d.y).y,lamp.march.z)),-60000.,60000.),0));
 }
 #endif
 
 #ifdef WHOLE
 [[vk::binding(19,0)]] Texture2D<float4> behind : register(t13); // High clouds in the rows in work: light, and what they hide.
-[[vk::binding(23,0)]] Texture2D<float4> before : register(t16); // The same rows in the weather that goes, while another one comes.
+[[vk::binding(23,0)]] Texture2D<float4> before : register(t16); // The same rows of the outgoing weather during a change.
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> wholeOut : register(u0);
 // lamp.trace.xy: size of the map, see skyUnfold. z: share of `before`. lamp.part.x: first row in work.
 void wholeStore(uint2 at,float4 v) {
@@ -539,14 +540,14 @@ void wholeStore(uint2 at,float4 v) {
         float4 last=before.Load(int3(at,0)); float open=skyBehind();
         v=lerp(last,v,evenShare(last.g+last.a*open,v.g+v.a*open,1.-lamp.trace.z));
     }
-    wholeOut.Store(at,v);
+    wholeOut.Store(at,float4(min(v.rgb,60000.),v.a));
 }
 [numthreads(8,8,1)]
 void csCloudWhole(uint3 id:SV_DispatchThreadID) {
     uint2 at=uint2(id.x,id.y+uint(lamp.part.x));
     if(any(float2(at)>=lamp.trace.xy)) return;
-    // A third of a texel of the smaller map. At the width of a whole one the shapes lose their thin parts, and mirrors a seventh
-    // of the light of broken clouds.
+    // A third of a texel of the smaller map. The width of a whole one removes thin parts and a seventh of the light of
+    // broken clouds in mirrors.
     float3 d=skyUnfold((at+.5)/lamp.trace.xy); float h=max(.0005,sky.eye.w), foot=.0046;
     float2 span=cloudSpan(h,d.y), eye=float2(sky.eye.x,sky.eye.z)*.001; float reach=span.y>span.x ? span.x : 0.; span.y=min(span.y,lamp.march.z);
     float4 high=behind.Load(int3(id.xy,0));
@@ -589,11 +590,11 @@ void csCloudAround(uint3 id:SV_DispatchThreadID) {
         if(q.w<=0.) continue;
         c.rgb*=exposedSince(q.w);
         mean+=c; second+=c*c; known+=1.;
-        // No history sharpens or calms the light of a flash. Rays count less to the sides, so that what a view reads
-        // between these values has no steps where a dark scrap ends.
+        // The light of a flash has no history. The weights fall toward the sides, which avoids steps at the edge of a
+        // dark cloud.
         float side=float((k%3==1 ? 2 : 1)*(k/3==1 ? 2 : 1)); flash+=side*q.z; smoothed+=side;
-        // Beside the outline of something near, one ray sees kilometres of glowing rain and the next one metres. Both have
-        // about as much light in each kilometre, so that mean is right for either. Even rain has its middle halfway.
+        // Beside the outline of a near object, one ray may see kilometres of bright rain and the next one metres. Both
+        // have about as much light in each kilometre, so that ratio is averaged. Even rain has its middle halfway.
         dense+=side*q.z*(1.-.5*c.a)/max(.002,q.x-abs(q.y));
         float o=1.-c.a; place+=o*q.x; opaque+=o; first=min(first,abs(q.y)); open=min(open,q.x);
     }
@@ -619,11 +620,11 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     int2 middle=int2(floor(at+.5)), end=int2(lamp.trace.xy)-1; int3 nearest=int3(clamp(middle,0,end),0);
     float4 place=cloudPlaces.Load(nearest);
     if(place.w<=0.) { raysOut.Store(id.xy,uint2(0,2047u)); return; } // Behind land. Nothing here is ever shown.
-    // Did a ray of this frame go through this very place?
+    // Whether a ray of this frame goes through this place.
     float2 beside=(float2(middle)-at)*lamp.rebuilt.xy/lamp.trace.xy;
     float4 there=tracePlaces.Load(nearest);
-    // What stands near leaves its place soon, and a ray that ended there knows nothing of the sky that it uncovers. So it
-    // is seen, and no later frame takes it.
+    // A near surface moves quickly on the screen, and a ray that ended there holds no sky. Its value is displayed and
+    // not kept.
     if(there.w>=RAY_NEAR) { CloudKept k; k.seen=trace.Load(nearest); k.seen.rgb*=exposedSince(there.w); k.spot=0; k.age=.05; k.land=1.; raysOut.Store(id.xy,cloudPack(k,.5)); return; }
     bool hit=all(abs(beside)<=.5) && there.w==cloudStamp(); float land=there.y<0. ? 1. : 0.;
     // The same piece of air in the last picture.
@@ -633,10 +634,10 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     float2 ndc=float2(dot(v,sky.previousRight.xyz)/dot(sky.previousRight.xyz,sky.previousRight.xyz),dot(v,sky.previousUp.xyz)/dot(sky.previousUp.xyz,sky.previousUp.xyz))/max(z,1e-6);
     float2 was=ndc*float2(.5,-.5)+.5;
     CloudKept kept; kept.seen=0; kept.spot=0; kept.age=0.; kept.land=0.;
-    // Where no ray goes there is nothing to keep, or rain that has ended would stay in front of the land.
+    // Nothing is kept where no ray goes, because rain that has ended would stay in front of the land.
     if(there.w>0. && lamp.rebuilt.w>0. && sky.previousEye.w>0. && z>0. && all(was>0.) && all(was<1.)) {
-        // The ray nearest to this place is kept, and only its spot moves. Mostly it is the one in the place itself. If not,
-        // it is one on the sides where the borders are nearest.
+        // The ray nearest to this place is kept, and only its offset moves. Usually it belongs to the same texel,
+        // otherwise to the neighbour across the nearest border.
         float2 to=was*lamp.rebuilt.xy; int2 base=int2(floor(to)), edge=int2(lamp.rebuilt.xy)-1, beyond=select(to-float2(base)>.5,int2(1),int2(-1));
         float best=1e9;
         [loop] for(int j=0;j<4 && best>.2;++j) {
@@ -646,7 +647,7 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
         }
         kept.spot=clamp(kept.spot,-1.5,1.5); kept.seen.rgb*=lamp.exposed.y;
         uint4 near=around.Load(nearest); float4 mean=f16tof32(near&65535u), room=f16tof32(near>>16u);
-        [branch] if(lamp.power.w>0.) { // Between the rays, or each of them would show as a square.
+        [branch] if(lamp.power.w>0.) { // Interpolated between the rays, which hides their footprint.
             float weight=0.; int2 low=int2(floor(at)); mean=room=0;
             [loop] for(int k=0;k<4;++k) {
                 int2 n=low+int2(k&1,k>>1); int3 p=int3(clamp(n,0,end),0); float2 far=1.-abs(at-float2(n));
@@ -655,19 +656,20 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
             }
             weight=max(weight,1e-9); mean/=weight; room/=weight;
         }
-        // How far places that lie behind each other move apart, in pixels. Where they do not, history knows better than
-        // the few rays of one frame, which miss what is thin.
+        // Parallax between places along the ray, in pixels. Without it the history is more accurate than the few rays
+        // of one frame, which miss thin clouds.
         float apart=length(moved-ray*dot(moved,ray))/max(place.x,.05)/(length(sky.up.xyz)*2.*sky.screen.w);
-        // While the light changes, rays of before know less than all that lie around them now. Their places stay known, or
-        // rayKept would send new rays through every edge in each frame.
+        // While the light changes, earlier rays are less reliable than the current neighbourhood. Their places stay
+        // valid, or rayKept would send new rays through every edge in each frame.
         float moves=saturate(4.*apart/max(1.,pixels.x)-1.), doubt=max(moves,lamp.power.w);
         [branch] if(doubt>0. && kept.age>0.) {
-            // All four together on the line to the mean. One by one, a cloud could get its cover without its light.
+            // All four channels move together on the line to the mean. Separately, the cover could change without the
+            // light.
             float4 off=kept.seen-mean, most=max(lerp(1.25,.75,lamp.power.w)*room,.02*max(mean,.5))/max(abs(off),1e-5);
             float4 inside=lerp(kept.seen,mean+off*saturate(min(min(most.x,most.y),min(most.z,most.w))),doubt);
             kept.age=max(kept.age*(1.-.75*saturate(4.*abs(inside.a-kept.seen.a))),lamp.power.w>0. ? (1.-moves)*min(kept.age,1.) : 0.); kept.seen=inside;
         }
-        // A rest of the moon would shine through a closed deck.
+        // Residual transmittance would show the moon through a closed deck.
         if(kept.seen.a<.05) kept.seen.a=min(kept.seen.a,mean.a+2.*room.a);
     }
     if(hit) {
@@ -677,9 +679,9 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
         float share=same ? max(1./(kept.age+1.),saturate(differs)) : 1.;
         kept.seen=lerp(kept.seen,now,share); kept.spot=lerp(kept.spot,beside,share); kept.age=same ? min(kept.age+1.,max(1.,lamp.rebuilt.w)) : 1.; kept.land=land;
     } else if(kept.age<.15) {
-        // New in the picture, and no ray went through it yet. At first it shows what lies between the rays of this frame. Those
-        // of the next frames mix in by how near they pass, so it gets sharper from frame to frame and no ray stands out alone.
-        // `had`: how much the rays so far count together. Its three steps are ages that the packed form keeps.
+        // A new place without a ray of its own starts with the interpolated rays of this frame. Rays of the next frames
+        // blend in by their distance, so it sharpens over several frames. `had`: accumulated weight of the rays so far,
+        // in three steps that match the ages of the packed form.
         float had=kept.age<=0. ? 0. : kept.age<.05 ? .02 : kept.age<.1 ? .1 : .5, weight=had; int2 base=int2(floor(at)); kept.seen*=had;
         [loop] for(int k=0;k<4;++k) {
             int2 n=base+int2(k&1,k>>1); int3 p=int3(clamp(n,0,end),0); float2 far=abs(at-float2(n)), side=1.-far; float4 q=tracePlaces.Load(p);

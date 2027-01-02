@@ -1,5 +1,5 @@
 #pragma once
-// How large an error of a mesh looks on screen. LodView and stage::Stage pick simpler meshes with it.
+// Projects geometric errors to pixels. Used by LodView and stage::Stage to select levels of detail.
 
 #include <algorithm>
 #include <cmath>
@@ -20,8 +20,8 @@ class ErrorScale {
         depthRow = glm::dvec4(row(3), m[3][3]);
         depthSpread = glm::length(row(3));
     }
-    // The largest stretch of `world`. Gershgorin bound, exact for rotation and axis scale, conservative
-    // when a parent introduces shear.
+    // Upper bound of the largest scale of `world` (Gershgorin). Exact for rotation with axis scales, conservative with
+    // shear.
     [[nodiscard]] static double stretch(const glm::mat4& world) {
         const glm::dmat3 axes{glm::dmat4(world)};
         const auto gram = glm::transpose(axes) * axes;
@@ -30,19 +30,19 @@ class ErrorScale {
             most = (std::max)(most, std::abs(gram[c].x) + std::abs(gram[c].y) + std::abs(gram[c].z));
         return std::sqrt(most);
     }
-    // Pixels that a unit covers at a clip depth of one, the clip depth of a point, and how much that changes per unit.
+    // Pixels per unit at clip depth one, the clip depth of a point, and the largest change of clip depth per unit.
     [[nodiscard]] double unit() const { return scale; }
     [[nodiscard]] double depth(glm::dvec3 point) const { return glm::dot(depthRow, glm::dvec4(point, 1)); }
     [[nodiscard]] double spread() const { return depthSpread; }
-    // Pixels a unit covers at most, anywhere in this sphere. Infinite where it crosses the eye plane.
+    // Maximum pixels per unit inside the sphere. Infinite if it intersects the eye plane.
     [[nodiscard]] double pixels(glm::dvec3 center, double radius) const {
         const double w = glm::dot(depthRow, glm::dvec4(center, 1)), spread = depthSpread * radius;
         // Use the nearest clip depth of the sphere.
         const double depth = w - spread > 0 ? w - spread : w + spread < 0 ? -(w + spread) : 0;
         return depth > 0 ? scale / depth : std::numeric_limits<double>::infinity();
     }
-    // Pixels that a local unit covers at most where a box placed by `world` comes nearest to `eye`. A sphere around a
-    // wall reaches far out of it, and this does not.
+    // Maximum pixels per local unit at the point of the transformed box closest to `eye`. Tighter than a bounding
+    // sphere for elongated boxes.
     [[nodiscard]] double pixels(const glm::mat4& world, glm::vec3 minimum, glm::vec3 maximum, glm::vec3 eye) const {
         const glm::vec3 half = .5f * (maximum - minimum);
         const glm::vec3 center(world * glm::vec4(minimum + half, 1));
@@ -55,12 +55,12 @@ class ErrorScale {
             if (square > 0)
                 nearest += glm::clamp(glm::dot(eye - center, axis) / square, -half[k], half[k]) * axis;
         }
-        // Clip depth is less than the distance towards the edge of the picture.
+        // Toward the edge of the view the clip depth is smaller than the distance.
         const double w = glm::dot(depthRow, glm::dvec4(nearest, 1));
         const double depth = (std::max)(w, .6 * depthSpread * glm::distance(eye, nearest));
         return depth > 0 ? std::sqrt(double(most)) * scale / depth : std::numeric_limits<double>::infinity();
     }
-    // The same for a local unit and a local sphere placed by `world`.
+    // The same for a local unit and a local sphere transformed by `world`.
     [[nodiscard]] double pixels(const glm::mat4& world, glm::vec3 center, float radius) const {
         const double most = stretch(world);
         return most * pixels(glm::dvec3(glm::dmat4(world) * glm::dvec4(glm::dvec3(center), 1)), radius * most);

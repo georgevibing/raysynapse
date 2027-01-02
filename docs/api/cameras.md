@@ -6,154 +6,155 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 
 ## Free Functions, Enums and Constants
 - `inline State engine::camera::look(glm::vec3 eye, glm::vec3 target, Lens lens = {}, float roll = 0)` — A camera at `eye` that looks at `target`.
-- `inline State engine::camera::from(const Perspective& own)` — Your own camera.
-- `enum class engine::camera::Change { none, first, cut, jump, guess, blend }` — What the last step did to the picture.
-- `template <class T, class Read> T engine::camera::shot_detail::curve(std::span<const Key> keys, std::size_t i, float t, const Read& read)` — A curve through the points of the keys.
+- `inline State engine::camera::from(const Perspective& own)` — Converts a Perspective.
+- `enum class engine::camera::Change { none, first, cut, jump, guess, blend }` — Transition of the last step.
+- `template <class T, class Read> T engine::camera::shot_detail::curve(std::span<const Key> keys, std::size_t i, float t, const Read& read)` — Cubic Hermite interpolation with limited tangents, which reduces overshoot.
 - `inline void engine::camera::shot_detail::check(std::span<const Key> keys)`
-- `inline State engine::camera::shot_detail::at(std::span<const Key> keys, float time)` — For keys that were checked.
-- `inline State engine::camera::sample(std::span<const Key> keys, float time)` — The camera `time` seconds into a shot.
-- `inline State engine::camera::within(const glm::mat4& place, State s)` — The same camera beside something that stands or moves in the world, like a door or a ship. It must not scale.
+- `inline State engine::camera::shot_detail::at(std::span<const Key> keys, float time)` — For validated keys. Uses a binary search, since imported shots can have one key per frame.
+- `inline State engine::camera::sample(std::span<const Key> keys, float time)` — Camera at `time` seconds into a shot.
+- `inline State engine::camera::within(const glm::mat4& place, State s)` — Transforms a camera by a rigid transform, for shots relative to a moving object. `place` must not contain scale.
 
-### `engine::camera::Smooth` — `settle` means the same everywhere: the seconds until 99% of a sudden gap is closed. Zero is rigid. The result is the same at every frame rate, also with uneven frames, because the motion is solved for the length of the frame while the goal moves in a straight line. A goal at a steady speed is followed 0.3 * settle seconds behind.
+### `engine::camera::Smooth` — Critically damped smoothing. `settle` is the time in seconds until 99% of a step is closed. Zero is rigid.
 - `T value{}`; `T speed{}`
 - `T goal{}`
 - `bool started = false`
 - `void snap(const T& to)`
 - `const T& update(const T& to, float settle, float seconds)`
 
-### `engine::camera::Lens` — The glass of a camera. The default sees 0.75 radians, 43 degrees, from the bottom to the top.
-- `float focal = 30.4857f` — Focal length in millimetres. Longer is closer.
-- `float sensor = 24` — Height of the sensor in millimetres. 24 is a full-frame photo camera.
-- `float frame = 0` — The narrowest picture that must fit, as width / height. In a narrower window the view opens up until its full width shows.
-- `float stop = 0` — The f-number.
-- `float shutter = 0` — How long a picture is exposed, as the angle of a film shutter at 24 pictures a second.
-- `render::photometry::Camera photo(double iso = 100, double compensation = 0) const` — Aperture and shutter never change the brightness by themselves.
-- `float fov() const`; `Lens fov(float radians) const` — The same lens with this vertical angle in radians.
+### `engine::camera::Lens` — Lens and sensor. The default has a vertical field of view of 0.75 radians, 43 degrees.
+- `float focal = 30.4857f` — Millimetres. Longer lenses have a narrower view.
+- `float sensor = 24` — Sensor height in millimetres. 24 is full frame.
+- `float frame = 0` — Minimum aspect ratio, width / height, that stays fully visible.
+- `float stop = 0` — Aperture as an f-number.
+- `float shutter = 0` — Exposure time as a shutter angle in degrees at 24 frames per second.
+- `render::photometry::Camera photo(double iso = 100, double compensation = 0) const` — Aperture and shutter do not affect the brightness by themselves.
+- `float fov() const`; `Lens fov(float radians) const` — A copy with this vertical field of view in radians.
 
-### `engine::camera::State` — One camera for one frame.
+### `engine::camera::State` — Camera parameters of one frame, from a rig, a key sequence or custom code.
 - `glm::vec3 eye{0, 2, 6}`
 - `float yaw = 0`; `float pitch = 0`
-- `float roll = 0` — Leans the camera to the right.
+- `float roll = 0` — Positive tilts to the right.
 - `Lens lens{}`
-- `float orthoHeight = 0` — A positive height in metres draws without perspective.
-- `std::optional<glm::vec3> pivot{}` — The point the camera turns around.
-- `std::optional<glm::vec3> sight{}` — What must stay in sight when it is not in the middle, like the player in a fight. Without it the pivot must.
-- `std::optional<glm::vec3> focus{}` — The point in the world that is sharp when the lens has a stop.
-- `float handheld = 0` — 1 moves the picture like a camera on a shoulder. 0 is a tripod.
-- `bool walls = false` — Keep `sight` in sight. Director::walls says what is in the way.
-- `std::uint64_t jumps = 0` — Raise it when this camera jumps to another place. The picture then cuts.
+- `float orthoHeight = 0` — Height in metres of an orthographic view. 0 is perspective.
+- `std::optional<glm::vec3> pivot{}` — Orbit centre.
+- `std::optional<glm::vec3> sight{}` — Point that must remain visible if it differs from the pivot.
+- `std::optional<glm::vec3> focus{}` — Focus point if the lens has an aperture.
+- `float handheld = 0` — Strength of handheld sway. 0 is a tripod, 1 a shoulder camera.
+- `bool walls = false` — Avoid obstacles between `sight` and the eye. See Director::walls.
+- `std::uint64_t jumps = 0` — Increment when the camera moves discontinuously. The view then cuts.
 - `glm::vec3 forward() const`
-- `glm::mat3 axes() const` — The columns point right, up and back.
-- `float focusing() const` — How far in front of the camera it is sharp, in metres.
-- `render::LensBlur blur(float height, float aspect, float seconds) const` — The blur of the lens in a picture of this size, `seconds` after the one before.
-- `Perspective view(float aspect, float nearClip = .05f, float farClip = 1000) const` — What the renderer draws.
+- `glm::mat3 axes() const` — Columns: right, up and back.
+- `float focusing() const` — Focus distance along the view direction in metres.
+- `render::LensBlur blur(float height, float aspect, float seconds) const` — Lens blur for an output of `height` pixels, `seconds` after the previous frame.
+- `Perspective view(float aspect, float nearClip = .05f, float farClip = 1000) const` — The projection for the renderer.
 
-### `engine::camera::Subject` — What a camera follows.
+### `engine::camera::Subject` — The target of a follow camera.
 - `glm::vec3 position{0}`
 - `std::uint64_t teleports = 0`
+- `float radius = 1` — Radius in metres around the position that must be visible while other objects are framed.
 - `void move(glm::vec3 to)`
-- `void teleport(glm::vec3 to)` — The subject is somewhere else at once.
+- `void teleport(glm::vec3 to)` — Moves the subject discontinuously.
 
-### `engine::camera::Body` — Something that belongs in the picture beside the subject: an enemy, a friend, a goal.
+### `engine::camera::Body` — An additional object to keep in view, for example an opponent.
 - `glm::vec3 position{0}`
-- `float radius = 1` — Metres around the position that must show.
+- `float radius = 1` — Radius in metres of the part that must be visible.
 
-### `engine::camera::Orbit` — Follows a subject and turns around it.
+### `engine::camera::Orbit` — Orbit camera that follows a subject.
 - `float distance = 4.6f`
-- `glm::vec3 shoulder{0}` — Moves the eye right, up and back, in the axes of the picture.
-- `float settle = .42f` — How the camera trails the subject. Looking around never waits.
-- `float slack = 1.5f` — It never trails further than this, however fast the subject.
-- `float lowest = -1.3f` — Limits of the pitch.
+- `glm::vec3 shoulder{0}` — Eye offset right, up and back, in view axes.
+- `float settle = .42f` — Settling time for following the subject. Look input is not smoothed.
+- `float slack = 1.5f` — Maximum lag behind the subject in metres, added to `roam`.
+- `float lowest = -1.3f` — Pitch limits. Positive pitch moves the eye below the subject. .14 keeps it above the ground for a subject of 1.7 m.
 - `float highest = .14f`; `float yaw = 0`
 - `float pitch = -.35f`
 - `Lens lens{}`
-- `bool walls = true` — Comes closer when something is in the way. See Director::walls.
-- `float roam = 0` — The subject can move this far, in metres, before the camera follows.
-- `float recentre = 0` — Seconds without look input until it turns behind a moving subject. 0 never does.
-- `float gather = 1.2f` — How softly it makes room for the others in the picture, as `settle`.
-- `float farthest = 20` — It moves no further back than this for them. The subject stays in the picture.
-- `Smooth<glm::vec3> place` — Kept from frame to frame.
+- `bool walls = true` — Avoid obstacles. See Director::walls.
+- `float roam = 0` — Radius in metres in which the subject can move before the camera follows.
+- `float recentre = 0` — Seconds without look input before turning behind a moving subject. 0 disables it.
+- `float gather = 1.2f` — Settling time for framing `others`.
+- `float farthest = 20` — Maximum distance for framing `others`. The subject always stays in view.
+- `Smooth<glm::vec3> place` — Internal state between frames.
 - `Smooth<glm::vec3> aside`
-- `Smooth<float> back` — Metres further back than `distance`.
+- `Smooth<float> back` — Additional distance for framing, metres.
 - `glm::vec3 goal{0}`; `glm::vec3 was{0}`
 - `float idle = 0`
 - `std::uint64_t seen = 0`; `std::uint64_t jumps = 0`
-- `State update(const Subject& subject, glm::vec2 turn, float seconds, std::span<const Body> others = {})` — Once a frame, after the subject has moved. `turn` is the look input of this frame, in radians.
-- `void snap()` — Catches up with the subject at once.
+- `State update(const Subject& subject, glm::vec2 turn, float seconds, std::span<const Body> others = {})` — Call once per frame, after the subject has moved. `turn` is the look input of this frame in radians. `others` are also kept in view and may change at any time, because the framing is smoothed.
+- `void snap()` — Moves to the subject on the next update, without smoothing.
 
-### `engine::camera::Fly` — Flies freely.
+### `engine::camera::Fly` — Free-flight camera. begin(cameras.shown()) starts from the displayed view.
 - `glm::vec3 eye{0, 2, 6}`
 - `float yaw = 0`; `float pitch = 0`
 - `float speed = 5` — Metres per second.
 - `Lens lens{}`
 - `void begin(const State& at)`
-- `State update(glm::vec3 move, glm::vec2 turn, float seconds)` — `move` goes right, up and forward, each from -1 to 1.
+- `State update(glm::vec3 move, glm::vec2 turn, float seconds)` — `move`: right, up and forward, each from -1 to 1.
 
-### `engine::camera::Offer` — How a camera takes the view.
+### `engine::camera::Offer` — Priority and blend times of an offered camera.
 - `int priority = 0`
-- `float enter = 0` — Seconds to blend in when this camera takes over. 0 cuts.
-- `float leave = 0` — Seconds to blend back when it ends. 0 cuts.
-- `const char* name = nullptr` — For Director::why. The text must outlive the director, like a literal.
+- `float enter = 0` — Blend time in seconds when this camera becomes active. 0 cuts.
+- `float leave = 0` — Blend time in seconds when it ends. 0 cuts.
+- `const char* name = nullptr` — For Director::why. Must outlive the director, for example a literal.
 
-### `engine::camera::Frame` — What the renderer gets.
+### `engine::camera::Frame` — Camera data for the renderer.
 - `Perspective camera`
-- `std::uint64_t number = 0` — For ViewInput::shot. A new one restarts every kind of history together.
-- `render::LensBlur blur` — For gpu::Finish::blur. Without a stop and a shutter it draws nothing.
+- `std::uint64_t number = 0` — For ViewInput::shot. A new value resets all temporal history.
+- `render::LensBlur blur` — For gpu::Finish::blur. No effect without an aperture or a shutter.
 
-### `engine::camera::Comfort` — How much the picture may do for effect, from 0 for none to 1.
+### `engine::camera::Comfort` — Strength of camera effects from 0 (off) to 1.
 - `float shake = 1`; `float motionBlur = 1`
 - `float focusBlur = 1`
 
-### `engine::camera::Director` — One owner of the view.
-- `float nearClip = .05f` — One range for all cameras, so that neither a cut nor a blend changes the depth of the picture.
+### `engine::camera::Director` — Selects and blends the active camera.
+- `float nearClip = .05f` — Shared by all cameras, so that cuts and blends do not change the depth range.
 - `float farClip = 1000`
-- `std::function<float(const render::Ray&)> walls` — How far a ray gets until something blocks the view: the distance to the hit, or ray.distance when the way is free.
-- `float margin = .15f` — Metres to keep from a wall.
-- `float hold = .35f` — Seconds to wait before it moves back out, so that a row of posts does not pump.
-- `float back = 1.2f` — Seconds until it is back out, as `settle`.
+- `std::function<float(const render::Ray&)> walls` — Obstruction query: distance to the first hit along the ray, or ray.distance if it is unobstructed.
+- `float margin = .15f` — Minimum distance to an obstacle, metres.
+- `float hold = .35f` — Delay in seconds before moving back out. Avoids oscillation along rows of thin obstacles.
+- `float back = 1.2f` — Settling time in seconds for moving back out, as `settle`.
 - `Comfort comfort`
-- `template <class Id> requires std::integral<Id> || std::is_enum_v<Id> void offer(Id id, const State& state, const Offer& how = {})` — `id` is a name of the game's own, best an enum.
-- `void step(float seconds)` — Once a frame, after the last offer.
-- `Frame frame(unsigned width, unsigned height) const` — The view for a window or a target of this size.
-- `const State& shown() const` — The camera on screen, in the middle of a blend too.
-- `void shake(float strength)` — Shakes the picture. Blows add up to 1 and die away within a second.
+- `template <class Id> requires std::integral<Id> || std::is_enum_v<Id> void offer(Id id, const State& state, const Offer& how = {})` — `id` identifies the camera across frames, for example an enum value. Each id can be offered once per frame.
+- `void step(float seconds)` — Call once per frame, after the last offer.
+- `Frame frame(unsigned width, unsigned height) const` — View for a render target of this size. Can be called for several targets per frame.
+- `const State& shown() const` — The displayed camera including blends, without shake.
+- `void shake(float strength)` — Adds rotational camera shake. Impulses add up to at most 1 and decay within a second.
 - `template <class Id> bool live(Id id) const`
-- `float progress() const` — From 0 at the start of a blend to 1 when the live camera has the view for itself.
+- `float progress() const` — Progress of the current blend, 0 to 1.
 - `Change changed() const`
-- `float pulled() const` — Metres that a wall has moved the camera towards its subject.
+- `float pulled() const` — Distance in metres by which an obstacle has moved the eye toward the subject.
 - `float room() const`
-- `void cut()` — Forget the last picture.
-- `std::string why() const` — One line for a debug view: who has the picture and what happened last.
+- `void cut()` — Discards the current view.
+- `std::string why() const` — One line of debug text: the active camera and the last transition.
 
-### `engine::camera::Key` — One moment of a shot.
-- `float at = 0` — Seconds since the start of the shot. Every key comes later than the one before.
+### `engine::camera::Key` — A keyframe of a shot.
+- `float at = 0` — Seconds since the start of the shot, strictly increasing.
 - `glm::vec3 eye{0}`; `glm::vec3 target{0, 0, -1}`
 - `float roll = 0`; `float focal = 35`
-- `float stop = 0` — The f-number. 0 keeps everything sharp.
-- `std::optional<glm::vec3> focus{}` — What is sharp. Without it the target is.
-- `bool rest = false` — The camera comes to rest here. Without it the first and the last key are in motion.
+- `float stop = 0` — Aperture as an f-number. 0 disables depth of field.
+- `std::optional<glm::vec3> focus{}` — Focus point. Defaults to the target.
+- `bool rest = false` — Zero velocity at this key. Otherwise the first and the last key keep their velocity.
 
-### `engine::camera::Rail` — A smooth path through points, measured in metres.
+### `engine::camera::Rail` — A smooth path through points, parameterized by arc length in metres, for movement at constant speed or for following a subject.
 - `explicit Rail(std::span<const glm::vec3> points)`
 - `float length() const`
-- `glm::vec3 at(float far) const` — The place this many metres from the start.
-- `float nearest(glm::vec3 point) const` — How far along the rail its nearest place to `point` is.
+- `glm::vec3 at(float far) const` — Position at this distance in metres from the start, clamped to both ends.
+- `float nearest(glm::vec3 point) const` — Distance along the rail of the point closest to `point`.
 
-### `engine::camera::Shot` — One shot of a film.
-- `std::span<const Key> keys` — Must outlive the film, unless the film keeps their owner.
-- `float seconds = 0` — 0 ends with the last key.
-- `float shutter = 180` — Motion blur, as Lens::shutter.
+### `engine::camera::Shot` — One shot of a sequence.
+- `std::span<const Key> keys` — Must outlive the film, unless the film holds their owner.
+- `float seconds = 0` — 0 uses the time of the last key.
+- `float shutter = 180` — As Lens::shutter.
 - `float handheld = 0` — As State::handheld.
-- `float frame = 16.f / 9` — The picture that always fits, as Lens::frame.
+- `float frame = 16.f / 9` — As Lens::frame.
 
-### `engine::camera::Film` — Plays shots one after another with a cut between them.
-- `Film() = default`; `explicit Film(std::span<const Shot> list, std::shared_ptr<const void> keep = {})` — `keep` is what the keys live in, if the film shall hold on to it.
+### `engine::camera::Film` — Plays a sequence of shots with cuts between them.
+- `Film() = default`; `explicit Film(std::span<const Shot> list, std::shared_ptr<const void> keep = {})` — `keep` can share ownership of the keys, so that they live as long as the film.
 - `float length() const`
 - `float time() const`
 - `std::size_t shot() const`
 - `bool playing() const`
-- `void play(float seconds = 0)` — Starts, or goes to another moment.
-- `void stop()` — Skips the rest.
-- `void update(float seconds)` — Once a frame, also while nothing plays.
-- `bool passed(float at) const` — True in the one frame that reaches this moment.
+- `void play(float seconds = 0)` — Starts or seeks.
+- `void stop()` — Ends playback.
+- `void update(float seconds)` — Call once per frame, also while nothing plays. playing() becomes false after the last shot.
+- `bool passed(float at) const` — True in the frame that reaches this time, for triggering events such as sound.
 - `State state() const`

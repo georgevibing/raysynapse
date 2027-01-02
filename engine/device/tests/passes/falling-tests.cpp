@@ -324,7 +324,7 @@ void clears() {
     player.lose(false);
     check(!cleared(1), "The air was cleared while another view could read it");
     player.sent();
-    // A larger one is new, whoever saw the last one.
+    // A larger volume starts without history for every view.
     player.views[1].froxels = 4096;
     check(cleared(1) && player.replaced, "Nobody cleared a larger air");
     player.lose(false);
@@ -360,7 +360,7 @@ Recorded::Recorder pour(Player& player, unsigned index, unsigned turn, const Dro
     return recorder;
 }
 
-// It rains in two views, and the card still works on the first one when the second one records.
+// Rain in two views. The GPU still works on the first one when the second one is recorded.
 void together() {
     Player player(2);
     auto& gpu = player.gpu;
@@ -416,7 +416,7 @@ void together() {
     }
     check(gpu.waits == 0 && gpu.fills == fills, "A view waited for the other one, or bound its tables again");
 
-    // The control: a write that waits for nobody.
+    // The control: a write without synchronization.
     (void)rain(0);
     const auto drops = std::ranges::find(work, "weather-drops-pages", &Work::kernel)->writes[0];
     player.sent();

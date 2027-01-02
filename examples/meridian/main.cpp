@@ -36,7 +36,7 @@ class Meridian final : public host::Game {
   stage::UpdateReport animation;
   vec3 velocity{0};
   float time = 0, orbit = 0, pitch = 0;
-  float eye = 1, inside = 0; // How far the visitor's eye has opened, and got used to the hall.
+  float eye = 1, inside = 0; // Exposure factor of the adapting eye, and its adaptation to the hall, 0 to 1.
   vec3 seen{0, 2, 21}; // Where the last view was drawn from.
   float boom = 4.1f, height = 0, gaze = 0, idle = 0, call = 0;
   bool beacon = false, wind = false;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Tell pictures apart by their first bytes, and read the two kinds that neither Node's decoder nor
-// every browser reads: TGA and BMP.
+// Detects image formats by their first bytes, and decodes TGA and BMP, which neither the decoder for Node nor every
+// browser reads.
 
 const KINDS = [
   ['image/png', [0x89, 0x50, 0x4e, 0x47]], ['image/jpeg', [0xff, 0xd8, 0xff]], ['image/ktx2', [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32]],
@@ -14,7 +14,7 @@ export function pictureType(bytes, name = '') {
   if (text(4) === 'ftyp' && ['avif', 'avis'].includes(text(8))) return 'image/avif';
   const known = KINDS.find(([, mark]) => starts(mark));
   if (known) return known[0];
-  // A TGA file has no mark of its own. Its header must make sense.
+  // TGA has no signature, so the header fields are validated instead.
   const depth = bytes[16];
   if (bytes.length > 18 && bytes[1] <= 1 && [1, 2, 3, 9, 10, 11].includes(bytes[2]) && [8, 15, 16, 24, 32].includes(depth) && (/\.tga$/i.test(name) || !name)) return 'image/x-tga';
   return null;
@@ -22,7 +22,7 @@ export function pictureType(bytes, name = '') {
 
 const damaged = () => Error('The picture is damaged');
 function sized(width, height, bytes) {
-  // One byte of a file can stand for at most 128 pixels.
+  // Run-length encoding: one byte of a file holds at most 128 pixels.
   if (!width || !height || width > 16384 || height > 16384 || width * height > bytes.length * 128) throw damaged();
   return new Uint8Array(width * height * 4);
 }

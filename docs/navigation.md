@@ -32,7 +32,7 @@ for (const Agent& agent : crowd.agents())
     draw(agent.tag, agent.at, agent.facing, agent.velocity);
 ```
 
-`agent.doing` says whether somebody is `going`, has `arrived` or has `stopped`, and `agent.why` says why. Units are metres, seconds and radians. [Guards that chase the player](recipes/guards-and-chase.md) and [people with errands](recipes/people-with-errands.md) are complete. [Toy Town](../examples/toy-town/README.md) has two hundred people to play with.
+`agent.doing` says whether somebody is `going`, has `arrived` or has `stopped`, and `agent.why` says why. Units are metres, seconds and radians. A frame may last up to a second. [Guards that chase the player](recipes/guards-and-chase.md) and [people with errands](recipes/people-with-errands.md) are complete. [Toy Town](../examples/toy-town/README.md) has two hundred people to play with.
 
 ### Ask for a way
 
@@ -61,12 +61,12 @@ People look for a new way when theirs is shut, and also when a better one opens.
 ### Jump down, across and up
 
 ```cpp
-Map map({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1}}); // Metres. What your character can do.
+Map map({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1, .runUp = 5, .walking = 3.5f}}); // What your character can do, in metres and metres a second.
 for (const Crossing& one : crowd.crossings())
     if (one.jumps) play(one.tag, jump, one.seconds);              // And one.along(t) is its curve.
 ```
 
-The map finds every ledge, gap and crate where a jump leads somewhere, and tests its whole curve against the level. Nobody has to place anything. People jump where that is faster than walking, spread out along the edge, and wait until the place where they land is free. A second in the air counts as two, and `who.jumping` changes that. `never` is for a guard with a trolley. To forbid one jump, put a block in its way.
+The map finds every ledge, gap and crate where a jump leads somewhere, and tests its whole curve against the level. People jump where that is faster than walking at `body.walking`, spread out along the edge, and wait until the place where they land is free. `body.runUp` is their speed across a gap. A second in the air counts as two, and `who.jumping` changes that. `never` is for a guard with a trolley. To forbid one jump, put a block in its way.
 
 ### Dogs, giants and low ceilings
 
@@ -170,18 +170,18 @@ A way over ground that is not there says `notLoaded`. It leads to the last place
 
 ## Limits
 
-- **16 bodies** in one map. The smallest sets how finely the ground is measured for all, so give a mouse and a dragon a map each.
+- **256 bodies** in one map. The smallest sets how finely the ground is measured for all, so give a mouse and a dragon a map each.
 - **People walk and jump.** The map finds jumps straight away from an edge, and you place ladders as links. Birds and fish have [a part of their own](flying.md).
 - **Two platforms are two places.** Whoever is on one does not make way for somebody beside it. Put a link between two carriages.
 - **An overview leaves platforms out.** Load all of a ship, with `map.load(bytes, ship)`.
 - **A closed house is hollow.** The floor inside is ground that nobody reaches. Put a `block` in it, add it with `walkable` set to false, or ask with `reaches`.
-- **With several prices** the way is about 0.2% longer than the best one on average. On ground of one price it is the shortest.
+- **With several prices** the way is about 0.2% longer than the best one on average.
 - **In a dense crowd** people squeeze past each other and may overlap by a few centimetres.
 - **Call it from one thread.** Questions alone are safe from several at once.
 
 ## When it fails
 
-Wrong settings throw where you give them. Nothing throws while you play. `map.problems()` says each thing once, in words.
+Wrong settings throw where you give them. Nothing throws while you play. `map.problems()` says each thing once.
 
 - **`is` is `none`, or an agent has `noGround`**: there is no ground within reach of the start. Draw the map. The place may be too narrow, too steep or too high.
 - **`unreachable`**: there is ground, and no way to it. A door may be shut, a step may be higher than `body.step`, or its body does not fit through.

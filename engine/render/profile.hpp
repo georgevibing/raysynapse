@@ -1,9 +1,9 @@
 #pragma once
 
-// Where the time of a frame goes. Put a Zone around a piece of work, call Profiler::frame() once a
-// frame, and read the last seconds as numbers, as a table or as a file for a timeline viewer. The
-// renderer adds its own zones and the passes of the graphics card. While no profiler records, a Zone
-// is one look at a flag. While one records, nothing here allocates after the first frame of a thread.
+// Frame profiler for CPU zones and GPU passes. Put a Zone around a section of code, call Profiler::frame()
+// once per frame, and read the recent frames as numbers, as a table or as a file for a timeline viewer. The
+// renderer adds its own zones and its GPU passes. Without an active profiler a Zone costs one atomic load.
+// While recording, a thread allocates nothing after its first frame.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -25,7 +25,7 @@
 
 namespace engine::render {
 class Profiler;
-// The name of a zone or a counter: a literal, or a text the Profiler keeps for you with name().
+// The name of a zone or a counter: a string literal, or a string stored with Profiler::name().
 class ProfileName {
   public:
     template <std::size_t N> consteval ProfileName(const char (&literal)[N]) : text(literal) {}
@@ -40,10 +40,10 @@ class ProfileName {
 
 enum class ZoneKind : std::uint8_t {
     work,
-    wait, // For the screen, the graphics card or another thread. Not counted as work of the frame.
+    wait, // For the display, the GPU or another thread. Excluded from CPU time.
 };
 
-// One finished zone. Times are nanoseconds of std::chrono::steady_clock.
+// One completed zone. Times are nanoseconds of std::chrono::steady_clock.
 struct ProfileSpan {
     const char* name = "";
     std::int64_t begin = 0, end = 0;
@@ -52,7 +52,7 @@ struct ProfileSpan {
 };
 
 namespace detail {
-// Written by its own thread, emptied by the thread that calls Profiler::frame().
+// Single-producer queue: written by its own thread, drained by the thread that calls Profiler::frame().
 class ProfileThread {
   public:
     static constexpr std::size_t capacity = 8192;
@@ -75,14 +75,14 @@ class ProfileThread {
     std::atomic<std::uint64_t> head{0}, tail{0};
     std::atomic<std::uint32_t> lost{0};
     std::atomic<bool> gone{false};
-    std::uint16_t track = 0, depth = 0; // The depth belongs to the writer.
-    std::string name;                   // Under the lock of the list.
+    std::uint16_t track = 0, depth = 0; // The depth is used by the writer only.
+    std::string name;                   // Guarded by the mutex of the list.
     std::vector<ProfileSpan> spans = std::vector<ProfileSpan>(capacity);
 };
 struct ProfileThreads {
     std::mutex guard;
     std::vector<std::shared_ptr<ProfileThread>> all;
-    std::uint16_t next = 1; // 0 is the graphics card.
+    std::uint16_t next = 1; // 0 is the GPU.
 };
 inline ProfileThreads& profileThreads() {
     static ProfileThreads threads;
@@ -104,14 +104,14 @@ inline ProfileThread& profileThread() {
     thread_local const Holder here;
     return *here.own;
 }
-inline std::atomic<Profiler*> profiling{nullptr}; // The one that records.
+inline std::atomic<Profiler*> profiling{nullptr}; // The active profiler.
 [[nodiscard]] inline std::int64_t profileNow() noexcept {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
 }
 } // namespace detail
 
-// Times the rest of its scope, on any thread. Zones nest.
+// Measures the remainder of its scope, on any thread. Zones nest.
 class [[nodiscard]] Zone {
   public:
     explicit Zone(ProfileName name, ZoneKind kind = ZoneKind::work) {
@@ -121,7 +121,7 @@ class [[nodiscard]] Zone {
         span = {name.c_str(), detail::profileNow(), 0, thread->track, thread->depth++, kind};
     }
     ~Zone() { end(); }
-    // Ends before the scope does.
+    // Ends the zone before the scope ends.
     void end() noexcept {
         if (!thread)
             return;
@@ -137,20 +137,20 @@ class [[nodiscard]] Zone {
     detail::ProfileThread* thread = nullptr;
     ProfileSpan span;
 };
-// What the current thread is called in tables and files.
+// Names the current thread in tables and files.
 inline void nameProfileThread(std::string_view name) {
     auto& own = detail::profileThread();
     const std::lock_guard lock(detail::profileThreads().guard);
     own.name = name;
 }
 
-// What keeps the frame from being shorter.
+// The limiting factor of the frame time.
 enum class FrameLimit {
-    unknown, // No frame yet, or no time from the graphics card and a processor with room to spare.
+    unknown, // No frames yet, or no GPU time while the CPU is not the limit.
     processor,
     graphics,
     both,
-    display, // Both are done early and wait for the screen.
+    display, // CPU and GPU finish early and wait for the display.
 };
 [[nodiscard]] constexpr const char* describe(FrameLimit limit) noexcept {
     switch (limit) {
@@ -172,29 +172,29 @@ enum class FrameLimit {
 struct ProfileFrame {
     std::uint64_t number = 0; // Counted from 1.
     double ms = 0;            // From the start of this frame to the start of the next.
-    double cpu = 0;           // Without waits and without what follows the last zone of the frame.
-    std::optional<double> gpu; // While a pass ran. Empty until it arrives, or where nothing measures it.
+    double cpu = 0;           // Without waits and without idle time after the last zone.
+    std::optional<double> gpu; // GPU busy time. Empty until it arrives, or if it is not measured.
     bool hitch = false;
-    bool skipped = false; // Marked with skip(). Left out of every summary.
+    bool skipped = false; // Marked with skip(). Excluded from all summaries.
 };
 struct ProfileSummary {
     std::size_t frames = 0;
     double average = 0, median = 0, p95 = 0, p99 = 0, worst = 0;
     double cpu = 0;            // Average.
-    std::optional<double> gpu; // Average of the frames that have one.
+    std::optional<double> gpu; // Average of the frames with GPU times.
     double late = 0;           // Share of the frames that took more than 1.5 times the target.
     std::size_t hitches = 0;
     FrameLimit limit = FrameLimit::unknown;
 };
-// One line of the table: a zone below the zone that holds it.
+// One row of the table, in depth-first order of the zone hierarchy.
 struct ProfileRow {
     std::string_view name;
     unsigned depth = 0;
     ZoneKind kind = ZoneKind::work;
-    double ms = 0;    // Average of a frame.
-    double own = 0;   // Without the zones inside it.
-    double worst = 0; // Of a single frame.
-    double calls = 0; // Average of a frame.
+    double ms = 0;    // Average per frame.
+    double own = 0;   // Excluding nested zones.
+    double worst = 0; // Maximum in a single frame.
+    double calls = 0; // Average per frame.
 };
 struct ProfileCount {
     std::string_view name;
@@ -202,12 +202,12 @@ struct ProfileCount {
 };
 struct ProfileHitch {
     std::uint64_t frame = 0;
-    double ms = 0, usual = 0; // This frame, and the median of those before.
+    double ms = 0, usual = 0; // This frame, and the median of the preceding frames.
     struct Cause {
         std::string_view name;
         double ms = 0, usual = 0;
     };
-    std::vector<Cause> causes; // What took longer than usual, the longest first. At most 4.
+    std::vector<Cause> causes; // Zones with the largest increase, in descending order. At most 4.
     [[nodiscard]] std::string why() const {
         const auto number = [](double value) {
             char text[32];
@@ -218,17 +218,17 @@ struct ProfileHitch {
         for (std::size_t i = 0; i < causes.size(); ++i)
             text += (i ? ", " : ": ") + std::string(causes[i].name) + " " + number(causes[i].ms) + " ms, usually " +
                     number(causes[i].usual);
-        return causes.empty() ? text + ". No zone explains it" : text;
+        return causes.empty() ? text + ". No zone took much longer than usual" : text;
     }
 };
 enum class ProfileTrack {
     game,    // The thread that calls frame().
-    threads, // The others, each below its name.
+    threads, // All other threads, each below its name.
     graphics,
 };
 
 namespace detail {
-// Zones by the path that leads to them, with the time of one frame and of all.
+// Zones merged by call path, with times per frame and in total.
 struct ProfileTree {
     static constexpr auto NONE = ~std::size_t(0);
     struct Zone {
@@ -239,7 +239,7 @@ struct ProfileTree {
         std::string_view name;
         ZoneKind kind = ZoneKind::work;
         std::size_t firstChild = NONE, lastChild = NONE, nextSibling = NONE;
-        double all = 0, now = 0, worst = 0, inside = 0, calls = 0; // Milliseconds. `now` is of one frame.
+        double all = 0, now = 0, worst = 0, inside = 0, calls = 0; // Milliseconds. `now` is for one frame.
         std::uint64_t frame = 0;
         void add(double ms, std::uint64_t in) {
             now = in == frame ? now + ms : ms;
@@ -267,11 +267,11 @@ struct ProfileTree {
         holder.lastChild = id;
         return id;
     }
-    // The zones of one thread over any number of frames, in the order they ended. That order and the depth
-    // give the tree exactly: a coarse clock gives several zones the same start, and a zone of a worker may
-    // end some frames after those inside it.
+    // Adds the zones of one thread over any number of frames, in the order they ended. End order and depth
+    // define the hierarchy without relying on start times, which can be equal with a coarse clock. A worker
+    // zone may end several frames after its nested zones.
     void add(std::span<const Zone> zones, std::size_t root = 0) {
-        // From the last to the first, whatever holds a zone comes before it.
+        // In reverse end order, a parent precedes its children.
         links.assign(zones.size() + 1, {NONE, NONE});
         stack.clear();
         for (auto i = zones.size(); i-- > 0;) {
@@ -286,7 +286,7 @@ struct ProfileTree {
         place(zones, first, root);
         if (root)
             for (auto i = first; i != NONE; i = links[i].next)
-                nodes[root].add(milliseconds(zones[i].span), zones[i].frame); // The sum of what a thread did.
+                nodes[root].add(milliseconds(zones[i].span), zones[i].frame); // Total time of a thread.
     }
     template <class F> void eachRow(std::size_t frames, F&& take) const {
         if (frames)
@@ -302,7 +302,7 @@ struct ProfileTree {
 
   private:
     struct Link {
-        std::size_t first, next; // The first zone inside, and the next one beside.
+        std::size_t first, next; // First nested zone, and next zone on the same level.
     };
     std::vector<Link> links;
     std::vector<std::size_t> stack;
@@ -329,18 +329,18 @@ struct ProfileTree {
 };
 } // namespace detail
 
-// Records the last seconds in memory of a fixed size. One profiler records at a time. All calls belong
-// to the thread that draws, while zones may come from any.
+// Records recent frames in fixed-size ring buffers. Only one profiler records at a time. All calls belong to
+// the render thread. Zones may come from any thread.
 class Profiler {
   public:
     struct Settings {
-        std::size_t spans = 65536; // Zones kept, 32 bytes each. A quarter as many passes of the graphics card.
-        std::size_t frames = 1200; // Frames kept.
-        double target = 1000. / 60; // Milliseconds a frame should take.
-        double hitch = 2;           // A frame this many times the median and the target is a hitch.
-        bool holdOnHitch = false;   // Stop recording soon after a hitch, so trace() still has it.
+        std::size_t spans = 65536; // Recorded zones, 32 bytes each. GPU passes get a quarter of this number.
+        std::size_t frames = 1200; // Recorded frames.
+        double target = 1000. / 60; // Target frame time in milliseconds.
+        double hitch = 2;           // A hitch is a frame longer than this factor times both the median and the target.
+        bool holdOnHitch = false;   // Stop recording shortly after a hitch, to keep it in the buffers for trace().
     };
-    static constexpr std::size_t maxNames = 1024, maxHitches = 32, maxCounts = 32;
+    static constexpr std::size_t maxNames = 1024, maxHitches = 32;
 
     Profiler() : Profiler(Settings{}) {}
     explicit Profiler(const Settings& chosen) : settings_(chosen) {
@@ -354,18 +354,18 @@ class Profiler {
     Profiler(const Profiler&) = delete;
     Profiler& operator=(const Profiler&) = delete;
 
-    // Starts again from nothing. Throws while another profiler records.
+    // Clears all data and starts recording. Throws std::logic_error while another profiler records.
     void start() {
         if (running_)
             return;
         Profiler* nobody = nullptr;
         if (!detail::profiling.compare_exchange_strong(nobody, this))
-            throw std::logic_error("Another Profiler records. Stop it first");
+            throw std::logic_error("Another Profiler is recording. Stop it first");
         spans.assign(settings_.spans, {});
         passes.assign(settings_.spans / 4, {});
         frames.assign(settings_.frames, {});
-        counts.assign(settings_.frames * 8, {});
-        spanEnd = passEnd = frameEnd = countEnd = 0;
+        counts.assign(settings_.frames + 1, {}); // One more for the frame that is being recorded.
+        spanEnd = passEnd = frameEnd = 0;
         hitches_.clear();
         lastHitch = -1e30;
         holdAt = 0;
@@ -382,12 +382,12 @@ class Profiler {
         session = ++recordings << 40;
         own = &detail::profileThread();
         tracks.clear();
-        collect([](const ProfileSpan&) {}); // What an earlier recording left behind.
+        collect([](const ProfileSpan&) {}); // Discard zones from before the start.
         lost_ = 0;
         current = {};
         running_ = true;
     }
-    // What was recorded stays readable.
+    // Recorded data stays readable.
     void stop() noexcept {
         if (running_)
             detail::profiling.store(nullptr);
@@ -397,12 +397,12 @@ class Profiler {
     [[nodiscard]] bool running() const noexcept { return running_; }
     [[nodiscard]] const Settings& settings() const noexcept { return settings_; }
 
-    // At the start of each frame, outside every zone.
+    // Call at the start of each frame, outside all zones.
     void frame() {
         if (running_)
             frame(std::chrono::steady_clock::now());
     }
-    // The same for a loop that knows when its frame began.
+    // The same with an explicit start time.
     void frame(std::chrono::steady_clock::time_point began) {
         if (!running_)
             return;
@@ -414,24 +414,24 @@ class Profiler {
         current.begin = now;
         current.number = frameEnd + 1;
         current.firstSpan = spanEnd;
-        current.firstCount = countEnd;
+        counts[countSlot(current)].clear();
     }
-    // This frame does not count: the game was paused, hidden or waited for a debugger.
+    // Excludes the current frame from summaries, for example after a pause or a breakpoint.
     void skip() noexcept { current.skipped = true; }
 
-    // A number of this frame, such as bodies awake. The same name again adds up. 32 names a frame.
+    // A named value of this frame. Repeated names accumulate. Each call compares the names that the frame already has.
     void count(ProfileName name, double value) {
         if (!running_ || !current.begin || !std::isfinite(value))
             return;
-        for (auto at = current.firstCount; at < countEnd; ++at)
-            if (auto& known = counts[std::size_t(at % counts.size())]; std::string_view(known.name) == name.c_str()) {
-                known.value += value;
-                return;
-            }
-        if (countEnd - current.firstCount < maxCounts)
-            counts[std::size_t(countEnd++ % counts.size())] = {name.c_str(), value};
+        auto& now = counts[countSlot(current)];
+        const std::string_view wanted = name.c_str();
+        const auto known = std::ranges::find(now, wanted, &Count::name);
+        if (known != now.end())
+            known->value += value;
+        else
+            now.push_back({wanted, value});
     }
-    // Keeps a text that is made at run time, so that a zone can have it. The same text gives the same name.
+    // Stores a string created at run time for use as a zone name. Equal strings return the same name.
     [[nodiscard]] ProfileName name(std::string_view text) {
         const std::lock_guard lock(namesGuard);
         for (const auto& known : names)
@@ -442,9 +442,9 @@ class Profiler {
         return {ProfileName::Kept{}, names.emplace_back(text).c_str()};
     }
 
-    // For a renderer: the profiler that records now, a ticket for the frame it records, and the passes of
-    // that frame once they are known, some frames later. Several views may each bring theirs. A ticket is 0
-    // before the first frame, and passes with a ticket of an earlier recording are left out.
+    // Renderer interface: the active profiler, a ticket for the frame being recorded, and the GPU passes of
+    // that frame, which are added once their timestamps arrive. May be called once per view. A ticket is 0
+    // before the first frame. Tickets from an earlier recording are ignored.
     [[nodiscard]] static Profiler* active() noexcept { return detail::profiling.load(std::memory_order_relaxed); }
     [[nodiscard]] std::uint64_t ticket() const noexcept { return running_ && current.begin ? session + current.number : 0; }
     void addPasses(std::uint64_t ticket, std::span<const ProfileSpan> measured) {
@@ -454,9 +454,8 @@ class Profiler {
         auto* record = number == current.number ? &current : find(number);
         if (!record)
             return;
-        // Passes overlap: a graphics card starts the next one while the last still runs, and counts the wait
-        // to both. So a pass gets the time it adds after all that ended before it. The sum is the time in
-        // which the card was busy.
+        // GPU passes can overlap, so the sum of their durations would exceed the busy time. Each pass counts
+        // only the time after the end of all earlier passes.
         const auto first = passEnd;
         for (const auto& pass : measured)
             if (pass.end >= pass.begin && passEnd - first < passes.size())
@@ -474,18 +473,18 @@ class Profiler {
         }
     }
 
-    // The newest finished frame, and those before it with 1, 2 and so on. Empty when it is no longer kept.
+    // A completed frame, counted back from the newest (0). Empty if it is no longer stored.
     [[nodiscard]] std::optional<ProfileFrame> latest(std::size_t before = 0) const {
         if (before >= kept())
             return std::nullopt;
         return shown(at(frameEnd - 1 - before));
     }
     [[nodiscard]] std::size_t kept() const noexcept { return std::size_t((std::min<std::uint64_t>)(frameEnd, frames.size())); }
-    // Zones that did not fit, because a thread ended more than 8192 in one frame.
+    // Number of zones dropped because a thread recorded more than 8192 in one frame.
     [[nodiscard]] std::uint64_t lost() const noexcept { return lost_; }
     [[nodiscard]] std::span<const ProfileHitch> hitches() const noexcept { return hitches_; }
 
-    // Of the newest frames. 0 takes all that are kept.
+    // Summary of the newest frames. 0 includes all stored frames.
     [[nodiscard]] ProfileSummary summary(std::size_t newest = 0) const {
         ProfileSummary result;
         std::vector<double> times;
@@ -504,7 +503,7 @@ class Profiler {
             return result;
         const auto size = double(times.size());
         std::ranges::sort(times);
-        // The time that this share of the frames stays under.
+        // Percentile of the sorted frame times.
         const auto under = [&](double share) { return times[std::size_t((std::max)(0., std::ceil(share * size) - 1))]; };
         result.frames = times.size();
         result.average /= size, result.cpu /= size;
@@ -512,7 +511,7 @@ class Profiler {
         result.late = double(late) / size;
         if (measured)
             result.gpu = graphics / double(measured);
-        // Near the whole frame counts as full, because clocks and drivers take a part of their own.
+        // 80 percent counts as full load, to allow for driver overhead and clock changes.
         const auto full = .8 * result.average;
         const bool processor = result.cpu > full, card = result.gpu && *result.gpu > full;
         result.limit = processor && card ? FrameLimit::both
@@ -523,7 +522,7 @@ class Profiler {
         return result;
     }
 
-    // Average numbers of the newest frames, in the order they were first counted.
+    // Average counter values of the newest frames, in order of first use.
     [[nodiscard]] std::vector<ProfileCount> counters(std::size_t newest = 60) const {
         std::vector<ProfileCount> result;
         std::size_t seen = 0;
@@ -539,7 +538,7 @@ class Profiler {
         return result;
     }
 
-    // The table of a track: every zone below the one that holds it, in the order they first ran.
+    // Zone hierarchy of a track in depth-first order, with the zones of one level in the order in which they first ran.
     [[nodiscard]] std::vector<ProfileRow> rows(ProfileTrack track = ProfileTrack::game, std::size_t newest = 60) const {
         detail::ProfileTree tree;
         std::size_t seen = 0;
@@ -553,7 +552,7 @@ class Profiler {
             for (auto at = passEnd > passes.size() ? passEnd - passes.size() : 0; at < passEnd; ++at)
                 if (const auto& pass = passes[std::size_t(at % passes.size())]; pass.frame >= oldest && pass.frame <= frameEnd)
                     found.push_back(pass);
-            // The passes of one frame may arrive in a few parts.
+            // The passes of one frame may arrive in several batches.
             std::ranges::stable_sort(found, {}, &Timed::frame);
             tree.add(found);
             return tree.rows(seen);
@@ -583,9 +582,9 @@ class Profiler {
         return tree.rows(seen);
     }
 
-    // Everything that is kept as a file for https://ui.perfetto.dev, Tracy's import tool or speedscope.
-    // The time of the graphics card lines up with the processor on Windows. In a browser its passes
-    // start where the frame was sent.
+    // All stored data in the Chrome trace event format, for https://ui.perfetto.dev, the import tool of Tracy
+    // or speedscope. On Windows the GPU times are aligned with the CPU times. In a browser the passes start
+    // at the submission of the frame.
     [[nodiscard]] std::string trace() const {
         std::string out = "{\"displayTimeUnit\":\"ms\",\"traceEvents\":[";
         const auto start = kept() ? at(frameEnd - kept()).begin : 0;
@@ -629,7 +628,7 @@ class Profiler {
                 complete(pass.span.name, 0, pass.span.begin, pass.span.end), out += "}";
         return out + "\n]}\n";
     }
-    // A table with a row for each frame that is kept: its times and its counters.
+    // All stored frames as CSV, with times and counters per frame.
     [[nodiscard]] std::string csv() const {
         std::vector<std::string_view> columns;
         each(0, [&](const Record& record) {
@@ -659,7 +658,7 @@ class Profiler {
         });
         return out;
     }
-    // The summary, the tables, the counters and the hitches as JSON, for a script or an agent.
+    // Summary, tables, counters and hitches as JSON.
     [[nodiscard]] std::string json(std::size_t newest = 0) const {
         const auto total = summary(newest);
         std::string out = "{\"frames\":" + std::to_string(total.frames);
@@ -709,7 +708,7 @@ class Profiler {
     struct Record {
         std::uint64_t number = 0;
         std::int64_t begin = 0, end = 0, cpu = 0, gpu = 0, gpuEnd = 0;
-        std::uint64_t firstSpan = 0, lastSpan = 0, firstCount = 0, lastCount = 0;
+        std::uint64_t firstSpan = 0, lastSpan = 0;
         bool hitch = false, skipped = false;
     };
     using Timed = detail::ProfileTree::Zone;
@@ -719,7 +718,7 @@ class Profiler {
         std::vector<ZoneTime> times;
     };
     struct Count {
-        const char* name = "";
+        std::string_view name; // A literal or an entry of `names`, so it stays valid.
         double value = 0;
     };
     template <class F> void collect(F&& take) {
@@ -729,7 +728,7 @@ class Profiler {
             const bool gone = thread->gone.load(std::memory_order_acquire);
             thread->drain(take);
             lost_ += thread->lost.exchange(0, std::memory_order_relaxed);
-            // The names stay after a thread has ended.
+            // Names are kept after a thread has ended.
             const auto known = std::ranges::find(tracks, thread->track, &Track::first);
             auto& name = known == tracks.end() ? tracks.emplace_back(thread->track, "").second : known->second;
             if (!thread->name.empty())
@@ -737,13 +736,13 @@ class Profiler {
             else if (name.empty())
                 name = thread.get() == own ? "Game" : "Thread " + std::to_string(thread->track);
             if (gone)
-                thread->track = 0; // Its last zones are out.
+                thread->track = 0; // All its zones have been collected.
         }
         std::erase_if(threads.all, [](const auto& thread) { return !thread->track; });
     }
     void close(std::int64_t now) {
         if (!current.begin) {
-            collect([](const ProfileSpan&) {}); // Before the first frame.
+            collect([](const ProfileSpan&) {}); // From before the first frame.
             return;
         }
         std::int64_t waited = 0, last = current.begin;
@@ -756,8 +755,8 @@ class Profiler {
                 waited += span.end - (std::max)(span.begin, current.begin);
         });
         current.end = now;
-        current.lastSpan = spanEnd, current.lastCount = countEnd;
-        // A browser calls back later, and a loop sleeps: what follows the last zone is no work of the frame.
+        current.lastSpan = spanEnd;
+        // Idle time after the last zone, such as waiting for the next browser callback, is not CPU work.
         current.cpu = (std::max<std::int64_t>)(0, last - current.begin - waited);
         judge();
         frames[std::size_t(frameEnd++ % frames.size())] = current;
@@ -807,7 +806,7 @@ class Profiler {
         if (hitches_.size() == maxHitches)
             hitches_.erase(hitches_.begin());
         auto& hitch = hitches_.emplace_back(ProfileHitch{current.number, ms, usual, {}});
-        // The own time of every zone in this frame, next to its average in those before.
+        // Compare the exclusive time of each zone with its average in the preceding frames.
         const auto threshold = .1 * (ms - usual);
         judgeCandidates.clear();
         for (const auto& [name, time] : ownTimes(current))
@@ -841,7 +840,7 @@ class Profiler {
             return nullptr;
         return &frames[std::size_t((number - 1) % frames.size())];
     }
-    // The newest frames that count, the oldest of them first.
+    // The newest frames without the skipped ones, oldest first.
     template <class F> void each(std::size_t newest, F&& take) const {
         const auto size = newest ? (std::min)(newest, kept()) : kept();
         for (auto index = frameEnd - size; index < frameEnd; ++index)
@@ -853,12 +852,11 @@ class Profiler {
         for (auto index = (std::max)(record.firstSpan, oldest); index < record.lastSpan; ++index)
             take(spans[std::size_t(index % spans.size())]);
     }
-    [[nodiscard]] std::vector<Count> countsOf(const Record& record) const {
-        std::vector<Count> result;
-        const auto oldest = countEnd > counts.size() ? countEnd - counts.size() : 0;
-        for (auto index = (std::max)(record.firstCount, oldest); index < record.lastCount; ++index)
-            result.push_back(counts[std::size_t(index % counts.size())]);
-        return result;
+    [[nodiscard]] std::size_t countSlot(const Record& record) const {
+        return std::size_t(record.number % counts.size());
+    }
+    [[nodiscard]] const std::vector<Count>& countsOf(const Record& record) const {
+        return counts[countSlot(record)];
     }
     [[nodiscard]] static ProfileFrame shown(const Record& record) {
         ProfileFrame frame{record.number, double(record.end - record.begin) / 1e6, double(record.cpu) / 1e6, {},
@@ -889,8 +887,8 @@ class Profiler {
     std::vector<ProfileSpan> spans;
     std::vector<Timed> passes, sorted;
     std::vector<Record> frames;
-    std::vector<Count> counts;
-    std::uint64_t spanEnd = 0, passEnd = 0, frameEnd = 0, countEnd = 0, holdAt = 0, lost_ = 0, session = 0;
+    std::vector<std::vector<Count>> counts; // Of each frame, at countSlot().
+    std::uint64_t spanEnd = 0, passEnd = 0, frameEnd = 0, holdAt = 0, lost_ = 0, session = 0;
     Record current;
     std::vector<ProfileHitch> hitches_;
     std::vector<FrameOwn> judgeCache;
@@ -898,11 +896,11 @@ class Profiler {
     std::vector<Timed> judgeSpans;
     std::vector<ProfileHitch::Cause> judgeCandidates;
     using Track = std::pair<std::uint16_t, std::string>;
-    std::deque<Track> tracks; // A deque, because rows point to the names.
+    std::deque<Track> tracks; // A deque keeps the addresses that rows refer to.
     double lastHitch = -1e30;
     detail::ProfileThread* own = nullptr;
     bool running_ = false;
     std::mutex namesGuard;
-    std::deque<std::string> names; // A deque, because zones point into it.
+    std::deque<std::string> names; // A deque keeps the addresses that zones refer to.
 };
 } // namespace engine::render

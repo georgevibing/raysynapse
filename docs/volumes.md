@@ -40,7 +40,7 @@ The lists are read during the call. Fill them again each frame, or keep them. [F
 | `sources` | none | Where gas comes in, at most 8: a line with a radius, a direction, a strength, and shares of fuel, heat and soot |
 | `solids` | none | What stops the gas, at most 16: capsules, cylinders and turned boxes. `burn` lets their skin feed the flame |
 | `pattern` | none | A small picture of where burning solids let gas out, for cracks in bark |
-| `movers` | none | What pushes the gas: limbs, wheels, a falling beam. The first 16 that reach the box count |
+| `movers` | none | What pushes the gas: limbs, wheels, a falling beam. The 16 with the most effect count. `moversSkipped` in `volumeState()` has the number of others that reach the box |
 | `wind` | 0 | Metres a second. Change it each frame for gusts |
 | `scale` | from the box | Size of the fire. A barrel needs about 0.75. Set it when the box is wide only for the smoke |
 | `rise`, `cooling` | 1 | More rise and less cooling make a taller flame |

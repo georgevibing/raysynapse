@@ -1,4 +1,4 @@
-// Shapes and words over the scene, for whoever makes the game: engine/render/debug-draw.hpp under the same names.
+// Debug shapes and text over the scene: engine/render/debug-draw.hpp under the same names.
 import type { Camera } from './camera.js';
 import { fail } from './errors.js';
 import { components } from './math.js';
@@ -23,14 +23,14 @@ export interface DebugPlace { readonly position?: Vec3; readonly rotation?: Quat
 /** @internal */
 export interface DebugHost { readonly native: Native; readonly camera: Camera; readonly aspect: () => number; readonly touch: () => void }
 
-// As native/bridge.cpp counts them.
+// In the order of native/bridge.cpp.
 const kinds = ['line', 'lines', 'arrow', 'ray', 'cross', 'axes', 'grid', 'polygon', 'box', 'frustum', 'arc', 'circle', 'plane', 'sphere', 'capsule', 'cylinder', 'screenLine', 'screenBox'] as const;
 const known: Record<keyof DebugOptions, true> = { color: true, width: true, fill: true, depth: true, seconds: true, channel: true }, head = 9;
 
 /**
- * Lines, boxes, words and other shapes that show what the game knows: a path, a hit, the state of a character. A shape stays
- * for one frame, for some `seconds`, or until the next fixed step. A number that cannot be drawn leaves the shape out and
- * counts in {@link stats}. Nothing is loaded or drawn until the first call.
+ * Lines, boxes, text and other shapes that visualise game state, such as a path, a hit or the state of a character. A
+ * shape stays for one frame, for some `seconds`, or until the next fixed step. A shape with invalid numbers is skipped
+ * and counted in {@link stats}. Nothing is loaded or drawn until the first call.
  *
  * ```ts
  * renderer.debug.box([-1, 0, -1], [1, 2, 1], { color: [0.2, 1, 0.4], fill: 0.1, channel: 'triggers' });
@@ -63,17 +63,17 @@ export class Debug implements DebugTarget {
     return this.#shape('ray', options, [...this.#point(from), ...this.#point(way), at ? 1 : 0, ...this.#point(at ?? [0, 0, 0]), ...this.#point(hit?.normal ?? [0, 0, 0])]);
   }
   cross(centre: Vec3, size = 0.2, options?: DebugOptions): this { return this.#shape('cross', options, [...this.#point(centre), size]); }
-  /** X, Y and Z of a place in red, green and blue. */
+  /** The X, Y and Z axes of a place in red, green and blue. */
   axes(place: DebugPlace, size = 1, options?: DebugOptions): this { return this.#shape('axes', options, [...this.#place(place), size]); }
   /** Lines on a plane, `count` cells to each side of the centre. */
   grid(centre: Vec3, { normal = [0, 1, 0], cell = 1, count = 10 }: { readonly normal?: Vec3; readonly cell?: number; readonly count?: number } = {}, options?: DebugOptions): this { return this.#shape('grid', options, [...this.#point(centre), ...this.#point(normal), cell, count]); }
 
   // ---- Shapes, with faces where `fill` is above zero ----
   triangle(a: Vec3, b: Vec3, c: Vec3, options?: DebugOptions): this { return this.polygon([a, b, c], options); }
-  /** Flat, with the corners in order and no dents. */
+  /** A flat convex polygon with its corners in order. */
   polygon(corners: readonly Vec3[] | Float32Array, options?: DebugOptions): this { return this.#shape('polygon', options, [0], this.#points(corners)); }
   box(minimum: Vec3, maximum: Vec3, options?: DebugOptions, place: DebugPlace = {}): this { return this.#shape('box', options, [...this.#point(minimum), ...this.#point(maximum), ...this.#place(place)]); }
-  /** What a camera sees, as far as `distance` or to its end. */
+  /** The frustum of a camera, up to `distance` or to its far plane. */
   frustum(camera: Camera, distance = 0, options?: DebugOptions): this {
     return this.#shape('frustum', options, [...camera.position.toArray(), ...camera.direction, camera.fov, this.#host.aspect(), camera.near, camera.far, ...camera.up.toArray(), camera.orthographicHeight, distance]);
   }
@@ -83,7 +83,7 @@ export class Debug implements DebugTarget {
   /** A square on a plane, with the way it faces. */
   plane(centre: Vec3, normal: Vec3, size = 1, options?: DebugOptions): this { return this.#shape('plane', options, [...this.#point(centre), ...this.#point(normal), size]); }
   sphere(centre: Vec3, radius: number, options?: DebugOptions): this { return this.#shape('sphere', options, [...this.#point(centre), radius]); }
-  /** Round at both ends, whose centres are `a` and `b`. */
+  /** A capsule between the centres `a` and `b` of its two round ends. */
   capsule(a: Vec3, b: Vec3, radius: number, options?: DebugOptions): this { return this.#shape('capsule', options, [...this.#point(a), ...this.#point(b), radius]); }
   /** From the centre of one end to the centre of the other. With `top` it narrows or widens. */
   cylinder(a: Vec3, b: Vec3, radius: number, options?: DebugOptions, top = radius): this { return this.#shape('cylinder', options, [...this.#point(a), ...this.#point(b), radius, top]); }
@@ -105,16 +105,17 @@ export class Debug implements DebugTarget {
   screenText(corner: readonly [x: number, y: number], words: string, options?: DebugOptions, size = 12): this { return this.#text([...corner, 0], words, options, size, true); }
 
   // ---- Time and groups ----
-  /** Around each fixed step. What the last step drew goes, and what `draw` draws stays until the next one. So nothing blinks when a frame has no step. */
+  /** Wrap each fixed step. Shapes of the previous step are removed, and shapes drawn in `draw` stay until the next step,
+   * so they do not flicker in frames without a step. */
   step(draw: () => void): void {
     this.#begin();
     this.#host.native.run('debugStep', true);
     try { draw(); } finally { this.#host.native.run('debugStep', false); }
   }
-  /** Keeps the shapes as they are and takes no new ones, to fly around them. */
+  /** Freezes the current shapes and ignores new ones, for inspection with a free camera. */
   get frozen(): boolean { return this.#frozen; }
   set frozen(value: boolean) { this.#begin(), this.#host.native.run('debugSet', this.#enabled, value), this.#frozen = value; }
-  /** Off, every call returns at once and nothing is drawn. */
+  /** When false, every call returns at once and nothing is drawn. */
   get enabled(): boolean { return this.#enabled; }
   set enabled(value: boolean) { this.#host.native.run('debugSet', value, this.#frozen), this.#enabled = value; }
   clear(): void { this.#host.native.run('debugClear'); }
@@ -125,7 +126,7 @@ export class Debug implements DebugTarget {
   }
   shown(channel: string): boolean { return this.#groups.get(channel)?.shown ?? true; }
   get channels(): readonly DebugChannel[] { return [...this.#groups].map(([name, { shown }]) => ({ name, shown })); }
-  /** Of the last picture, and what was left out. Null before the first picture that could show shapes. */
+  /** Statistics of the last picture, including skipped shapes. Null before the first picture that could show shapes. */
   get stats(): DebugDrawStats | null {
     const { native } = this.#host, at = this.#used && native.run('started') ? native.run('state', 'debug') : 0;
     return at ? snapshot(native, 'DebugDrawStats', at) : null;
@@ -164,7 +165,6 @@ export class Debug implements DebugTarget {
     let group = this.#groups.get(name);
     if (!group) {
       const id = this.#host.native.run('debugChannel', name);
-      if (!id) fail('budget', `The channel ${name} is one too many. renderer.debug has room for ${this.#groups.size}`);
       this.#groups.set(name, (group = { id, shown: true }));
     }
     return group;

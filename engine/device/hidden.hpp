@@ -1,6 +1,6 @@
 #pragma once
-// Quality::occlusionCulling, the part of the processor: which objects the graphics card tests, and the draws that take
-// their copies from it. shaders/hidden.slang does the test. passes/hidden-objects.hpp holds the buffers and records it.
+// CPU side of Quality::occlusionCulling: selects the objects the GPU tests and plans the draws that consume the result.
+// shaders/hidden.slang performs the test. passes/hidden-objects.hpp owns the buffers and records the passes.
 
 #include "../render/draw-queue.hpp"
 #include "depth-pyramid.hpp"
@@ -12,15 +12,15 @@
 #include <vector>
 
 namespace engine::gpu::hidden {
-// The processor draws first what showed in the last frame that has finished. Behind the depth of that the graphics
-// card tests every object, and the second draws take the others that show. Everything after them takes both. A
-// wrong guess costs time and never changes the picture.
+// Two-pass occlusion culling. FIRST draws the objects visible in the last completed frame. The GPU then tests every
+// object against the resulting depth, and SECOND draws the remaining visible ones. Later passes use BOTH. A wrong
+// prediction costs time and never changes the image.
 enum Round : unsigned { FIRST, SECOND, BOTH, NONE };
-constexpr unsigned LEAST = 128;      // Triangles. An object with fewer costs less than its test.
-constexpr unsigned MOST = 1u << 16;  // Objects in a scene.
-constexpr unsigned SHARE = 6;        // Draws, and places in their lists, for each object of a frame.
-constexpr unsigned COMMANDS = 65535; // A browser starts at most this many groups at once.
-constexpr unsigned REST = 8;         // A view that gains nothing looks again after this many frames.
+constexpr unsigned LEAST = 128;      // Minimum triangle count of a tested object. Smaller objects cost less to draw.
+constexpr unsigned MOST = 1u << 16;  // Maximum number of objects in a scene.
+constexpr unsigned SHARE = 6;        // Draw commands and list entries reserved per object of a frame.
+constexpr unsigned COMMANDS = 65535; // WebGPU default limit of workgroups per dispatch dimension.
+constexpr unsigned REST = 8;         // Frames between tests for a view in which culling has no benefit.
 
 struct Box {
     glm::vec3 center;
@@ -30,8 +30,8 @@ struct Box {
 };
 static_assert(sizeof(Box) == 32);
 struct Command {
-    unsigned first, copies, region, both; // Objects that follow each other, where their list starts, and whether
-    unsigned firstIndex, indexCount, spare[2]{}; // it holds those of the first round too.
+    unsigned first, copies, region, both; // Object run, start of its list, and whether the list
+    unsigned firstIndex, indexCount, spare[2]{}; // also holds the objects of the first round.
 };
 static_assert(sizeof(Command) == 32);
 struct Constants {
@@ -41,25 +41,25 @@ struct Constants {
     std::array<glm::uvec4, pyramid::MIPS> mips{};
 };
 static_assert(sizeof(Constants) == 352);
-// The words of bits, one bit for each object of the scene: what the first round draws, what the second adds and
-// what shows. The counts of what a frame left out follow them. The last two come back to the processor.
+// Bit arrays with one bit per scene object: drawn by the first round, added by the second, visible. The culled counts
+// follow them. The visible bits and the counts are read back by the CPU.
 enum Part : unsigned { DRAWN, ADDED, SHOWS, PARTS };
-enum Count : unsigned { OBJECTS, TRIANGLES, BOXES, COUNTS = 4 }; // BOXES is how many it tested.
+enum Count : unsigned { OBJECTS, TRIANGLES, BOXES, COUNTS = 4 }; // BOXES is the number of tested objects.
 
-// What a test costs: as much as drawing this many triangles for each pixel. The first is for a view without virtual
-// geometry, and the second for one that has the depth pyramid anyway. A browser also pays for every indirect draw
-// of the second round, even for an empty one.
+// Cost of a test in triangles per pixel. COST applies to a view without virtual geometry, COST_BESIDE_CLUSTERS to one
+// that builds the depth pyramid anyway. In a browser each indirect draw of the second round has a cost, even when it is
+// empty.
 #ifdef __EMSCRIPTEN__
 constexpr float COST = 2, COST_BESIDE_CLUSTERS = 2;
 #else
 constexpr float COST = .5f, COST_BESIDE_CLUSTERS = 0;
 #endif
 
-// Whether the next frame of a view tests its objects. Where the last test found fewer triangles to leave out than it
-// costs, the view rests, because the picture is the same without it.
+// Decides whether the next frame of a view tests its objects. The view pauses testing while the last test culled fewer
+// triangles than it costs. The image is the same either way.
 struct Pace {
     unsigned rested = 0;
-    // `last` are the counts of the last test that has come back, `cost` one of the above.
+    // `last` holds the counts of the last completed test, `cost` is one of the constants above.
     [[nodiscard]] bool tests(std::span<const unsigned> last, std::uint64_t pixels, float cost) {
         const bool gains = !last[BOXES] || float(last[TRIANGLES]) >= cost * float(pixels);
         rested = gains || rested + 1 >= REST ? 0 : rested + 1;
@@ -67,13 +67,13 @@ struct Pace {
     }
 };
 
-// The objects of one view and the draws that ask for them.
+// The tested objects of one view and the draws that reference them.
 class Plan {
   public:
     enum class Way {
-        direct,  // All copies.
-        listed,  // `copies` of them, whose numbers start at `region` in `list`.
-        counted, // The graphics card says how many.
+        direct,  // All instances.
+        listed,  // `copies` instances whose IDs start at `region` in `list`.
+        counted, // The GPU writes the instance count.
         nothing
     };
     struct Call {
@@ -89,7 +89,8 @@ class Plan {
         now = NONE;
         why = nullptr;
     }
-    // The device cannot hold what the test needs. Every object draws, and the view reports `reason`, a text that stays.
+    // Disables the test when the device cannot hold its buffers. Every object is drawn and the view reports `reason`,
+    // which must have static lifetime.
     void refuse(const char* reason) {
         begin(0);
         why = reason;
@@ -101,8 +102,8 @@ class Plan {
         boxes.push_back({bounds.center, id, bounds.half, triangles});
         states[id] = TESTED;
     }
-    // What showed in the last frame of this view that has finished: a bit for each object, or nothing. Before the
-    // first draw. Fills the bits of this frame, PARTS * words() + COUNTS of them.
+    // `shown` holds one visibility bit per object from the last completed frame of this view, or is empty. Call before
+    // the first draw. Writes PARTS * words() + COUNTS words for this frame to `bits`.
     void expect(std::span<const unsigned> shown, std::vector<unsigned>& bits) {
         bits.assign(PARTS * words() + COUNTS, 0);
         bits[PARTS * words() + BOXES] = unsigned(boxes.size());
@@ -118,19 +119,19 @@ class Plan {
         }
     }
     [[nodiscard]] bool active() const { return !boxes.empty(); }
-    // Whether the second round has anything to look for.
+    // True when the second round has objects to test.
     [[nodiscard]] bool looks() const { return expected < boxes.size(); }
-    // Bits need a word after the last object, so that a run can ask for its end.
+    // One extra word, so that the end of a run can be addressed.
     [[nodiscard]] unsigned words() const { return unsigned(states.size() / 32 + 1); }
     [[nodiscard]] unsigned calls() const { return calls(boxes.size()); }
     [[nodiscard]] unsigned places() const { return places(boxes.size()); }
-    // The same for a view that tests so many.
+    // The same for a given number of tested objects.
     [[nodiscard]] static unsigned calls(std::size_t tested) { return unsigned((std::min)(std::uint64_t(COMMANDS), std::uint64_t(tested) * SHARE + 64)); }
     [[nodiscard]] static unsigned places(std::size_t tested) { return unsigned(tested) * SHARE + 64; }
 
-    // What the next draws take. NONE draws every object, for a view that has no test of its own.
+    // Selects the round of the following draws. NONE draws every object, for a view without a test.
     void enter(Round round) { now = active() ? round : NONE; }
-    // How to draw copies of a mesh that follow each other.
+    // How to draw a run of consecutive instances of one mesh.
     [[nodiscard]] Call ask(unsigned first, unsigned copies, unsigned firstIndex, unsigned indexCount) {
         if (now == NONE)
             return {Way::direct};
@@ -138,13 +139,13 @@ class Plan {
             throw std::invalid_argument("Occlusion instance run outside the scene");
         unsigned seen = 0;
         for (unsigned id = first; id < first + copies; ++id) {
-            if (states[id] == UNTESTED) // The first round draws all of them.
+            if (states[id] == UNTESTED) // Untested objects are drawn by the first round.
                 return {now == SECOND ? Way::nothing : Way::direct};
             seen += states[id] == EXPECTED;
         }
         if (seen == copies)
             return {now == SECOND ? Way::nothing : Way::direct};
-        // Without room every copy draws. That costs time, and the picture stays the same.
+        // When the lists are full every instance is drawn. The image does not change.
         if (now == FIRST) {
             if (!seen)
                 return {Way::nothing};
@@ -165,7 +166,7 @@ class Plan {
 
     std::vector<Box> boxes;
     std::vector<Command> commands;
-    std::vector<unsigned> list; // The numbers of the objects that the first round takes from longer runs.
+    std::vector<unsigned> list; // Object IDs that the first round draws from partially visible runs.
 
   private:
     enum State : std::uint8_t { UNTESTED, TESTED, EXPECTED };

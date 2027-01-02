@@ -3,12 +3,12 @@
 #include "lights.hpp"
 #include <string>
 
-// Soft shade behind characters, worked out from capsules instead of a shadow map. A few capsules
-// follow the joints of each body. Near them the sky, the bounce and every unshadowed lamp dim, so
-// feet stand on the ground in a scene whose light is baked. See docs/body-shade.md.
+// Soft occlusion by characters, computed from capsules instead of a shadow map. A few capsules follow the
+// joints of each body and attenuate the ambient light, the bounced light and lamps without shadow maps, which
+// grounds characters in scenes with baked lighting. See docs/body-shade.md.
 namespace engine::render::shade {
-// A round limb from a to b in world metres. Capsules with the same body number in a row belong
-// together and are skipped together. Equal ends make a ball.
+// A capsule from a to b in world metres. Consecutive capsules with the same body number form one body and are
+// culled together. Equal end points give a sphere.
 struct Capsule {
     glm::vec3 a{};
     float radius = .1f;
@@ -17,18 +17,18 @@ struct Capsule {
     bool operator==(const Capsule&) const = default;
 };
 struct Options {
-    float ambient = 1;    // Strength on ambient, environment and bounced light, 0 to 1.
-    float lamps = 1;      // Strength on lamps without a shadow of their own, 0 to 1.
-    float softness = .12f; // Width of a lamp's half shadow per metre behind the body, .001 to 1.
-    float reach = 4;      // Metres from the body where the shade has faded out, .1 to 100.
-    // Share of `ambient` that a body keeps on its own surface, 0 to 1. A capsule around loose cloth
-    // reaches past the limb, so at full strength an arm leaves a black stain on its own coat.
+    float ambient = 1;    // Attenuation of ambient, environment and bounced light, 0 to 1.
+    float lamps = 1;      // Attenuation of lamps without a shadow map, 0 to 1.
+    float softness = .12f; // Penumbra width of a lamp per metre between body and receiver, .001 to 1.
+    float reach = 4;      // Distance from the body in metres at which the effect reaches zero, .1 to 100.
+    // Self-occlusion: share of `ambient` applied to the body's own surface, 0 to 1. Capsules that enclose
+    // loose clothing extend beyond the limb, so high values darken the clothing itself.
     float self = .5f;
     bool operator==(const Options&) const = default;
 };
 constexpr std::uint32_t MAX_BODIES = 64, MAX_PARTS = 16;
 struct Stats {
-    std::uint32_t bodies = 0, capsules = 0, bytes = 0; // bytes: uploaded with every view.
+    std::uint32_t bodies = 0, capsules = 0, bytes = 0; // bytes: uploaded per view.
 };
 
 inline void validate(std::span<const Capsule> capsules, const Options& options = {}) {
@@ -52,9 +52,8 @@ inline void validate(std::span<const Capsule> capsules, const Options& options =
         throw std::invalid_argument("Body shade holds at most 64 bodies. Leave out the ones far from the camera");
 }
 
-// Share of an evenly bright sky above the surface that one capsule hides, weighted as a matt
-// surface weighs it. The slab form factor is exact for a long thin limb. The nearest ball
-// covers the view onto its end. body-shade.slang mirrors these functions.
+// Cosine-weighted share of a uniform sky that one capsule occludes. The form factor of a slab is exact for a
+// long thin capsule. The nearest sphere handles views along the axis. Mirrored in body-shade.slang.
 inline float hiddenSky(const Capsule& c, glm::vec3 p, glm::vec3 n) {
     const auto axis = c.b - c.a, d = c.a - p;
     const float length = glm::length(axis), r = c.radius;
@@ -83,8 +82,8 @@ inline float hiddenSky(const Capsule& c, glm::vec3 p, glm::vec3 n) {
     return glm::clamp(std::max(slab, ball), 0.f, 1.f);
 }
 
-// 1 where the surface at p with normal n is the skin or cloth of this limb: the limb lies behind
-// it, at most a quarter of its radius away, or it hangs inside the capsule. 0 for a floor or a wall.
+// 1 where the surface at p with normal n belongs to this limb: the capsule is behind it within about a
+// quarter of its radius, or the point is inside the capsule. 0 for other surfaces.
 inline float wraps(const Capsule& c, glm::vec3 p, glm::vec3 n) {
     const auto axis = c.b - c.a;
     const float aa = glm::dot(axis, axis);
@@ -94,8 +93,8 @@ inline float wraps(const Capsule& c, glm::vec3 p, glm::vec3 n) {
     return std::max(glm::clamp(-4 * glm::dot(n, to) / l, 0.f, 1.f) * glm::clamp(6 - out, 0.f, 1.f), glm::clamp(4 - out, 0.f, 1.f));
 }
 
-// Share of a lamp that one capsule hides. toLight has length one. The lamp looks as wide as the
-// softness makes it, so a thin limb far from the ground leaves a faint wide mark.
+// Share of a lamp that one capsule occludes. toLight is a unit vector. `softness` defines the apparent size
+// of the lamp, so distant thin limbs cast a faint, wide shadow.
 inline float hiddenLamp(const Capsule& c, glm::vec3 p, glm::vec3 toLight, float distance, float softness) {
     const auto axis = c.b - c.a, d = p - c.a;
     const float aa = glm::dot(axis, axis), al = glm::dot(axis, toLight);
@@ -108,34 +107,35 @@ inline float hiddenLamp(const Capsule& c, glm::vec3 p, glm::vec3 toLight, float 
         return 0;
     const float away = glm::length(d + t * toLight - s * axis), r = c.radius, w = std::max(softness * t, 1.e-3f);
     const float covered = glm::clamp((std::min(away + r, w) - std::max(away - r, -w)) / (2 * w), 0.f, 1.f);
-    // The surface of the body itself starts at t = 0.
+    // t = 0 is the surface of the body itself.
     return covered * covered * (3 - 2 * covered) * std::min(1.f, t / r);
 }
 
 namespace detail {
 constexpr std::uint32_t HEADER = 16, BODY = 16, PART = 8, CELLS = 64;
 struct Body {
-    glm::vec3 center{}; // Ball around everything, for the screen grid.
+    glm::vec3 center{}; // Bounding sphere, for the screen grid.
     float radius = 0;
     std::uint32_t first = 0, count = 0;
-    glm::vec3 a{}, b{}; // Axis of one capsule around everything, of radius `tight`.
+    glm::vec3 a{}, b{}; // Axis of a single bounding capsule with radius `tight`.
     float tight = 0;
-    float thick = 0; // Radius with which that axis alone hides as much sky from afar as all the parts.
-    float start = 0; // Metres from the axis where the one capsule starts to stand in for the parts.
+    float thick = 0; // Radius at which the single capsule matches the distant sky occlusion of all parts.
+    float start = 0; // Distance in metres from the axis at which the single capsule starts to replace the parts.
     [[nodiscard]] Capsule whole() const { return {a, thick, b}; }
     [[nodiscard]] float away(glm::vec3 p) const {
         const auto axis = b - a;
         const float aa = glm::dot(axis, axis);
         return glm::distance(p, a + axis * (aa > 1.e-8f ? glm::clamp(glm::dot(p - a, axis) / aa, 0.f, 1.f) : 0.f));
     }
-    // 0 near the body, where every limb counts, to 1 half of `start` farther out.
+    // Blend weight from the individual parts (0) to the single capsule (1), over a distance of half of
+    // `start`.
     [[nodiscard]] float distant(glm::vec3 p) const { return glm::clamp((away(p) - start) * 2 / start, 0.f, 1.f); }
     [[nodiscard]] float fade(glm::vec3 p, float reach) const {
         const float x = glm::clamp((away(p) - tight) / reach, 0.f, 1.f);
         return (1 - x * x) * (1 - x * x);
     }
 };
-// One body for each run of capsules with the same number.
+// Groups consecutive capsules with the same body number.
 inline std::vector<Body> group(std::span<const Capsule> capsules) {
     std::vector<Body> out;
     for (std::uint32_t i = 0; i < capsules.size();) {
@@ -149,7 +149,7 @@ inline std::vector<Body> group(std::span<const Capsule> capsules) {
         const auto parts = capsules.subspan(i, end - i);
         Body body{(low + high) * .5f, 0, i, end - i};
         mean /= 2 * float(parts.size());
-        // The longest direction of the limb ends.
+        // Principal axis of the capsule end points, by power iteration.
         glm::mat3 spread(0);
         for (const auto& c : parts) {
             body.radius = std::max(body.radius, c.radius + std::max(glm::distance(body.center, c.a), glm::distance(body.center, c.b)));
@@ -171,7 +171,7 @@ inline std::vector<Body> group(std::span<const Capsule> capsules) {
         body.a = mean + axis * (middle - half), body.b = mean + axis * (middle + half);
         for (const auto& c : parts)
             body.tight = std::max(body.tight, c.radius + std::max(body.away(c.a), body.away(c.b)));
-        // Match the sky hidden from four sides, a little past where the one capsule takes over.
+        // Match the mean sky occlusion from four sides at a distance slightly beyond the transition.
         body.start = 1.5f * (half + body.tight);
         const auto side = glm::normalize(glm::cross(axis, std::abs(axis.x) < .7f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0)));
         float all = 0, one = 0;
@@ -190,8 +190,8 @@ inline std::vector<Body> group(std::span<const Capsule> capsules) {
 }
 } // namespace detail
 
-// The open share of the sky and of one lamp behind every capsule, as the picture shows them.
-// For tests and for code that lights something itself.
+// CPU reference for the visibility of the sky and of one lamp, equal to the shader result. For tests and
+// custom lighting.
 [[nodiscard]] inline float openSky(std::span<const Capsule> capsules, glm::vec3 p, glm::vec3 n,
                                    const Options& options = {}) {
     float open = 1;
@@ -218,15 +218,14 @@ inline std::vector<Body> group(std::span<const Capsule> capsules) {
     return open;
 }
 
-// The words behind the light list: header, bodies, capsules and a map of the ground with a mask
-// of the bodies in reach of each square. The map serves every eye, a mirrored one too. Offsets
-// are absolute words, so the list can sit anywhere in the buffer.
+// Buffer data appended after the light list: header, bodies, capsules and a ground-plane grid with a bit mask
+// of the bodies in reach per cell. The grid is independent of the view. Offsets are absolute word indices.
 class Set {
     Stats info{};
 
   public:
     [[nodiscard]] const Stats& stats() const { return info; }
-    // Append to words and return where the list starts, or 0 without a capsule.
+    // Appends to `words`. Returns the start index, or 0 without capsules.
     std::uint32_t append(std::vector<std::uint32_t>& words, std::span<const Capsule> capsules, const Options& options = {}) {
         using namespace detail;
         info = {};
@@ -235,8 +234,8 @@ class Set {
         const auto bodies = group(capsules);
         const auto start = std::uint32_t(words.size()), count = std::uint32_t(bodies.size());
         const auto parts = start + HEADER + count * BODY, grid = parts + std::uint32_t(capsules.size()) * PART;
-        // Squares of one metre, or larger where 64 of them do not span the crowd. The margin covers
-        // the difference between this position and the one that a pixel interpolates.
+        // Cells of one metre, larger if 64 cells do not span all bodies. The margin covers the interpolation
+        // error of pixel positions.
         const auto spread = [&](const Body& b) { return b.tight + options.reach + .01f; };
         glm::vec2 low(std::numeric_limits<float>::max()), high(-low);
         for (const auto& b : bodies) {
@@ -260,7 +259,7 @@ class Set {
             const auto& b = bodies[i];
             put(start + HEADER + i * BODY, b.a.x, b.a.y, b.a.z, b.tight, b.b.x, b.b.y, b.b.z, b.thick,
                 parts + b.first * PART, parts + (b.first + b.count) * PART, b.start, 2 / b.start, 0u, 0u, 0u, 0u);
-            // The squares whose middle lies within reach and half a diagonal of the body's axis.
+            // Cells whose centre is within reach of the body axis, plus half a cell diagonal.
             const glm::vec2 from(b.a.x, b.a.z), axis = glm::vec2(b.b.x, b.b.z) - from;
             const float aa = glm::dot(axis, axis), wide = spread(b), limit = wide + .7072f * cell;
             const auto first = (glm::min(from, from + axis) - wide - low) / cell, last = (glm::max(from, from + axis) + wide - low) / cell;

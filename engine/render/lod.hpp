@@ -184,7 +184,7 @@ struct Work {
 
     std::vector<std::uint32_t> ringStart, ring, fill, mark, seen, killed;
     std::vector<std::uint8_t> locked, constraints, dirty, pinned;
-    std::vector<std::uint32_t> strays; // Positions the last measure() found beyond its limit.
+    std::vector<std::uint32_t> strays; // Positions beyond the limit in the last measure().
     std::vector<std::array<std::uint32_t, 2>> neighbor;
     std::vector<Edge> edges;
     std::vector<Candidate> candidates;
@@ -747,8 +747,8 @@ struct Work {
         bool accepted = false;
         double error = 0, guard = limit;
         LodStop failure = LodStop::noProgress;
-        // A level can fail in a few places only. Hold those still and let the rest shrink. When many
-        // places fail, or holding them blocks the level, the cost limit is too loose for all of them.
+        // If a level fails at a few positions, pin those and continue with the others. If many fail, or
+        // if pinning blocks the level, reduce the cost limit instead.
         const auto held = w.pinned;
         for (int attempt = 0, tighter = 0; attempt < 12 && !accepted; ++attempt) {
             for (int round = 0; round < 256 && state.alive > target; ++round)

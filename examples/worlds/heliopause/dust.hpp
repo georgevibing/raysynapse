@@ -89,7 +89,7 @@ public:
         v->tangent = lightAt(land, place + vec3(0, .35f, 0));
     }
     sheets(air.scene, land, any);
-    Builder pull; // On its own, because by day there is nothing of it.
+    Builder pull; // A separate builder, because it is empty by day.
     streams(pull.scene, land, any);
     const auto split = std::uint32_t(pull.scene.indices.size());
     burst(pull.scene, land, any);

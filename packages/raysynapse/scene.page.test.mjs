@@ -201,14 +201,14 @@ for (const name of without ? ['no graphics card'] : ['chromium']) describe(name,
       hero.face.lookAhead(), await wait(1200), out.ahead = facing('head');
       const swing = hero.swing([{ joint: 'hair.1', collides: false }]), hangs = hero.joint('hair.3').position; await wait(300);
       out.chains = swing.chains, out.rest = Math.hypot(...hero.joint('hair.3').position.map((x, i) => x - hangs[i]));
-      swing.wind = [6, 0, 0], await wait(900), out.blown = hero.joint('hair.3').position[0] - hangs[0], out.wind = swing.wind;
+      swing.wind = [6, 0, 0], await wait(900), out.blown = hero.joint('hair.3').position[0] - hangs[0], out.wind = swing.wind, out.air = [swing.air, (swing.air = 0, swing.air)];
       out.typo = [await refusal(() => hero.face.set('mouthSmyle', 1)), await refusal(() => hero.swing([{ joint: 'hair1' }])), await refusal(() => hero.face.mouth([1, 2])), await refusal(() => renderer.spawn(renderer.createShape('box')).face)];
       hero.setFace({ expressions: { proud: { mouthSmileLeft: 0.5 } }, neck: null }), hero.face.set('proud', 1, 0), await wait(200), out.proud = hero.face.amount('proud');
       hero.remove(), out.gone = await refusal(() => hero.face.blink()), out.errors = errors;
       await renderer.dispose();
       return out;
     });
-    assert.deepEqual([got.names.includes('mouthSmileLeft'), got.joints, got.smile, got.looking, got.chains, got.wind, got.proud, got.errors], [true, 8, [1, 0], true, 1, [6, 0, 0], 1, []], JSON.stringify(got));
+    assert.deepEqual([got.names.includes('mouthSmileLeft'), got.joints, got.smile, got.looking, got.chains, got.wind, got.air, got.proud, got.errors], [true, 8, [1, 0], true, 1, [6, 0, 0], [1.6, 0], 1, []], JSON.stringify(got));
     assert.ok(got.side[1] > got.side[0] + 40 && got.side[2] < got.side[0] + 10, `The smile shows and goes: ${got.side}`), assert.ok(got.top[1] > got.top[0] + 40 && got.top[2] < got.top[0] + 10, `The mouth opens and shuts: ${got.top}`);
     assert.ok(got.head > 0.1 && got.eye > got.head + 0.1 && Math.abs(got.ahead) < 0.03, `The eyes go further than the head: ${got.head}, ${got.eye}, ${got.ahead}`);
     assert.ok(got.rest < 0.02 && got.blown > 0.05, `The hair hangs and blows: ${got.rest}, ${got.blown}`);

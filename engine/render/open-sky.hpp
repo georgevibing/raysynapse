@@ -1,6 +1,7 @@
 #pragma once
-// The open sky of a game: sun, moon, stars, air and clouds, where they stand on a day of the year, and the light that
-// reaches a height. Needs GLM alone and no graphics device. gpu::Effects::openSky draws it. See docs/open-sky.md.
+// Physically based open sky: sun, moon, stars, atmosphere and clouds, their positions for a date and place, and the
+// direct light at a given height. Requires only GLM and no graphics device. Drawn through gpu::Effects::openSky. See
+// docs/open-sky.md.
 #include "lightning-look.hpp"
 #include "open-sky-air.hpp"
 #include "sky-high-clouds.hpp"
@@ -14,67 +15,67 @@
 #include <stdexcept>
 
 namespace engine::render {
-// How much work the sky may take. Every tier shows the same sky and lights the scene with it.
-//   low     clouds are worked out for each view, at an eighth of its pixels across and down, with long steps
-//   medium  clouds are worked out for each view, at a quarter of its pixels across and down
-//   high    finer clouds and light, for a fast graphics card
+// Quality tier. Every tier draws the same sky and lights the scene with it.
+//   low: clouds per view at 1/8 of its resolution per axis, with long steps
+//   medium: clouds per view at 1/4 of its resolution per axis
+//   high: finer cloud detail and lighting
 enum class SkyTier { off, low, medium, high };
 
-// What the air is made of. The defaults are a clear day on earth. All lengths are metres.
+// Atmosphere. The defaults describe a clear day on Earth. All lengths are in metres.
 struct SkyAir {
-    float density = 1;            // Of the air itself, which makes the sky blue. 1 is the earth. [0, 20].
-    glm::vec3 color{1};           // Scales what the air scatters, for the sky of another world. [0, 8] each.
-    // Metres at which a dark hill fades into the haze, as weather reports give it. 20 km is hazy, 80 km a clear day
-    // after rain, 200 km the air of high mountains. [20, 1e7].
+    float density = 1;            // Density of the molecules (Rayleigh scattering). 1 is Earth. [0, 20].
+    glm::vec3 color{1};           // Scales molecular scattering per channel. [0, 8] each.
+    // Meteorological visibility in metres. 20 km is hazy, 80 km a clear day after rain, 200 km high-mountain air.
+    // [20, 1e7].
     float visibility = 80000;
-    float hazeHeight = 1200;      // Metres over which the haze thins to about a third. [10, 20000].
-    float hazeTop = 0;            // Metres above the sea where the haze ends, as under a warm layer. 0: it never does. [0, 30000].
-    // Micrometres across its droplets. Larger ones gather the glow around the sun, and more of it lies as a veil over land
-    // below a low sun. .1 is smoke, .4 clean land air, 1 to 2 sea spray and dust, 10 fog. [.05, 50].
+    float hazeHeight = 1200;      // Scale height of the haze, metres. [10, 20000].
+    float hazeTop = 0;            // Top of the haze layer above sea level, metres. 0: unbounded. [0, 30000].
+    // Droplet diameter of the haze in micrometres. Larger droplets scatter more strongly forward and brighten land
+    // below a low sun. .1 is smoke, .4 clean continental air, 1 to 2 sea spray and dust, 10 fog. [.05, 50].
     float hazeSize = .4f;
-    float hazeSlope = 1.3f;       // How much more it takes of blue than of red. 1.3 over land, near 0 for sea spray and dust. [0, 4].
-    glm::vec3 hazeColor{.94f};    // Share of the light that haze scatters and does not swallow. [0, 1] each.
-    float highDust = 1;           // Thin dust 20 km up, which lights up after sunset. 1 is usual, 20 follows a great eruption. [0, 200].
-    float ozone = 1;              // Keeps the sky blue after sunset. 1 is the earth. [0, 20].
-    glm::vec3 ground{.15f, .15f, .13f}; // Share of light that the land below the horizon returns. [0, 1] each.
-    float seaLevel = 0;           // World Y of the sea, where the air is densest.
-    float planetRadius = 6.36e6f; // From the middle of the planet to the sea. [1e5, 1e8].
-    float thickness = 1e5f;       // From the sea to where the air ends. [1e4, 1e6].
+    float hazeSlope = 1.3f;       // Angstrom exponent of the haze extinction. 1.3 over land, near 0 for sea spray and dust. [0, 4].
+    glm::vec3 hazeColor{.94f};    // Single-scattering albedo of the haze. [0, 1] each.
+    float highDust = 1;           // Stratospheric aerosol at 20 km. 1 is typical, 20 after a major eruption. [0, 200].
+    float ozone = 1;              // Ozone column. Its absorption keeps twilight blue. 1 is Earth. [0, 20].
+    glm::vec3 ground{.15f, .15f, .13f}; // Albedo of the land below the horizon. [0, 1] each.
+    float seaLevel = 0;           // World Y of sea level, where the air is densest.
+    float planetRadius = 6.36e6f; // From the centre of the planet to sea level. [1e5, 1e8].
+    float thickness = 1e5f;       // From sea level to the top of the atmosphere. [1e4, 1e6].
     bool operator==(const SkyAir&) const = default;
 };
 
-// A storm that the game places: a tower up to SkyClouds::ceiling with an anvil that spreads where the wind goes, and
-// younger towers behind it. Move it with the drift of the clouds, or it slides through them.
+// A placed storm: a cumulonimbus tower up to SkyClouds::ceiling with an anvil that spreads downwind, and younger towers
+// behind it. Advect it with the cloud drift, otherwise it moves relative to the other clouds.
 struct SkyStorm {
-    double x = 0, z = 0;    // World metres of its middle.
-    float radius = 0;       // Metres. 0: there is none. Most are 3000 to 8000. [0, 20000].
-    float age = .5f;        // 0 it begins, .3 to .7 it stands, 1 it is gone. Real ones take one to three hours. [0, 1].
-    float anvil = 40000;    // Metres that the anvil reaches at last. [0, 200000].
-    float rain = 40;        // Millimetres an hour below it. [0, 300].
-    float flashes = 0;      // Of lightning, in a minute. [0, 30].
+    double x = 0, z = 0;    // World position of its centre, metres.
+    float radius = 0;       // Metres. 0: no storm. Typically 3000 to 8000. [0, 20000].
+    float age = .5f;        // Life cycle, in nature one to three hours: 0 starts, .3 to .7 mature, 1 dissolved. [0, 1].
+    float anvil = 40000;    // Final length of the anvil, metres. [0, 200000].
+    float rain = 40;        // Rain rate below it, mm/h. [0, 300].
+    float flashes = 0;      // Lightning flashes per minute, for all storms together at most mostFlashes. [0, 60].
     bool operator==(const SkyStorm&) const = default;
 };
-// The clouds of the lower sky. The default has none. Raise `cover` for fair weather. All fields may change at any
-// time: clouds then grow, thin out or close up where they are.
+// Clouds of the lower atmosphere. None by default. Raise `cover` for fair-weather clouds. All fields can be animated:
+// the clouds then grow, dissolve or close in place.
 struct SkyClouds {
-    float cover = 0;        // Share of the ground with cloud above it. 0 draws none, .3 is a fine day, 1 is overcast. [0, 1].
-    float heaps = 1;        // 1: single clouds that rise and dissolve. 0: a layer. Between them both. [0, 1].
-    float height = 1500;    // Metres above the sea of their flat base. [100, 15000].
-    float thickness = 1200; // Metres to the highest tops. 300 are small fair-weather clouds, 4000 great towers. A layer stays below 1200 while it has gaps. [50, 15000].
-    float density = 1;      // How much light they hold back. 1 is ordinary cloud. [0, 10].
+    float cover = 0;        // Fraction of the ground below cloud. 0 draws none, .3 is fair weather, 1 is overcast. [0, 1].
+    float heaps = 1;        // 1: separate cumulus clouds. 0: a stratiform layer. Values between combine both. [0, 1].
+    float height = 1500;    // Height of the flat cloud base above sea level, metres. [100, 15000].
+    float thickness = 1200; // Base to highest tops, metres. 300: small fair-weather clouds, 4000: towering cumulus. A layer with gaps is at most 1200. [50, 15000].
+    float density = 1;      // Extinction relative to ordinary cloud. [0, 10].
     float size = .5f;       // 0: many small clouds, 1: few wide ones. [0, 1].
-    float groups = .7f;     // How much they gather and leave wide gaps. [0, 1].
-    float streets = .35f;   // How much they line up along the wind. [0, 1].
-    float rolls = 0;        // A layer of cells at 0, of long rolls along the wind at 1. [0, 1].
-    float ragged = .5f;     // How torn their old side is. [0, 1].
-    float shear = .25f;     // Metres that a tower leans with the wind for each metre up. [0, 2].
-    float rain = 0;         // Millimetres an hour below a thick layer and the widest single clouds, less below small ones. [0, 300].
-    float snow = 0;         // Share of it that falls as snow, below storms too. [0, 1].
-    // The wind at their height, metres a second. It turns streets, leaning towers and anvils. It moves nothing: that is
+    float groups = .7f;     // Clustering, which leaves wide gaps between groups. [0, 1].
+    float streets = .35f;   // Alignment into streets along the wind. [0, 1].
+    float rolls = 0;        // Pattern of a layer: 0 cells, 1 long rolls along the wind. [0, 1].
+    float ragged = .5f;     // Raggedness of dissolving edges. [0, 1].
+    float shear = .25f;     // Horizontal offset of a tower along the wind per metre of height. [0, 2].
+    float rain = 0;         // Peak rate below a thick layer and the widest clouds, mm/h. Less below small clouds. [0, 300].
+    float snow = 0;         // Fraction of the precipitation that is snow, also below storms. [0, 1].
+    // Wind at cloud height, m/s. Orients streets, sheared towers and anvils. It does not move the clouds: see
     // OpenSky::driftX and driftZ.
     glm::vec2 wind{6, 2};
-    float ceiling = 11500;  // Metres above the sea where storms stop and their anvils spread. [3000, 18000].
-    std::uint32_t seed = 7; // Another number gives another sky of the same kind.
+    float ceiling = 11500;  // Top of storms above sea level, where anvils spread, metres. [3000, 18000].
+    std::uint32_t seed = 7; // Selects another sky with the same statistics.
     std::array<SkyStorm, 4> storms{};
     [[nodiscard]] bool any() const {
         return cover > 0 || std::ranges::any_of(storms, [](const SkyStorm& s) { return s.radius > 0; });
@@ -82,66 +83,66 @@ struct SkyClouds {
     bool operator==(const SkyClouds&) const = default;
 };
 
-// How far a change of the clouds is. blend() writes it. What draws them then makes them ahead of time, and they move for as
-// long as the change takes. It counts while `share` is below 1 and the clouds are what blend() made of both.
+// Progress of a cloud transition, written by blend(). The renderer uses it to prepare the target clouds in advance and
+// to interpolate over the transition. Active while `share` is below 1 and the clouds equal the blend of both.
 struct SkyChange {
     SkyClouds from{}, to{};
     float share = 1;
     bool operator==(const SkyChange&) const = default;
 };
 
-// The sky of a game. State it once a frame, and the view, the light of the sun or the moon, the light from the sky,
-// reflections and the air between things follow from it. Set `tier` to draw it.
+// Complete sky state, set once per frame. The view, the sun or moon light, ambient light, reflections and aerial
+// perspective derive from it. Set `tier` to draw it.
 struct OpenSky {
     SkyTier tier = SkyTier::off;
-    glm::vec3 sun{.45f, .8f, .4f};     // Direction toward the sun, of any length. May point below the ground.
-    float sunlight = 4;                // Light of the sun above the air, in the unit of gpu::Lighting::radiance. [0, 1e6].
-    glm::vec3 sunColor{1};             // Scales it, for another star. [0, 8] each.
-    glm::vec3 moon{-.45f, -.8f, -.4f}; // Direction toward the moon. Sun and moon together give its phase.
-    float moonlight = 1;               // 1 is as faint beside the sun as on earth, 400000 times. Raise it to see at night. [0, 1e6].
-    glm::vec3 moonColor{1};            // Scales it, for another moon or one in eclipse. [0, 8] each.
-    float sunSize = 1, moonSize = 1;   // Of their discs, beside those seen from the earth. [0.1, 40].
+    glm::vec3 sun{.45f, .8f, .4f};     // Direction toward the sun. Any nonzero length. May point below the horizon.
+    float sunlight = 4;                // Sunlight above the atmosphere, in the unit of gpu::Lighting::radiance. [0, 1e6].
+    glm::vec3 sunColor{1};             // Scales the sunlight per channel. [0, 8] each.
+    glm::vec3 moon{-.45f, -.8f, -.4f}; // Direction toward the moon. Its phase follows from sun and moon.
+    float moonlight = 1;               // 1 is the natural ratio to sunlight, about 1 / 400000. Raise it for visibility at night. [0, 1e6].
+    glm::vec3 moonColor{1};            // Scales the moonlight per channel. [0, 8] each.
+    float sunSize = 1, moonSize = 1;   // Angular size of the discs relative to those seen from Earth. [0.1, 40].
     float stars = 1;                   // Brightness of the stars. 0 draws none. [0, 1e6].
-    glm::vec3 pole{0, .7f, -.7f};      // Direction around which the stars turn, of any length.
-    float starTurn = 0;                // How far they have turned around it, in radians.
-    float shootingStars = 0;           // How many fall in an hour of a dark night, one at a time. [0, 900].
-    double time = 0;                   // Seconds of the game, for months. The clouds change their shape with it.
-    // Metres that the clouds have moved toward world X and Z. In a steady wind that is its speed times the time. Add
-    // up small steps when the wind changes, or they jump. Take a shift of the scene's origin away from it.
+    glm::vec3 pole{0, .7f, -.7f};      // Rotation axis of the star field. Any nonzero length.
+    float starTurn = 0;                // Rotation around the pole, radians.
+    float shootingStars = 0;           // Meteors per hour on a dark night, one at a time. [0, 900].
+    double time = 0;                   // Time in seconds, precise over months. Animates the cloud shapes.
+    // Accumulated displacement of the clouds toward world X and Z, metres. Under constant wind this is speed times
+    // time. Integrate it per frame when the wind changes to keep it continuous. Subtract any shift of the scene origin.
     double driftX = 0, driftZ = 0;
     SkyAir air{};
     SkyClouds clouds{};
     SkyHighClouds highClouds{};
-    SkyLook look{};                    // Taste. The defaults are nature.
-    LightningLook lightning{};         // Of the storms in `clouds`.
+    SkyLook look{};                    // Artistic adjustments. The defaults are physically based.
+    LightningLook lightning{};         // Applies to the storms in `clouds`.
     SkyChange change{};                // Written by blend().
     bool operator==(const OpenSky&) const = default;
     [[nodiscard]] bool enabled() const { return tier != SkyTier::off; }
 };
 
-// The light that falls on a scene from the brighter of sun and moon.
+// Direct light from the brighter of sun and moon.
 struct SkyLight {
-    glm::vec3 direction{0, 1, 0}; // Unit, toward it. For gpu::Lighting::direction.
-    glm::vec3 radiance{0};        // On a face turned to it, in the unit of OpenSky::sunlight. For gpu::Lighting::radiance.
-    bool moon = false;            // It comes from the moon.
+    glm::vec3 direction{0, 1, 0}; // Unit vector toward the light. For gpu::Lighting::direction.
+    glm::vec3 radiance{0};        // On a surface facing it, in the unit of OpenSky::sunlight. For gpu::Lighting::radiance.
+    bool moon = false;            // True when the moon is the source.
 };
 
-// A place on the earth and how it lies in the scene.
+// Geographic position and its orientation in the scene.
 struct SkyPlace {
     double latitude = 47, longitude = 8; // Degrees, north and east positive.
     glm::vec3 north{0, 0, -1};           // Horizontal direction of north in the scene.
 };
-// Universal time, not that of a time zone. `hour` may be any number: 25.5 is half past one on the next day.
+// Universal Time. `hour` is unrestricted: 25.5 is 01:30 on the next day.
 struct SkyTime {
     int year = 2026, month = 6, day = 21;
     double hour = 12;
 };
-// Where sun, moon and stars stand. See placeSky.
+// Positions of sun, moon and stars. See placeSky.
 struct SkyBodies {
-    glm::vec3 sun{0, 1, 0}, moon{0, -1, 0}; // Unit directions as they are seen, with the bend of light in the air.
-    glm::vec3 pole{0, 1, 0};                // Around which the stars turn.
+    glm::vec3 sun{0, 1, 0}, moon{0, -1, 0}; // Unit apparent directions, including atmospheric refraction.
+    glm::vec3 pole{0, 1, 0};                // Rotation axis of the star field.
     float starTurn = 0;                     // Radians.
-    float moonLit = 0;                      // Lit share of the disc of the moon, 0 to 1.
+    float moonLit = 0;                      // Illuminated fraction of the lunar disc, 0 to 1.
 };
 
 namespace detail {
@@ -246,6 +247,7 @@ inline void validateOpenSky(const OpenSky& s) {
         fail("SkyClouds::wind must be within 200 metres a second");
     if (!in(c.ceiling, 3000, 18000))
         fail("SkyClouds::ceiling must be in [3000, 18000] metres");
+    double flashes = 0;
     for (const auto& storm : c.storms) {
         if (!(std::abs(storm.x) <= 1e9) || !(std::abs(storm.z) <= 1e9))
             fail("SkyStorm::x and z must be metres within 1000000000 of zero");
@@ -257,9 +259,12 @@ inline void validateOpenSky(const OpenSky& s) {
             fail("SkyStorm::anvil must be in [0, 200000] metres");
         if (!in(storm.rain, 0, 300))
             fail("SkyStorm::rain must be in [0, 300] millimetres an hour");
-        if (!in(storm.flashes, 0, 30))
-            fail("SkyStorm::flashes must be in [0, 30] a minute");
+        if (!in(storm.flashes, 0, mostFlashes))
+            fail("SkyStorm::flashes must be in [0, 60] a minute, one a second");
+        flashes += storm.radius > 0 ? storm.flashes : 0;
     }
+    if (flashes > mostFlashes * 1.00001) // Allows for rounding of a blend.
+        fail("SkyStorm::flashes of all storms together must be at most 60 a minute, one a second");
     validateSkyHighClouds(s.highClouds);
     validateSkyLook(s.look);
     validateLightningLook(s.lightning);
@@ -267,11 +272,11 @@ inline void validateOpenSky(const OpenSky& s) {
 
 namespace detail {
 inline SkyBall skyBall(const SkyAir& a) { return {a.planetRadius / 1000., a.thickness / 1000.}; }
-// Kilometres above the sea, as the shaders clamp it.
+// Height above sea level in kilometres, clamped as in the shaders.
 inline double skyHeight(const SkyAir& a, double y) {
     return std::max((double(y) - a.seaLevel) / 1000, .0005);
 }
-// What the shaders and the light of the sun take from the settings.
+// Atmosphere coefficients shared by the shaders and the sunlight.
 inline AirNumbers airNumbers(const SkyAir& a) {
     AirNumbers n;
     n.molecules *= glm::dvec3(a.color) * double(a.density);
@@ -289,7 +294,7 @@ inline AirNumbers airNumbers(const SkyAir& a) {
     n.radius = a.planetRadius / 1000., n.top = a.thickness / 1000.;
     return n;
 }
-// Above the air, at the three wavelengths and in the unit of OpenSky::sunlight.
+// Sunlight above the atmosphere at the three wavelengths, in the unit of OpenSky::sunlight.
 inline glm::dvec3 sunWaves(const OpenSky& s) {
     return skyWaves(glm::dvec3(s.sunColor) * skyColour(glm::dvec3(1))) * double(s.sunlight);
 }
@@ -297,18 +302,17 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
     const double angle = std::acos(std::clamp(-double(glm::dot(glm::normalize(s.sun), glm::normalize(s.moon))), -1., 1.));
     return sunWaves(s) * moonWaves * tintWaves(s.moonColor) * (double(s.moonlight) * moonShare * moonPhase(angle));
 }
-// Where the taste of a game goes in: the rows that make the colours of the scene from the light at the three
-// wavelengths. Every pass and the light of sun and moon use the same ones, so all of them agree. `own` is for what
-// keeps its colour at night: discs, stars and lightning.
+// Conversion from the three wavelengths to linear sRGB including SkyLook. All passes and the sun and moon light share
+// it, so they stay consistent. `own` applies to sources that keep their colour at night: discs, stars and lightning.
 struct SkyColours {
     SkyRows sky{}, own{};
-    double night = 0; // 0 by day and in dusk, 1 when its last colours are gone.
-    double soft = 0;  // Where stronger colours bend before a channel runs out. See skyColour.
+    double night = 0; // 0 by day and in twilight, 1 after twilight.
+    double soft = 0;  // Start of the gamut compression for raised saturation. See skyColour.
 };
 inline SkyColours skyColours(const OpenSky& s, double h) {
     SkyColours c;
     const auto& look = s.look;
-    const double up = double(glm::normalize(s.sun).y) - skyBall(s.air).horizon(h); // Beside the horizon that is seen from there.
+    const double up = double(glm::normalize(s.sun).y) - skyBall(s.air).horizon(h); // Above the visible horizon.
     const auto ease = [](double from, double to, double v) { v = std::clamp((v - from) / (to - from), 0., 1.); return v * v * (3 - 2 * v); };
     c.night = ease(-.10, -.23, up);
     const double strong = double(look.saturation) * (1 + (double(look.dusk) - 1) * ease(.1, 0, up) * (1 - c.night));
@@ -324,8 +328,8 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
 }
 } // namespace detail
 
-// The light of the sun, or of the moon once the sun is gone, at a world height in metres. The sun fades to nothing as
-// it sets, and only then the moon comes up from nothing. gpu::Pipeline puts this into the Lighting of each view.
+// Light of the sun, or of the moon after sunset, at a world height in metres. Sunlight fades to zero at the horizon
+// before moonlight fades in, so the light is continuous. gpu::Pipeline copies it into the Lighting of each view.
 [[nodiscard]] inline SkyLight openSkyLight(const OpenSky& sky, float y) {
     const double h = detail::skyHeight(sky.air, y);
     const glm::vec3 sun = glm::normalize(sky.sun), moon = glm::normalize(sky.moon);
@@ -334,15 +338,15 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
     const auto [rows, own, night, soft] = detail::skyColours(sky, h);
     if (double(sun.y) - low > -radius)
         return {sun, glm::vec3(detail::skyColour(detail::sunWaves(sky) * detail::airBeam(air, h, sun.y, radius), rows, soft)), false};
-    // Five degrees later the sky no longer outshines it.
+    // Moonlight reaches full strength 5 degrees after sunset, when twilight no longer dominates.
     const double t = std::clamp((low - radius - sun.y) / .087, 0., 1.);
     const auto light = detail::skyColour(detail::moonIlluminance(sky) * (t * t * (3 - 2 * t)) *
                                          detail::airBeam(air, h, moon.y, detail::moonRadius * sky.moonSize), rows, soft);
     return {moon, glm::vec3(light), true};
 }
 
-// Sun, moon and stars for a place on the earth and a time. The sun is right to about 0.01 degrees and the moon to
-// about 0.3, from 1950 to 2050. After the low-precision formulas of the Astronomical Almanac.
+// Positions of sun, moon and stars for a geographic position and time. Accurate to about 0.01 degrees for the sun and
+// 0.3 degrees for the moon from 1950 to 2050. After the low-precision formulas of the Astronomical Almanac.
 [[nodiscard]] inline SkyBodies placeSky(const SkyPlace& place, const SkyTime& time) {
     if (!(std::abs(place.latitude) <= 90))
         throw std::invalid_argument("SkyPlace::latitude must be in [-90, 90] degrees");
@@ -358,14 +362,14 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
     if (!std::isfinite(time.hour))
         throw std::invalid_argument("SkyTime::hour must be finite hours");
     constexpr double rad = detail::skyPi / 180;
-    // Days since noon of 1 January 2000, from the Gregorian calendar.
+    // Days since J2000.0 (noon of 1 January 2000), from the Gregorian calendar.
     const long long y = time.month > 2 ? time.year : time.year - 1LL, m = (time.month + 9) % 12;
     const long long era = (y >= 0 ? y : y - 399) / 400, year = y - era * 400, day = (153 * m + 2) / 5 + time.day - 1;
-    const long long civil = era * 146097 + year * 365 + year / 4 - year / 100 + day - 719468; // Since 1970.
+    const long long civil = era * 146097 + year * 365 + year / 4 - year / 100 + day - 719468; // Days since 1970-01-01.
     const double days = double(civil) - 10957.5 + time.hour / 24, century = days / 36525;
     const auto s = [&](double degrees) { return std::sin(std::fmod(degrees, 360.) * rad); };
     const auto c = [&](double degrees) { return std::cos(std::fmod(degrees, 360.) * rad); };
-    // Directions in the system of the equator, x to the spring point.
+    // Equatorial coordinates, x toward the vernal equinox.
     const double tilt = 23.439 - 4e-7 * days;
     const auto equator = [&](double longitude, double latitude) {
         const glm::dvec3 e{c(latitude) * c(longitude), c(latitude) * s(longitude), s(latitude)};
@@ -379,8 +383,8 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
             .21 * s(269.9 + 954397.74 * t) - .19 * s(357.5 + 35999.05 * t) - .11 * s(186.5 + 966404.03 * t),
         5.13 * s(93.3 + 483202.02 * t) + .28 * s(228.2 + 960400.89 * t) - .28 * s(318.3 + 6003.15 * t) - .17 * s(217.6 - 407332.21 * t));
     const double moonShift = .9508 + .0518 * c(135.0 + 477198.87 * t) + .0095 * c(259.3 - 413335.36 * t) + .0078 * c(235.7 + 890534.22 * t) +
-                        .0028 * c(269.9 + 954397.74 * t); // Its parallax: how much lower it stands than from the middle of the earth.
-    // Sidereal time, then the axes of the place in that system.
+                        .0028 * c(269.9 + 954397.74 * t); // Horizontal parallax of the moon, degrees.
+    // Sidereal time, then the local axes in equatorial coordinates.
     const double turn = 15 * std::fmod(18.697374558 + 24.06570982441908 * days, 24.) + place.longitude;
     const glm::dvec3 up{c(place.latitude) * c(turn), c(place.latitude) * s(turn), s(place.latitude)};
     const glm::dvec3 north{-s(place.latitude) * c(turn), -s(place.latitude) * s(turn), c(place.latitude)};
@@ -389,7 +393,7 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
     const auto seen = [&](glm::dvec3 d, double parallax) {
         const double height = std::asin(std::clamp(glm::dot(d, up), -1., 1.)) / rad;
         double shown = height - parallax * std::cos(height * rad);
-        shown += detail::skyLift(shown); // Half a degree at the horizon.
+        shown += detail::skyLift(shown); // Refraction, about half a degree at the horizon.
         const glm::dvec2 flatly(glm::dot(d, east), glm::dot(d, north));
         const double length = glm::length(flatly), across = std::cos(shown * rad) / std::max(1e-12, length);
         return glm::vec3(glm::normalize(sceneEast * (flatly.x * across) + sceneNorth * (flatly.y * across) + glm::dvec3(0, std::sin(shown * rad), 0)));
@@ -402,7 +406,7 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
     b.moonLit = float(.5 * (1 - glm::dot(sun, moon)));
     return b;
 }
-// The same, written into a sky.
+// Writes the positions into a sky.
 inline void placeSky(OpenSky& sky, const SkyPlace& place, const SkyTime& time) {
     const auto b = placeSky(place, time);
     sky.sun = b.sun, sky.moon = b.moon, sky.pole = b.pole, sky.starTurn = b.starTurn;

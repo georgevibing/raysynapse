@@ -6,195 +6,197 @@ Headers: `engine/physics/character.hpp`, `engine/physics/ragdoll.hpp`, `engine/p
 Note: Ragdolls also need `engine::animation`.
 
 ## Free Functions, Enums and Constants
-- `inline std::vector<RagdollPart> engine::physics::partsOf(const animation::Rig& rig, std::span<const animation::Limb> limbs)` — The parts of a character from the capsules of its joints. Throws std::invalid_argument for a rig without joints.
-- `std::vector<Bond> engine::physics::bondsOf(std::span<const Piece> pieces, float gap = .01f)` — Which pieces lie against each other, with at most `gap` metres between them.
+- `inline std::vector<RagdollPart> engine::physics::partsOf(const animation::Rig& rig, std::span<const animation::Limb> limbs)` — Creates the limbs from the joint capsules of a model. Throws std::invalid_argument for a rig without joints.
+- `std::vector<Bond> engine::physics::bondsOf(std::span<const Piece> pieces, float gap = .01f)` — Finds adjacent pieces, at most `gap` metres apart.
 
 ### `engine::physics::CharacterSettings`
-- `glm::vec3 at{0}` — Of the feet.
+- `glm::vec3 at{0}` — Position of the feet.
 - `float height = 1.8f` — Metres.
 - `float radius = .3f`; `float crouched = 1.1f`
-- `float stair = .4f` — The highest step it walks up, and down without a fall.
-- `float slope = .87f` — Radians. It slides down what is steeper. .87 is 50 degrees.
-- `float mass = 80` — Kilograms. Presses on what it stands on.
-- `float strength = 400` — Newtons it pushes with.
-- `float speedUp = 40` — Metres a second in each second.
+- `float stair = .4f` — Maximum height of a step, up and down, m.
+- `float slope = .87f` — Maximum walkable slope, radians. The character slides down steeper ones. 0.87 is 50 degrees.
+- `float mass = 80` — Kilograms. Load on the body it stands on.
+- `float strength = 400` — Maximum force on other bodies, N.
+- `float speedUp = 40` — Acceleration, deceleration and acceleration in the air, m/s^2.
 - `float slowDown = 50`; `float inAir = 10`
-- `float gravity = 1`
-- `float fall = 1` — Factors, on the way up and on the way down. A `fall` of 1.5 feels heavier.
-- `float late = .1f` — Seconds. A jump counts this long after an edge, and before the ground.
+- `float inAirStop = 2` — Deceleration in the air without input, m/s^2. 0 keeps the horizontal speed of a jump.
+- `float gravity = 1` — Gravity factors while rising and while falling.
+- `float fall = 1`
+- `float late = .1f` — Seconds. A jump is accepted this long after leaving an edge, and this long before landing.
 - `float early = .1f`
-- `float smooth = .07f` — Seconds in which where() glides over a stair.
+- `float smooth = .07f` — Time constant with which where() smooths a stair, s.
 - `Id layer{}`; `Id material{}`
-- `std::uint64_t tag = 0` — Yours.
+- `std::uint64_t tag = 0` — User data.
 
 ### `engine::physics::Ground`
 - `Body body` — Empty in the air.
 - `glm::vec3 at{0}`; `glm::vec3 normal{0, 1, 0}`
-- `Id material{}` — For the sound of steps.
-- `bool steep = false` — Too steep to stand on.
+- `Id material{}` — Material of the ground.
+- `bool steep = false` — Steeper than CharacterSettings::slope.
 - `explicit operator bool() const noexcept`
 
 ### `engine::physics::Character`
 - `explicit Character(World& world, const CharacterSettings& settings = {})`; `Character(Character&&) noexcept`
 - `Character& operator=(Character&&) noexcept`
-- `void move(glm::vec3 velocity)` — What it wants.
-- `void jump(float height = 1.1f)` — Metres. Counts once, as soon as it can.
-- `void cut()` — Ends the way up. Call it when the button is let go, and a short press jumps less high.
-- `void crouch(bool on)` — It stands up again as soon as there is room.
-- `void fly(bool on)` — Without gravity: ladders, water, a free look around.
-- `void push(glm::vec3 impulse)` — Newton seconds: a blast, a blow. Upwards it leaves the ground.
-- `void place(glm::vec3 feet)` — At once.
-- `void settings(const CharacterSettings& settings)` — Speeds, strength and times. The size stays.
-- `glm::vec3 where() const` — How it is.
-- `glm::vec3 exact() const` — In the last step.
-- `glm::vec3 velocity() const` — How it really moved, with the lift it stands on.
-- `glm::vec3 walking() const` — The same without the lift. For the animation.
+- `void move(glm::vec3 velocity)` — Input.
+- `void jump(float height = 1.1f)` — Height in metres. Performed once, as soon as it is allowed.
+- `void cut()` — Shortens the rise. Call it on release of the button for jumps of variable height.
+- `void crouch(bool on)` — Standing up is delayed until there is room.
+- `void fly(bool on)` — Disables gravity, for ladders, swimming and free flight.
+- `void push(glm::vec3 impulse)` — Impulse in N s. An upward component lifts the character off the ground.
+- `void place(glm::vec3 feet)` — Teleports the character.
+- `void settings(const CharacterSettings& settings)` — Changes speeds, strength and times. The size does not change.
+- `glm::vec3 where() const` — State.
+- `glm::vec3 exact() const` — Position of the feet in the last step.
+- `glm::vec3 velocity() const` — Actual velocity, including that of the ground.
+- `glm::vec3 walking() const` — Velocity relative to the ground, for animation.
 - `bool grounded() const`
 - `const Ground& ground() const`
-- `float airborne() const` — Seconds since it left the ground.
+- `float airborne() const` — Seconds since the last ground contact.
 - `bool jumped() const` — In the last update.
-- `float landed() const` — How fast it hit the ground in the last update, or 0.
-- `float turned() const` — Radians that the ground turned it in the last update. Add them to its heading.
+- `float landed() const` — Landing speed in the last update, m/s, or 0.
+- `float turned() const` — Rotation of the ground in the last update, radians. Add it to the heading of the character.
 - `bool crouched() const`
 - `float height() const`
-- `Body body() const` — Stands for it in the world: rays and triggers find it. Give it to Filter::ignore.
+- `Body body() const` — Body that represents the character in queries and triggers. Pass it to Filter::ignore.
 - `const CharacterSettings& settings() const`
-- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Its outline, green on the ground and yellow in the air, where it goes, what it stands on, and its speed in words.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Draws the capsule (green on the ground, yellow in the air), the velocity, the ground contact and the speed as text.
 
-### `engine::physics::RagdollPart`
-- `int bone = 0` — One limb: a capsule around a bone, and how it can turn on the limb above it.
-- `int parent = -1` — In the list. The first one has none, and every other comes after its own.
-- `std::string name{}` — Of the bone.
-- `glm::vec3 a{0}` — The ends of the capsule as the bone sees them, in the units of the rig.
+### `engine::physics::RagdollPart` — One limb: a capsule around a bone, and the range of its joint to the parent limb.
+- `int bone = 0`
+- `int parent = -1` — Index in the list. Parents come before their children; the first entry has none.
+- `std::string name{}` — Name of the bone.
+- `glm::vec3 a{0}` — End points of the capsule axis in bone space, in units of the rig.
 - `glm::vec3 b{0}`
 - `float radius = 0`
-- `float share = 1` — Of the weight. All of them together are the whole.
-- `glm::quat middle{1, 0, 0, 0}` — Of the bone, as the bone of the parent sees it, in the middle of its range.
-- `glm::vec3 axis{0, -1, 0}` — Along the limb and where it swings most, as the bone sees them in that middle.
+- `float share = 1` — Fraction of the total mass.
+- `glm::quat middle{1, 0, 0, 0}` — Rotation of the bone relative to the parent bone at the centre of the range.
+- `glm::vec3 axis{0, -1, 0}` — Direction along the limb and direction of the largest swing, in bone space at the centre of the range.
 - `glm::vec3 side{0}`
-- `float swing = .6f` — Radians to each side of the middle.
+- `float swing = .6f` — Half angles around the centre, radians.
 - `float aside = .6f`; `float twist = .3f`
 
 ### `engine::physics::RagdollSettings`
-- `float mass = 75` — Kilograms, all of it.
+- `float mass = 75` — Total mass, kg.
 - `Id layer{}`; `Id material{}`
-- `std::uint64_t tag = 0` — Of every limb.
-- `Body owner{}` — The body of its Character. The limbs pass through it.
-- `float stiff = .12f` — How much its joints resist when it lies limp. 0 is a rope, 1 holds a limb out.
-- `bool touchable = true` — Its limbs are in the world while it plays clips. Without it only a limp one costs time.
+- `std::uint64_t tag = 0` — Tag of every limb.
+- `Body owner{}` — Body of the Character. The limbs do not collide with it.
+- `float stiff = .12f` — Joint friction while limp, as a fraction of the torque that holds the limb against gravity, at least Earth's.
+- `bool touchable = true` — Keeps the limbs in the world during playback. Otherwise they exist only while limp.
 
 ### `engine::physics::Ragdoll`
 - `enum class State : std::uint8_t { playing, limp, rising }`
-- `Ragdoll(World& world, const animation::Rig& rig, std::span<const RagdollPart> parts, const glm::mat4& at, const RagdollSettings& settings = {})` — `at` is where the character stands, as Stage::where gives it. The rig and the world must outlive the ragdoll.; `Ragdoll(Ragdoll&& other) noexcept`
+- `Ragdoll(World& world, const animation::Rig& rig, std::span<const RagdollPart> parts, const glm::mat4& at, const RagdollSettings& settings = {})` — `at` is the transform of the model, as returned by Stage::where. The rig and the world must outlive the ragdoll.; `Ragdoll(Ragdoll&& other) noexcept`
 - `Ragdoll& operator=(Ragdoll&& other) noexcept`
-- `animation::Player& animation()` — Its clips.
-- `void place(const glm::mat4& at)` — Where the character stands.; `void place(const Pose& at)`
-- `void limp(float muscles = 0, float seconds = 2)` — It lets go and falls, with the speed it has. They tire within `seconds`, and then it lies still.
+- `animation::Player& animation()` — The player of the clips.
+- `void place(const glm::mat4& at)` — Transform of the character.; `void place(const Pose& at)`
+- `void limp(float muscles = 0, float seconds = 2)` — Releases the limbs to the simulation with their current velocity. It decreases to 0 within `seconds`.
 - `float muscles() const`
-- `bool hit(Body body, glm::vec3 impulse, glm::vec3 at, float seconds = .5f)` — A blow on one limb. Another flinches: that limb and all beyond the hips give way and find back within `seconds`, while it goes on standing. False when the body is none of its limbs.
-- `void push(glm::vec3 impulse)` — Pushes all of it: a car, a blast.
-- `bool rested() const` — It lies still, for half a second at least.
-- `float faceUp() const` — Which side is up, to choose the clip: 1 on its back, -1 on its front, near 0 on its side.
-- `Pose rise(float seconds = .4f)` — Back to its clips, which should already play the one that gets up from the floor.
+- `bool hit(Body body, glm::vec3 impulse, glm::vec3 at, float seconds = .5f)` — Applies an impulse to one limb. During playback the upper body, or the leg that was hit, is simulated and blends back within `seconds`. Returns false when the body is not a limb of this ragdoll.
+- `void push(glm::vec3 impulse)` — Distributes an impulse over all limbs in proportion to their mass.
+- `bool rested() const` — True after 0.5 s without motion.
+- `float faceUp() const` — 1 when lying on the back, -1 on the front, near 0 on the side.
+- `Pose rise(float seconds = .4f)` — Blends back to the clips.
 - `void update(float seconds)`
-- `std::span<const animation::Transform> locals() const` — What comes out: a transform for each bone, for Player::drive, and where the model goes.
+- `std::span<const animation::Transform> locals() const` — Result: a transform for each bone, for Player::drive, and the transform of the model.
 - `std::span<const float> weights() const`
 - `const glm::mat4& where() const`
-- `template <class Stage, class Object> bool show(Stage& stage, Object object) const` — Both, for an object of a stage.
-- `std::vector<std::byte> save() const` — Its bodies and joints are in the save of the world. False for a damaged one, or when the world was not loaded with it.
+- `template <class Stage, class Object> bool show(Stage& stage, Object object) const` — Applies both to an object of a stage.
+- `std::vector<std::byte> save() const` — The bodies and joints are part of the save of the world; this is the remaining state. Returns false for damaged data or when the world does not contain the bodies.
 - `bool load(std::span<const std::byte> bytes)`
 - `State state() const`
 - `std::span<const RagdollPart> parts() const`
 - `Body body(std::size_t part) const`
-- `Pose pose(std::size_t part) const` — Of its bone, in the world.
-- `int part(Body body) const` — Which limb a ray hit, or -1.
+- `Pose pose(std::size_t part) const` — Pose of the bone in world space.
+- `int part(Body body) const` — Index of the limb with this body, or -1.
 
 ### `engine::physics::Wheel`
-- `glm::vec3 at{0}` — The middle of the wheel when the vehicle stands, as the body sees it.
+- `glm::vec3 at{0}` — Centre of the wheel at rest, in the space of the body.
 - `float radius = .35f`; `float width = .22f`
-- `float steer = 0` — Radians it turns to each side. Below 0 it turns the other way, as rear wheels do.
-- `float drive = 0` — Its part of the engine. 1 and 1 share it evenly. 0 only rolls.
-- `float brake = 1` — Factor. 1 can just make it slide.
+- `float steer = 0` — Maximum steering angle, radians. Negative values steer in the opposite direction, for rear wheels.
+- `float drive = 0` — Share of the engine torque, relative to the other wheels. 0 is not driven.
+- `float brake = 1` — Factor on the brake torque. 1 is just enough to lock the wheel.
 - `float hold = 0` — The same for the handbrake.
-- `float grip = 1` — Factor. 1 holds as much as the wheel carries, on a ground with the usual friction of .6.
-- `float travel = .25f` — Metres it moves up and down.
-- `float spring = 1.7f` — Bounces a second. Lower is softer.
-- `float damping = .5f` — 0 bounces on, 1 not at all.
-- `float rake = 0` — Radians that a fork leans back.
+- `float grip = 1` — Factor on the tyre friction. 1 is a friction coefficient of about 1 on ground with the default friction of 0.6.
+- `float travel = .25f` — Suspension travel, m.
+- `float spring = 1.7f` — Natural frequency of the suspension, Hz.
+- `float damping = .5f` — Damping ratio of the suspension. 1 is critically damped.
+- `float rake = 0` — Rake of a fork, radians. Positive values lean its top backwards.
 
 ### `engine::physics::VehicleSettings`
 - `enum class Type : std::uint8_t { car, bike, tracks }`
 - `Type type = Type::car`
 - `std::vector<Wheel> wheels{}`
-- `VehicleSettings& axle(const Wheel& left)` — Adds this wheel and its mirror image on the other side.
-- `float torque = 0` — Newton metres at best. 0 fits the weight: 100 km/h in about eight seconds.
-- `float idle = 1000` — Turns a minute.
+- `VehicleSettings& axle(const Wheel& left)` — Adds a wheel and its mirror image at -x.
+- `float torque = 0` — Maximum engine torque, N m. 0 derives it from the weight.
+- `float idle = 1000` — Engine speeds, revolutions per minute.
 - `float most = 6500`
 - `std::vector<float> gears{2.66f, 1.78f, 1.3f, 1, .74f}`
 - `float reverse = 2.9f`; `float axleRatio = 3.42f`
-- `float shift = .3f` — Seconds between two gears.
-- `float drag = .4f` — Of the air. Newtons at one metre a second, and with its square. It decides the top speed.
-- `float down = 0` — The same downwards. Wings press a race car onto the road.
-- `float sway = 1` — How much the wheels of an axle hold each other level. 0 leans more in curves.
-- `float steering = 5` — How fast the wheels turn: whole ways in a second.
-- `bool help = true` — Turns less at speed, and keeps wheels from spinning and locking.
-- `float lean = .8f` — Radians a bike leans at most.
-- `float tilt = 3.15f` — Radians it can tip over at most. Above half a turn it can lie on its roof.
-- `Layers roads{}` — What the wheels stand on. They roll through the rest, as through people who lie there.
-- `std::optional<glm::vec3> centre{}` — Of the weight, as the body sees it. Without it, low between the wheels.
+- `float shift = .3f` — Time to change gears, s.
+- `float drag = .4f` — Aerodynamic drag, N / (m/s)^2. Limits the top speed.
+- `float down = 0` — Downforce, N / (m/s)^2.
+- `float sway = 1` — Factor on the stiffness of the anti-roll bars. 0 disables them.
+- `float steering = 5` — Rate of the steering input, full deflections per second.
+- `bool help = true` — Driving aids: reduces the steering angle at speed and limits wheel spin and locking.
+- `float lean = .8f` — Maximum lean angle of a bike, radians.
+- `float tilt = 3.15f` — Maximum pitch and roll angle, radians. Values from pi do not limit it.
+- `Layers roads{}` — Layers that support the wheels. Wheels pass through all others.
+- `std::optional<glm::vec3> centre{}` — Centre of mass in the space of the body. The default is low between the wheels.
 
 ### `engine::physics::Vehicle`
-- `Vehicle(World& world, Body body, const VehicleSettings& settings)` — The body must be a moving one, and goes on being yours. Throws std::invalid_argument for wheels that cannot be.; `Vehicle(Vehicle&&) noexcept`
+- `Vehicle(World& world, Body body, const VehicleSettings& settings)` — The body must be Motion::moving and stays owned by the caller, with its own mass, layer and contacts. Throws std::invalid_argument for invalid wheels.; `Vehicle(Vehicle&&) noexcept`
 - `Vehicle& operator=(Vehicle&&) noexcept`
-- `void drive(float throttle, float steer, float brake = 0, float handbrake = 0)` — What the driver does.
-- `void gear(std::optional<int> gear)` — 1 is the first gear, 0 idles and -1 is reverse.
+- `void drive(float throttle, float steer, float brake = 0, float handbrake = 0)` — Driver input. It stays until the next call. `throttle` and `steer` range from -1 to 1, with positive steering to the right. The others range from 0 to 1.
+- `void gear(std::optional<int> gear)` — Selects a gear: 1 is the first, 0 is neutral, -1 is reverse.
   - **`struct WheelState`**
-  - `Pose pose` — To draw, in the world. The axis of the wheel is x. Glides between steps.
-  - `bool touches = false` — Something is below it.
-  - `glm::vec3 at{0}` — There.
-  - `glm::vec3 normal{0, 1, 0}`
+  - `Pose pose` — Pose for drawing in world space, interpolated between steps. The axis of the wheel is x.
+  - `bool touches = false` — The wheel has ground contact.
+  - `glm::vec3 at{0}`
+  - `glm::vec3 normal{0, 1, 0}` — Contact point and normal.
   - `Body ground{}`
-  - `Id material{}` — Of the ground, for sound and dust.
-  - `float slip = 0` — How much it spins or locks: 0 rolls, 1 slides. Tracks have none.
-  - `float slide = 0` — Radians between where it points and where it goes.
-  - `float load = 0` — Newtons it carries.
-  - `float spin = 0` — Radians a second.
+  - `Id material{}` — Material of the ground.
+  - `float slip = 0` — Longitudinal slip: 0 rolls, 1 slides. Always 0 for tracks.
+  - `float slide = 0` — Slip angle, radians. Always 0 for tracks.
+  - `float load = 0` — Suspension force, N.
+  - `float spin = 0` — Angular velocity, rad/s.
 - `unsigned wheels() const`
-- `WheelState wheel(unsigned index) const` — An empty one past the last.
-- `float speed() const` — Metres a second, forwards.
-- `float turns() const` — Of the engine in a minute, for its sound.
+- `WheelState wheel(unsigned index) const` — Default values for an index out of range.
+- `float speed() const` — Forward speed, m/s.
+- `float turns() const` — Engine speed, revolutions per minute.
 - `int gear() const`
-- `float throttle() const` — What the engine gets, after help.
-- `bool grounded() const` — At least one wheel touches.
-- `bool toppled() const` — Lies on its side or roof and hardly moves.
-- `void right()` — Puts it on its wheels where it is.
+- `float throttle() const` — Engine input after the driving aids.
+- `bool grounded() const` — At least one wheel has ground contact.
+- `bool toppled() const` — Lies on its side or roof with little motion.
+- `void right()` — Turns the vehicle upright at its current position.
 - `Body body() const`
-- `const VehicleSettings& settings() const`; `void settings(const VehicleSettings& settings)` — At any time, with the same number of wheels.
-- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Its wheels, green while they roll and red while they slide, what each one carries, and speed, gear and engine in words.
+- `const VehicleSettings& settings() const`; `void settings(const VehicleSettings& settings)` — Can be called at any time. The number of wheels must not change.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Draws the wheels (green rolling, red sliding), their loads, and speed, gear and engine speed as text.
 
 ### `engine::physics::Piece`
 - `Shape shape{}` — A hull, a box or a compound.
-- `Pose pose{}` — In the thing.
-- `bool held = false` — Fixed to the world. When none is, a thing that stands is held where it touches what stands.
+- `Pose pose{}` — In the space of the thing.
+- `bool held = false` — Attached to the world. When no piece is, a static thing is attached where it touches static bodies.
 
-### `engine::physics::Bond` — Two pieces that hold each other.
+### `engine::physics::Bond` — A joint between two pieces.
 - `std::uint32_t a = 0`; `std::uint32_t b = 0`
-- `glm::vec3 at{0}` — In the thing.
-- `float strength = 1` — A factor. bondsOf() takes the area on which they touch, by the average.
+- `glm::vec3 at{0}` — In the space of the thing.
+- `float strength = 1` — Factor on BreakSettings::strength. bondsOf() uses contact area / average contact area.
 
-### `engine::physics::Cracks` — The pieces of one thing and what holds them together. Make it once, on any thread, and use it for every copy of the thing.
-- `Cracks() = default`; `explicit Cracks(std::span<const Piece> pieces, float gap = .01f)`; `Cracks(std::span<const Piece> pieces, std::span<const Bond> bonds)` — With joints of yours.
+### `engine::physics::Cracks` — The pieces and joints of a model. Create it once, on any thread, and share it between all instances.
+- `Cracks() = default`; `explicit Cracks(std::span<const Piece> pieces, float gap = .01f)`; `Cracks(std::span<const Piece> pieces, std::span<const Bond> bonds)` — With custom joints.
 - `std::span<const Piece> pieces() const`
 - `std::span<const Bond> bonds() const`
-- `Shape whole() const` — All pieces as one.
+- `Shape whole() const` — All pieces as one compound.
 - `explicit operator bool() const noexcept`
 
 ### `engine::physics::BreakSettings`
-- `float strength = 50` — The blow that breaks one joint of average size, in newton seconds. 10 kg at 5 m/s make 50.
-- `bool shatters = false` — Such a blow breaks all of them: glass, a vase.
-- `float carries = 0` — Kilograms that may hang on a joint of average size of a thing that stands. 0 is any weight.
-- `float life = 0` — Seconds until what broke off goes. 0 leaves that to Breakables::most.
-- `std::optional<Id> rubble{}` — The layer of what breaks off, when it should pass through the player, for example.
+- `float strength = 50` — Impulse that breaks a joint of average size, N s. 10 kg at 5 m/s have 50.
+- `bool shatters = false` — The first blow above `strength` breaks all joints at once, as for glass.
+- `float carries = 0` — Load that a joint of average size of a static thing carries, kg. 0 is unlimited.
+- `float life = 0` — Lifetime of loose pieces, s. 0 keeps them until the limit of the Breakables is reached.
+- `std::optional<Id> rubble{}` — Layer of loose pieces.
+- `float tap = .15f` — Fraction of `strength` up to which a blow does no damage, 0 to 1. With 0 the damage of every blow adds up.
 
 ### `engine::physics::Thing`
 - `std::uint32_t slot = UINT32_MAX`; `std::uint32_t version = 0`
@@ -202,64 +204,64 @@ Note: Ragdolls also need `engine::animation`.
 
 ### `engine::physics::Broke`
 - `Thing thing{}`
-- `std::uint64_t tag = 0` — Of its body.
+- `std::uint64_t tag = 0` — Tag of its body.
 - `Id material{}`
 - `glm::vec3 at{0}`
-- `float impulse = 0` — The blow. 0 when it broke under its own weight.
-- `std::uint32_t pieces = 0` — That came loose.
-- `bool first = false` — It was whole until now.
+- `float impulse = 0` — Impulse of the blow, N s. 0 when it broke under its own weight.
+- `std::uint32_t pieces = 0` — Number of pieces that separated.
+- `bool first = false` — The thing was intact before.
 
-### `engine::physics::Breakables` — All that can break in one world, which must outlive it.
-- `explicit Breakables(World& world, std::size_t most = 500)` — At most so many pieces lie around.; `Breakables(Breakables&&) noexcept`
+### `engine::physics::Breakables` — All destructible things of one world. The world must outlive it.
+- `explicit Breakables(World& world, std::size_t most = 500)` — `most` is the maximum number of bodies that broke off.; `Breakables(Breakables&&) noexcept`
 - `Breakables& operator=(Breakables&&) noexcept`
-- `Thing add(const Cracks& cracks, const BreakSettings& how, const BodySettings& body)` — Motion::still for a wall, Motion::moving for a vase.
-- `bool remove(Thing thing)` — With all pieces.
-- `void update(float seconds)` — Once a frame, after World::update.
-- `bool hit(Body body, glm::vec3 impulse, glm::vec3 at)` — In place of World::push and World::blast, for a bullet and a bomb.
+- `Thing add(const Cracks& cracks, const BreakSettings& how, const BodySettings& body)` — Motion::still attaches the thing to the world, Motion::moving makes it a dynamic body.
+- `bool remove(Thing thing)` — Including all pieces.
+- `void update(float seconds)` — Call once per frame after World::update.
+- `bool hit(Body body, glm::vec3 impulse, glm::vec3 at)` — Replace World::push and World::blast for bodies that can break.
 - `unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {})`
-- `std::span<const Broke> broke() const` — What broke since the last update, for sound and dust.
+- `std::span<const Broke> broke() const` — Breaks since the last update.
 - `bool alive(Thing thing) const`
 - `bool whole(Thing thing) const`
-- `Body body(Thing thing, std::uint32_t piece = 0) const` — The body of a piece.
-- `Pose where(Thing thing, std::uint32_t piece) const` — To draw it at.
-- `float size(Thing thing, std::uint32_t piece) const` — 1, and down to 0 while it goes.
+- `Body body(Thing thing, std::uint32_t piece = 0) const` — The body that contains a piece. Empty when the piece was removed.
+- `Pose where(Thing thing, std::uint32_t piece) const` — Pose to draw the piece at.
+- `float size(Thing thing, std::uint32_t piece) const` — Scale to draw the piece with: 1, and decreasing to 0 during removal.
   - **`struct Part`**
   - `Thing thing{}`
-  - `std::span<const std::uint32_t> pieces{}` — That move together as this body.
-- `Part part(Body body) const` — An empty one for a body of something else.
-- `std::uint32_t loose() const` — Bodies that broke off.
+  - `std::span<const std::uint32_t> pieces{}` — Pieces that belong to this body.
+- `Part part(Body body) const` — Empty when the body is not part of a thing.
+- `std::uint32_t loose() const` — Number of bodies that broke off.
 - `World& world() const`
-- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — What holds the pieces together, from green to red as it gives way.
-- `std::vector<std::byte> save() const` — Load both in place of World::load.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Draws the joints, from green (intact) to red (about to break).
+- `std::vector<std::byte> save() const` — Call instead of World::load.
 - `bool load(const Save& world, std::span<const std::byte> own, const std::function<Shape(std::uint64_t tag)>& shape = {})`
 - `void know(const Cracks& cracks)`
 
 ### `engine::physics::WaterSettings`
-- `glm::vec3 minimum{-1e4f, -1e3f, -1e4f}` — The surface is at the top. By default, a sea at 0.
+- `glm::vec3 minimum{-1e4f, -1e3f, -1e4f}` — The surface is the top of the box. The default is a sea at y = 0.
 - `glm::vec3 maximum{1e4f, 0, 1e4f}`
-- `float density = 1000` — Kilograms in a cubic metre. The sea has 1025, oil 850.
-- `glm::vec3 flow{0}` — Metres a second: a river.
-- `float drag = .5f` — How much it slows down what moves through it. A ship has less, a crate more.
-- `float spinDrag = .3f` — The same for what turns.
-- `std::function<float(glm::vec2 at, double seconds)> waves` — How far the surface is above the top at this place and time. Draw the same waves at seconds(). It runs often in each step and must give the same answer for the same question.
-- `Layers layers{}` — What it carries.
+- `float density = 1000` — Kilograms per cubic metre. Sea water has about 1025.
+- `glm::vec3 flow{0}` — Velocity of the water, m/s.
+- `float drag = .5f` — Drag coefficient for linear motion. 0 is none.
+- `float spinDrag = .3f` — Coefficient of the angular drag.
+- `std::function<float(glm::vec2 at, double seconds)> waves` — Height of the surface above maximum.y at a position and a time, m. Evaluated once in each step for every body above or in the water and four more times for an awake one, so it must be a pure function of its arguments. Use seconds() to draw the same waves.
+- `Layers layers{}` — Layers that the water acts on.
 
 ### `engine::physics::Splash`
 - `Body body{}`
 - `std::uint64_t tag = 0`
 - `glm::vec3 at{0}`
-- `float speed = 0` — Metres a second towards the surface.
-- `bool entered = true` — Or it came out.
+- `float speed = 0` — Downward speed on entry, m/s. 0 when the body left.
+- `bool entered = true` — False when the body left the water.
 
 ### `engine::physics::Water`
 - `explicit Water(World& world, const WaterSettings& settings = {})`; `Water(Water&&) noexcept`
 - `Water& operator=(Water&&) noexcept`
-- `void level(float height)` — Of the surface: a tide, a lock, a cellar that fills up.
+- `void level(float height)` — Sets the height of the surface without waves.
 - `void flow(glm::vec3 velocity)`
-- `float surface(glm::vec3 at) const` — Its height above or below this place, with the waves.
-- `float depth(glm::vec3 at) const` — How many metres `at` is under water.
-- `double seconds() const` — The time for the waves in the picture of now.
+- `float surface(glm::vec3 at) const` — World-space y of the surface at the x and z of `at`, with waves.
+- `float depth(glm::vec3 at) const` — Depth of `at` below the surface, m.
+- `double seconds() const` — Time to evaluate the waves at for the current frame.
 - `std::span<const Splash> splashes() const` — Since the last update.
-- `std::vector<Body> inside() const` — Who is in it now, also when it sleeps.
+- `std::vector<Body> inside() const` — Bodies in the water, including sleeping ones.
 - `const WaterSettings& settings() const`
-- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — The surface with its waves near the eye, and who is in it.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Draws the surface near the camera and the bodies in the water.

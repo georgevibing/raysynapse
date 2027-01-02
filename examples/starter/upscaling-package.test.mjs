@@ -66,11 +66,11 @@ test('missing referenced portable group fails and an absent option removes stale
   assert.equal(copyUpscalingShaders(built, site), false);
   assert(!existsSync(join(site, 'upscaling')));
   writeFileSync(join(built, 'viewer.js'), 'fetch("upscaling/shaders.json")');
-  assert.throws(() => copyUpscalingShaders(built, site), /portable shader folder/);
+  assert.throws(() => copyUpscalingShaders(built, site), /folder with the portable shaders/);
   rmSync(join(built, 'viewer.js'));
-  assert.throws(() => copyUpscalingShaders(built, site, { required: true }), /portable shader folder/);
+  assert.throws(() => copyUpscalingShaders(built, site, { required: true }), /folder with the portable shaders/);
   writeFileSync(join(project, 'CMakeCache.txt'), 'GAME_UPSCALING:BOOL=ON\n');
-  assert.throws(() => copyUpscalingShaders(built, site), /portable shader folder/);
+  assert.throws(() => copyUpscalingShaders(built, site), /folder with the portable shaders/);
   writeFileSync(join(project, 'CMakeCache.txt'), 'GAME_UPSCALING:BOOL=OFF\n');
   mkdirSync(join(built, 'upscaling'));
   writeFileSync(join(built, 'upscaling/shaders.json'), 'stale output from an earlier ON build');

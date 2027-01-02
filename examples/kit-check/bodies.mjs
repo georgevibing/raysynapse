@@ -232,12 +232,12 @@ export function check(dir) {
   const line = ({ share, most }) => `${share.toFixed(2)}% up to ${most.toFixed(1)}`;
   // The first frame that asks for clusters brings them in, on Windows the next one the longest list, and the one after
   // that gives them the last pose. After a cut nothing is spread.
-  const few = 'simpler versions', simpler = { few, gone: few, 'few-shapes': few, 'begin-0': 'on their way', ...(browser ? {} : { 'begin-1': 'on their way', 'begin-2': few, 'cut-1': few }), 'cut-0': 'on their way', 'end-0': few, 'end-1': few, 'end-2': few };
+  const few = 'too few triangles', simpler = { few, gone: few, 'few-shapes': few, 'begin-0': 'not in GPU memory yet', ...(browser ? {} : { 'begin-1': 'not in GPU memory yet', 'begin-2': few, 'cut-1': few }), 'cut-0': 'not in GPU memory yet', 'end-0': few, 'end-1': few, 'end-2': few };
   const whole = (name) => {
     const { technique, reason, draws, missing, full } = states[name];
     // A browser first has to say that it has the memory. When nobody asked it, clusters came with begin-2 and cut-2. Now they
     // may come three frames later.
-    const waits = browser && ['begin-1', 'begin-2', 'begin-3', 'begin-4', 'cut-1', 'cut-2', 'cut-3', 'cut-4'].includes(name) && technique === 'levels' && ['on their way', few].find((why) => reason.includes(why));
+    const waits = browser && ['begin-1', 'begin-2', 'begin-3', 'begin-4', 'cut-1', 'cut-2', 'cut-3', 'cut-4'].includes(name) && technique === 'levels' && ['not in GPU memory yet', few].find((why) => reason.includes(why));
     if (simpler[name] || waits) {
       if (technique !== 'levels' || !reason.includes(simpler[name] || waits) || draws) failures.push(`${name}: ${JSON.stringify(states[name])}`);
       if (name[0] !== 'e' && pixels(name, `${name}-levels`).most) failures.push(`${name} is not the picture of the simpler versions`);

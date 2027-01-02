@@ -1,4 +1,4 @@
-// The colour of the sun on this draw. None where the two share no light layer.
+// The colour of the sun on this draw. Zero where the two share no light layer.
 float3 keyLight(Instance a) {
     float3 key=frame.radiance.rgb;
     [flatten] if(!sunReaches(frame.radiance.w,a)) key=0;
@@ -22,7 +22,7 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #endif
 #ifdef LOBE_SHADOW
     if(lobeShadowCut(a)) discard;
-    // Hair cards may be wound against their normals. The sun sees the side that faces it.
+    // Hair cards may be wound against their normals. Use the side that faces the sun.
     if(lobeHair(a) && dot(s.n,frame.direction.xyz)<0) s.n=-s.n;
 #endif
     float cosine=saturate(dot(s.n,frame.direction.xyz));

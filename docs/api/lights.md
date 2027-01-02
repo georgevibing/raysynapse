@@ -14,14 +14,14 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `constexpr uint32_t engine::render::lights::MAX_BYTES = 4 * 1024 * 1024`
 - `constexpr uint32_t engine::render::shadows::MAX_BYTES = 262144` — Depth32Float array including the page filter guard.
 - `constexpr uint32_t engine::render::shadows::capacity(uint32_t size)`
-- `constexpr uint32_t engine::render::shadows::MAX_FITTED = 4` — Camera-fitted sun cascades. Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
+- `constexpr uint32_t engine::render::shadows::MAX_FITTED = 4` — Maximum number of sun cascades fitted to a view.
 - `constexpr uint32_t engine::render::shadows::TILE_COUNT = 192` — One full density pool. Each 512 by 512 depth layer costs one MiB.
 - `constexpr uint32_t engine::render::shadows::TILE_SIDE = 512`
 - `constexpr uint32_t engine::render::shadows::SUN_POOL_MIB = TILE_COUNT * TILE_SIDE * TILE_SIDE * 4 / (1u << 20)`
-- `constexpr float engine::render::shadows::FADE = .1f`
+- `constexpr float engine::render::shadows::FADE = .1f` — Share of sunDistance over which the shadow fades out, and the depth tolerance of fitted cascades in their own root texels, added to Options::bias.
 - `constexpr float engine::render::shadows::TEXEL_BIAS = .5f`
 - `constexpr float engine::render::shadows::OWN = .85f` — A point is shaded by the first cascade that holds it.
-- `constexpr uint32_t engine::render::shadows::WIDE_MAPS = 2` — Options::sunReach takes this many maps. Each follows the camera in steps of a sixteenth of its width and stays while the camera is within three quarters of a step.
+- `constexpr uint32_t engine::render::shadows::WIDE_MAPS = 2` — Number of maps for Options::sunReach. A half width of WIDE times the reach therefore keeps the shadow at full strength out to the reach.
 - `constexpr float engine::render::shadows::WIDE_FADE = .9f`
 - `constexpr float engine::render::shadows::WIDE = 1.25f`
 - `constexpr uint64_t engine::render::shadows::residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3)` — One array, one live table, a staging table per frame and one 256-byte draw constant per layer per frame.
@@ -29,9 +29,9 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `inline Slice engine::render::shadows::sunSlice(const Perspective& camera, float from, float to)`
 - `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
 - `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, two for the wide sun maps, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
-- `enum class engine::render::shadows::SunFallback { none, disabled, capacity, movingSun, warming, movingCasters, precision, unsupported, memory }` — Why fitted cascades are drawing instead of a resident sun grid.
-- `enum class engine::render::shadows::Readers { anywhere, view, surfaces }` — Who reads the fitted sun cascades of one view.
-- `enum class engine::render::shadows::Still { none, draw, save, load }` — What a page does with the second layer that holds the depth of what stands still.
+- `enum class engine::render::shadows::SunFallback { none, disabled, capacity, movingSun, warming, movingCasters, precision, unsupported, memory }` — Reason for using fitted cascades instead of the resident sun grid.
+- `enum class engine::render::shadows::Readers { anywhere, view, surfaces }` — Receivers of the fitted sun cascades of one view.
+- `enum class engine::render::shadows::Still { none, draw, save, load }` — Use of the second layer of a page, which caches the depth of static casters.
 - `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = assets::kToolRevision` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
 - `inline constexpr uint32_t engine::materials::kMinEnvironmentVersion = 1`
 - `inline constexpr uint32_t engine::materials::kMaxEnvironmentVersion = 2`
@@ -72,14 +72,14 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `bool point = false`
 - `uint32_t divisions = 2`; `uint32_t cascades = 2`
 - `bool cache = true`; `bool allPages = false`
-- `float bias = .0005f` — Least receiver offset in metres.
+- `float bias = .0005f` — Minimum receiver offset in metres. At least one millionth of the camera's distance from the origin is used.
 - `float pointRadius = .01f` — Legacy point emitter radius for soft shadows only.
 - `std::array<uint32_t, 5> directionalDivisions{}` — Finest to coarsest. Zero inherits divisions.
 - `std::vector<uint32_t> localDivisions{}` — Optional, parallel to lights. Zero inherits divisions.
 - `bool refineDirectional = false` — Experimental pressure relief. Receiver bounds must enclose shading positions, including any extrapolation beyond triangle edges.
 - `float sunDistance = 0` — Sun shadows out to this view depth in metres, in `cascades` (1 to 4) maps fitted to each view's frustum every frame. Zero keeps the original cascades nested around Effects::center.
 - `float sunSplit = .75f` — Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
-- `float sunReach = 0` — Two more maps beyond the cascades, for shadows out to this many metres around the camera. The first reaches as many times farther than sunDistance as the second reaches farther than the first. Zero is none.
+- `float sunReach = 0` — Distance in metres around the camera up to which two additional sun maps beyond the cascades provide shadows. The ratio from sunDistance to the range of the first map is the same as from the first to the second. A map is redrawn when the camera moves by about an eighth of its range, not when it turns. Zero disables them.
 - `bool groupSunTexels = false` — Experimental. Move each view's fitted sun pages in groups of whole texels to reuse more depths in motion.
 - `bool trimSunCasters = false` — Trim contiguous runs of invisible static triangles from busy fitted pages.
 - `static Options sun(uint32_t count, float distance, float reach = 0)` — Sun shadows out to `distance` metres in `count` cascades fitted to each view, with wide maps out to `reach` metres unless it is zero, and nothing else.
@@ -98,8 +98,8 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `bool sunTiles = false` — The receiver reads world-fixed sun tiles in this frame.
 - `float sunBlend = 0` — Tile weight while returning from the fitted cascades.
 - `SunFallback sunFallback = SunFallback::none`
-- `uint32_t skipped{}` — Casters left out of redrawn sun cascades because no reader could see their shadow.
-- `uint32_t kept{}` — Redrawn pages that kept the depth of what stands still. See Quality::movingShadows.
+- `uint32_t skipped{}` — Casters omitted from redrawn sun cascades because no reader can see their shadow.
+- `uint32_t kept{}` — Redrawn pages that reused the static depth. See Quality::movingShadows.
 
 ### `engine::materials::EnvironmentInfo`
 - `std::string magic`

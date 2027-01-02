@@ -17,7 +17,7 @@ struct ThinGeometry {
 
     ThinGeometry(Context&, const render::Scene&, const Quality&);
 
-    // Binds the triangles of both parts and the widths, or those of the scene again.
+    // With `on`, binds the indices of both parts and the widths. Otherwise restores the index buffer of the scene.
     void bind(VkCommandBuffer cmd, const Geometry& geometry, bool on) const {
         if (indices.buffer)
             vkCmdBindIndexBuffer(cmd, on ? indices.buffer : geometry.indices.buffer, 0, VK_INDEX_TYPE_UINT32);

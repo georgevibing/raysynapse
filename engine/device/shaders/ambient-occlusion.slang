@@ -5,8 +5,8 @@
 // accumulation along the motion target. The next frame's camera pass reads the
 // result (transport.slang, occlusionScale). ambient-occlusion.hpp holds the CPU
 // twin of this kernel that the portable tests check. See docs/ambient-occlusion.md.
-// AT_POINTS: rays start at the light points of the view (points.slang) and not at every pixel. SMOOTH
-// evens them out between points and FILTER reads the points around a pixel, then its history.
+// AT_POINTS: rays start at the light points of the view (points.slang) and not at every pixel. SMOOTH filters them
+// between points and FILTER reads the points around a pixel, then its history.
 
 #ifdef ENGINE_EXPERIMENTAL_VULKAN
 #include "vulkan-half.slang"
@@ -30,7 +30,7 @@ float4 motionAt(int2 p) { return motionImage.Load(int3(p,0)); }
 #endif
 // HORIZON writes, FILTER reads: visibility as half in the low 16 bits, octahedral normal above. With
 // AT_POINTS first a word for each point, then two from SMOOTH: mean and variance as halves, and how many
-// other rays stand behind them. ambient-occlusion.hpp, occlusionRaw.
+// other rays they include. ambient-occlusion.hpp, occlusionRaw.
 [[vk::binding(3,0)]] RWStructuredBuffer<uint> raw : register(u0);
 // The view's field from the last frame, and this frame's. ambient-occlusion.hpp, packField.
 [[vk::binding(4,0)]] StructuredBuffer<uint> history : register(t2);
@@ -83,10 +83,9 @@ static const float CLEAR_FIELD=1.;
 #endif
 #ifdef HORIZON
 #ifdef RELIGHT
-// OcclusionQuality::traced. How the light at a pixel compares with what the probes around it say
-// (diffuse-grid.slang). One ray looks for a surface nearby and one goes to each emitter, so a small
-// thing gets its soft shadow and its contact. A quarter of the ratio, 0 to 2.5, takes the place of
-// visibility.
+// OcclusionQuality::traced. Ratio of the light at a pixel to the light of the probes around it (diffuse-grid.slang).
+// One ray looks for a surface nearby and one goes to each emitter, which adds the soft shadows and contact of small
+// objects. A quarter of the ratio, 0 to 2.5, replaces visibility.
 #ifndef AT_POINTS
 [[vk::binding(6,0)]] StructuredBuffer<uint> lightSet : register(t3);
 #endif
@@ -191,7 +190,7 @@ float3 panelWeights(uint source,uint emitter,float3 from,float3 normal,PanelPath
 
 #endif
 float bright(float3 c) { return dot(c,float3(.2126,.7152,.0722)); }
-// What the emitters send to p, one ray to each. Skip those that hardly count beside the rest.
+// Light of the emitters at p, one ray to each. Skips those with a negligible share.
 float lampLight(uint base,float3 p,float3 n,float2 noise,float faint) {
     uint emitters=lightSet[base+3u];
     float sum=0.;
@@ -222,8 +221,8 @@ float secondaryReturn(uint base,float3 p,float3 from,float3 n,float3 v,float2 no
     float4 face=gridVector(lamp+4u+4u*axis);
     float sideOfLamp=dot(p-gridRGB(lamp),face.xyz);
     bool behind=sideOfLamp*asfloat(lightSet[lamp+23u])<0. || abs(sideOfLamp)<=face.w;
-    // On the first draw one distant hit can colour a whole patch. Start from
-    // the probes and replace only nearby paths, as on the back of the lamp.
+    // On the first draw one distant hit can colour a whole patch. Start from the probes and replace only nearby paths,
+    // as on the back of the lamp.
     bool local=behind || !panelHistory();
     float reach=1.5*fieldSpacing(base,0u);
     float distance=local?reach:1.e5;
@@ -252,8 +251,8 @@ float secondaryReturn(uint base,float3 p,float3 from,float3 n,float3 v,float2 no
 }
 
 #endif
-// Triangles are flat, but the camera shades them round. Average the normals that belong to one
-// curved surface around the pixel, a few random ones per frame. A real edge keeps its own.
+// Triangles are flat, but the camera uses smooth normals. Average the normals that belong to one curved surface around
+// the pixel, a few random ones per frame. A real edge keeps its own.
 float3 roundNormal(int2 px,float3 p,float3 n,float2 noise) {
     float reach=.02*occlusion.size.y;
     float3 sum=n;
@@ -292,7 +291,7 @@ FieldLight fromPoint(uint at,float3 n) {
     return result;
 }
 #endif
-// P lies on the surface, where the camera asks the probes. From starts the rays.
+// P lies on the surface, where the camera samples the probes. From is the origin of the rays.
 float relight(float3 p,float3 from,float3 n,float3 v,float2 noise,uint index) {
     uint base=uint(occlusion.depth.w),info=lightSet[base+23u];
     float4 sun=gridVector(info+20u),power=gridVector(info+24u); // Ambient, environment and bounce strength.
@@ -308,8 +307,8 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise,uint index) {
     if(!(whole>1.e-7)) return 1.;
     float rest=power.z*field.rest+field.sky*sky;
     float lamps=power.z*lampLight(base,from,n,noise,.002*whole/max(power.z,1.e-6));
-    // A nearby surface sends its own light in place of what the probes saw from its direction. The rest
-    // of their light stays: it knows the ground and the walls already.
+    // The light of a nearby surface replaces the light of the probes from its direction. The rest of their light stays,
+    // because it already includes the ground and the walls.
     float2 r=frac(noise.yx+float2(.37,.71));
     float3 side=normalize(abs(n.y)<.9?cross(n,float3(0,1,0)):cross(n,float3(1,0,0)));
     float spread=sqrt(r.x),turn=2.*OCCLUSION_PI*r.y;
@@ -322,7 +321,7 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise,uint index) {
     if(id<miss-1u && back) rest*=smoothstep(.6,1.,close); // Pressed into a solid.
     else if(id<miss-1u) {
         float3 at=from+d*distance+facing*.003;
-        // Look from beside the hit, never from behind the surface that the ray left.
+        // Sampled from beside the hit, never from behind the surface that the ray left.
         FieldLight seen=fieldLight(base,at,facing,-d,.9*distance);
         float light=power.z*(seen.rest+lampLight(base,at,facing,frac(noise+.5),.01*whole/max(power.z,1.e-6)))+seen.sky*sky;
         float direct=power.z*sun.w*dot(facing,sun.xyz)/OCCLUSION_PI;
@@ -332,7 +331,7 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise,uint index) {
         float known=power.z*fieldToward(field.far,d)+min(1.,fieldToward(field.open,d))*beyond;
         rest=max(0.,rest+(light*bright(gridRGB(gridShape(base,id)+16u))-known)*(1.-close*close));
     }
-    // One bright ray must not flash where few neighbours can outvote it.
+    // Limits bright outliers where few neighbours are available for the filter.
     return clamp((rest+lamps)/whole,0.,2.5);
 }
 #endif
@@ -527,14 +526,14 @@ void smoothPass(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     [loop] for(int layer=0;layer<2;layer++) resolveTile(int3(xy,layer),26u+x+12u*y);
 }
 #else
-// WebGPU retains the direct gather. The tile did not meet its timing budget.
+// WebGPU uses the direct gather, because the tile exceeds its time budget there.
 [shader("compute")][numthreads(8,8,1)]
 void smoothPass(uint3 group:SV_DispatchThreadID) {
     int3 id=int3(group);
     int2 blocks=pointBlocks();
     Place place;
     if(any(id.xy>=blocks) || !placeAt(id,place)) return;
-    // Along a surface seen at a flat angle two blocks reach far, and would smear a contact shadow.
+    // At a grazing view angle two blocks cover a long distance on the surface, which would smear a contact shadow.
     float block=4./occlusion.up.w*(parallelView()?1.:dot(place.p,occlusion.forward.xyz));
 #ifdef RAYSYNAPSE_EXPERIMENTAL_PANEL_GI
     float indirect=0.,affected=0.;
@@ -712,7 +711,7 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
         weights+=w;
         closest=max(closest,near);
     }
-    // No point near the plane of this pixel: the light of the probes as it is.
+    // No point near the plane of this pixel: use the light of the probes unchanged.
 #ifdef RAYSYNAPSE_EXPERIMENTAL_PANEL_GI
     if(panelMode(uint(occlusion.depth.w))) {
         if(closest<.06 || !(weights>0.)) {
@@ -823,8 +822,8 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
             weights2+=w*w;
         }
     float mean=weights>0. ? sum/weights : 1.;
-    // The uncertainty of the weighted mean, not the spread of single pixels: the history may
-    // differ from this frame only by what the mean itself cannot tell apart.
+    // The standard error of the weighted mean, not the spread of single pixels: the history may differ from this frame
+    // only within the uncertainty of the mean.
     float spread=weights>0. ? sqrt(max(0.,squares/weights-mean*mean)*weights2)/weights : 0.;
     float variance=max(0.,squares/max(weights,1.e-9)-mean*mean),others=max(weights*weights/max(weights2,1.e-9)-1.,.02);
     float depth=dot(p,occlusion.forward.xyz);
@@ -862,13 +861,13 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
                 // scene replaces it within a few frames instead of trailing.
                 float margin=max(1.5*spread,.01);
                 [branch] if(rays) {
-                    // One ray that agrees with itself proves nothing, and noise grows with the light it carries.
+                    // A single ray has no variance estimate, and noise grows with the light it carries.
                     float scale=4.*max(max(mean,value/kept),.25);
                     margin=3.*sqrt((variance+scale*scale*(.004+.06/others))/others);
                 }
                 float last=clamp(value/kept,visibility-margin,visibility+margin);
                 [branch] if(rays) {
-                    // Remember longer while nothing changes, and little after a change or in motion.
+                    // A long history while nothing changes, and a short one after a change or in motion.
                     if(abs(last-value/kept)>.002) fewest=min(fewest,4u);
                     float more=raysKept(fewest+1u)-raysKept(fewest);
                     bool later=more<=1. || uint(occlusion.control.z)%uint(ceil(more))==0u;

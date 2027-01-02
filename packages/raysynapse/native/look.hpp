@@ -1,21 +1,21 @@
 #pragma once
-// How an effect of the package draws the particles that fx::World moves. In C++ the game writes these few lines itself.
+// Drawing options for the particles that fx::World simulates, for the effects of the package.
 
 #include <engine/render/weather.hpp>
 
 namespace package {
-// How the particles of an effect look. The sprites are the same as those of a field or a plume.
+// Appearance of the particles of an effect. The sprites are those of weather::Field and weather::Plume.
 struct Look {
-    // A streak lies along its flight, with its head at the particle.
+    // A streak is aligned with the velocity of its particle and has its head at the position.
     engine::render::weather::Facing facing = engine::render::weather::Facing::camera;
-    // Length of a streak, as the seconds it takes to fly that far. At least as long as it is wide.
+    // Length of a streak in seconds of flight. It is never shorter than its width.
     float streakSeconds = 0;
-    // Most that a sprite turns, in rad/s. Each has its own share.
+    // Maximum roll rate of a sprite in rad/s, in either direction. Each particle has a random fraction of it.
     float spin = 0;
-    // Fractions of each life. edge is ignored.
+    // Fractions of the particle lifetime. edge is ignored.
     engine::render::weather::Fade fade{};
     engine::render::weather::Atlas atlas{};
-    // Go through the cells of the atlas with age, in place of one at random.
+    // Play the cells of the atlas in order over the lifetime, instead of one random cell per particle.
     bool flipbook = false;
 };
 } // namespace package

@@ -9,45 +9,46 @@
 
 namespace engine::gpu::d3d12 {
 
-// The buffers that the draws of a view read. Only what a view uses has to be there.
+// Buffers that the draws of a view read. Members that a view does not use can stay empty.
 struct DrawSources {
     struct Commands {
         ID3D12CommandSignature* signature = nullptr;
         ID3D12Resource* arguments = nullptr;
         UINT64 stride = hidden::Storage::stride;
     };
-    // Root parameters of the constants of the view, the draw, its material and what stands beside that, and the slot of the numbers.
+    // Root parameters for the constants of the view, the draw, its material and the table beside it, and the vertex slot
+    // of the object indices.
     UINT constants, object, materials, beside, slot;
-    // Geometry::bind left these on the list.
+    // Bound by Geometry::bind.
     D3D12_INDEX_BUFFER_VIEW triangles;
     D3D12_VERTEX_BUFFER_VIEW numbers;
-    bool named = false; // The programs take the number of their object from the constants of the draw instead.
-    // passes::visibility::HiddenObjects, or passes::CullPass with commands that bring the object number.
+    bool named = false; // The shaders read the object index from the root constants of the draw, not from `numbers`.
+    // From passes::visibility::HiddenObjects, or from passes::CullPass, whose commands contain the object index.
     D3D12_VERTEX_BUFFER_VIEW expected{}, counted{};
     Commands tested{};
-    // ClusterPass.
+    // From ClusterPass.
     D3D12_INDEX_BUFFER_VIEW collected{};
     Commands gathered{};
 };
 
-// Draw::cutDone and points of the scene's shaders, behind the object number.
+// Draw::cutDone and Draw::points in the scene shaders. They follow the object index.
 struct DrawWords {
     UINT cutDone = 0, points = 0;
     bool operator==(const DrawWords&) const = default;
 };
-// What one list of draws leaves bound for the next.
+// Bindings that one draw list leaves for the next.
 struct Carried {
     DrawWords words;
     D3D12_GPU_DESCRIPTOR_HANDLE beside{};
 };
 
-// What the programs of the scene read beside the table of a material: root arguments, and tables in one heap. The frame says
-// what they are, whenever one changes. The list hears what it does not have yet: at once, or in bind() where another program
-// took the rest away. A test counts the calls with a list of its own.
+// Root arguments and descriptor tables that scene programs read in addition to the material table. The frame declares
+// each change. It is recorded immediately, or in bind() after another program has replaced the root signature or heap.
+// The template parameters allow a test double that counts calls.
 template<class Commands = List, class Heap = Descriptors>
 class SceneBindings {
   public:
-    // `lost`: what others took from this list.
+    // `lost`: bindings that other code replaced on this list.
     SceneBindings(Commands& commands, ID3D12RootSignature* layout, const DrawSources& sources, const Heap& tables, Taken& lost)
         : list(commands), root(layout), from(sources), heap(&tables), taken(lost) {
         taken = {};
@@ -55,19 +56,19 @@ class SceneBindings {
 
     void view(UINT parameter, GpuAddress buffer) { set(parameter, {Argument::view, buffer}); }
     void table(UINT parameter, UINT first) { set(parameter, {Argument::table, first}); }
-    // The heap of all tables, also those of the materials.
+    // The heap of all tables, including the material tables.
     void tables(const Heap& next) {
         if (std::exchange(heap, &next) != &next)
             taken.tables = true;
     }
     [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE at(UINT index) const { return heap->gpu(index); }
-    // The table that stands beside the maps of a material, unless it has one of its own there.
+    // The table beside the material maps, for materials without one of their own.
     [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE beside() const {
         const auto& own = arguments[from.beside];
         return own.kind == Argument::table ? at(UINT(own.value)) : D3D12_GPU_DESCRIPTOR_HANDLE{};
     }
-    // Before a pass draws, with the constants of its view. Every table must lie in the heap that is set, also one that
-    // nothing reads.
+    // Call before a pass draws, with the constants of its view. Every table must be in the current heap, even one that no
+    // program reads.
     template<class Geometry>
     void bind(GpuAddress constants, const Geometry& geometry) {
         set(from.constants, {Argument::constants, constants});
@@ -89,7 +90,7 @@ class SceneBindings {
             geometry.bind(list);
         taken = {.roots = false, .tables = false};
     }
-    // For programs that bind their own without an EffectContext.
+    // For programs that set their own bindings without an EffectContext.
     void lost() { taken = {}; }
 
     Carried carried;
@@ -97,7 +98,7 @@ class SceneBindings {
   private:
     struct Argument {
         enum Kind { none, constants, view, table } kind = none;
-        std::uint64_t value = 0; // An address, or the place in the heap.
+        std::uint64_t value = 0; // GPU address, or descriptor index.
         bool operator==(const Argument&) const = default;
     };
     void set(UINT parameter, Argument next) {
@@ -124,11 +125,12 @@ class SceneBindings {
     const DrawSources& from;
     const Heap* heap;
     Taken& taken;
-    std::array<Argument, 32> arguments{}; // By root parameter.
+    std::array<Argument, 32> arguments{}; // Indexed by root parameter.
 };
 
-// rhi::DrawRecorder. Counted draws that follow each other go in one call. Ordinary ones do not: a GeForce RTX 4090 took 2 to
-// 4.5 percent longer for a frame of the District example that way. A test counts the calls with a list of its own.
+// rhi::DrawRecorder. Consecutive indirect draws merge into one ExecuteIndirect. Direct draws stay separate calls, because
+// merged ones took 2 to 4.5 percent more GPU time for a frame of the District example on a GeForce RTX 4090. `Commands`
+// can be a test double that counts calls.
 template<class Commands = List>
 class SceneRecorder {
   public:
@@ -137,12 +139,12 @@ class SceneRecorder {
         DrawWords words;
     };
     struct Table {
-        D3D12_GPU_DESCRIPTOR_HANDLE maps{}, beside{}; // Beside the maps: the layers of terrain, or what the pass has there.
+        D3D12_GPU_DESCRIPTOR_HANDLE maps{}, beside{}; // `beside`: terrain layers, or the table of the pass.
     };
 
     SceneRecorder(Commands& commands, const DrawSources& sources, Carried& left)
         : list(commands), from(sources), carried(left), numbers(&sources.numbers), triangles(&sources.triangles) {}
-    SceneRecorder(Commands&, const DrawSources&&, Carried&) = delete; // All have to stay.
+    SceneRecorder(Commands&, const DrawSources&&, Carried&) = delete; // The sources must outlive the recorder.
 
     bool program(Program next) {
         if (!next.state)

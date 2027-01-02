@@ -82,7 +82,7 @@ With `holdOnHitch` the recording stops soon after, so the seconds around the hit
 
 ## Cost
 
-A zone takes about 0.06 microseconds in a native build and 0.1 in a browser, so a thousand of them take 0.1 ms. While nothing records, a zone is one look at a flag and the graphics card is not measured at all. The memory is fixed: about 3 MB for 65,536 zones and 1,200 frames, which `Settings` changes. The panel has a zone of its own, so you see what it costs.
+A zone takes about 0.06 microseconds in a native build and 0.1 in a browser, so a thousand of them take 0.1 ms. While nothing records, a zone is one look at a flag and the graphics card is not measured at all. The memory is about 3 MB for 65,536 zones and 1,200 frames, which `Settings` changes, and grows with the counters of a frame. The panel has a zone of its own, so you see what it costs.
 
 ## Limits
 
@@ -97,7 +97,7 @@ A zone takes about 0.06 microseconds in a native build and 0.1 in a browser, so 
 
 ## When it fails
 
-- **`Another Profiler records`.** Stop the first one.
+- **`Another Profiler is recording`.** Stop the first one.
 - **`Profiler::Settings needs ...`.** A number is out of the range that the message names.
 - **The panel says `Waiting for the first frames`.** Nothing calls `profiler.frame()`.
 - **A zone is missing.** Zones under 0.05 ms are left out of the panel. Lower `panel.smallest`.

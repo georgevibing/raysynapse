@@ -1,4 +1,4 @@
-// Blocks in the LZ4 format, written from its public description.
+// Encoder and decoder for blocks in the LZ4 format, based on its public specification.
 #include "pack.hpp"
 
 #include <algorithm>
@@ -7,7 +7,7 @@
 namespace engine::save::detail {
 namespace {
 constexpr unsigned hashBits = 13;
-constexpr std::size_t shortest = 4, tail = 5, margin = 12; // The format wants these at the end of a block.
+constexpr std::size_t shortest = 4, tail = 5, margin = 12; // Minimum match length and end-of-block restrictions of the format.
 
 struct Out {
     Bytes& bytes;
@@ -18,7 +18,7 @@ struct Out {
         bytes[used++] = value;
         return true;
     }
-    bool more(std::size_t length) { // What did not fit in the four bits.
+    bool more(std::size_t length) { // Length bytes beyond the 4-bit field.
         for (; length >= 255; length -= 255)
             if (!put(std::byte(255)))
                 return false;
@@ -45,7 +45,7 @@ Bytes press(std::span<const std::byte> from) {
     Out out{bytes, bytes.size()};
     std::vector<std::uint32_t> places(std::size_t(1) << hashBits);
     const auto four = [&](std::size_t i) { return load<std::uint32_t>(from.data() + i); };
-    // Five bytes find longer repetitions than four.
+    // Hashing five bytes finds longer matches than four.
     const auto slot = [&](std::size_t i) { return std::size_t((load<std::uint64_t>(from.data() + i) << 24) * 889523592379u >> (64 - hashBits)); };
     const auto last = size - margin, end = size - tail;
     std::size_t start = 0, i = 1;
@@ -54,7 +54,7 @@ Bytes press(std::span<const std::byte> from) {
         std::size_t before = place;
         place = std::uint32_t(i);
         if (i - before > 65535 || four(before) != four(i)) {
-            i += 1 + (i - start) / 64; // Faster through what does not repeat.
+            i += 1 + (i - start) / 64; // Increases the step in incompressible data.
             continue;
         }
         while (i > start && before && from[i - 1] == from[before - 1])
@@ -102,7 +102,7 @@ bool unpress(std::span<const std::byte> from, std::span<std::byte> to) {
             std::memcpy(to.data() + out, from.data() + at, literals);
         at += literals, out += literals;
         if (at == from.size())
-            return out == to.size(); // The last part has no repetition.
+            return out == to.size(); // The last sequence has no match.
         if (from.size() - at < 2)
             return false;
         const auto back = std::size_t(load<std::uint16_t>(from.data() + at));

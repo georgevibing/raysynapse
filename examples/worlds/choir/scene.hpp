@@ -18,7 +18,7 @@ inline const std::vector<std::string> shaders{"choir_solid", "choir_light"};
 
 constexpr float pool = 100; // What light.slang takes for the water. The time is added to it.
 
-// What the renderer asks for each draw.
+// Per-draw policy of the renderer.
 struct Sight : render::ScenePolicy {
   struct Look {
     mat4 world{1};
@@ -71,7 +71,7 @@ struct Sight : render::ScenePolicy {
 
 class Choir final : public worlds::World {
   const worlds::Content content;
-  std::vector<float> kind; // What the shaders are told about a material.
+  std::vector<float> kind; // Material kind, passed to the shaders in parameters.w.
   Pieces pieces;
   RoomLight room;
   materials::Environment surround;
@@ -118,7 +118,7 @@ public:
     }
     fixedDraws = pieces.scene.draws.size();
     baked = pieces.fixedVertices;
-    // The pool lies on top of everything drowned and blends over it.
+    // The pool is drawn after everything below the surface and blends over it.
     const Place sheet{"water"};
     pieces.join(std::span(&sheet, 1));
     // A dark box around everything keeps the sun out. It has one hole.
@@ -127,8 +127,8 @@ public:
     const auto corners = pieces.scene.vertices.size();
     pieces.join(std::span(&around, 1));
     const auto hullEnd = pieces.scene.draws.size();
-    // Behind the altar its roof was so close above the arch of the rose window that sun came through at Low.
-    // Lift that edge. The part with the hole stays where it is.
+    // Behind the altar the roof of the box is close to the arch of the rose window, and sun would leak through at
+    // Low. Raise that edge. The part with the hole stays in place.
     for (auto i = corners; i < pieces.scene.vertices.size(); ++i)
       if (auto &p = pieces.scene.vertices[i].position; p.y > 16 && p.z < -1.9f)
         p.y += 4;
@@ -203,7 +203,7 @@ public:
     tier = t;
     gpu::Quality q{.photometric = true};
     q.shaders = shaders;
-    q.fixedMaterials = true; // Every material keeps its shader, so the browser compiles only what is drawn.
+    q.fixedMaterials = true; // One shader per material, so the browser compiles only what is drawn.
     q.environment = &surround;
     q.bakedLight = true;
     q.outputPass = true;
@@ -329,7 +329,7 @@ public:
     fx.reflections = 1;
     fx.environmentScale = 1;
     if (tier != Tier::low)
-      fx.screenReflections = {.maxRoughness = .35f, .maxDistance = 60, .thickness = .8f, .edgeFade = .08f, .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};
+      fx.screenReflections = {.maxRoughness = .35f, .maxDistance = 60, .maxThickness = .8f, .edgeFade = .08f, .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};
     fx.fog.extinction = .0075f; // Each row of pillars stands paler in the haze.
     fx.fog.layerExtinction = .006f;
     fx.fog.layerHeight = .15f;

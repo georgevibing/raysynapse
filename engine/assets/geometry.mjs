@@ -14,7 +14,7 @@ import { generateTangents } from './tangents.mjs';
 import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';
-import { gltfLobes, MATERIAL_MAPS } from './lobes.mjs';
+import { gltfLobes, gltfWetting, MATERIAL_MAPS } from './lobes.mjs';
 import { packClusters } from './cluster-pack.mjs';
 import { clusterMesh, clustersReady, cutClusters, dense } from './clusters.mjs';
 import { LEVEL_LIMIT, simplerLevels, simplifierReady } from './simpler.mjs';
@@ -113,7 +113,8 @@ function surface(material, textures, index, adjust, surfaceFiltering, file) {
   // Their maps too, except with surface filtering, which bakes its own images.
   const resolve = surfaceFiltering ? undefined : (_, map) => lobeMap(material, textures, map);
   const lobes = gltfLobes(lobeExtensionJson(material), name, file, resolve);
-  const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both, lobes };
+  const wetting = gltfWetting(material.getExtras(), name, file);
+  const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both, lobes, wetting };
   adjust?.(values);
   return {
     name,
@@ -129,6 +130,7 @@ function surface(material, textures, index, adjust, surfaceFiltering, file) {
     blend: values.blend,
     both: values.both,
     ...(values.lobes ? { lobes: values.lobes } : {}),
+    ...(values.wetting ? { wetting: values.wetting } : {}),
   };
 }
 
@@ -294,8 +296,8 @@ export async function readWithImageFallbacks(io, file, basisSource) {
   return doc;
 }
 
-// What draws of a mesh that streams where its clusters cannot: a version from the same tree, so it is as closed and
-// as full, with detail levels of its own. It keeps `share` of the triangles, or 10,000 if that is more.
+// Fallback triangles of a streamed mesh where its clusters cannot be drawn: a cut of the same hierarchy, so it stays
+// closed, with detail levels of its own. It keeps `share` of the triangles, or 10,000 if that is more.
 const FALLBACK_TRIANGLES = 10000;
 function lighter(made, triangles, base, share) {
   const change = new Map([[0, 0]]), add = (error, n) => change.set(error, (change.get(error) ?? 0) + n);
@@ -303,7 +305,8 @@ function lighter(made, triangles, base, share) {
     add(error, count / 3);
     if (made.groups[group].error < Infinity) add(made.groups[group].error, -count / 3);
   }
-  // How many triangles are left with each error. Then the first one with few enough, with half of those, and so on.
+  // Triangles that remain at each error. Takes the first level with few enough, then the first with half of those, and
+  // so on.
   let left = 0, most = Math.max(FALLBACK_TRIANGLES, share * triangles);
   const steps = [...change].sort((a, b) => a[0] - b[0]).map(([error, n]) => ({ error, left: left += n })), errors = [];
   for (const step of steps)
@@ -328,10 +331,10 @@ export async function readGeometry(
     prepareTextures,
     basisDirectory,
     basisSource = basisDirectory ? 'ktx2' : 'png',
-    detail = true, // Simpler versions, and the clusters below. false keeps the file small and draws all triangles at any distance.
-    virtualGeometry = 'auto', // Also make the clusters of clusters.mjs: for all parts, for none, or for detailed ones.
-    stream = false, // They stream. Then the ordinary triangles are only what draws without them.
-    fallback = 0.05, // The share of the triangles that those keep, about, and never less than 10,000.
+    detail = true, // Also write simpler versions and clusters. false keeps the file small and draws all triangles at any distance.
+    virtualGeometry = 'auto', // Clusters of clusters.mjs: 'auto' for detailed parts, or all or none.
+    stream = false, // Stream the clusters. The ordinary triangles are then only the fallback.
+    fallback = 0.05, // Share of the triangles in that fallback, at least 10,000.
   } = {},
 ) {
   assert.equal(typeof surfaceFiltering, 'boolean', 'Expected a surfaceFiltering boolean');
@@ -386,7 +389,7 @@ export async function readGeometry(
   const cache = new Map();
   let defaultMaterial;
 
-  // Which vertices share their place with another part of the same mesh. Clusters leave them where they are.
+  // Marks vertices that share their position with another part of the same mesh. Clusters keep those fixed.
   function meets(primitive) {
     const mesh = primitive.listParents().find((parent) => parent.propertyType === 'Mesh'), parts = mesh?.listPrimitives() ?? [];
     if (parts.length < 2) return null;

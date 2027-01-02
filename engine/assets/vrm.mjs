@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// What a VRM avatar says about its face and its loose parts, in the terms of animation::FaceNotes and
-// animation::SwingSetup. Joints are node numbers of the glTF JSON. This file has no dependencies.
+// Face and spring settings of a VRM avatar, in the terms of animation::FaceNotes and animation::SwingSetup. Joints are
+// node indices of the glTF JSON. This file has no dependencies.
 //   readVrm(json)   the notes of version 0 or 1, or null for any other file
 const OLD_NAMES = {
   joy: 'happy', angry: 'angry', sorrow: 'sad', fun: 'relaxed', a: 'aa', i: 'ih', u: 'ou', e: 'ee', o: 'oh',
@@ -8,8 +8,8 @@ const OLD_NAMES = {
   lookleft: 'lookLeft', lookright: 'lookRight', neutral: 'neutral',
 };
 const LOOKS = ['lookUp', 'lookDown', 'lookLeft', 'lookRight'];
-// Both versions move the end of a joint once every 60th of a second. A spring gives it a push of stiffness / 60 metres
-// each time, which is the acceleration 60 * stiffness. animation::SwingJoint counts in the pull of the earth.
+// Both versions simulate springs at 60 Hz and move the end of a joint by stiffness / 60 metres in each step, which is
+// an acceleration of 60 * stiffness. animation::SwingJoint uses multiples of gravity.
 const pull = (force) => (60 * force) / 9.81;
 const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
 const vector = (v, fallback = [0, 0, 0]) => {
@@ -18,7 +18,7 @@ const vector = (v, fallback = [0, 0, 0]) => {
 };
 const list = (value) => (Array.isArray(value) ? value : []);
 
-// The names of the shape keys of a mesh. Those without one get a name of their own, because a rig finds them by name.
+// Shape key names of a mesh. Unnamed ones get a generated name, because a rig finds them by name.
 function shapeNames(json, index) {
   const mesh = json.meshes?.[index], count = mesh?.primitives?.[0]?.targets?.length ?? 0;
   if (!count) return [];
@@ -91,7 +91,7 @@ function old(json, vrm) {
       radius: number(group.hitRadius, 0.02), down: vector(group.gravityDir, [0, -1, 0]),
     };
     const bodies = list(group.colliderGroups).flatMap((id) => groups[id] ?? []);
-    // From each root down to the ends. A chain goes on with the first joint below, and the others start their own.
+    // From each root to the leaves. A chain continues with the first child joint, and the others start new ones.
     const waiting = [...list(group.bones)], seen = new Set();
     while (waiting.length) {
       const joints = [];
@@ -106,7 +106,7 @@ function old(json, vrm) {
       }
       if (!joints.length) continue;
       const way = vector(json.nodes[joints.at(-1).node].translation), size = Math.hypot(...way);
-      const tip = size > 0 ? way.map((x) => (x / size) * 0.07) : [0, 0.07, 0]; // Seven centimetres past the last joint.
+      const tip = size > 0 ? way.map((x) => (x / size) * 0.07) : [0, 0.07, 0]; // 7 cm past the last joint.
       swing.chains.push({ name: String(group.comment || json.nodes[first].name || ''), joints, bodies, tip, anchored: Number.isInteger(group.center) && group.center >= 0 });
     }
   }
@@ -126,7 +126,7 @@ export function readVrm(json) {
   const names = new Set();
   return {
     face: {
-      // Where joints turn the eyes, the four looks say nothing more. An expression that moves nothing is left out.
+      // When joints turn the eyes, the four look expressions are redundant. An expression without effect is left out.
       expressions: expressions.filter(({ name, shapes }) => name && shapes.length && !(bone && LOOKS.includes(name)) && !names.has(name) && names.add(name)),
       joints: joints.filter(([name, node]) => name && Number.isInteger(node)),
       ...(ranges ? { gaze: ranges } : {}),

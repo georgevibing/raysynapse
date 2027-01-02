@@ -1,4 +1,4 @@
-// Saved data without its type: members, JSON, and what changed between two of them.
+// Values without a C++ type: members, JSON and differences.
 #include "pack.hpp"
 #include "value.hpp"
 
@@ -15,8 +15,8 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_js.h>
 // clang-format off
-// The standard library brings 100 kB of tables for numbers with decimals, and the browser knows how. A float has
-// fewer digits than the double that a script makes of it.
+// The number formatting of the standard library adds 100 kB of tables, so the browser does it. The shortest text of a
+// float has fewer digits than that of the double in JavaScript.
 EM_JS_DEPS(engine_save_numbers, "$stringToUTF8,$UTF8ToString");
 EM_JS(void, engine_save_print, (double value, int single, char* out), {
   let text = String(value);
@@ -44,7 +44,7 @@ bool Value::Object::operator==(const Object& other) const {
         return false;
     if (names == other.names)
         return values == other.values;
-    for (std::size_t i = 0; i < names.size(); ++i) { // The order does not matter.
+    for (std::size_t i = 0; i < names.size(); ++i) { // The order is ignored.
         const auto at = std::ranges::find(other.names, names[i]);
         if (at == other.names.end() || values[i] != other.values[std::size_t(at - other.names.begin())])
             return false;
@@ -73,7 +73,7 @@ Value& Value::operator[](std::string_view name) {
         return *there;
     auto* all = std::get_if<Object>(&data);
     if (!all)
-        throw std::logic_error("This saved value is no object, so it has no member \"" + std::string(name) + "\"");
+        throw std::logic_error("This saved value is not an object, so it has no member \"" + std::string(name) + "\"");
     all->names.emplace_back(name);
     return all->values.emplace_back();
 }
@@ -104,7 +104,7 @@ Value::List& Value::list() {
         data = List{};
     if (auto* all = std::get_if<List>(&data))
         return *all;
-    throw std::logic_error("This saved value is no list");
+    throw std::logic_error("This saved value is not a list");
 }
 std::size_t Value::size() const {
     if (const auto* all = std::get_if<List>(&data))
@@ -121,7 +121,7 @@ constexpr unsigned deepest = 200;
 template <class N> void number(std::string& out, N value) {
     if constexpr (std::is_floating_point_v<N>)
         if (!std::isfinite(value)) {
-            out += "null"; // JSON has no word for it.
+            out += "null"; // JSON has no representation for NaN and infinity.
             return;
         }
     std::array<char, 40> text{};
@@ -156,7 +156,7 @@ struct Print {
         if (spaces)
             out += '\n', out.append(std::size_t(depth) * spaces, ' ');
     }
-    // Short lists of numbers stay on one line.
+    // Short number lists stay on one line.
     template <class F> void all(char open, char close, std::size_t count, bool flat, F each) {
         out += open;
         ++depth;
@@ -246,7 +246,7 @@ struct Parse {
     bool string(std::string& out) {
         for (++at; at < text.size() && text[at] != '"'; ++at) {
             if (static_cast<unsigned char>(text[at]) < 32)
-                return fail("A text ends in the next line");
+                return fail("A string contains a line break or a control character");
             if (text[at] != '\\') {
                 out += text[at];
                 continue;
@@ -259,7 +259,7 @@ struct Parse {
                 continue;
             }
             if (text[at++] != 'u')
-                return fail("Unknown mark after \\");
+                return fail("Unknown escape character after \\");
             unsigned code = 0, low = 0;
             if (!four(code))
                 return false;
@@ -286,7 +286,7 @@ struct Parse {
                 put(0xF0 | code >> 18), put(0x80 | (code >> 12 & 63)), put(0x80 | (code >> 6 & 63)), put(0x80 | (code & 63));
         }
         if (at >= text.size())
-            return fail("A text has no end");
+            return fail("A string has no closing quote");
         ++at;
         return true;
     }
@@ -312,14 +312,14 @@ struct Parse {
 #endif
             out.raw() = real;
         else
-            return fail(part.empty() ? "Something is missing" : "This is no number");
+            return fail(part.empty() ? "A value is missing" : "This is not a number");
         at += length;
         return true;
     }
     bool value(Value& out, unsigned depth) {
         blank();
         if (depth > deepest)
-            return fail("Too many brackets inside each other");
+            return fail("Lists and objects are nested too deeply");
         if (at >= text.size())
             return fail("The text ends too early");
         switch (text[at]) {
@@ -407,9 +407,9 @@ std::optional<Value> fromJson(std::string_view text, std::string* problem) {
     return std::nullopt;
 }
 
-// ---- What changed ----
+// ---- Differences ----
 namespace {
-// The objects of a list by what their id says, or nothing when one has none or shares it.
+// Indexes the objects of a list by id. Empty when an id is missing or not unique.
 std::optional<std::map<std::string, std::size_t>> byId(const Value& value, std::string_view id) {
     const auto* all = std::get_if<Value::List>(&value.raw());
     if (!all)
@@ -526,7 +526,7 @@ Value changes(const Value& from, const Value& to, std::string_view id) {
             else if (auto change = changes(*old, after->values[i], id))
                 out["in"][name] = std::move(change);
         }
-        return out; // Nothing when only their order differs.
+        return out; // Null when only the order differs.
     }
     const auto was = byId(from, id), is = byId(to, id);
     if (was && is && !was->empty() && !is->empty()) {
@@ -564,7 +564,7 @@ Value changed(Value from, const Value& changes, Problems* problems) {
     return apply(std::move(from), changes, "", problems);
 }
 
-// ---- XXH64, after the description of the algorithm by its author ----
+// ---- XXH64, from its public specification ----
 std::uint64_t fingerprint(std::span<const std::byte> bytes) {
     constexpr std::uint64_t p1 = 0x9E3779B185EBCA87, p2 = 0xC2B2AE3D27D4EB4F, p3 = 0x165667B19E3779F9, p4 = 0x85EBCA77C2B2AE63,
                             p5 = 0x27D4EB2F165667C5;

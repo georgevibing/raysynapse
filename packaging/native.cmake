@@ -27,7 +27,7 @@ else()
     set(suffix dxil)
 endif()
 
-# Keep only the build tools and Windows. Source compilation gets Slang by absolute path.
+# Limit PATH to the build tools and Windows. The source build gets Slang by absolute path.
 set(paths "$ENV{SystemRoot}/System32")
 foreach(tool IN ITEMS cl rc ninja cmake)
     find_program(${tool}_path ${tool} REQUIRED)
@@ -85,7 +85,7 @@ foreach(private IN ITEMS rhi graph passes tests
 endforeach()
 foreach(backend IN ITEMS d3d12 webgpu)
     if(NOT EXISTS "${device}/${backend}/bend.hpp")
-        message(FATAL_ERROR "The installed ${backend} SDK needs BendPass")
+        message(FATAL_ERROR "The installed ${backend} SDK has no bend.hpp, which declares BendPass")
     endif()
 endforeach()
 if(NOT EXISTS "${device}/webgpu/cull.hpp")

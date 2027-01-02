@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Material lobes with GPU skinning in one pipeline (S6, GPU skinning round). The skinning
+// Material lobes with GPU skinning in one pipeline. The skinning
 // shader writes the posed vertex stream that every program reads. The lobe factors travel in
 // the free row and column of Instance::inverseTranspose. The colour, light and caster programs
 // must see both.

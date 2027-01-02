@@ -2,9 +2,9 @@
 import type { Input, Vec2, Vector2Tuple } from './types.js';
 
 export type DeviceKind = 'keyboard' | 'mouse' | 'touch' | 'pad' | 'joystick';
-/** Whose letters are on the buttons. */
+/** Labels printed on the buttons. */
 export type Family = 'generic' | 'xbox' | 'playstation' | 'nintendo' | 'steam';
-/** What the player used last. */
+/** The type of device used last. */
 export type Source = 'keyboard' | 'pad' | 'touch' | 'joystick';
 export type ActionType = 'button' | 'axis' | 'stick' | 'look';
 /** A key by its place, as `KeyboardEvent.code` names it. `KeyW` is above `KeyS` on every layout. */
@@ -32,14 +32,14 @@ export interface DeviceInfo {
   readonly family: Family;
   readonly name: string;
   /**
-   * USB numbers, or 0 where they are not known.
+   * USB IDs, or 0 when unknown.
    * @defaultValue 0
    */
   readonly vendor: number;
   /** @defaultValue 0 */
   readonly product: number;
   /**
-   * What this one can do.
+   * Capabilities.
    * @defaultValue false
    */
   readonly rumble: boolean;
@@ -50,23 +50,23 @@ export interface DeviceInfo {
   /** @defaultValue false */
   readonly wireless: boolean;
   /**
-   * From 0 to 1, or -1 where it is not known.
+   * 0 to 1, or -1 when unknown.
    * @defaultValue -1
    */
   readonly battery: number;
 }
 
-/** A finger or a pen on the picture. */
+/** A finger or a pen in contact with the picture. */
 export interface Contact {
   /** @defaultValue 0 */
   readonly id: number;
   /**
-   * Pixels from the left and the top of the picture.
+   * Pixels from the top left corner of the picture.
    * @defaultValue [0, 0]
    */
   readonly at: Vector2Tuple;
   /**
-   * From 0 to 1, or 0 where the screen cannot tell.
+   * 0 to 1, or 0 when the screen does not report it.
    * @defaultValue 0
    */
   readonly pressure: number;
@@ -75,15 +75,15 @@ export interface Contact {
 }
 
 export interface Rumble {
+  /** @defaultValue 0 */
+  low: number;
   /**
-   * The heavy and the light motor, from 0 to 1.
+   * Low-frequency and high-frequency motor, 0 to 1.
    * @defaultValue 0
    */
-  low: number;
-  /** @defaultValue 0 */
   high: number;
   /**
-   * Where `DeviceInfo.triggerRumble` says that there are motors.
+   * Used only with `DeviceInfo.triggerRumble`.
    * @defaultValue 0
    */
   leftTrigger: number;
@@ -93,20 +93,20 @@ export interface Rumble {
   seconds: number;
 }
 
-/** How a stick answers. Sticks never rest exactly in the middle and rarely reach the full edge. */
+/** Response of a stick. */
 export interface StickShape {
   /**
-   * Share of the way that does nothing. New pads rest up to 5% off the middle, worn ones more.
+   * Dead zone at the centre, as a fraction of the range. Unworn sticks rest up to 5% off centre.
    * @defaultValue 0.12
    */
   inner: number;
   /**
-   * Share at the edge that already counts as full.
+   * Dead zone at the edge, as a fraction of the range. Values beyond it count as 1.
    * @defaultValue 0.08
    */
   outer: number;
   /**
-   * 1 is even. 2 is finer near the middle.
+   * Exponent of the response. 1 is linear, 2 is finer near the centre.
    * @defaultValue 1
    */
   curve: number;
@@ -116,7 +116,7 @@ export interface StickShape {
   invertY: boolean;
 }
 
-/** Where a trigger or a stick used as a button goes down and where it lets go. */
+/** Thresholds with hysteresis for a trigger or a stick used as a button. */
 export interface PressPoints {
   /** @defaultValue 0.5 */
   press: number;
@@ -124,7 +124,7 @@ export interface PressPoints {
   release: number;
 }
 
-/** What a player can tune. */
+/** User preferences. */
 export interface Settings {
   get leftStick(): StickShape;
   set leftStick(value: Input<StickShape>);
@@ -132,27 +132,27 @@ export interface Settings {
   set rightStick(value: Input<StickShape>);
   /** @defaultValue false */
   swapSticks: boolean;
-  /** Triggers, and sticks used as buttons. */
+  /** Press and release points of triggers, and of sticks used as buttons. */
   get triggers(): PressPoints;
   set triggers(value: Input<PressPoints>);
   /**
-   * Radians for each count of the mouse. A full turn is 20 cm at 800 dpi.
+   * Radians per mouse count. A full turn is 20 cm at 800 dpi.
    * @defaultValue 0.001
    */
   mouseTurn: number;
   /**
-   * Radians for each pixel of a finger, or of a mouse that drags.
+   * Radians per pixel of a touch or of a mouse drag.
    * @defaultValue 0.004
    */
   touchTurn: number;
   /**
-   * Radians a second at the edge of the stick, sideways and up.
+   * Radians per second at full deflection, horizontal and vertical.
    * @defaultValue [3, 2]
    */
   get stickTurn(): Vector2Tuple;
   set stickTurn(value: Vec2);
   /**
-   * For sticks that turn the camera. 1 is even.
+   * Factor on `StickShape.curve` for sticks that turn the camera.
    * @defaultValue 1.5
    */
   lookCurve: number;
@@ -161,26 +161,36 @@ export interface Settings {
   /** @defaultValue false */
   invertLookY: boolean;
   /**
-   * Seconds. A press is a tap up to `tap` and a long press from `hold`.
+   * Seconds. A press up to `tap` is a tap, and from `hold` a long press.
    * @defaultValue 0.4
    */
   hold: number;
   /** @defaultValue 0.2 */
   tap: number;
   /**
-   * Longest pause between two taps.
+   * Maximum time between two taps, s.
    * @defaultValue 0.3
    */
   doubleTap: number;
   /**
-   * For menus.
+   * Maximum duration of a touch that counts as `Touch.tap`, s.
+   * @defaultValue 0.3
+   */
+  touchTap: number;
+  /**
+   * Maximum movement of a finger during `Touch.tap`, in pixels at a display scale of 100 %.
+   * @defaultValue 10
+   */
+  touchMove: number;
+  /**
+   * Seconds, for repeated() and navigate().
    * @defaultValue 0.5
    */
   repeatDelay: number;
   /** @defaultValue 0.1 */
   repeatEvery: number;
   /**
-   * 0 turns it off. Offer this.
+   * Factor on the strength. 0 turns it off.
    * @defaultValue 1
    */
   rumble: number;
@@ -258,6 +268,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['hold', 'f32'],
     ['tap', 'f32'],
     ['doubleTap', 'f32'],
+    ['touchTap', 'f32'],
+    ['touchMove', 'f32'],
     ['repeatDelay', 'f32'],
     ['repeatEvery', 'f32'],
     ['rumble', 'f32'],

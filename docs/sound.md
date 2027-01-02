@@ -88,7 +88,7 @@ if (sounds.state().status == sound::Status::blocked)
 ## Cost
 
 - **Processor.** The mix runs beside the game, never in your frame. 64 sounds take less than 0.1 ms of every 21 ms, or 0.15 ms with changed pitch. The browser takes up to a half more.
-- **Memory.** A second of stereo takes 192 kB, whatever the size of the file. Files over 20 seconds stay compressed and are [read while they play](music.md#cost). `Config::memory` allows 128 MB.
+- **Memory.** A second of stereo takes 192 kB, whatever the size of the file. Files over 20 seconds stay compressed and are [read while they play](music.md#cost). `Config::memory` allows 128 MB, and a file of any length can stay in memory within it.
 - **Delay.** About 20 to 30 ms from `play` to the speakers, and one frame.
 - **Download.** About 130 kB in the browser. A game that [moves mouths](speech.md) downloads 40 kB more.
 
@@ -96,20 +96,22 @@ if (sounds.state().status == sound::Status::blocked)
 
 - **Formats.** WAV with 8 to 32 bits, Ogg Vorbis and MP3. No Opus, FLAC or AAC. Surround files fold down to stereo.
 - **Loops.** WAV and Ogg Vorbis repeat exactly. An MP3 does when its encoder wrote how much silence it added, as LAME does.
-- **Voices.** 512 sounds at once, and the [64 most important](sound-voices.md) are heard.
+- **Voices.** 512 sounds at once, or as many as `Config::voices` says. The [64 most important](sound-voices.md) are heard.
+- **Length.** 22,369 seconds for one file, a little over six hours.
 - **The game stops.** The mix fades out when `update` has not been called for a second, for example in a hidden tab, and goes on afterwards. `Config::keepPlaying` turns that off.
 - **iPhone.** The silent switch mutes the page.
 - **Without speakers.** The game runs as always. The state says `silent`, and speakers that are plugged in later are used.
 
 ## When it fails
 
-Nothing here throws while you play. Each problem is printed once and kept in `problems()`:
+Nothing here throws while you play. Only the constructor of `Mixer` does, for an option of `Config` that is out of range. Each problem is printed once and kept in `problems()`:
 
 - **There is no such file.** The message names the folder and the closest name.
 - **This is not a sound file**, or it is empty or compressed. Export it as WAV, Ogg Vorbis or MP3.
 - **Several files have this name.** `jump.wav` and `jump.ogg` are both there. Play `"jump.wav"`.
 - **It was still loading half a second after it was played.** Call `load` earlier.
 - **All 512 voices are in use.** A loop that starts every frame is the usual cause.
+- **Its samples exceed `Config::memory`.** Raise it, or lower `Config::stream` so that the file is read while it plays.
 - **No sound at all.** Read `state().status` and `state().reason`. Pages need `https` or `localhost`.
 - **A phone lost the sound after a call.** `restart()` opens the speakers again. Put it in your settings.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Freeze checks for v2 compiled binary assets (I3) and fuzz checks for the JS pack reader
-// examples/game/bake-surfaces.mjs (M6).
+// Freeze checks for v2 compiled binary assets and fuzz checks for the JS pack reader
+// examples/game/bake-surfaces.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -214,7 +214,7 @@ test('examples/game/bake-surfaces.mjs rejects truncations, bad header/chunk flag
   // Valid SCENE002 pack with no matching station material passes through unchanged.
   assert.ok(bakeSurfaces(validPack, palette).equals(validPack));
 
-  // Nonzero headerFlags and unknown requiredFeatures must be rejected (M1).
+  // Nonzero headerFlags and unknown requiredFeatures must be rejected.
   const badHeaderFlags = Buffer.from(validPack);
   badHeaderFlags.writeUInt32LE(0xdeadbeef, 16);
   assert.throws(() => bakeSurfaces(badHeaderFlags, palette), /headerFlags|Invalid pack field/);
@@ -359,10 +359,9 @@ test('JavaScript pack readers read or skip the LOBE chunk, and refuse damaged ch
   }
 });
 
-// The rig-level extension table sits before the embedded SCENE002. No frozen fixture carries a
-// chunk there, so write one: decodeRigPack must step over it by its length and read the same
-// scene, LOBE chunk included. Until 47ac8d7 the decoder added the length before reading it and
-// failed here (review G2).
+// The rig-level extension table sits before the embedded SCENE002. No frozen fixture carries a chunk
+// there, so write one: decodeRigPack must step over it by its length and read the same scene, LOBE chunk
+// included.
 test('decodeRigPack steps over an optional rig-level chunk (writeRig rigExtensions)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-rig-chunk-'));
   try {

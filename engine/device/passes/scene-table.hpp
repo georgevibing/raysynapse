@@ -7,33 +7,33 @@
 #include <initializer_list>
 #include <string_view>
 
-// What the programs of the scene read beside the maps of a material, and where they find it. The shaders name each number and
-// register, and this list names them once more for all adapters: they make their layouts from it and bind by these names.
+// The resources that scene programs read in addition to the maps of a material, and their bindings. The numbers and
+// registers match the shaders. All backends create their layouts from this list and bind by these names.
 namespace engine::gpu::passes::scene {
 
-// As the shaders call it.
+// Named as in the shaders.
 enum class Reads : std::uint8_t {
     frame, instances, wrap,
-    normalDepth, radianceMap,                              // What the sun sees, see sun() in scene-steps.hpp.
+    normalDepth, radianceMap,                              // The reflective shadow map, see sun() in scene-steps.hpp.
     lightSet, irradianceAtlas,
     shadowTable, shadowAtlas, shadowCompare, shadowNearest,
     atmosphereAtlas,
-    fogVolume,                                             // The air of the view, or a header that says off.
+    fogVolume,                                             // The air volume of the view, or an empty header.
     occlusionField,
-    reflectionImage,                                       // Glass finds the picture of the last frame there.
+    reflectionImage,                                       // Glass samples the image of the last frame from it.
     sceneColour,
-    reflectedMotion                                        // Behind a surface its shader finds the distance of the scene there.
+    reflectedMotion                                        // A shader that reads the scene behind its surface gets its depth from it.
 };
 
-// What a pipeline must have for a resource to be there.
+// Pipeline features that a resource depends on.
 struct Needs {
-    static constexpr unsigned raster = 1; // No rays from the camera.
+    static constexpr unsigned raster = 1; // The camera does not trace rays.
     static constexpr unsigned lit = 2;    // Quality::photometric.
     static constexpr unsigned pages = 4;  // Quality::shadowPages.
     static constexpr unsigned atmosphere = 8;
-    static constexpr unsigned air = 16;   // Lit raster without that atmosphere.
+    static constexpr unsigned air = 16;   // Lit raster without `atmosphere`.
     static constexpr unsigned field = 32; // Quality::ambientOcclusion. The programs with lobes always declare it.
-    static constexpr unsigned copy = 64;  // Quality::lobes, or a host shader that sees what is behind it.
+    static constexpr unsigned copy = 64;  // Quality::lobes, or a host shader that reads the scene behind it.
 };
 
 struct Row {
@@ -41,7 +41,7 @@ struct Row {
     std::string_view name;
     unsigned needs;
     rhi::Slot slot;
-    bool corners = false; // The vertex programs read it as well.
+    bool corners = false; // Visible to the vertex stage as well.
 };
 inline constexpr std::array rows{
     Row{Reads::frame, "frame", 0, {.number = 0, .access = rhi::BindingAccess::uniform, .place = 0, .block = true}, true},
@@ -71,11 +71,11 @@ static_assert([] {
 }(), "The rows stand in the order of their names and numbers");
 [[nodiscard]] constexpr const Row& row(Reads reads) { return rows[std::size_t(reads)]; }
 
-// The resources of one kind of programs.
+// The resources of one group of programs.
 class SceneTable {
   public:
     constexpr SceneTable() = default;
-    // All whose needs `given` meets.
+    // Every resource whose needs are in `given`.
     constexpr explicit SceneTable(unsigned given) {
         for (const auto& row : rows)
             if ((row.needs & ~given) == 0)
@@ -91,7 +91,7 @@ class SceneTable {
         rest.held &= ~SceneTable(some).held;
         return rest;
     }
-    // In the order of the numbers.
+    // In the order of the binding numbers.
     constexpr void each(auto&& visit) const {
         for (const auto& row : rows)
             if (has(row.reads))
@@ -109,16 +109,16 @@ class SceneTable {
     std::uint32_t held = 0;
 };
 
-// The programs that write depth alone, for the shadow pages and the outlines. `frame` is then the matrix of the page.
+// Depth-only programs, for the shadow pages and the outlines. `frame` is then the matrix of the page.
 inline constexpr SceneTable depthTable{Reads::frame, Reads::instances, Reads::wrap};
-// The programs of the sun map. `quality` is a Quality.
+// Programs of the reflective shadow map. `quality` is a Quality.
 [[nodiscard]] inline SceneTable sunTable(const auto& quality) {
     return quality.atmosphere ? SceneTable{Reads::frame, Reads::instances, Reads::wrap, Reads::atmosphereAtlas} : depthTable;
 }
-// The programs that light a surface.
+// Programs that shade a surface for the camera.
 struct Camera {
-    bool rays = false;   // It follows rays.
-    bool behind = false; // A host shader sees what is behind it, see detail::seeingShaders.
+    bool rays = false;   // The camera traces rays.
+    bool behind = false; // A host shader reads the scene behind it, see detail::seeingShaders.
 };
 [[nodiscard]] inline SceneTable cameraTable(const auto& quality, Camera camera = {}) {
     const auto [rays, behind] = camera;

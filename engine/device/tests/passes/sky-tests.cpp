@@ -805,7 +805,7 @@ void loadedBefore() {
     refused("a source before any frame", [&] {
         const auto from = gpu.source(made);
         gpu.load(lost, std::array{Piece{.from = &from, .size = size}}, "Rows");
-    }, "Only pieces of the processor");
+    }, "accepts only CPU data");
     refused("half a row", [&] { gpu.load(lost, std::array{Piece{.size = size - 4, .pack = all.pack}}, "Rows"); }, "inside of a row");
     refused("a hole", [&] { next = row; gpu.load(lost, std::array{Piece{.at = row, .size = row, .pack = all.pack}}, "Rows"); }, "nobody wrote");
     next = 0;
@@ -1043,7 +1043,7 @@ void retiring() {
     check(gpu.alive() == before && recorder.parts == std::vector<std::string>{"Draw", "Draw"}, "what nothing reads any more stayed");
     refused("a part outside of a scope", [&] { recorder.part("Alone"); }, "outside of a scope");
 
-    // A frame that records can still use what it gives up, and the next one cannot.
+    // A frame that is being recorded can still use what it releases. The next one cannot.
     const auto buffer = [&] { return gpu.buffer({.bytes = 16, .label = "Bytes", .zeroed = true}); };
     using Piece = engine::gpu::rhi::Piece<Recorded>;
     auto old = buffer();

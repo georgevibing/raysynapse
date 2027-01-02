@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Grade matching fixed schedules without mixing the native Vulkan timings
-// into the Windows DXR and browser runs.
+// Checks the benchmark output of the native Vulkan studio and meter on a fixed schedule: adapter, technique, GPU
+// counters and images.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';

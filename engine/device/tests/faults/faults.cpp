@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Refuses, delays or loses one call of the graphics API at a time, then draws on and compares with a run that had no
 // fault. Every case runs a second time without its fault and has to notice that.
+#include "../../passes/visibility.hpp"
 #include "../pictures/test-scene.hpp"
 #include "../pictures/test-sky.hpp"
 #include "../workers.hpp"
 #include "calls.hpp"
 #ifdef ENGINE_VULKAN
-#include "../../passes/visibility.hpp"
 #include "../../vulkan/surface.hpp"
 #else
 #include "../../d3d12/context.hpp"
@@ -80,7 +80,7 @@ struct Lab {
     void refuse(Call call, unsigned skip = 0, long code = 0) const {
         if (faulty) calls::refuse(call, skip, code);
     }
-    // The card has no memory left until calls::refused().
+    // No video memory is available until calls::refused().
     void fill() const {
         if (faulty) calls::refuse(Call::create, 0, 0, ~0u);
     }
@@ -918,7 +918,11 @@ void eachRefused(const Lab& lab, const std::string& what, const std::function<vo
         require(game.pipeline->reflectionState().technique == plain.pipeline->reflectionState().technique, "Without " + what + " it reflects in another way");
         same(game.picture(), plain.picture(), ("The picture without " + what).c_str());
     };
-    unsigned made = 0, again = 0;
+    // The finer history and the mirror are optional. A view draws without a refused one, says so and asks again after a pause.
+    const auto lacks = [&] {
+        return game.pipeline->reflectionState().missingMirrorBytes || game.pipeline->temporalState().technique != plain.pipeline->temporalState().technique;
+    };
+    unsigned made = 0, again = 0, returned = 0;
     for (;; ++made) {
         step(made);
         lab.refuse(Call::create, made);
@@ -934,16 +938,26 @@ void eachRefused(const Lab& lab, const std::string& what, const std::function<vo
         ++again;
         change(plain);
         for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
+        if (lacks()) {
+            for (unsigned i = 0; i <= gpu::passes::visibility::MemoryWait::pause; ++i) game.draw(i % frames, shine), plain.draw(i % frames, shine);
+            require(!lacks(), "What refusal " + std::to_string(made) + " took from the view did not return");
+            ++returned;
+            for (auto* one : {&game, &plain}) {
+                one->pipeline->reset();
+                for (unsigned i = 0; i < frames; ++i) one->draw(i, shine);
+            }
+        }
         same(game.picture(), plain.picture(), ("The picture after refusal " + std::to_string(made) + ", which nobody reported,").c_str());
         before(game), before(plain);
     }
-    require(made - again >= 6, "Fewer refusals were reported than a view has images");
+    require(made >= 6, "Fewer parts were refused than a view has images");
     change(plain);
     for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
     same(game.picture(), plain.picture(), ("The picture with " + what).c_str());
     const auto shown = game.pipeline->reflectionState().technique;
     require(shown != gpu::ReflectionTechnique::off, "There are no reflections with " + what);
-    say("Refused each of %u parts of %s, %u of them got it at the second try, with reflections: %s", made, what.c_str(), again, gpu::reflectionName(shown));
+    say("Refused each of %u parts of %s, %u without an error, %u of those returned after a pause, with reflections: %s", made, what.c_str(), again, returned,
+        gpu::reflectionName(shown));
 }
 void sizeRefusal(const Lab& lab) {
     const auto to = [](unsigned width, unsigned height) {
@@ -1077,7 +1091,7 @@ void firstTargets(const Lab& lab) {
         frame(3);
         game.view.cut = feed.cut = false;
         for (unsigned i = 4; i < frames; ++i) {
-            if (before == Before::later && i == 5) { // The old target goes on as if nobody had asked.
+            if (before == Before::later && i == 5) { // The old target stays in use without a change.
                 const std::array<gpu::RenderTarget, 1> others{{{360, 240}}};
                 lab.refuse(Call::create);
                 const auto error = failure([&] { p.setTargets(others); });

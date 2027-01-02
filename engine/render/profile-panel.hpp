@@ -11,15 +11,15 @@
 #include <vector>
 
 namespace engine::render {
-// The profiler on the screen: what limits the frame, the last frames as bars, the passes of the graphics
-// card, the zones of the game and the counters. Draw it last in each frame. Numbers change twice a second.
+// On-screen profiler: the limiting factor, a frame time graph, GPU passes, zones of the game and counters.
+// Draw it last in each frame. The values are updated twice per second.
 class ProfilePanel {
   public:
-    glm::vec2 corner{12, 12}; // Upper left, in pixels of the picture.
-    float size = 9;           // Height of a capital in pixels.
-    unsigned passes = 10;     // The longest of the graphics card, and the rest as one line. 0 hides them.
-    unsigned zones = 14;      // Lines of the game. 0 hides them.
-    float smallest = .05f;    // Milliseconds. Zones and passes below it are left out.
+    glm::vec2 corner{12, 12}; // Upper left, in pixels of the output.
+    float size = 9;           // Cap height in pixels.
+    unsigned passes = 10;     // Number of GPU passes, by duration. The rest is summed up. 0 hides them.
+    unsigned zones = 14;      // Number of game zones. 0 hides them.
+    float smallest = .05f;    // Milliseconds. Shorter zones and passes are omitted.
 
     void draw(DebugDraw& draws, const Profiler& profiler) {
         const Zone own("Profiler panel");
@@ -32,7 +32,7 @@ class ProfilePanel {
         const auto high = step * float(lines.size()) + graph + 3 * size;
         const auto left = corner.x + size, top = corner.y + size;
         draws.screenBox(corner, corner + glm::vec2(wide + 2 * size, high), {.color = {.04f, .05f, .06f, 1}, .width = 0, .fill = .82f});
-        // Bars from the oldest to the newest frame. The line is the target.
+        // Frame times from the oldest to the newest frame, with a line at the target.
         const auto target = float(profiler.settings().target);
         const auto bars = std::size_t(wide / 3);
         const auto base = top + 2 * step + graph;

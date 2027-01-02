@@ -11,9 +11,9 @@ from conan.tools.files import copy, get
 MODULES = ("assets", "animation", "materials", "text", "shaping", "sound", "input", "save", "navigation", "physics",
            "editor", "device")
 
-# The sources that physics and shaping compile in, at the release and hash of engine/physics/jolt.cmake and
-# engine/text/harfbuzz.cmake. A last entry says which files to unpack. The test fonts of HarfBuzz have names so long that
-# Windows refuses them in a longer folder.
+# Third-party sources built into physics and shaping, with the releases and hashes of engine/physics/jolt.cmake and
+# engine/text/harfbuzz.cmake. An optional fourth entry is the pattern of files to unpack: the test fonts of HarfBuzz
+# have names that exceed the Windows path limit in a long folder.
 BUNDLED = {
     "physics": {
         "jolt": ("https://codeload.github.com/jrouwe/JoltPhysics/tar.gz/refs/tags/v5.7.0", "jolt.tar.gz",

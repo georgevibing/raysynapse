@@ -1,12 +1,12 @@
 #pragma once
-// Loose parts that swing: a ponytail, ears, a tail, straps, earrings. Name the joint where one starts and it
-// follows the body, hangs, streams behind a runner and stays out of the body.
+// Secondary motion for loose parts of a character, such as a ponytail, ears, a tail or straps. A part is named by the
+// joint where it starts. It follows the body with inertia, gravity and wind, and collides with it.
 //
 //     stage.swing(hero, {{.joint = "hair.1"}, {.joint = "strap", .stiffness = 1.5f}});
 //
-// With Stage that is all: every update moves them. Without it, make a Swing for each character and call apply()
-// after the clip, the graph and IK, and before the skin. The parts need joints of their own, each below the one
-// before it. This is a cheap picture of hair and straps, not physics: nothing in the world is pushed by them.
+// Stage moves them in every update. Without Stage, make a Swing for each character and call apply() after the clip, the
+// graph and IK, and before the skin. The parts need joints of their own, each below the one before it. The motion is
+// visual only: the parts push nothing in the world.
 // See docs/swinging-parts.md.
 
 #include "animation.hpp"
@@ -18,12 +18,15 @@ namespace engine::animation {
 // One loose part, from the joint where it starts down to its last joint.
 struct SwingPart {
     std::string joint{};
-    float stiffness = .6f; // Pull back to its own pose, in times its weight. 0 hangs freely, 5 hardly moves.
-    float drag = .12f;     // The share of its swing that it loses in a 60th of a second, 0 to 1.
-    float gravity = 1;     // 1 is as on earth.
-    float radius = .015f;  // Metres that it keeps from the body.
-    float limit = glm::pi<float>(); // The most each joint bends away from its own pose, in radians.
-    bool collides = true;  // Stay out of the body.
+    // Pull back to its pose, in multiples of its weight. 0 hangs freely, 5 hardly moves. Short links and long parts take less:
+    // a straight part of n links has its largest effect at about 1500 * (length of a link in metres) / n, 18 for five of 6 cm.
+    // Above it stiffness and gravity are reduced together.
+    float stiffness = .6f;
+    float drag = .12f;     // Fraction of its velocity relative to the body that it loses in 1/60 s, 0 to 1.
+    float gravity = 1;     // Multiple of 9.81 m/s^2.
+    float radius = .015f;  // Distance that it keeps from the body, in metres.
+    float limit = glm::pi<float>(); // Maximum angle of each joint to its pose, in radians.
+    bool collides = true;  // Collides with the body.
     bool operator==(const SwingPart&) const = default;
 };
 
@@ -41,10 +44,15 @@ class Swing final : public Finish {
     explicit Swing(const Rig& rig) : Swing(rig, rig.swing) {}
     Swing(const Rig& rig, const SwingSetup& setup);
 
-    // Moving air, in metres a second along the axes of the world. Vary it a little for gusts.
+    // Velocity of the air in world space, in metres per second. It stays until the next call. Vary it for gusts.
     void wind(const glm::vec3& metresPerSecond);
     [[nodiscard]] const glm::vec3& wind() const { return wind_; }
-    // Forget all motion. The parts continue from their own pose.
+    // Drag of the air, in 1/s. It brings the parts to the velocity of the wind and limits a free fall to gravity / air,
+    // about 6 m/s by default. 0 is no air, and no wind either.
+    void air(float perSecond);
+    [[nodiscard]] float air() const { return air_; }
+    // Resets all motion. The parts continue from their pose. Use it, or Frame::jumped, when the character is moved to
+    // another place: every other change of position is motion, at any speed.
     void rest() { fresh_ = true; }
     [[nodiscard]] std::size_t chains() const { return chains_.size(); }
 
@@ -54,8 +62,9 @@ class Swing final : public Finish {
     struct Link {
         std::uint32_t bone = 0;
         float stiffness = 0, drag = 0, radius = 0, limit = 0;
-        glm::vec3 pull{0};     // Gravity, in metres a second squared.
-        glm::vec3 support{0};  // What keeps the modelled shape against it, in the space of the base.
+        glm::vec3 pull{0};     // Gravity, in m/s^2.
+        glm::vec3 support{0};  // Acceleration that balances gravity in the modelled shape, in the space of the base.
+        float load = 0;        // Largest tension from these three, here and in the links after it, in m/s^2.
         std::uint32_t firstReach = 0; // In reach_, one for each body of the chain.
         // Of this frame, in the space of the base.
         glm::quat turn{1, 0, 0, 0}, own{1, 0, 0, 0}; // From the link before, and as the pose has it below its parent.
@@ -87,6 +96,7 @@ class Swing final : public Finish {
     std::vector<float> reach_;
     std::vector<int> parents_;
     glm::vec3 wind_{0};
+    float air_ = 1.6f;
     bool fresh_ = true;
     void move(Chain& chain, const glm::mat4& base, float placed, float seconds, bool still);
 };

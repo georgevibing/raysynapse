@@ -49,8 +49,8 @@ struct Tree {
     std::shared_ptr<Buffer> allocation;
     VkAccelerationStructureKHR handle{};
     VkDeviceAddress location{};
-    VkDeviceSize bytes{}, refit{}, whole{}; // For the tree, to follow a pose and to build it again.
-    uint32_t highest{};                     // Its last vertex, which has to stay the same while it follows a pose.
+    VkDeviceSize bytes{}, refit{}, whole{}; // Sizes of the structure and of the scratch for a refit and for a full build.
+    uint32_t highest{};                     // maxVertex, which must not change between a build and its refits.
     bool ready{};
 
     Tree() = default;
@@ -166,12 +166,12 @@ struct RayScene::State {
     }
     Context& context;
     using Trees = passes::rays::Trees<Tree>;
-    Trees trees{false}; // For shadows. A body only follows its pose, by an update that is built for speed.
-    std::array<std::vector<unsigned>, 2> share; // The trees of this frame: still ones, then bodies.
-    // Full transport keeps one tree for every range of indices from the start.
+    Trees trees{false}; // For shadows. Animated meshes are only refit, without the rebuild of one per frame. They use PREFER_FAST_BUILD.
+    std::array<std::vector<unsigned>, 2> share; // Meshes to build in this frame: static and animated.
+    // Full transport reserves one BLAS for each index range at creation.
     using Key = std::tuple<uint32_t, uint32_t, bool>;
     std::map<Key, Tree> reserved;
-    std::vector<std::weak_ptr<Buffer>> batches; // The memory of all trees below the top.
+    std::vector<std::weak_ptr<Buffer>> batches; // Allocations of all BLAS.
     Tree scene;
     Buffer scratch, instances;
     using Object = VkAccelerationStructureInstanceKHR;
@@ -183,7 +183,7 @@ struct RayScene::State {
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
     passes::rays::Builds plan;
     bool trace{}, full{}, encoded{};
-    VkDeviceSize allocationLimit{}, card{}; // The second one: the largest memory of the card.
+    VkDeviceSize allocationLimit{}, card{}; // `card`: size of the largest device-local heap.
 
     [[nodiscard]] VkDeviceSize resident() const noexcept {
         VkDeviceSize sum = 0;
@@ -193,13 +193,14 @@ struct RayScene::State {
         return sum;
     }
 
-    // What is free now if the driver tells it, otherwise the whole card and what the trees hold of it.
+    // Free video memory if the driver reports it. Otherwise the heap size and the share that these structures hold.
     [[nodiscard]] passes::rays::Card memory() const {
-        return {.free = context.headroom(), .all = card, .held = plus(plus(resident(), scene.bytes), plus(instances.size, scratch.size))};
+        return {.free = context.headroom(), .all = card, .held = plus(plus(resident(), scene.bytes), plus(instances.size, scratch.size)),
+                .spare = context.optionalRoom().value_or(UINT64_MAX)};
     }
-    // Account for old and new allocations existing together when growing an instance, scratch or scene buffer. The trees of
-    // shadows have asked for their room already where the driver tells what is free. Full transport asks once, at the start,
-    // and may take half of the card.
+    // Counts old and new allocations together, because both exist while an instance, scratch or scene buffer grows. With
+    // a reported budget, the BLAS for shadows were checked before. Full transport checks once at creation and may use
+    // half of the heap.
     void require(VkDeviceSize bytes) const {
         auto now = memory();
         const bool asked = reserved.empty() && now.free;
@@ -208,8 +209,8 @@ struct RayScene::State {
             throw OutOfMemory("Vulkan ray-query storage exceeds device budget");
     }
 
-    // A view that asks for rays and an edit have waited for the queue, so nothing reads the memory that is let go. What
-    // submitted() has not seen until then never ran.
+    // Call with an idle queue, as on an edit or for a view that requests rays. Retired allocations are then unused, and
+    // builds that submitted() has not confirmed were never executed.
     void settle() {
         trees.lost();
         (void)trees.dropped();
@@ -230,15 +231,16 @@ struct RayScene::State {
             scene.reset();
     }
 
-    // There is no memory for this view. What it began goes. The trees from before stay, so that rays return at once.
+    // Discards the work of this view after a failed allocation. Earlier BLAS are kept, so that ray queries can resume
+    // without a full rebuild.
     void refuse() {
-        scene.ready = false; // It may name a tree that this view has begun.
+        scene.ready = false; // The TLAS may reference a BLAS of this view.
         begin();
     }
 
     struct Source {
         VkDeviceAddress vertices, indices;
-        uint32_t highest; // The last vertex.
+        uint32_t highest; // Largest vertex index.
     };
     Build mesh(Tree& tree, VkDeviceAddress vertices, VkDeviceAddress indices, uint32_t maximum,
                const render::Draw& draw, bool animated, bool opaque = true) const {
@@ -261,7 +263,8 @@ struct RayScene::State {
                              : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
         return job;
     }
-    // A tree that is built from nothing. A body gets memory for its whole mesh, so another version never waits for more.
+    // A full build. An animated mesh gets memory for all of its triangles, so that another version fits without a
+    // reallocation.
     Build fresh(Trees::Mesh& mesh, const Source& from) const {
         auto job = shape(mesh, from);
         job.measure(context);
@@ -425,7 +428,7 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
     (void)p.trees.dropped();
     result.mapped = found.mapped;
     if (found.missing && !p.memory().room(passes::rays::coming(found.missing, found.whole))) {
-        result.full = true; // The trees from before stay.
+        result.full = true; // Existing BLAS are kept.
         return result;
     }
     if (p.visible.empty()) {
@@ -438,7 +441,7 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
     VkDeviceSize bytes = 0;
     for (const auto& some : p.share)
         for (const auto i : some) {
-            auto& job = p.builds.emplace_back(p.fresh(p.trees.build(i), from)); // A refusal below takes it back.
+            auto& job = p.builds.emplace_back(p.fresh(p.trees.build(i), from)); // Undone by refuse() if an allocation fails.
             job.offset = bytes;
             bytes = plus(bytes, job.bytes);
         }
@@ -460,7 +463,7 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
         result.ready = p.trace = true;
         result.cuts = p.cuts;
     } else {
-        p.scene.ready = false; // It may still name a tree that this frame builds again in the same place.
+        p.scene.ready = false; // The TLAS may reference a BLAS that this frame rebuilds in place.
         p.plan = passes::rays::Builds(p.builds.size(), false, passes::rays::Reader::none);
     }
     p.schedule();

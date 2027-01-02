@@ -7,17 +7,17 @@
 
 namespace engine::gpu::d3d12 {
 
-// What Direct3D 12 wants to know about an image that the scene or the resolve draws into.
+// D3D12 properties of an image that the scene or the resolve draws into.
 struct Drawn {
-    bool reverse = false;       // The farthest depth is zero.
-    bool readableDepth = false; // Programs read it, so it has no type. The driver can compress one with a type better.
-    bool optional = false;      // A card without memory for it is an answer.
-    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; // Of a colour.
+    bool reverse = false;       // The clear depth is 0.
+    bool readableDepth = false; // Shaders read it, which needs a typeless format. Drivers compress typed depth better.
+    bool optional = false;      // Returns null without memory instead of throwing.
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; // Of a colour image.
     NewMemory holds = NewMemory::zeroed;
 };
-// The depth where nothing was drawn.
+// Clear value of a depth image, at the far plane.
 [[nodiscard]] constexpr float emptyDepth(bool reverse) { return reverse ? 0.f : 1.f; }
-// The shown picture has no type either, because materials read it as sRGB.
+// The display image is typeless, because materials sample it as sRGB.
 [[nodiscard]] inline D3D12_RESOURCE_DESC described(const rhi::ImageDesc& wanted, bool readableDepth = false) {
     auto desc = EffectContext::described(wanted);
     if (wanted.format == rhi::Format::display)
@@ -42,7 +42,7 @@ struct Drawn {
                         : context.create(desc, state, D3D12_HEAP_TYPE_DEFAULT, name, &clear, how.holds);
 }
 
-// The card's own allocation sizes, which are larger than the texels.
+// Allocation sizes as the device reports them, including alignment.
 class CardSizes final : public passes::view::Sizes {
   public:
     explicit CardSizes(ID3D12Device& device) : gpu(device) {}

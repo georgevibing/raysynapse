@@ -1,4 +1,4 @@
-# Where one can walk, the way there, and crowds. See docs/navigation.md.
+# Navigation meshes, path search and crowds. See docs/navigation.md.
 set(warnings -Wall -Wextra -Wpedantic -Werror)
 if(MSVC)
     set(warnings /W4 /WX /utf-8)
@@ -14,7 +14,7 @@ add_library(engine::navigation ALIAS engine-navigation)
 target_link_libraries(engine-navigation PUBLIC engine::render)
 target_compile_definitions(engine-navigation PRIVATE RC_DISABLE_ASSERTS)
 target_compile_options(engine-navigation PRIVATE ${warnings})
-# The same ground, ways and crowds on every platform.
+# No floating-point contraction, so that meshes, paths and crowds are the same on every platform.
 foreach(part engine-recast engine-navigation)
     target_compile_options(${part} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)
 endforeach()

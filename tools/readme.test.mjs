@@ -1,5 +1,6 @@
 // README.md is the project's front page. Its outline, length and image set are fixed here on purpose.
-// The rule and its reasons are in AGENTS.md under "The README is the front page".
+// docs/engineering/documentation.md has the rule, and docs/engineering/decisions.md the decision behind it. The maintainers
+// decide about the outline. When a section is full, move detail into a guide and leave its limit here as it is.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -12,7 +13,7 @@ const readme = read('README.md');
 const lines = readme.split('\n');
 
 const where = 'Put new material in a guide under docs/ or in an example README and link it from the Documentation table. ' +
-              'See AGENTS.md, "The README is the front page".';
+              'See docs/engineering/documentation.md, "README".';
 
 // Section title and the most lines it may hold, blank lines included.
 const outline = [
@@ -147,16 +148,15 @@ test('the README carries no logs, measurements or other backends', () => {
 });
 
 test('the contributor guidance states the same outline', () => {
-  const guidance = read('AGENTS.md');
-  assert.ok(guidance.includes('## The README is the front page'), 'AGENTS.md explains the README rule');
-  const rule = guidance.slice(guidance.indexOf('## The README is the front page'));
-  let from = 0;
-  for (const [title] of outline) {
-    const at = rule.indexOf(title, from);
-    assert.ok(at >= 0, `AGENTS.md lists the README section "${title}" in order`);
-    from = at + title.length;
-  }
-  assert.ok(rule.includes('tools/readme.test.mjs'), 'AGENTS.md names this test');
+  const page = 'docs/engineering/documentation.md', guidance = read(page);
+  assert.ok(guidance.includes('\n## README\n'), page + ' explains the README rule');
+  const rule = guidance.split('\n## README\n')[1].split('\n## ')[0];
+  const listed = /come these sections: ([^.]+)\./.exec(rule)?.[1].split(', ');
+  assert.deepEqual(listed, outline.map(([title]) => title), page + ' lists the README sections in order');
+  assert.ok(rule.includes('tools/readme.test.mjs'), page + ' names this test');
+  assert.ok(rule.includes('](decisions.md#the-readme-is-the-front-page)'), page + ' links the decision');
+  assert.ok(read('docs/engineering/decisions.md').includes('\n## The README is the front page\n'), 'The decision is on record');
+  assert.ok(read('AGENTS.md').includes(`](${page})`), 'AGENTS.md leads to ' + page);
 });
 
 test('the README states platform support accurately', () => {

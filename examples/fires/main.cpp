@@ -98,7 +98,7 @@ class Fires final : public host::Game {
 #endif
         if (has("off"))
             return q;
-        q.volumes = unsigned(places::drums.size()); // The most that burn at once.
+        q.volumes = unsigned(places::drums.size()); // The maximum number that burns at once.
         q.volumeCells = has("large") ? 1u << 21 : host::preset == host::Preset::high ? 1u << 19 : 1u << 18;
         if (host::preset == host::Preset::low || has("reduced"))
             q.volumeTechnique = gpu::VolumeTechnique::reduced;
@@ -199,7 +199,7 @@ class Fires final : public host::Game {
         return {};
     }
     void update(const host::Input& input, float step) override {
-        if (scripted && pipeline->volumeState().waiting) { // A browser has yet to say whether it has memory for the gas. The script starts after that.
+        if (scripted && pipeline->volumeState().waiting) { // The browser has not yet reported whether there is memory for the gas. The script starts after that.
             seconds = 0;
             return;
         }
@@ -284,14 +284,14 @@ class Fires final : public host::Game {
         if (has("fog"))
             effects.fog.extinction = .06f;
 
-        // The fires of this frame. Lamps first, for a volume names its lamps by their place in that list.
+        // The fires of this frame. Add the lamps first, because a volume refers to its lamps by index.
         pipeline->setLights(fires.lamps);
         problem.clear();
         try {
             if (!has("off"))
                 pipeline->setVolumes(fires.finish(), seconds);
         } catch (const std::invalid_argument& error) {
-            problem = error.what(); // The last good frame's gas stays as it was.
+            problem = error.what(); // The gas of the last good frame stays.
         }
         if (has("split")) {
             const gpu::RenderTarget half{width / 2, height, UINT32_MAX, light.clear};

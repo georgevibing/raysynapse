@@ -37,10 +37,11 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
     float flat = n.y + .16 * (patches - .5) - .24 * (grain - .5) - .10 * abs(b2.x + b2.z) + .07 * distant + .10 * smoothstep(380, 620, far) - .20 * i.color.g;
     float snow = smoothstep(.62, .70, flat);
     snow = max(snow, .34 * smoothstep(.60, .85, value(float2(dip * .8, dot(p.xz, float2(.11, .09)))) * .6 + (1 - grain) * .5) * smoothstep(.30, .55, n.y)); // Dust in the ledges.
-    // Close by the faces of the slabs are finer than the map of the ground. Nothing lies on the steep ones but rime.
+    // Close to the camera the faces of the slabs are finer than the map of the ground. Steep ones hold only rime.
     float3 face = cross(ddy(p), ddx(p));
     float rise = abs(face.y) / max(length(face), 1e-9);
-    // On faces steeper than the map says, the map is drawn out downward. There snow lies in the ledges of the rock instead.
+    // On faces steeper than the map resolves, the map stretches downward. There the ledges of the rock hold the snow
+    // instead.
     float ledge = value(float2(dip * .8, dot(p.xz, float2(.21, .17)))) * .6 + value(float2(dip * 2.4, dot(p.xz, float2(.50, -.43)))) * .4;
     snow *= lerp(1, smoothstep(.40, .60, ledge + .25 * (grain - .5)), saturate((n.y - rise) * 2.2 - .32));
     snow = lerp(snow, snow * smoothstep(.42, .66, min(rise, n.y) + .22 * (patches - .5) + .16 * (.5 - grain)), saturate(1.6 - far / 60));

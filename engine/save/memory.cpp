@@ -1,4 +1,4 @@
-// Saves that end with the program, for Options::memory.
+// In-memory storage for Options::memory.
 #include "storage.hpp"
 
 #include <map>

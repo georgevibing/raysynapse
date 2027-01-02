@@ -277,9 +277,9 @@ void checkFallbacks() {
         rejects([&] { (void)generateLods(plate(8), {}, bad); }, "Invalid LOD settings were accepted");
 }
 
-// A wavy sheet with a few thin needles. Their area is tiny, so the averaged cost of a collapse
-// hides how far a tip moves. The places that fail must stay whole and the rest must still reach
-// the target.
+// A wavy sheet with a few thin needles. Their area is small, so the averaged collapse cost hides a large
+// displacement of the tips. The failing places must be preserved and the rest must still reach the
+// target.
 void checkStrays() {
     constexpr unsigned n = 60;
     std::vector<glm::vec3> p;

@@ -98,8 +98,8 @@ class Studio {
             height = h;
         }
 #ifdef ENGINE_MATERIAL_MAPS
-        // The two prints share their initial texture. Temporarily replace
-        // only the first print. The source dies before the actual draw.
+        // Both prints share their initial texture. Replaces only the texture of the first one. The source data is
+        // destroyed before the draw.
         if (shot == 7) {
             const render::Texture ink{"Ink", 1, 1, 1, render::Format::srgb8, {34, 101, 218, 255}};
             const std::array maps{gpu::MaterialMap{cards.firstMaterial, gpu::Channel::albedo, &ink}};

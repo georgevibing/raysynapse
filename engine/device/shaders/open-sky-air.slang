@@ -4,11 +4,11 @@
 //   csView     the whole sky from the camera: molecules and repeated scattering apart from the haze, whose
 //              bright forward lobe the picture adds at every pixel
 //   csLobes    the mean light of the sky and its slope along each axis, for whatever is lit by it
-// After Hillaire, A Scalable and Production Ready Sky and Atmosphere Rendering Technique (2020), with the air of the
-// standard atmosphere, three wavelengths, and scattering that is followed to the end and remembers where it came from.
+// After Hillaire, A Scalable and Production Ready Sky and Atmosphere Rendering Technique (2020), with the standard
+// atmosphere, three wavelengths, and multiple scattering that is iterated to convergence and keeps its direction.
 #include "open-sky.slang"
 #include "open-sky-night.slang"
-#ifndef SKY_AIR_BOUND // Who defines this has smooth, around, through and again at places of its own.
+#ifndef SKY_AIR_BOUND // Defined by files that declare smooth, around, through and again at other bindings.
 #include "types.slang"
 
 [[vk::binding(1,0)]] SamplerState smooth : register(s0);
@@ -29,17 +29,18 @@ void csThrough(uint3 id:SV_DispatchThreadID) {
     float3 depth=0;
     const int steps=40;
     [loop] for(int i=0;i<steps;++i) {
-        float a=float(i)/steps, b=float(i+1)/steps; // Finer where the beam arrives, because haze lies low.
+        float a=float(i)/steps, b=float(i+1)/steps; // Finer near the receiving height, because haze lies low.
         depth+=airAt(skyHeight(h,mu,end*.5*(a*a+b*b))).loss*(end*(b*b-a*a));
     }
     throughOut.Store(id.xy,float4(exp(-depth),1));
 }
 #endif
 
-// Light that was scattered before, at a height and for a height of the sun, where the beam above the air is 1. Four
-// blocks of 32x32: the logarithm of its mean over all directions; how far it leans upward and then toward the sun, as
-// shares of that mean, where 1 is a beam; and how far it gathers along those axes. The alpha of the first three rows is
-// the light that the sky sends to the ground at the three wavelengths, also as a logarithm.
+// Multiply scattered light at a height and for a height of the sun, for a beam of 1 above the air. Six blocks of 32x32:
+// the logarithm of its mean over all directions; its first moment upward and then toward the sun, as shares of that
+// mean, where 1 is a beam; and its second moments up-up, side-side and up-side, the first two minus the 1/3 of uniform
+// light. The alpha of the first three rows is the irradiance of the sky on the ground at the three wavelengths, also as
+// a logarithm.
 static const float AGAIN_SIZE=32., AGAIN_BLOCKS=6.;
 struct Again { float3 mean, up, side, upUp, sideSide, upSide; };
 float againColumn(float mu) { return (.5+.5*sign(mu)*sqrt(min(1.,abs(mu)*(mu<0. ? 2.5 : 1.))))*(AGAIN_SIZE-1.)+.5; }
@@ -54,15 +55,15 @@ Again againAt(float h,float mu) {
     a.upSide=again.SampleLevel(smooth,at+float2(0,5./AGAIN_BLOCKS),0).rgb;
     return a;
 }
-// Light of the sky on level ground at the sea. pi times its mean radiance.
+// Irradiance of the sky on level ground at the sea: pi times its mean radiance.
 float3 againGround(float mu) {
     float x=againColumn(mu)/AGAIN_SIZE, y=AGAIN_BLOCKS*AGAIN_SIZE;
     return exp2(float3(again.SampleLevel(smooth,float2(x,.5/y),0).a,again.SampleLevel(smooth,float2(x,1.5/y),0).a,
         again.SampleLevel(smooth,float2(x,2.5/y),0).a));
 }
-// What air scatters of it into a ray, per kilometre. Haze sends light on almost the way it came, so where it came from
-// matters: most from the side of the sun, and more from the horizon than from above. The lean fits a lobe to that, and
-// the shape corrects its next order. `up` and `side`: cosines of the ray to the two axes.
+// In-scattering of that light into a ray, per kilometre. Haze scatters forward, so the direction of the light matters:
+// most comes from the side of the sun, and more from the horizon than from above. The first moment fits a lobe to that,
+// and the second corrects its next order. `up` and `side`: cosines of the ray to the two axes.
 float3 againScattered(Again a,Air air,float up,float side) {
     float g=sky.hazeLoss.w;
     float3 toward=a.up*up+a.side*side, lean=min(.98,sqrt(a.up*a.up+a.side*a.side));
@@ -72,22 +73,23 @@ float3 againScattered(Again a,Air air,float up,float side) {
     return a.mean*(air.molecules*(1.+.1*shape)+air.haze*max(.05,lobe));
 }
 
-// Light that joins a ray at one place on its way to the eye, per kilometre. The light of the haze still lacks
-// phaseHaze() for the body that it comes from.
+// Light that is added to a ray at one place, per kilometre. The light of the haze does not include phaseHaze() of its
+// source yet.
 struct AirLight {
     float3 thin;     // From the molecules, and what was scattered before.
     float3 haze;     // From the sun by the haze.
     float3 moonHaze; // From the moon by the haze.
     float3 loss;     // Extinction per kilometre.
 };
-// What clouds do to the light at the place in work. A pass that knows sets them before airLight() or airOnward().
-static float skyShade=1.; // What is left of the beams of sun and moon.
-static float skyPass=1.;  // What is left of the light of the sky.
-static float3 skyGrey=0;  // Mean radiance from everywhere that comes through the clouds instead.
-// What the air under clouds sends along a ray for one unit of the light that falls there, by the sine of the ray's height.
-// Closed clouds are darker toward the horizon than overhead, and haze sends light on almost the way it came.
+// Effect of clouds on the light at the current place. A pass that has the values sets them before airLight() or
+// airOnward().
+static float skyShade=1.; // Transmittance for the beams of sun and moon.
+static float skyPass=1.;  // Transmittance for the light of the sky.
+static float3 skyGrey=0;  // Mean radiance that the clouds transmit from all directions instead.
+// Light that the air under clouds scatters along a ray, for an irradiance of pi from the clouds, by the sine of the
+// elevation of the ray. Closed clouds are darker toward the horizon than overhead, and haze scatters forward.
 float3 skyUnder(float y) { return .41+(y>0. ? .6 : .3)*y+.5*sky.ground.rgb; }
-static float skyReach=1.; // How much of the air counts, for airOnward(). Before surfaces it is sky.airTint.w.
+static float skyReach=1.; // Share of the air that counts, for airOnward(). Before surfaces it is sky.airTint.w.
 void airFrom(float h,float3 d,float t,float there,float tilt,Air air,float4 body,float3 light,inout float3 thin,out float3 haze) {
     float along=dot(d,body.xyz), high=clamp(((sky.ground.w+h)*body.y+t*along)/(sky.ground.w+there),-1.,1.);
     float3 beam=skyBeam(through,smooth,there,high,body.w)*skyShade;
@@ -109,9 +111,8 @@ AirLight airLight(float h,float3 d,float t) {
     return a;
 }
 
-// How much haze and molecules scatter toward the eye from sun and moon, for a ray and the neighbours up to `width`
-// radians away. The glow of haze around the sun is narrower than a cell of a coarse grid, which would miss it or
-// hold too much of it.
+// Phase functions of haze and molecules for sun and moon, averaged over a ray and its neighbours up to `width` radians
+// away. The glow of haze around the sun is narrower than a cell of a coarse grid, which would undersample it.
 struct AirPhases { float sun, moon; };
 AirPhases airPhases(float3 d,float width) {
     AirPhases p;
@@ -126,9 +127,9 @@ AirPhases airPhases(float3 d,float width) {
     }
     return p;
 }
-// Goes on along the unit direction d from height h, from one distance in kilometres to the next. `light` is what the
-// air there sends to the eye and `left` what it leaves of the light behind it, both at the three wavelengths. Start
-// with 0 and 1. The far air of surfaces and the sky come from the same sum, so they meet at the horizon.
+// Integrates along the unit direction d from height h, from one distance in kilometres to the next. `light` is the
+// in-scattered light and `left` the transmittance, both at the three wavelengths. Start with 0 and 1. Aerial
+// perspective and the sky use the same sum, so they match at the horizon.
 void airOnward(float h,float3 d,AirPhases p,float from,float to,inout float3 light,inout float3 left) {
     AirLight air=airLight(h,d,.5*(from+to));
     float3 step=exp(-air.loss*((to-from)*skyReach)), weight=left*(1.-step)/max(1e-9,air.loss);
@@ -138,8 +139,8 @@ void airOnward(float h,float3 d,AirPhases p,float from,float to,inout float3 lig
 
 #ifdef AGAIN
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> againOut : register(u0);
-// Light that reaches height h from direction d under a sun of 1. `share` grows by the share of light that would come
-// back from everything that d shows if the light were even.
+// Light that reaches height h from direction d under a sun of 1. `share` accumulates the share of a uniform light that
+// is scattered back from that direction.
 float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
     float ground=skyGround(h,d.y), end=ground>0. ? ground : skyTop(h,d.y), r=sky.ground.w;
     float along=dot(d,toSun);
@@ -171,8 +172,8 @@ float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
     }
     return light;
 }
-// After sunset light reaches the high air from a strip a few degrees thick along the horizon. A quarter of
-// these directions leaves the sky of dusk a quarter too dark, or makes it red where it should be blue.
+// After sunset the high air is lit from a strip a few degrees thick along the horizon. With a quarter of these
+// directions the sky at dusk is a quarter too dark, or red instead of blue.
 static const uint AGAIN_WAYS=256u;
 groupshared float3 againLight[AGAIN_WAYS], againShare[AGAIN_WAYS], againFalls[AGAIN_WAYS];
 // Directions of half a sphere, dense around the horizon that is seen from height h and toward the sun: with a sun 9
@@ -182,21 +183,21 @@ float4 againWay(float n,float h) {
     float y=low+side*t*(.15+.85*abs(t)), w=SKY_PI*u*(.25+.75*u), s=sqrt(max(0.,1.-y*y));
     return float4(s*cos(w),y,s*sin(w),side*(.15+1.7*abs(t))*(.25+1.5*u)/AGAIN_WAYS);
 }
-// Begins with a guess, then every pass brings the table closer to where one more scattering changes nothing. Bind the
-// table of the last pass as `again`, or one filled with zero. Three passes after a jump of the air come close.
-// 32x32 groups, one for each place. Each of its threads looks in one direction. Both sides of the plane through sun
-// and zenith look the same, so half of a sphere is enough.
+// Starts from an estimate, and each pass brings the table closer to its fixed point. Bind the table of the last pass as
+// `again`, or one filled with zero. Three passes after an abrupt change of the air are close to converged.
+// 32x32 groups, one for each place. Each thread samples one direction. The light is symmetric about the plane through
+// sun and zenith, so half of a sphere is sufficient.
 [numthreads(256,1,1)]
 void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
     if(any(place.xy>=uint2(AGAIN_SIZE))) return;
-    // While weather changes the air, a frame takes up one of the heights and keeps the others.
+    // While weather changes the air, a frame updates one of the heights and keeps the others.
     uint first=uint(sky.work.y);
     bool keep=place.y<first || place.y>=first+uint(sky.work.z);
     float2 uv=float2(place.xy)/(AGAIN_SIZE-1.);
     float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), g=sky.hazeLoss.w, h=max(.0005,uv.y*uv.y*sky.shell.x*.9999);
     float3 toSun=float3(sqrt(saturate(1.-mu*mu)),mu,0), light=0, share=0, falls=0;
     [branch] if(!keep) {
-        // So few directions miss the narrow glow of the haze or hit it twice. Scaled to keep its light.
+        // Few directions undersample the narrow glow of the haze. Normalized to keep its energy.
         float all=0.;
         [loop] for(uint i=0u;i<AGAIN_WAYS;++i) {
             float4 way=againWay(i,h);
@@ -204,7 +205,7 @@ void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
         }
         float3 d=againWay(n,h).xyz;
         light=againRay(h,d,toSun,phaseWide(dot(d,toSun),g)/all,share);
-        [branch] if(place.y<3u) { // Directions that favour the zenith as level ground does.
+        [branch] if(place.y<3u) { // Cosine-weighted directions for level ground.
             float y=sqrt(1.-(n+.5)/AGAIN_WAYS), w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
             float3 unused=0;
             d=float3(s*cos(w),y,s*sin(w));
@@ -231,13 +232,13 @@ void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
         falls+=againFalls[i]*(SKY_PI/AGAIN_WAYS);
         sum+=part*(n==1u ? d.y : n==2u ? d.x : n==3u ? d.y*d.y : n==4u ? d.x*d.x : d.x*d.y);
     }
-    if(n>0u) { // Lean and shape.
+    if(n>0u) { // First and second moments.
         sum/=max(1e-30,mean);
         againOut.Store(at,float4(n<3u ? clamp(sum,-1.,1.) : n<5u ? sum-1./3. : sum,1));
         return;
     }
     if(again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.) {
-        // Steps a little beyond, which settles soonest where the ground is white or the haze thick.
+        // Over-relaxation, which converges faster over white ground or in thick haze.
         float3 before=exp2(last.rgb);
         mean=max(.25*before,before+(mean-before)/max(.3,1.-.5*share));
     } else mean/=max(.05,1.-share);
@@ -256,7 +257,7 @@ void csView(uint3 id:SV_DispatchThreadID) {
     float3 d=viewRay(id.xy,h,ground);
     float b=(r+h)*d.y, c=h*(2.*r+h);
     float start=0., end=ground ? c/(-b+sqrt(max(0.,b*b-c))) : skyTop(h,d.y);
-    if(h>sky.shell.x) { // From outside. The ring of air ends where the picture ends.
+    if(h>sky.shell.x) { // From outside. The ring of air ends at the border of the picture.
         float over=(h-sky.shell.x)*(2.*r+h+sky.shell.x);
         start=over/(-b+sqrt(max(0.,b*b-over)));
     }
@@ -276,7 +277,7 @@ void csView(uint3 id:SV_DispatchThreadID) {
     float band=skyBand(h,d);
     thin*=band; haze*=band; moonHaze*=band;
     if(ground) {
-        // The bare planet, wherever nothing of the scene covers it.
+        // The bare planet, where no geometry of the scene covers it.
         float high=clamp(((r+h)*sky.sun.y+end*dot(d,sky.sun.xyz))/r,-1.,1.);
         float3 falls=sky.sunLight.rgb*(skyBeam(through,smooth,0.,high,sky.sun.w)*max(0.,high)+againGround(high));
         if(sky.moonLight.g>0.) {
@@ -285,8 +286,9 @@ void csView(uint3 id:SV_DispatchThreadID) {
         }
         thin+=left*sky.ground.rgb/SKY_PI*falls;
     }
-    viewOut.Store(id.xy,float4(thin,moonHaze.r)*sky.clock.w);
-    hazeOut.Store(id.xy,float4(haze,moonHaze.b)*sky.clock.w);
+    // SkyLook::horizonGlow has no practical limit, and infinity in a half float would become NaN in skyColour.
+    viewOut.Store(id.xy,min(float4(thin,moonHaze.r)*sky.clock.w,60000.));
+    hazeOut.Store(id.xy,min(float4(haze,moonHaze.b)*sky.clock.w,60000.));
 }
 #endif
 
@@ -294,7 +296,7 @@ void csView(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(5,0)]] Texture2D<float4> view : register(t2);
 [[vk::binding(6,0)]] Texture2D<float4> haze : register(t3);
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> lobesOut : register(u0);
-// One group. 512 directions, the lower half of the sphere showing the lit ground. Neither sun nor moon is in it.
+// One group. 512 directions; the lower half of the sphere shows the lit ground. Sun and moon are not included.
 [numthreads(1,1,1)]
 void csLobes() {
     float h=max(sky.eye.w,.0005);
@@ -305,7 +307,7 @@ void csLobes() {
         float3 d=float3(s*cos(w),up,s*sin(w));
         float2 uv=viewPlace(d,h);
         float4 a=view.SampleLevel(around,uv,0), b=haze.SampleLevel(around,uv,0);
-        // So few directions want the smooth lobe. It holds as much light.
+        // A smooth lobe of the same energy, because there are few directions.
         float3 light=(a.rgb+b.rgb*phaseWide(dot(d,sky.sun.xyz),sky.hazeLoss.w)
             +viewMoon(a.a,b.a)*phaseWide(dot(d,sky.moon.xyz),sky.hazeLoss.w))/sky.clock.w+nightAir(through,smooth,d,h);
         mean+=light; x+=light*d.x; y+=light*d.y; z+=light*d.z;

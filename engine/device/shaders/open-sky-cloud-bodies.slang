@@ -1,4 +1,4 @@
-// The passes that make the noise and the maps of open-sky-cloud-shape.slang, which explains them.
+// Passes that make the noise and the maps described in open-sky-cloud-shape.slang.
 //   csCloudNoise       a slab of the noise at full size. csCloudNoiseLevel  the next smaller level.
 //   csCloudNear, csCloudFar, csCloudHigh   the tiles of a map that are due.
 #include "open-sky-cloud-shape.slang"
@@ -15,8 +15,8 @@ struct CloudTiles {
 [[vk::binding(9,0)]] ConstantBuffer<CloudTiles> tiles : register(b2);
 
 #if defined(NOISE) || defined(NOISE_LEVEL)
-// Texels of two bytes cannot be written in place everywhere. So they go into a buffer, in rows of 256 bytes, and are
-// copied from there. An element holds four texels that lie beside each other.
+// Two-byte formats are not storage textures on every device, so the noise goes into a buffer with rows of 256 bytes and
+// is copied from there. An element holds four adjacent texels.
 [[vk::binding(30,0)]] RWStructuredBuffer<uint2> cloudNoiseOut : register(u0);
 void noiseStore(uint3 id,float2 v[4]) {
     uint4 t=uint4(0);
@@ -34,8 +34,8 @@ uint3 noiseDice(int3 p,int around,uint salt) {
     v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
     return v;
 }
-// Round bumps with creases between them: every cell holds a ball of its own size and the largest wins. The creases are
-// narrow here and wide there, or all would be lines of one width.
+// Round bumps with creases between them: every cell holds a sphere of its own radius and the largest value wins. The
+// width of the creases varies.
 float bumps(float3 p,int around,uint salt) {
     int3 cell=int3(floor(p)); float3 f=p-float3(cell);
     float3 way=2.*SKY_PI*p/float(around);
@@ -52,7 +52,7 @@ float bumps(float3 p,int around,uint salt) {
     }
     return sqrt(max(0.,k*log(max(sum,1.))))/1.15;
 }
-// Three slopes at once, for a swirl.
+// Three noise fields with their gradients, for a curl.
 float3 slopeNoise(float3 p,int around,uint salt,out float3x3 slope) {
     int3 cell=int3(floor(p)); float3 f=p-float3(cell);
     float3 u=f*f*f*(f*(f*6.-15.)+10.), du=30.*f*f*(f*(f-2.)+1.), sum=0.;
@@ -71,7 +71,7 @@ float3 swirl(float3 p,int around,uint salt) {
     float3x3 s; slopeNoise(p,around,salt,s); // s[axis][component]
     return float3(s[1].z-s[2].y,s[2].x-s[0].z,s[0].y-s[1].x);
 }
-// Strands: bumps pulled along by a swirl.
+// Strands: bumps displaced by a curl field.
 float strands(float3 p,int around,uint salt) {
     float3 q=p+.22*swirl(p,around,salt)+.10*swirl(p*2.,around*2,salt+1);
     return bumps(q,around,salt+2);
@@ -81,7 +81,8 @@ void csCloudNoise(uint3 id:SV_DispatchThreadID) {
     float2 v[4];
     [loop] for(int i=0;i<4;++i) {
         float3 p=(float3(4u*id.x+uint(i),id.y,id.z+uint(tiles.size.z))+.5)/tiles.size.w;
-        // Each half as wide octave keeps .64 of the height: outlines of real clouds have a dimension of 1.35, and 2^(1.35-2) is .64.
+        // Amplitude per octave: .64 = 2^(1.35-2), from the fractal dimension 1.35 of the outlines of clouds (Lovejoy
+        // 1982).
         float round=(bumps(p*4.,4,61)+.64*bumps(p*8.,8,71)+.41*bumps(p*16.,16,81))/2.05;
         float torn=(strands(p*4.,4,11)+.64*strands(p*8.,8,21)+.41*strands(p*16.,16,31))/2.05;
         v[i]=(float2(round,torn)-float2(.745,.724))/float2(.46,.48)+.5; // Spread to the whole range, with a mean of one half.
@@ -90,8 +91,8 @@ void csCloudNoise(uint3 id:SV_DispatchThreadID) {
 }
 #elif defined(NOISE_LEVEL)
 [numthreads(4,4,4)]
-void csCloudNoiseLevel(uint3 id:SV_DispatchThreadID) { // The mean of eight. The level below repeats, so nothing is lost at the border.
-    // The group is wider than the level of two texels. Its rows would land in the next slice, over what others write there.
+void csCloudNoiseLevel(uint3 id:SV_DispatchThreadID) { // The mean of eight texels. The level below wraps, so borders need no special case.
+    // The group is wider than the level of two texels. Rows outside would overwrite the next slice.
     if(any(id.yz>=uint(tiles.size.w))) return;
     float2 v[4]; float n=float(tiles.size.w);
     [unroll] for(int i=0;i<4;++i) v[i]=cloudNoise.SampleLevel(wrap,(float3(4u*id.x+uint(i),id.yz)+.5)/n,0);
@@ -101,7 +102,7 @@ void csCloudNoiseLevel(uint3 id:SV_DispatchThreadID) { // The mean of eight. The
 
 // ---- Bodies -------------------------------------------------------------------------------------------------------
 struct Puff { float4 head, foot; float soft; }; // Centre in the air frame and radius, above and on the base.
-// The columns of a group collect their puffs together. Each then keeps those near itself.
+// The threads of a group collect their puffs together. Each column then keeps the near ones.
 static const uint LISTED=224u;
 static const int PUFFS=64;
 groupshared Puff listed[LISTED];
@@ -111,9 +112,9 @@ groupshared float listedAway;
 static uint puffs[PUFFS];
 static int puffCount;
 static float puffTop;  // The highest point of the puffs in the list.
-static float puffBlend; // Width of the creases between puffs: wide ones have wide creases.
-static float puffFree; // No puff that is missing from the list is nearer than this. One that found no room counts as
-    // just out of reach: with zero there would be cloud in the whole column, a rope from the ground up.
+static float puffBlend; // Width of the creases between puffs, larger for wide puffs.
+static float puffFree; // Lower bound of the distance to puffs that are missing from the list. A puff that did not
+    // fit counts as just out of reach, because zero would fill the whole column.
 
 float2 cloudCell(int2 cell,float size) { return float2(cell)*size; }
 int2 cloudWhole(int2 cell,float size) { return cell+cloud.unit.xy*int(CLOUD_UNIT/size+.5); }
@@ -125,7 +126,7 @@ float cloudField(float2 air,float size,uint salt) {
     float4 h=float4(cloudRand(cloudDice(c,salt)).x,cloudRand(cloudDice(c+int2(1,0),salt)).x,cloudRand(cloudDice(c+int2(0,1),salt)).x,cloudRand(cloudDice(c+int2(1,1),salt)).x);
     return lerp(lerp(h.x,h.y,u.x),lerp(h.z,h.w,u.x),u.y);
 }
-// Bands along a direction that stays, so that the field does not turn when the wind does.
+// Bands along a fixed direction, so the field does not rotate with the wind.
 float cloudBands(float2 air,float2 along,float apart,uint salt) {
     float2 p=air+float2(cloud.unit.xy)*CLOUD_UNIT;
     p=float2(dot(p,along)/(6.*apart),dot(p,float2(-along.y,along.x))/apart);
@@ -144,7 +145,7 @@ float2 cloudAsked(float2 air) {
     float rest=saturate(1.-(1.-s)/(1.-h));
     return float2(h/CLOUD_HEAPED,rest*lerp(1.,smoothstep(0.,.12,rest),cloud.rain.w));
 }
-// Air sinks around a storm and keeps other clouds small and few there.
+// Subsidence around a storm, which keeps other clouds small and few.
 float cloudSinks(float2 air) {
     float c=1.;
     [loop] for(int i=0;i<4;++i) {
@@ -153,7 +154,7 @@ float cloudSinks(float2 air) {
     }
     return c;
 }
-// How crowded the heaps are here. The CPU chooses heaps.x so that they cover the asked share of the ground.
+// Local density of the heaps. The CPU chooses heaps.x so that they cover the requested share of the ground.
 float cloudCrowd(float2 air) {
     float c=cloud.heaps.x;
     float g=.6*cloudField(air,12.,40)+.4*cloudField(air,4.8,41);
@@ -163,7 +164,7 @@ float cloudCrowd(float2 air) {
     if(cloud.reach.w>0.) c*=cloudSinks(air);
     return c;
 }
-// One height for the bases of a whole field, up to 40 m apart over kilometres.
+// Offset of the common height of the bases, 40 m up or down over kilometres.
 float cloudFloor(float2 air) { return .08*(cloudField(air,3.,50)-.5); }
 
 struct Heap { float2 centre; float radius, high, fall; uint life, since; float part; int2 whole; uint salt; };
@@ -183,9 +184,9 @@ bool cloudHeap(int level,int2 cell,float size,out Heap h) {
     float3 b=cloudRand(cloudDice(whole,h.salt+32u));
     float up=smoothstep(0.,.3,age); h.fall=smoothstep(.62,1.,age);
     float r=size*lerp(.2,.45,pow(b.x,cloud.habit.z))*sqrt(grown);
-    float small=1.-smoothstep(.1,.6,r); // Small clouds stay flat and are half gone.
+    float small=1.-smoothstep(.1,.6,r); // Small clouds are flat and partly dissolved.
     float most=2.*r*cloud.heaps.w*lerp(.6,1.5,b.y)*lerp(1.,.45,small);
-    h.high=cloud.heaps.z*(1.-exp(-1.2*most/cloud.heaps.z))*lerp(.35,1.,up)*sqrt(grown); // Never quite as tall as the tallest.
+    h.high=cloud.heaps.z*(1.-exp(-1.2*most/cloud.heaps.z))*lerp(.35,1.,up)*sqrt(grown);
     h.fall=max(h.fall,.75*small*b.z);
     h.radius=r*lerp(.65,1.,up)*(1.-.3*smoothstep(.62,1.,age))*smoothstep(0.,.06,age)*(1.-smoothstep(.94,1.,age));
     return h.radius>.02;
@@ -210,17 +211,17 @@ void cloudPuff(float2 foot,float floorHere,float z,float r,float soft,bool stand
     uint n=listedCount.add(1u);
     if(n<LISTED) listed[n]=p; else puffFree=min(puffFree,margin);
 }
-// How torn a part of a cloud is: more with its age and on the side where the wind goes.
+// Dissolution of a part of a cloud: increases with its age and on the downwind side.
 float cloudAged(Heap h,float2 off) {
     return saturate(h.fall+cloud.weave.y*.6*smoothstep(-.2,.9,dot(off,cloud.wind.xy)/h.radius));
 }
-// `plain`: for wide texels, where the parts of a small cloud would not show.
+// `plain`: fewer parts, for texels that do not resolve a small cloud.
 void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool plain) {
     plain=plain && level<2;
     float3 b=cloudRand(cloudDice(h.whole,h.salt+33u));
     float turn=b.x*2.*SKY_PI, stretch=lerp(1.,1.8,b.y);
     float2 long=float2(cos(turn),sin(turn));
-    // Low domes that stay for the life of the cloud and carry its base.
+    // Low domes that persist for the life of the cloud and form its base.
     int domes=2+level;
     [loop] for(int i=0;i<5;++i) {
         if(i>=domes) break;
@@ -232,7 +233,7 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         cloudPuff(h.centre+off,floorHere,min(h.high,1.3*r)*(plain?1.:lerp(.3,.75,c.x)),r,cloudAged(h,off),true,0.,air,margin);
     }
     if(plain) return;
-    // Towers of puffs that rise one after the other.
+    // Towers of puffs that rise in succession.
     int towers=1+level, stages=level<3?4:5;
     float span=float(h.life)/float(3+level);
     [loop] for(int k=0;k<4;++k) {
@@ -241,7 +242,7 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         float away=k==0 ? .15*c.x : lerp(.35,.8,c.x), w=2.39996323*float(k)+2.*c.y+turn;
         float2 off=float2(cos(w),sin(w))*away*.7*h.radius;
         off+=long*dot(off,long)*(stretch-1.);
-        float wide=h.radius*lerp(.3,.48,c.z)*lerp(1.,.75,away), high=min(5.*wide,h.high*lerp(.65,1.,c.y)*(1.-.55*away*away)); // Slimmer ones would be a string of balls.
+        float wide=h.radius*lerp(.3,.48,c.z)*lerp(1.,.75,away), high=min(5.*wide,h.high*lerp(.65,1.,c.y)*(1.-.55*away*away)); // Limits the aspect ratio, so that puffs stay merged.
         [loop] for(int j=0;j<5;++j) {
             if(j>=stages) break;
             float f=(float(h.since%uint(span))+h.part)/span+(float(j)+.6*c.x)/float(stages);
@@ -254,7 +255,7 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
             cloudPuff(h.centre+off+sway,floorHere,z,r,max(cloudAged(h,off+sway)*(1.-.6*f),.8*smoothstep(.72,1.,f)),z<1.6*r,max(.3*r,below-.5*r),air,margin);
         }
     }
-    // Shreds beside the base, most of them where the wind goes.
+    // Shreds beside the base, mostly downwind.
     [loop] for(int m=0;m<4;++m) {
         float3 c=cloudRand(cloudDice(h.whole,h.salt+1024u*uint(m+700)));
         float w=6.2831853*c.x, r=h.radius*lerp(.08,.2,c.z);
@@ -262,8 +263,8 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         cloudPuff(h.centre+way*h.radius*lerp(.85,1.35,c.y),floorHere+.35*c.z*c.y*min(h.high,h.radius),r*.5,r,1.,false,.3*r,air,margin);
     }
 }
-// How much higher than the bases of other clouds the base of a storm hangs. It is ragged and rises toward the rim. A shelf
-// hangs lower where the storm goes to.
+// Height of the base of a storm above the bases of other clouds. Ragged, rising toward the rim, with a lower shelf on
+// the leading side.
 float cloudStormFloor(float2 air) {
     float shift=0.;
     if(cloud.reach.w<=0.) return 0.;
@@ -279,7 +280,7 @@ float cloudStormFloor(float2 air) {
     }
     return shift;
 }
-// Torn scraps that drift below a raining cloud.
+// Scud below a raining cloud.
 void cloudScraps(uint index,float2 air,float margin) {
     if(cloud.weave.z<=0.) return;
     int k=int(index); float size=1.2;
@@ -303,10 +304,10 @@ void cloudScraps(uint index,float2 air,float margin) {
 static const float CLOUD_CELLS[4]={.6,1.2,2.4,4.8};
 // Rows of cells around a place that may hold a cloud nearer than `far`. A cloud ends one cell from its centre.
 int cloudRows(float far,float size) { return clamp(int(ceil(far/size+.85)),1,9); }
-// The cells to look at for everything within `far` of a place, one after the other through all sizes.
+// Enumerates the cells within `far` of a place, over all sizes.
 bool cloudPick(uint index,float2 air,float far,out int level,out int2 cell) {
     int k=int(index);
-    [loop] for(level=3;level>=0;--level) { // The large ones first, in case the list fills up.
+    [loop] for(level=3;level>=0;--level) { // Largest first, in case the list fills up.
         if(cloud.sizes[level]<=0.) continue;
         float size=CLOUD_CELLS[level];
         int n=2*cloudRows(far,size)+1;
@@ -342,7 +343,7 @@ void cloudCollect(uint member,float2 middle,float half,float margin,float far) {
     if(member==0u) { listedAll=min(listedCount.load(),LISTED); listedAway=float(listedFree.load())/10000.; }
     GroupMemoryBarrierWithGroupSync();
 }
-// The puffs of the list that matter to one column.
+// Keeps the puffs of the list that affect one column.
 void cloudKeep(float2 air,float margin) {
     puffCount=0; puffTop=-1e3; puffFree=listedAway;
     uint all=listedAll;
@@ -361,7 +362,7 @@ float cloudJoin(float a,float b,float k) { float h=max(0.,k-abs(a-b))/k; return 
 static const float CLOUD_LOBED=1.6; // Kilometres. Puffs larger than this have no larger lobes.
 float cloudCrest(float r) { return .35*min(r,CLOUD_LOBED); } // The highest lobe on a puff.
 float cloudLobes(float3 air,float r) {
-    // The maps of a storm are too coarse for lobes below a kilometre: they would become pits and icicles. cloudAt has them.
+    // The maps of a storm cannot resolve lobes below a kilometre. cloudAt adds them.
     float level=1.+2.*smoothstep(.7,1.5,r);
 #if defined(WEB) && !defined(ENGINE_EXPERIMENTAL_VULKAN)
     return cloud.matter.w*min(r,CLOUD_LOBED)*cloudCrease(cloudNoiseAt(float3(air.xz,cloudRisen(air.y))/4.8,level).r-.5,8.);
@@ -416,7 +417,7 @@ float4 cloudHeapsColumn(float2 air) {
     if(puffCount==0) return float4(0,puffFree,0,0);
     size/=sum; level/=tops;
     float high=beside/sum;
-    if(inside) { // A lobe makes the ball under the top larger. Its top rises, but its side stays a side.
+    if(inside) { // A lobe enlarges the sphere under the top: the top rises, the side does not become level.
         high=highest+.06*log(tops);
         float lobe=cloudLobes(float3(air.x,high,air.y),size), up=size*level;
         high+=sqrt(max(0.,up*up+lobe*(2.*size+lobe)))-up;
@@ -426,7 +427,7 @@ float4 cloudHeapsColumn(float2 air) {
     return float4(high,min(edge,puffFree),level,soft/sum);
 }
 
-// Long waves across a direction, `apart` kilometres from crest to crest, bent so that no two are alike.
+// Long waves across a direction, `apart` kilometres from crest to crest, with varying bends.
 float cloudRoll(float2 air,float2 along,float apart,float bend) {
     float2 p=air+float2(cloud.unit.xy)*CLOUD_UNIT;
     return .5+.5*cos(6.2831853*(dot(p,float2(-along.y,along.x))/apart+bend));
@@ -444,7 +445,7 @@ float3 cloudCells(float2 air,float2 bent,bool wide) {
     [loop] for(int k=0;k<9;++k) {
         int2 c=home+int2(k%3-1,k/3-1);
         uint3 v=cloudDice(cloudWhole(c,size),62);
-        float3 r=cloudRand(v); // Every cell wanders in a small circle.
+        float3 r=cloudRand(v); // The centres of the cells move on small circles.
         float turn=6.2831853*(float((uint(cloud.unit.z)+(v.y>>8u))%5400u)+cloud.place.z)/5400.;
         float g=length((float2(c)+.5+(r.xy-.5)*.75)*size+.2*float2(cos(turn),sin(turn))-bent)/scale;
         if(g<first) { second=first; first=g; } else second=min(second,g);
@@ -461,19 +462,19 @@ float3 cloudCells(float2 air,float2 bent,bool wide) {
 float3 cloudSheet(float2 air) {
     cloudPatchy=0.; cloudDomes=0.;
     if(cloud.sheet.x<=0.) return float3(0,-1e3,0);
-    float share=cloud.map.w>0. ? cloudAsked(air).y : 0., heads=1.; // What the map of a game asks for.
+    float share=cloud.map.w>0. ? cloudAsked(air).y : 0., heads=1.; // Cover requested by the map of the caller.
     float covers=lerp(cloud.sheet.x,share,cloud.map.w);
     cloudPatchy=cloud.rain.w*(1.-smoothstep(.2,.7,covers));
     cloudDomes=smoothstep(.45,.65,cloud.sheet.z)*(1.-smoothstep(.85,.98,covers));
     float2 bent=air+.5*(float2(cloudField(air,1.2,60),cloudField(air,1.2,61))-.5);
-    [branch] if(max(cloudPatchy,cloudDomes)>0.) { // The cells have straight sides. A patch that shows one alone gets bent ones, and heads.
+    [branch] if(max(cloudPatchy,cloudDomes)>0.) { // The borders of the cells are straight, so isolated patches are distorted and get heads.
         float2 large=float2(cloudField(air,.6,90),cloudField(air,.6,91)), tiny=float2(cloudField(air,.3,92),cloudField(air,.3,93));
         bent+=max(cloudPatchy,cloudDomes)*(.45*(large-.5)+.25*(tiny-.5));
         heads=lerp(1.,.5+.55*large.x+.35*tiny.y,cloudPatchy);
     }
     float3 cells=0;
     [branch] if(cloudDomes<1.) cells=cloudCells(air,bent,false);
-    [branch] if(cloudDomes>0.) { // The mix of two fields varies less than each. It is stretched, so that the level leaves the same share.
+    [branch] if(cloudDomes>0.) { // A mix of two fields has a lower variance than each. It is rescaled so that the level leaves the same share.
         float3 wide=cloudCells(air,bent+1.5*(float2(cloudField(air,3.,94),cloudField(air,3.,95))-.5),true);
         float own=1.-cloudDomes, stretch=1./sqrt(own*own+cloudDomes*cloudDomes);
         cells=lerp(cells,wide,cloudDomes); cells.x=.49+(cells.x-.49)*stretch;
@@ -504,7 +505,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
     float4 tile=tiles.tiles[id.z];
     float2 storm=(float2(tile.xy)+.5)/cloud.eye.z*2.;
     float wide=boxed ? cloud.near[set].z : 2.*cloudStormPlace(int(storm.x)+2*int(storm.y)).z, most=boxed ? cloud.near[set].w : 1.;
-    float step=wide/cloud.eye.z, near=min(.35,most+.03); // Puffs farther away than the map can tell do not matter.
+    float step=wide/cloud.eye.z, near=min(.35,most+.03); // Puffs beyond the range of the map are ignored.
     float2 air=tile.zw+(float2(id.xy)+.5)*step;
     uint2 at=(uint2(tile.xy)+id.xy)%uint(cloud.eye.z);
     cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,near,1.3); // The storms have volumes of their own.
@@ -548,44 +549,46 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
 float stormAnvil(int i,float2 air) {
     float4 a=cloud.storms[2*i], b=cloud.storms[2*i+1];
     if(a.z<=0. || a.w<=.25 || a.w>=1. || b.y<=0.) return -3.;
-    // Ice that a tower brings up spreads against the wind until both are equally fast, 1.57 times as far beside the tower,
-    // and is drawn out behind it. Until then, and in still air, it is a round plate that grows with its age.
+    // Ice from the tower spreads upwind to the stagnation point, pi/2 times as far to the sides, and trails downwind
+    // (Rankine half-body). Before that, and in still air, the anvil is a disc that grows with its age.
     float root=cloudStormRoot(a.z,b.x-cloud.heaps.y), r=root/ANVIL_ROOT, wind=max(2.,(b.y-ANVIL_STILL*r)/ANVIL_HOURS), ahead=ANVIL_SOURCE*r*r/wind;
     float round=min(r*sqrt(.85+18.*(a.w-.25)),max(root,.5*b.y)), up=min(clamp(ahead,root,round),1.8*a.z), beside=clamp(1.57*ahead,root,round);
     float far=max(b.y*lerp(.15,1.,smoothstep(.25,.75,a.w)),root);
     float2 d=air-a.xy-cloud.wind.xy*cloud.habit.w*(b.x-cloud.heaps.y);
     float x=dot(d,cloud.wind.xy), y=dot(d,float2(-cloud.wind.y,cloud.wind.x)), down=max(0.,x), out_=saturate(down/far);
     float wide=beside*(1.+down/(down+2.4*ahead)), half=wide*sqrt(1.-.9*out_*out_*out_*out_);
-    // Streaks run out from the core and spread as its rim does, or they would cut the rim into teeth.
+    // Streaks radiate from the core and spread with the rim.
     float fan=y*beside/wide;
     float streak=cloudNoise.SampleLevel(wrap,float3(x/40.,fan/6.,float(i)*.137),0).g-.5;
     float fibre=cloudNoise.SampleLevel(wrap,float3(x/26.,fan/2.2,float(i)*.291),0).g-.5;
     float lobe=cloudNoise.SampleLevel(wrap,float3(d/9.,float(i)*.413),1.).r-.5; // Near the tower the rim is a row of lobes.
-    float torn=saturate(far/20.); // A young one has no streaks yet.
+    float torn=saturate(far/20.); // No streaks on a young anvil.
     float s=min((far-x)*.7,half-length(float2(min(0.,x)*half/up,y)))+torn*(streak*(1.4+.16*down)+fibre*(.7+.12*down))+1.6*lobe*(1.-smoothstep(.05,.35,out_));
     // Its underside climbs from the tower to a blunt lip. Downwind it is level and gets thin, and its rim is soft there.
     float deep=ANVIL_DEEP-ANVIL_THINS*out_*out_+ANVIL_FUNNEL*exp(-dot(d,d)/(.3*r*r));
     float soft=saturate(3.*out_), rim=smoothstep(0.,lerp(.6,1.8,soft),s); rim=lerp(sqrt(rim),rim,soft);
-    // Far behind the tower it is a veil of fibres along the wind, thin enough to see through.
+    // Far downwind the anvil is a translucent veil of fibres along the wind.
     float veil=(ANVIL_VEIL+.45*(1.-out_))*smoothstep(0.,.6*r+.08*down,s), thick=lerp(min(ANVIL_LIP*rim+ANVIL_CLIMB*s,deep),veil,smoothstep(.12,.5,out_));
     return s>0. ? thick*smoothstep(.25,.4,a.w)*(1.-smoothstep(.85,1.,a.w))*lerp(1.,saturate(.5+1.8*fibre+streak)*1.4+.3,torn*out_) : s;
 }
-// The body of a storm: a heap of rising bubbles. Large ones follow each other up the towers, smaller ones ride on
-// their upper skin, and a grid of heads that rises with them covers the skin of both.
+// The body of a storm is a set of rising bubbles: large ones in succession up the towers, smaller ones on their upper
+// surface, and a grid of heads that rises with them over both.
 struct Bubble { float4 ball; float3 foot; float base; }; // Centre and radius of its head, the lower end of its tail and the radius there.
-// All large ones fit, and as many small ones as come together in a storm of any size. A group may share 16 KB.
+// Capacity for all large bubbles and for the largest number of small ones in a storm of any size. Shared memory of a
+// group is limited to 16 KB.
 static const uint BIGS=100u, SMALLS=480u, HEADS=336u;
 groupshared Bubble bigs[BIGS];
 groupshared float4 smalls[SMALLS], heads[HEADS];
 groupshared Atomic<uint> bigCount, smallCount, headCount;
 groupshared uint bigAll, smallAll, headAll;
 static float stormR, stormHigh, stormFall;
-// The bubbles of a storm: heaps that carry the base, a shelf ahead of it, a core that reaches the anvil, turrets that stand
-// around it, a line of younger ones that step down to where the wind comes from, and low ones around the other sides of the foot.
+// The bubbles of a storm: heaps at the base, a shelf ahead of it, a core that reaches the anvil, turrets around the
+// core, a flanking line of younger towers that step down on the upwind side, and low ones around the other sides of the
+// foot.
 static const int STORM_HEAPS=16, STORM_SHELF=8, STORM_CORE=14, STORM_TURRETS=7, STORM_LINE=5, STORM_LOW=4, STORM_STAGES=5;
 static const int STORM_BUBBLES=STORM_HEAPS+STORM_SHELF+STORM_CORE+(STORM_TURRETS+STORM_LINE+STORM_LOW)*STORM_STAGES;
-// Cells of the heads for a radius: those of a storm twice as wide are twice as large, and coarser voxels ask for larger ones.
-// They fit into CLOUD_UNIT.
+// Size of the cells of the heads for a radius of the storm. It doubles with the radius, as the voxels do, and divides
+// CLOUD_UNIT.
 float stormHeads(float r) { return STORM_CELL*(r<4. ? .5 : r<8. ? 1. : r<16. ? 2. : 4.); }
 float stormRisen(float f) { return 1.-pow(1.-saturate(f),1.5); }
 bool stormBubble(int index,int n,out Bubble o) {
@@ -611,7 +614,7 @@ bool stormBubble(int index,int n,out Bubble o) {
         float turn=line ? atan2(-along.y,-along.x)+.35+(c.x-.5)*.9 : 2.39996323*float(k)+1.1*(c.x-.5);
         float out_=k==0 ? 0. : line ? lerp(.8,1.75,part) : lerp(.42,.85,part);
         float wide=k==0 ? cloudStormCore(r,high) : r*(line ? lerp(.24,.13,part) : lerp(.27,.17,frac(c.z+.618*float(k))));
-        // Slimmer ones would be pillars. They are taller toward the middle.
+        // Limits the aspect ratio. Towers are taller toward the middle.
         float tall=min(5.5*wide,high*(line ? lerp(.55,.1,part)*lerp(.8,1.15,c.z) : lerp(.92,.34,part)*lerp(.78,1.08,c.y)));
         if(k>STORM_TURRETS+STORM_LINE) {
             float side=float(k-STORM_TURRETS-STORM_LINE)-2.5;
@@ -622,14 +625,14 @@ bool stormBubble(int index,int n,out Bubble o) {
         uint span=k==0 ? 3600u : 2400u;
         float f=frac((float((uint(cloud.unit.z)+uint(k)*311u)%span)+cloud.place.z)/float(span)+(float(j)+.5*c.z)/float(stages));
         float3 e=cloudRand(cloudDice(whole,1000u+uint(k*16+j)));
-        // Wide at the foot, slim above it, and round again at the top. Those of the core part below the anvil, as the air does.
+        // Wide at the foot, narrow above it and round at the top. Bubbles of the core diverge below the anvil.
         float form=lerp(1.2,k==0 ? .95 : .82,smoothstep(0.,.5,f))+(k==0 ? 0. : .28)*smoothstep(.5,.88,f);
         ball=wide*lerp(.8,1.2,e.x)*form*smoothstep(0.,.12,f)*(1.-smoothstep(.88,1.,f));
         if(k==0) { float w=2.39996323*float(j)+c.x; foot+=float2(cos(w),sin(w))*.55*r*smoothstep(.25,.85,f); }
         z=tall*stormRisen(f); foot+=(e.yz-.5)*.6*wide; stands=z<1.6*ball;
         tail=max(.3*ball,z-tall*stormRisen(f-1./float(stages))-.6*ball); // Down to the one below.
     }
-    // As the storm ends, its bubbles shrink from the base upward, each in its own time, so what is left of it is ragged.
+    // At the end of a storm its bubbles shrink from the base upward, each at its own time.
     ball*=1.-.9*smoothstep(0.,1.,3.*stormFall-2.*z/high+.9*(own-.5)*saturate(4.*stormFall));
     if(ball<.05) return false;
     float y=max(z-ball,-.25*ball), from=max(0.,y-tail);
@@ -638,7 +641,8 @@ bool stormBubble(int index,int n,out Bubble o) {
     o.base=stands ? 1.1*ball : .85*ball;
     return true;
 }
-// Which small bubbles and which heads come near the column of a thread, a bit each. `nearest`: no other bubble is closer to it.
+// Bit masks of the small bubbles and the heads near the column of a thread. `nearest`: lower bound of the distance to
+// all others.
 static const float STORM_NEAR=.9;
 static uint nearSmalls[15], nearHeads[11];
 static float nearest;
@@ -659,9 +663,9 @@ void stormSmall(float3 p,float blend,uint k,float best,inout StormSum o) {
     if(near<=0. || far>near*near) return; // Most are too far away to change the sum.
     float l=sqrt(far), w=exp(clamp(-(l-smalls[k].w)/blend,-60.,60.)); o.sum+=w; o.way+=w*d/max(l,1e-4);
 }
-// A gully that walls close in from many sides fills up, as no air is left there to take up the drops.
+// Fills narrow gullies that are enclosed from many sides.
 float stormSmooth(StormSum o,float blend) { return -blend*log(o.sum)-o.close*smoothstep(.4,.9,1.-length(o.open)/o.walls); }
-// Distance to the bubbles on the list, below zero inside, and the way out of them.
+// Distance to the bubbles on the list, below zero inside, and the outward direction.
 float stormBody(float3 p,float blend,out float3 way) {
     StormSum o=stormLarge(p,blend); float best=6.*blend-blend*log(o.sum);
     [loop] for(uint k=0u;k<SMALLS;++k) { if(k>=smallAll) break; stormSmall(p,blend,k,best,o); }
@@ -677,7 +681,7 @@ float stormColumn(float3 p,float blend) {
     }
     return min(nearest,stormSmooth(o,blend));
 }
-float3 stormDirection(int k,int n,float turn) { // Even over a ball, from its top down.
+float3 stormDirection(int k,int n,float turn) { // Evenly distributed over a sphere, from its top down.
     float y=1.-2.*(float(k)+.5)/float(n), s=sqrt(max(0.,1.-y*y)), a=2.39996323*float(k)+6.2831853*turn;
     return float3(s*cos(a),y,s*sin(a));
 }
@@ -701,8 +705,8 @@ float stormHere(float3 p,float large) {
     if(p.y<cloud.heaps.y+2.5) d=-cloudJoin(-d,p.y-(cloud.heaps.y+cloudFloor(p.xz)+cloudStormFloor(p.xz)),.1);
     return d;
 }
-// Mirrors CloudSizes::stormParts: the heights of a storm come in so many parts, so that the lists of a group stay short.
-// The anvil is one more.
+// Mirrors CloudSizes::stormParts. The heights of a storm are split into this many parts, which keeps the lists of a
+// group short. The anvil is one more part.
 static const int STORM_PARTS=7;
 [numthreads(8,8,1)]
 void csCloudStorm(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:SV_GroupIndex) { // One layer of the dispatch is one part of a tile.
@@ -726,14 +730,14 @@ void csCloudStorm(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
         if(!stands || !stormBubble(index,m,o)) continue;
         float reach=max(o.ball.w,o.base), y0=max(low,min(o.foot.y,o.ball.y)-reach-margin), y1=min(high,max(o.foot.y,o.ball.y)+reach+margin);
         if(y1<y0) continue;
-        // The columns and its axis are nearly straight, so the ends of the part of them that counts are enough.
+        // The columns and the axis are nearly straight, so testing the ends of the relevant part is sufficient.
         float3 end0=cloudStormBox(index,y0), end1=cloudStormBox(index,y1); float2 axis=o.ball.xz-o.foot.xz; float tall=max(1e-3,o.ball.y-o.foot.y);
         float2 off0=end0.xy+middle*end0.z-(o.foot.xz+axis*saturate((y0-o.foot.y)/tall)), off1=end1.xy+middle*end1.z-(o.foot.xz+axis*saturate((y1-o.foot.y)/tall)), go=off1-off0;
         float away=length(off0+go*saturate(-dot(off0,go)/max(1e-6,dot(go,go))));
         if(away>1.6*reach+margin+corner) continue;
         if(away<reach+margin+corner) { uint n=bigCount.add(1u); if(n<BIGS) bigs[n]=o; }
-        // Smaller ones, few large and many small: on its upper skin, and some down its tail, or the side would be a wall.
-        // Fewer on a young or a narrow storm, where they would lie on top of each other.
+        // Smaller bubbles, few large and many small, on the upper surface and along the tail. Fewer on a young or a
+        // narrow storm, where they would overlap.
         float3 e=cloudRand(cloudDice(int2(index,m),1300u));
         float odd=smoothstep(.45,1.,min(stormR/stormHeads(a.z)/4.5,a.z/2.4)), even=smoothstep(.15,.4,a.z/2.4);
         [loop] for(int k=0;k<STORM_RIDERS;++k) {
@@ -752,8 +756,8 @@ void csCloudStorm(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     GroupMemoryBarrierWithGroupSync();
     if(member==0u) { bigAll=min(bigCount.load(),BIGS); smallAll=min(smallCount.load(),SMALLS); }
     GroupMemoryBarrierWithGroupSync();
-    // One head for each cell near the skin, moved onto it. It comes and goes with its distance to the skin. First the cells
-    // that can reach the group, so that all threads have the same work afterwards.
+    // One head for each cell near the surface, moved onto it. It fades with its distance to the surface. The cells that
+    // can reach the group are found first, which balances the work of the threads.
     int under=int(floor((low-rise)/size))-2; float near=1.4*size+.1;
     [loop] for(int k=int(member);k<8*8*12;k+=64) {
         if(bigAll==0u) break;
@@ -773,7 +777,7 @@ void csCloudStorm(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
         float3 m=heads[h].xyz, n; float u=heads[h].w, deep=stormBody(m,STORM_BLEND,n), here=1.-smoothstep(.45*size,.75*size,abs(deep)), r=0.;
         if(here>0.) {
             r=size*lerp(.26,.8,u*u)*lerp(.5,1.,cloudBoils(m))*here*lerp(.55,1.,smoothstep(-.7,.2,n.y))*(1.-.85*smoothstep(cloud.reach.w-2.6,cloud.reach.w-.6,m.y)*(1.-smoothstep(cloud.reach.w-.2,cloud.reach.w+.2,m.y)));
-            m-=n*(deep+.3*r); deep=stormBody(m,STORM_BLEND,n)+.3*r; // Once more, or heads would float beside a crease.
+            m-=n*(deep+.3*r); deep=stormBody(m,STORM_BLEND,n)+.3*r; // Second iteration, for heads near a crease.
             r*=1.-smoothstep(.2,.5,abs(deep)/max(r,.01)); m-=n*deep;
         }
         heads[h]=float4(m,r<.02 ? 0. : r);
@@ -784,7 +788,7 @@ void csCloudStorm(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
         cloudBodiesOut.Store(uint3(uint2(tile.xy)+id.xy,uint(first+layers)),float4(saturate(v),saturate((v-1.)/3.),saturate(-v/3.),0.));
         return;
     }
-    // What can touch this column at all. It is nearly straight, so its two ends are enough.
+    // Bubbles that can touch this column. It is nearly straight, so testing its two ends is sufficient.
     float3 end0=cloudStormBox(index,low), end1=cloudStormBox(index,high);
     float3 from=float3(end0.x+own.x*end0.z,low,end0.y+own.y*end0.z), along=float3(end1.x+own.x*end1.z,high,end1.y+own.y*end1.z)-from; float one=1./dot(along,along);
     nearest=margin;
@@ -806,7 +810,7 @@ void csCloudStorm(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
         }
         nearHeads[i]=bits;
     }
-    // Four heights share a texel. Away from the skin the two between are the mean of the others: the way is as good.
+    // Four heights share a texel. Away from the surface the two between are the mean of the others.
     float4 four=0; float3 box=cloudStormBox(index,low); float large=max(1.,size/STORM_CELL);
     four.w=stormHere(float3(box.x+own.x*box.z,low,box.y+own.y*box.z),large);
     [loop] for(int j=0;j<32;++j) {
@@ -832,7 +836,7 @@ float4 cloudFarColumn(float2 air) {
         float top=low+max(0.,s.y);
         top+=cloudLobes(float3(air.x,top,air.y),cloudSheetCrest(s.y));
         float edge=s.y>0.?-min(1.,4.*s.y)/6.:-s.y;
-        // A column holds one cloud. Of two with clear air between them it is the thicker one, or a pillar would join them.
+        // A column holds one cloud: the thicker one of two with clear air between them.
         bool apart=h.y>=0. || low>o.y+.05;
         if(!apart) o=float4(min(low,o.x),max(top,o.y),min(edge,o.z),s.z);
         else if(h.y>=0. || top-low>o.y-o.x) o=float4(low,top,edge,s.z);
@@ -857,8 +861,8 @@ void csCloudFar(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:
 #if defined(HIGH)
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2DArray<float4> cloudHighOut : register(u0);
 
-// What the heaps let fall, as a share of SkyClouds::rain: all of it where they are 4 km wide, less the smaller they are
-// and none below one, from when they are grown until they dissolve. Mirrors CloudReader::heapRain.
+// Rain of a heap as a share of SkyClouds::rain: 1 for a width of 4 km, less for smaller ones and 0 below 0.9 km, from
+// full growth until it dissolves. Mirrors CloudReader::heapRain.
 float cloudHeapRain(Heap h) {
     float age=(float(h.since)+h.part)/float(h.life);
     return saturate((h.radius-.45)/1.55)*smoothstep(.15,.35,age)*(1.-smoothstep(.75,.95,age));
@@ -886,7 +890,7 @@ float cloudAlone(uint member,float2 middle,float half,float2 air,float far,out f
         far=min(far,cloudFrom(h,air));
         wet=max(wet,listed[k].soft*smoothstep(.85,.3,length(air-h.centre)/h.radius));
     }
-    return all>LISTED ? 0. : far; // Too crowded to know. The march then takes short steps.
+    return all>LISTED ? 0. : far; // The list is full, so no distance is known. The march then takes short steps.
 }
 [numthreads(8,8,1)]
 void csCloudHigh(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:SV_GroupIndex) {

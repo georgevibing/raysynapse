@@ -1,10 +1,10 @@
-// What a host surface shader can ask about the solid scene behind its surface: behind and behindAlong.
-// Included by material.slang. engine_stage_material builds the camera programs of a shader that calls one of
-// them with BEHIND. Those draw after a copy of the solid scene, see SceneColour in both backends. Every other
-// program answers that nothing is near.
+// Queries of a host surface shader for the opaque scene behind its surface: behind and behindAlong. Included by
+// material.slang. engine_stage_material builds the camera programs of a shader that calls one of them with BEHIND.
+// Those draw after a copy of the opaque scene, see SceneColour in every backend. In every other program the result is
+// that nothing is near.
 struct Behind {
-    float3 color;    // Linear light in the units of `lit`, as it leaves that place. Black where nothing is known.
-    float distance;  // Metres from this surface to that place. BEHIND_FAR where only the sky or nothing is.
+    float3 color;    // Linear light in the units of `lit`, as it leaves that place. Black without data.
+    float distance;  // Metres from this surface to that place. BEHIND_FAR for the sky or an empty pixel.
     float depth;     // Metres that it lies below this surface, straight down. 0 above it. BEHIND_FAR as above.
     float3 position; // Where it is in world space.
 };
@@ -19,8 +19,8 @@ Behind behindNothing(float3 from,float3 way) {
 }
 
 #ifdef BEHIND
-// The colour of the solid scene as it was drawn, with its distance along the view in alpha, 0 where nothing
-// drew. The levels below average it. See lobes-mip.slang.
+// The colour of the opaque scene, with its distance along the view in alpha, 0 for an empty pixel. The levels below
+// average it. See lobes-mip.slang.
 #ifndef LOBES
 [[vk::binding(18,0)]] Texture2D<float4> sceneColour : register(t10);
 #endif
@@ -28,19 +28,19 @@ Behind behindNothing(float3 from,float3 way) {
 [[vk::binding(19,0)]] Texture2D<float4> sceneDistance : register(t10,space1);
 
 // The pixel that is drawn. psScene sets them before the host's functions run.
-static float3 behindPlace, behindFacing; // This surface in the world, and the way it faces.
+static float3 behindPlace, behindFacing; // Position and normal of this surface in the world.
 static float2 behindPixel;
 static float behindAway;   // Its distance along the view, or 0 in a pass without the copy.
 #ifdef OPEN_AIR
-static float3 behindAir, behindLeft; // Light of the air in front of it, exposed, and what the air lets through.
+static float3 behindAir, behindLeft; // Light of the air in front of it, exposed, and the transmittance of the air.
 #else
-static float4 behindFog;   // Light of the fog in front of it and what the fog lets through, exposed.
+static float4 behindFog;   // Light of the fog in front of it and the transmittance of the fog, exposed.
 #endif
 
 float3 behindRow(int k) { return float3(frame.vp.x[k],frame.vp.y[k],frame.vp.z[k]); }
 float3 behindForward() { return normalize(cameraZ()/rowScale(cameraZ())); }
-// With an orthographic lens the way from this surface to a pixel across the view. Otherwise the way from the
-// eye to a pixel, a metre deep.
+// Orthographic: the offset from this surface to a pixel across the view. Otherwise the direction from the eye to a
+// pixel, for a depth of one metre.
 float3 behindRay(float2 pixel) {
     float2 ndc=(pixel-.5*frame.screen.xy)*(float2(2,-2)*frame.screen.zw);
     float3 x=behindRow(0), y=behindRow(1), w=behindRow(3);
@@ -51,13 +51,13 @@ float3 behindRay(float2 pixel) {
     float3 r=cross(x-ndc.x*w,y-ndc.y*w);
     return r/dot(r,w);
 }
-// From this surface to what a pixel shows `away` metres along the view.
+// From this surface to the surface in a pixel, `away` metres along the view.
 float3 behindThere(float2 pixel,float away) {
     return parallelProjection() ? behindRay(pixel)+behindForward()*(away-behindAway)
                                 : behindRay(pixel)*away-behindRay(behindPixel)*behindAway;
 }
-// Whether none of the four texels around a pixel shows something in front of this surface: nearer than it and on
-// the side that it faces. The ground under water is on the other side, also where it is nearer.
+// Whether none of the four texels around a pixel shows something in front of this surface: nearer than it and on the
+// side that it faces. The ground under water is on the other side, also where it is nearer.
 bool behindClear(float2 at) {
     int2 corner=int2(floor(at-.5)), last=int2(frame.screen.xy)-1;
     bool clear=true;
@@ -69,18 +69,18 @@ bool behindClear(float2 at) {
     return clear;
 }
 float2 behindDistance(int2 texel) { return sceneDistance.Load(int3(texel,0)).rg; }
-// From this surface to what a texel shows.
+// From this surface to the surface in a texel.
 float3 behindSpot(int2 texel) {
     texel=clamp(texel,int2(0,0),int2(frame.screen.xy)-1);
     float2 pair=behindDistance(texel);
     return behindThere(float2(texel)+.5,pair.x+pair.y);
 }
-// One point of a way that leaves this surface: its share of the way, the pixel it shows in and how far it lies behind
-// what stands there, below zero in front of that.
+// One point of a ray that leaves this surface: its share of the ray, its pixel and its depth behind the surface in that
+// pixel, below zero in front of it.
 struct BehindStep {
     float share, gap;
     float2 pixel;
-    bool hidden; // The picture ends before it, or something in front of this surface covers it. Nothing tells then.
+    bool hidden; // Outside of the picture, or covered by something in front of this surface. No depth is known then.
 };
 BehindStep behindStep(float3 way,float share) {
     BehindStep at;
@@ -96,9 +96,10 @@ BehindStep behindStep(float3 way,float share) {
     at.hidden=at.gap>0. && dot(behindThere(floor(at.pixel)+.5,away),behindFacing)>.002*behindAway;
     return at;
 }
-// Follows a way to the first place where it meets the scene. `reach` is the length of the way to there in metres. One
-// that ends before goes on straight to what shows at its end. Returns pixels from this one to where the colour stands.
-// `last` is the last point in front of the scene, and hidden where something covers what the way meets.
+// Follows a ray to its first intersection with the scene. `reach` is the length of the ray to there in metres. A ray
+// without an intersection continues straight to the surface in the pixel of its end. Returns the offset in pixels from
+// this one to the colour. `last` is the last point in front of the scene, and hidden where something covers the
+// intersection.
 float2 behindTrace(float3 way,out float reach,out BehindStep last) {
     float metres=length(way);
     BehindStep near=behindStep(way,0.), far=near;
@@ -108,7 +109,7 @@ float2 behindTrace(float3 way,out float reach,out BehindStep last) {
     [loop] for(int k=1;k<=8 && !met;++k) {
         far=behindStep(way,float(k)/8.);
         met=!far.hidden && far.gap>0.;
-        if(!met && !far.hidden) near=far; // Behind what covers it, it may come out again on the other side.
+        if(!met && !far.hidden) near=far; // Behind a cover it may come out again on the other side.
     }
     if(!met && !far.hidden) {
         last=near;
@@ -130,12 +131,12 @@ float2 behindTrace(float3 way,out float reach,out BehindStep last) {
     }
     last=near;
     last.hidden=true;
-    // It passes behind an edge, and nothing tells what it meets there. See behindFill.
+    // It passes behind an edge, where the intersection is not visible. See behindFill.
     reach=near.share*metres;
     return shift;
 }
-// Half of the way to the edge of the picture an offset is exact. A longer one ends ever closer to the edge
-// and never leaves it.
+// An offset is exact up to half of the distance to the edge of the picture. A longer one approaches the edge
+// asymptotically.
 float2 behindInside(float2 shift) {
     float2 room=max(select(shift<0.,behindPixel,frame.screen.xy-behindPixel),1e-3)*.5;
     return sign(shift)*(min(abs(shift),room)+room*(1.-exp(-max(abs(shift)-room,0.)/room)));
@@ -155,7 +156,8 @@ float3 behindLight(float2 at,float blur) {
         [unroll] for(int j=0;j<4;++j)
             light+=.25*sceneColour.SampleLevel(wrap,(centre+apart*float2((j&1)*2-1,(j&2)-1))/extent,lod).rgb;
     } else light=sceneColour.SampleLevel(wrap,centre/extent,0.).rgb;
-    // The copy has the fog up to that place in it. Take out what lies before this surface, which gets it later.
+    // The copy includes the fog up to that place. The fog in front of this surface is removed, because it is added to
+    // the surface later.
 #ifdef OPEN_AIR
     return clamp((light/max(frame.reserved[1].w,1e-8)-behindAir)/max(behindLeft,1e-3),0.,65000.);
 #else
@@ -166,7 +168,7 @@ Behind behindAt(float2 shift,float blur,bool clear=false) {
     bool parallel=parallelProjection();
     if(behindAway<=0.) return behindNothing(behindPlace,parallel ? behindForward() : normalize(behindPlace-frame.eyeTime.xyz));
     shift=behindInside(shift);
-    // What stands in front of this surface must not show in it. Come back towards the pixel until it does not.
+    // What stands in front of this surface must not show in it. Move back towards the pixel until it does not.
     float share=1.;
     [loop] for(int k=0;k<3 && share>0. && !clear;++k) {
         if(behindClear(behindPixel+shift*share)) break;
@@ -186,20 +188,20 @@ Behind behindAt(float2 shift,float blur,bool clear=false) {
     return found;
 }
 
-// How the ground goes on behind a cover. behindFill sets these three.
-static float2 behindAside; // The way in the picture that is level in the world.
-static float4 behindSight; // With them a pixel and a distance tell how far a place lies in front of this surface.
-static float behindShort;  // 1 over the length of the way to a pixel at a distance of a metre.
+// Extrapolation of the ground behind a cover. behindFill sets these three.
+static float2 behindAside; // The direction in the picture that is level in the world.
+static float4 behindSight; // Plane coefficients: distance of a place in front of this surface.
+static float behindShort;  // 1 over the length of the ray to a pixel at a distance of a metre.
 
 float behindSafe(float below) { return abs(below)<1e-9 ? 1e-9 : below; }
 float behindSide(float2 pixel) { return dot(behindSight.xyz,float3(pixel,1.)); }
 float behindFar(float near) { return parallelProjection() ? -near : 1./max(near,1e-9); }
-// What the picture shows around a pixel, from one texel above it and one below, across behindAside.
+// Surface around a pixel, from one texel above it and one below, across behindAside.
 struct BehindShown {
-    float near;  // 1 over its distance along the view, or less that distance in a parallel view. Even over any plane.
-    float grows; // By how much `near` grows with a pixel down.
-    float level; // By how much it would on a plane that lies as this surface does.
-    float least; // The part of `level` that a slope has which rises 2 metres in 5 towards the eye.
+    float near;  // 1 over its distance along the view, or less that distance in a parallel view. Linear over any plane.
+    float grows; // Change of `near` for a pixel down.
+    float level; // The same for a plane parallel to this surface.
+    float least; // The part of `level` of a slope that rises 2 metres in 5 towards the eye.
     float gap;   // Metres that it lies in front of a place.
     float under; // Metres that it lies on the far side of this surface, below zero in front of it.
 };
@@ -226,17 +228,17 @@ BehindShown behindShown(float2 pixel,float deep) {
     shown.least=falls/(falls+.4);
     return shown;
 }
-// Whether it lies about as this surface does. What is steeper stands on the ground.
+// Whether it is about parallel to this surface. A steeper surface stands on the ground.
 bool behindLies(BehindShown shown) {
     float slope=shown.grows*shown.level, even=shown.level*shown.level;
     return slope>shown.least*even && slope<5.*even;
 }
-// How `near` grows for the plane that is thought to go on from there.
+// Change of `near` on the plane that continues the ground from there.
 float behindGrows(BehindShown shown,float least,float most) {
     return shown.level*clamp(shown.grows/behindSafe(shown.level),least,most);
 }
-// Goes from a pixel to one side in growing steps to the first ground, and back until the edge of that is met. Returns the
-// pixels to there, or -1 if there is none. Three questions tell what is ground, see behindSides and behindFill:
+// Searches from a pixel to one side in growing steps for the first ground, and back to the edge of it. Returns the
+// pixels to there, or -1 if there is none. The ground is defined by one of three tests, see behindSides and behindFill:
 // 0: it lies on the far side of this surface, 1: less than `limit` metres in front of `deep`, 2: farther than `limit`.
 static const int BEHIND_UNDER=0, BEHIND_OPEN=1, BEHIND_BESIDE=2;
 bool behindGround(BehindShown shown,int asks,float limit) {
@@ -256,7 +258,8 @@ float behindBeside(float2 at,float side,float deep,int asks,float limit,out Behi
         BehindShown shown=behindShown(at+to*last,deep);
         bool shows=behindGround(shown,asks,limit);
         if(asks==BEHIND_UNDER) {
-            // What stands in front of this surface may go on below it. The ground does not lie twice as deep a step further.
+            // An object in front of this surface may continue below it. The depth of the ground does not double within
+            // a step.
             if(open>0. && shows && ground.under>.5*shown.under) break;
             if(open>0. && !shows && spare<0.) {
                 spare=open;
@@ -295,12 +298,13 @@ float behindBeside(float2 at,float side,float deep,int asks,float limit,out Behi
     // Without a step at the edge nothing covers the place.
     return asks==BEHIND_OPEN && cover-ground.gap<=.5*limit ? -1. : open;
 }
-// A place of the ground on the rim of what is covered, with its plane.
+// A point of the ground at the border of the covered area, with its plane.
 struct BehindEdge {
     float2 pixel;
     float near, grows, counts;
 };
-// The ground at a covered pixel: its planes on the rim, each by one over the third power of the pixels to there.
+// The ground at a covered pixel: a mean of the planes at the border, each weighted by one over the third power of its
+// distance in pixels.
 struct BehindRim {
     float3 light;
     float near, grows, sum;
@@ -322,7 +326,7 @@ BehindRim behindRound(BehindEdge edges[5],float2 at,bool lit,float blur) {
     [unroll] for(int k=0;k<5;++k) behindAdd(rim,edges[k],at,lit,blur);
     return rim;
 }
-// Puts the ground at the left and right of a covered pixel into the last two edges. Returns the pixels to the nearer.
+// Stores the ground at the left and right of a covered pixel in the last two edges. Returns the pixels to the nearer.
 float behindSides(inout BehindEdge edges[5],float2 at,float deep) {
     BehindShown one=behindShown(at-behindAside,deep), other=behindShown(at+behindAside,deep);
     float least=.002*behindAway, gap=max(one.gap,other.gap), nearest=1e9;
@@ -342,7 +346,7 @@ float behindSides(inout BehindEdge edges[5],float2 at,float deep) {
         }
     }
     if(nearest>=1e9 && !front) {
-        // Nothing covers it. What stands up there still tells less than the rim.
+        // Nothing covers it. The border is still preferred over an object that stands there.
         edges[3].pixel=at;
         edges[3].near=.5*(one.near+other.near);
         edges[3].grows=.5*(one.grows+other.grows);
@@ -350,8 +354,8 @@ float behindSides(inout BehindEdge edges[5],float2 at,float deep) {
     }
     return nearest<1e9 ? nearest : 0.;
 }
-// Where a way ends that passes behind an edge or out of the picture after `last`. The ground on the rim of the cover goes
-// on behind it.
+// End of a ray that passes behind an edge or out of the picture after `last`. The ground at the border of the cover is
+// extended behind it.
 Behind behindFill(float3 way,BehindStep last,float blur) {
     bool parallel=parallelProjection();
     float metres=length(way);
@@ -359,7 +363,7 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
     float3 forward=behindForward(), level=cross(forward,float3(0.,1.,0.)), own=behindRay(behindPixel);
     float2 aside=float2(dot(behindRow(0),level),-dot(behindRow(1),level))*frame.screen.xy;
     behindAside=dot(level,level)>1e-4 ? normalize(aside) : float2(1.,0.);
-    // Even over the picture, so three places tell all.
+    // Linear over the picture, so three places are sufficient.
     float here=dot(own,behindFacing);
     behindSight.x=(dot(behindRay(behindPixel+float2(256.,0.)),behindFacing)-here)/256.;
     behindSight.y=(dot(behindRay(behindPixel+float2(0.,256.)),behindFacing)-here)/256.;
@@ -369,11 +373,11 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
     float4 start=frame.vp.apply(float4(behindPlace,1.)), goes=frame.vp.apply(float4(way,0.));
     float2 deep=parallel ? float2(behindAway,dot(way,forward)) : float2(start.w,goes.w);
     #define BEHIND_PIXEL(t) ((((start+goes*(t)).xy/(start+goes*(t)).w)*float2(.5,-.5)+.5)*frame.screen.xy)
-    // The share of the way that stays in the picture.
+    // The share of the ray that stays in the picture.
     float4 room=float4(start.w-start.xy,start.w+start.xy), falls=float4(goes.xy-goes.w,-goes.xy-goes.w);
     float4 leaves=select(falls>0.,room/max(falls,1e-9),1e9);
     float limit=max(last.share,min(1.,.999*min(min(leaves.x,leaves.y),min(leaves.z,leaves.w))));
-    // What shows beside the edge, clear of the edge's own pixels.
+    // Surface beside the edge, clear of the edge's own pixels.
     float2 back=last.pixel-behindPixel;
     BehindEdge edges[5]; // Beside the edge, at the left and right of that, and at the left and right of the end.
     edges[0].pixel=behindPixel+back*max(0.,1.-2./max(length(back),1.));
@@ -387,7 +391,7 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
     bool stands=!behindLies(shown);
     [branch] if(stands || !behindLies(behindShown(edges[0].pixel-2.*behindAside,behindAway))
         || !behindLies(behindShown(edges[0].pixel+2.*behindAside,behindAway))) {
-        // It is no ground but stands on it, as a second stone behind the first, or it is the outline of that. Take the
+        // Not ground but an object on it, such as a second stone behind the first, or the outline of one. Use the
         // ground at its left and right.
         bool found=false;
         [loop] for(int k=0;k<2;++k) {
@@ -403,7 +407,7 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
         if(found) edges[0].counts=stands ? 0. : .1;
         else if(stands) edges[0].grows=behindGrows(shown,-1.,5.);
     }
-    // Over a plane the way sinks evenly below the ground, so each round is exact for the plane it finds.
+    // Over a plane the depth of the ray below the ground is linear, so each iteration is exact for the plane it finds.
     float at=last.share, old=at, ends=1., sink=0., slope=0., low=at, high=1e3;
     float2 looked=0.;
     float nearest=0.;
@@ -411,7 +415,7 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
     [loop] for(int j=0;j<3;++j) {
         float2 pixel=BEHIND_PIXEL(at);
         float w=start.w+goes.w*at, far=deep.x+deep.y*at;
-        // What was found beside the first end still counts for one close to that.
+        // The result beside the first end is reused for an end close to it.
         [branch] if(j==1 || j==2 && length(pixel-looked)>max(1.,.125*nearest)) {
             nearest=behindSides(edges,pixel,far);
             looked=pixel;
@@ -419,7 +423,7 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
         rim=behindRound(edges,pixel,j==2,blur);
         rim.near/=max(rim.sum,1e-30);
         rim.grows/=max(rim.sum,1e-30);
-        // Pixels that it moves in the picture with its share.
+        // Change of its pixel with its share.
         float2 moves=(goes.xy*w-(start.xy+goes.xy*at)*goes.w)/(w*w)*float2(.5,-.5)*frame.screen.xy;
         float turns=rim.grows*dot(moves,float2(-behindAside.y,behindAside.x));
         sink=parallel ? far+rim.near : far*rim.near-1.;
@@ -433,13 +437,13 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
         }
         at=min(ends,limit);
     }
-    // It meets what stands in front of that ground first.
+    // It first meets the object in front of that ground.
     float meets=deep.y>0. ? max((beside-deep.x)/deep.y,last.share) : 1e3;
     [branch] if(stands && meets<ends && meets<=1.) {
         ends=meets;
         found.color=behindLight(edges[0].pixel,blur);
     } else found.color=rim.light/max(rim.sum,1e-30);
-    // One that ends before it meets the scene goes on straight to what is there.
+    // A ray that ends before it meets the scene continues straight to the surface there.
     float stop=min(ends,parallel || deep.x+deep.y>1e-3 ? 1. : limit), away=deep.x+deep.y*stop;
     if(ends>stop) {
         sink+=slope*(stop-old);
@@ -455,7 +459,7 @@ Behind behindFill(float3 way,BehindStep last,float blur) {
 }
 #endif
 
-// The solid scene behind this pixel. `offset` moves the look right and up and `blur` softens the colour, both in
+// The opaque scene behind this pixel. `offset` moves the lookup right and up and `blur` softens the colour, both as
 // parts of the height of the picture: .02 is a fiftieth of it.
 Behind behind(float2 offset=float2(0.,0.),float blur=0.) {
 #ifdef BEHIND
@@ -464,8 +468,9 @@ Behind behind(float2 offset=float2(0.,0.),float blur=0.) {
     return behindNothing(float3(0.,0.,0.),float3(0.,-1.,0.));
 #endif
 }
-// What a ray reaches that leaves this surface in `direction`, a world space way into it. It ends after `metres`,
-// and then what shows at its end counts. For water: behindAlong(refract(-view,s.normal,1/1.33),4).
+// The scene along a ray that leaves this surface in `direction`, a world space direction into it. The ray ends after
+// `metres`, and then the surface in the pixel of its end counts. For water:
+// behindAlong(refract(-view,s.normal,1/1.33),4).
 Behind behindAlong(float3 direction,float metres,float blur=0.) {
 #ifdef BEHIND
     if(behindAway<=0. || !(metres>0.)) return behindAt(float2(0.,0.),blur);
@@ -473,7 +478,7 @@ Behind behindAlong(float3 direction,float metres,float blur=0.) {
     float reach;
     BehindStep last;
     float2 shift=behindTrace(way*metres,reach,last);
-    // One that ends right beside a cover would take light from it.
+    // An end right beside a cover would read its light.
     [branch] if(last.hidden || !behindClear(behindPixel+behindInside(shift))) return behindFill(way*metres,last,blur);
     Behind found=behindAt(shift,blur,true);
     if(found.distance<BEHIND_FAR) {

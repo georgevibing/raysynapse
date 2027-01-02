@@ -133,6 +133,22 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     add_test(NAME starter-skies-tests COMMAND starter-skies-tests)
 endif()
 
+# The mip levels of page images in the TypeScript package, whose module itself needs Emscripten.
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-stage)
+    add_executable(package-images-tests tests/package-images.cpp)
+    target_link_libraries(package-images-tests PRIVATE engine::stage)
+    if(MSVC)
+        target_compile_options(package-images-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    else()
+        target_compile_options(package-images-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(EMSCRIPTEN)
+        target_link_options(package-images-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+        set_target_properties(package-images-tests PROPERTIES SUFFIX ".cjs")
+    endif()
+    add_test(NAME package-images-tests COMMAND package-images-tests)
+endif()
+
 # What a new game writes on the player's computer.
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND WIN32 AND TARGET engine-save AND TARGET engine-input)
     add_executable(starter-keep-tests tests/keep.cpp)

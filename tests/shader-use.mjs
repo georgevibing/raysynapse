@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Which staged programs do the prepared native checks really read? The engine is not changed: Windows notes when a file
-// was last read, and asking whether it exists leaves that note alone. Reserve the GPU before you run this.
+// Lists the staged shader programs that the native checks read. It uses the last access time of each file, which
+// Windows updates on a read but not on an existence check. Needs exclusive use of the GPU.
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync} from 'node:fs';
@@ -19,26 +19,26 @@ try {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {only: {type: 'string'}}});
   if (process.platform !== 'win32' || positionals.length !== 2) throw new Error(usage);
   const [device, output] = positionals.map(path => resolve(path));
-  if (existsSync(output)) throw new Error(`Choose a fresh folder. Keeping ${output}.`);
-  // These start without staged programs or need a window.
+  if (existsSync(output)) throw new Error(`The output folder ${output} already exists. Choose a new one.`);
+  // Leave out the checks that use no staged programs or need a window.
   const profiles = values.only?.split(',') ?? readdirSync(device).map(file => /^engine-vulkan-(.+)\.exe$/.exec(file)?.[1])
     .filter(name => name && !/-tests$|^(window|fsr-formats)$/.test(name));
   const executable = name => join(device, `engine-vulkan-${name}.exe`);
   for (const name of profiles)
     if (!existsSync(executable(name))) throw new Error(`Build the missing engine-vulkan-${name} target in ${device}.`);
   const shaders = join(output, 'shaders'), captures = join(output, 'captures');
-  cpSync(join(device, 'shaders'), shaders, {recursive: true}); // Of its own, so that no other program reads it.
+  cpSync(join(device, 'shaders'), shaders, {recursive: true}); // A private copy, so that no other process reads it.
   const files = readdirSync(shaders, {recursive: true}).filter(file => /\.(spv|dxil)$/.test(file));
   if (!files.length || !profiles.length) throw new Error(`No programs or no checks in ${device}.`);
   const programs = Object.fromEntries(files.map(file => [file, {sha256: digest(join(shaders, file)), profiles: []}]));
 
-  // A drive that does not keep the note would call every program unused.
+  // On a drive without access times, every program would appear unused.
   const probe = join(output, 'probe');
   writeFileSync(probe, 'read');
   forget(probe);
-  if (!existsSync(probe) || wasRead(probe)) throw new Error('This drive changes the note without a read.');
+  if (!existsSync(probe) || wasRead(probe)) throw new Error(`The drive of ${output} changes the access time without a read. Use another drive.`);
   readFileSync(probe);
-  if (!wasRead(probe)) throw new Error('This drive does not note reads. See fsutil behavior query disablelastaccess.');
+  if (!wasRead(probe)) throw new Error(`The drive of ${output} does not record access times. Check fsutil behavior query disablelastaccess.`);
 
   const checks = [];
   for (const name of profiles) {

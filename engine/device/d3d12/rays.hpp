@@ -32,7 +32,7 @@ class Rays {
     // Returns true if this list rebuilds the scene hierarchy.
     bool update(List& list, std::span<const render::Instance> instances, ID3D12Resource& staging,
                 bool deformed);
-    void lost() noexcept { masksChanged = true; } // A list with update() never ran, so the next one builds the scene again.
+    void lost() noexcept { masksChanged = true; } // The list with update() was discarded, so the next one rebuilds the TLAS.
     [[nodiscard]] UINT64 stagingBytes() const { return descriptors.size() * sizeof(descriptors.front()); }
     [[nodiscard]] const Resource& tree() const { return sceneTree; }
     [[nodiscard]] GpuAddress address() const { return sceneTree ? sceneTree->GetGPUVirtualAddress() : 0; }

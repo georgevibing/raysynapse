@@ -21,7 +21,7 @@ struct RoomLight {
   static constexpr unsigned wide = 256, high = 128;
   static constexpr unsigned sharp = 128;              // Side of one tile of the environment.
   static constexpr std::size_t across = 4 * sharp, down = 3 * sharp, packedSurround = across * down * 6;
-  static constexpr std::uint32_t sign = 0x33474c43u; // CLG3
+  static constexpr std::uint32_t sign = 0x33474c43u; // Magic number, "CLG3" in ASCII.
   std::vector<std::uint32_t> bounce;                  // One for each fixed vertex.
   std::vector<std::array<std::uint8_t, 4>> lamps;
   std::vector<vec3> panorama;                         // Seen from the planetarium.
@@ -474,7 +474,7 @@ public:
           const float r = std::sqrt(r2);
           const vec3 d = glm::normalize(side * (r * std::cos(a)) + up * (r * std::sin(a)) + n * std::sqrt(std::max(1e-4f, 1 - r2)));
           const auto h = trace(p, d);
-          // A point inside another stone sees its back. It says nothing about the light outside.
+          // A point inside another stone sees its back faces. It carries no information about the light outside.
           if (h.back && h.t < .25f)
             continue;
           sum += glm::min(radiance(h, d), vec3(24));

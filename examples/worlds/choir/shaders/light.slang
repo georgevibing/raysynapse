@@ -7,7 +7,7 @@
 
 void materialVertex(MaterialVertexInput i, inout MaterialVertex v) { glowVertex(i, v); }
 void materialSurface(MaterialInput i, inout MaterialSurface s) {
-    float2 slope = slopes(i.position.xz, i.parameters.w - 100); // Before the branch, WebGPU asks for that.
+    float2 slope = slopes(i.position.xz, i.parameters.w - 100); // Derivatives have to be in uniform control flow in WGSL, so this comes before the branch.
     if (i.parameters.w > 50) waterSurface(i, slope, s);
     else glowSurface(i, s);
 }

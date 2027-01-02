@@ -1,6 +1,6 @@
 #pragma once
-// What ../src/desk.ts calls to write the options of a call and to read a result. Include it after the
-// generated header of the module, whose tables it hands over.
+// Functions with which ../src/desk.ts writes option structs and reads results in the memory of a module. Include it
+// after the generated header of the module, which defines the tables.
 
 #include <emscripten/bind.h>
 
@@ -11,8 +11,8 @@
 #include <string_view>
 #include <utility>
 
-// The C++ library turns the type of an exception into readable text with 45 kB of code. The library
-// in ../src only looks for words in that name, and they are in its short form too.
+// Replaces the demangler of the C++ runtime, which adds 45 kB to each module. ../src only searches the type name of an
+// exception for substrings, which the mangled name contains too.
 extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
     if (status)
         *status = -2;
@@ -24,7 +24,7 @@ using Address = std::uintptr_t; // Into the module's heap.
 using Text = const std::string&;
 
 template <class T> Address address(const T& value) { return reinterpret_cast<Address>(&value); }
-template <class T> Address keep(T value) { // Until the next call for one of these.
+template <class T> Address keep(T value) { // Valid until the next call for the same type.
     static T last;
     last = std::move(value);
     return address(last);

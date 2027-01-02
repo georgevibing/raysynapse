@@ -1,4 +1,4 @@
-# Saving for games: the player's settings, saved games, and any type in and out of bytes. See docs/saving.md.
+# User settings, saved games and serialization. See docs/saving.md.
 set(warnings -Wall -Wextra -Wpedantic -Werror)
 if(MSVC)
     set(warnings /W4 /WX /utf-8)
@@ -29,7 +29,7 @@ if(BUILD_TESTING)
         set_target_properties(engine-save-page PROPERTIES SUFFIX ".html")
         target_link_libraries(engine-save-page PRIVATE engine::save)
         target_compile_options(engine-save-page PRIVATE ${warnings})
-        # With other names for everything in the script, as a shipped page can have. What is stored must not depend on them.
+        # Minifies the names in the script. Stored data must not depend on them.
         target_link_options(engine-save-page PRIVATE -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_RUNTIME_METHODS=ccall --closure 1)
     else()
         add_executable(engine-save-store-tests store-tests.cpp)

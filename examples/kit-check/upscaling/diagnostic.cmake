@@ -15,9 +15,9 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND NOT CMAKE_PROJECT_NAME
                 add_custom_command(TARGET game POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
                     "${CMAKE_BINARY_DIR}/player/content" "$<TARGET_FILE_DIR:game>/content" VERBATIM)
             endif()
-            # Keep the template's /bigobj and CRT entry; expose stdout to the bounded launcher.
+            # Console subsystem with the CRT entry point of the template, so that the launcher can read stdout.
             if(MSVC)
-                # The map names the functions behind the addresses that a crash or a deadline prints.
+                # The map file resolves the addresses that are printed after a crash or a timeout.
                 set_property(TARGET game PROPERTY LINK_OPTIONS /SUBSYSTEM:CONSOLE /ENTRY:wmainCRTStartup "/MAP:$<TARGET_FILE_DIR:game>/playtest.map")
             endif()
         endif()

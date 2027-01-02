@@ -97,7 +97,7 @@ A button that is held while a menu opens or closes starts nothing on the other s
 | `pair(Key::q, Key::e)` | Down and up on an axis |
 | `cross(Key::i, Key::j, Key::k, Key::l)` | Four keys as a stick. `wasd`, `arrows` and `dpad` are ready |
 | `Mouse::wheel` | An axis. `player.change(Do::zoom)` counts its notches |
-| `joystickButton(3)`, `joystickAxis(1)` | Wheels, flight sticks and gamepads that nobody knows |
+| `joystickButton(3)`, `joystickAxis(1)` | Wheels, flight sticks and gamepads without a known layout |
 
 ### Show the right button
 
@@ -109,7 +109,7 @@ A button that is held while a menu opens or closes starts nothing on the other s
 player.rumble({.low = .8f, .high = .3f, .seconds = .2f});
 ```
 
-It runs on the gamepad in use, as strong as `Settings::rumble` allows, and stops by itself.
+It runs on the gamepad in use, as strong as `Settings::rumble` allows, and stops by itself. Effects at the same time combine, up to 32 of them. The weakest gives way.
 
 ### Set the feel
 
@@ -117,7 +117,7 @@ It runs on the gamepad in use, as strong as `Settings::rumble` allows, and stops
 
 ### Put a stick and buttons on a touchscreen
 
-A finger that drags turns the camera, and a short one is `Touch::tap`. In a page, any element becomes a control by its name:
+A finger that drags turns the camera, and a short one is `Touch::tap`: up to `Settings::touchTap` seconds and `Settings::touchMove` pixels. In a page, any element becomes a control by its name:
 
 ```html
 <div data-input="Touch.stick"><div id="knob"></div></div>
@@ -162,12 +162,12 @@ A game with a window library or a test makes `Devices` without a window. Add dev
 
 ## When it fails
 
-A wrong list of actions throws at once and names the action. Nothing throws in play. A wrong question gives nothing, is printed once and kept in `player.problems()`:
+A wrong list of actions throws at once and names the action. Nothing throws in play. A call that does not fit its action returns the value of a control at rest, is printed once and kept in `player.problems()`:
 
-- **pressed() was asked about "move", which is a stick.** Call `stick`, or change its type.
-- **It was asked about an action which is not in the list.** Add it to `actions.hpp`.
-- **Input: the page has no element #view.** `Window::canvas` names another canvas.
-- **Input: make Devices on the thread that made the window.** Windows sends messages only there.
+- **pressed() cannot read "move", which is a stick.** Call `stick`, or change its type.
+- **pressed() cannot read action 12, which is not in the list of actions.** Add it to `actions.hpp`.
+- **Input: Window::canvas "#view" matches no element.** It names another canvas.
+- **Input: Devices has to be created on the thread that created Window::window.** Windows sends messages only there.
 - **A gamepad does nothing in a page.** Press a button on it first. A page that shows yours in a frame can turn gamepads off.
 - **A key does nothing.** A set above it may use it. `player.enabled(set)` tells.
 - **One gamepad acts twice on Windows.** A remapping program adds a copy. Hide the original there, or set `Window::directPads` to false.

@@ -1,6 +1,6 @@
 #pragma once
-// How ./dev reaches a running game. It writes a small text file and the game answers in a
-// second one. A packaged game is never given a file and does none of this.
+// Protocol between ./dev and a running game. ./dev writes a small text file and the game answers in
+// a second one. A packaged game gets no file and skips all of this.
 //
 // Line 1 is a number that grows with every message. Then one command per line.
 //   reload all       a shader changed, and perhaps models too
@@ -34,7 +34,7 @@ class Live {
     Live() = default;
     explicit Live(std::filesystem::path commands) : file(std::move(commands)) {}
 
-    // Before update. False when the game should close.
+    // Call before update. Returns false when the game should close.
     bool poll(Game& game) {
         if (file.empty())
             return true;
@@ -45,7 +45,7 @@ class Live {
         std::ifstream in(file);
         long long number = 0;
         if (!(in >> number) || number == serial)
-            return true; // Still being written, or already seen.
+            return true; // Still being written, or already handled.
         stamp = now, serial = number, outcome = "ok";
         bool open = true;
         for (std::string line; std::getline(in, line);) {
@@ -60,7 +60,7 @@ class Live {
                 } catch (const Lost&) {
                     throw;
                 } catch (const std::exception& error) {
-                    // The game keeps what it had. Say why on screen and to ./dev.
+                    // The previous state stays active. Report the reason on screen and to ./dev.
                     game.problem = error.what();
                     outcome = "failed " + game.problem;
                 }
@@ -77,7 +77,7 @@ class Live {
         }
         return open;
     }
-    // After draw. Tells ./dev that the frame with the change is on screen.
+    // Call after draw. Tells ./dev that the frame with the change is on screen.
     void drawn() {
         if (file.empty() || answered == serial)
             return;

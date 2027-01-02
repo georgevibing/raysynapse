@@ -1,54 +1,63 @@
 #pragma once
-// How lightning looks. Needs GLM alone. See lightning.hpp, which turns it into flashes, and docs/open-sky.md.
+// Appearance of lightning. Requires only GLM. Used by lightning.hpp. See docs/open-sky.md.
 #include <glm/glm.hpp>
 #include <stdexcept>
 
 namespace engine::render {
-// The defaults are what common flashes do in nature. All of it is taste, none of it costs more or less.
+// Maximum number of flashes per minute, for all storms of a sky together: one in any second. WCAG 2.2 success criterion
+// 2.3.1 allows three for photosensitive players. The others are left for flashes that appear late or pass to another
+// storm while the rates change.
+inline constexpr float mostFlashes = 60;
+
+// The defaults follow typical natural flashes. Values that scale light end at 1e6, so that their products stay within
+// 32-bit floats.
 struct LightningLook {
-    glm::vec3 color{1};      // Times the blueish white of a real flash, linear sRGB. [0, 10] each.
-    // Of all its light. 1 is as bright beside OpenSky::sunlight as in nature. A game that makes its nights brighter than
-    // real ones raises it with them. Give players a way to lower it. 0: none at all. [0, 1e6].
+    glm::vec3 color{1};      // Tint relative to the natural blue-white colour, linear sRGB. [0, 1e6].
+    // Overall brightness. 1 keeps the natural ratio to OpenSky::sunlight. Scale it together with artificially bright
+    // nights. Expose a player setting to reduce it for photosensitivity. 0 disables lightning. [0, 1e6].
     float strength = 1;
-    // What kinds there are. The other flashes stay inside the cloud and light it up.
-    float bolts = .25f;      // Share that strikes the ground. [0, 1].
-    float crawlers = .08f;   // Share that runs along the underside of the cloud, for kilometres. [0, 1].
-    float forks = .4f;       // Share of the bolts that strikes in several places at once. [0, 1].
-    // The channels.
-    float line = 1;          // How bright they are beside the light that they cast. [0, 10].
-    float width = 1;         // How thick they are. None is drawn thinner than two pixels. [.1, 100].
-    float glow = 1;          // Soft light around them in rain and haze. [0, 10].
-    float branches = 1;      // How many. 0: bare channels. [0, 3].
-    float reach = 1;         // How far branches go. [0, 3].
-    float crooked = 1;       // How sharply all of them bend. 0: straight. [0, 2].
-    // What the light falls on.
-    float clouds = 1, rain = 1, ground = 1; // [0, 10].
-    // Time.
-    float duration = 1;      // A common flash fades within half a second. All are over after one. [.3, 2].
-    bool flicker = false;    // Several strokes in one flash, up to ten a second, as real ones have. Warn players first.
+    // Distribution of flash kinds. The remainder is intracloud.
+    float bolts = .25f;      // Fraction that strikes the ground. [0, 1].
+    float crawlers = .08f;   // Fraction of the others that runs along the underside of the cloud. [0, 1].
+    float forks = .4f;       // Fraction of bolts with several strike points. [0, 1].
+    // Channels
+    float line = 1;          // Channel brightness relative to the emitted light. [0, 1e6].
+    float width = 1;         // Channel width factor. The drawn width is at least two pixels. [.1, 100].
+    float glow = 1;          // Scattered light around channels in rain and haze. [0, 1e6].
+    // `branches` and `reach` both add segments, and a channel geometry holds 2048. BoltPath::cut reports more.
+    float branches = 1;      // Number of branches, relative. 0 draws none. [0, 3].
+    float reach = 1;         // Length of branches, relative. [0, 3].
+    float crooked = 1;       // Displacement of all channels, relative. 0 is straight. [0, 2].
+    // Light received
+    float clouds = 1, rain = 1, ground = 1; // [0, 1e6].
+    // Timing
+    float duration = 1;      // Relative duration. A typical flash decays within 0.5 s, and all end after 1 s. [.3, 2].
+    // Several return strokes per flash at up to 10 Hz, as in nature, which exceeds the limit of WCAG. Warn players first.
+    bool flicker = false;
     bool operator==(const LightningLook&) const = default;
 };
 
 inline void validateLightningLook(const LightningLook& l) {
     const auto check = [](double v, double low, double high, const char* text) {
-        if (!(v >= low && v <= high)) // NaN compares false and is refused.
+        if (!(v >= low && v <= high)) // Also rejects NaN.
             throw std::invalid_argument(text);
     };
+    constexpr double most = 1e6;
     for (int i = 0; i < 3; ++i)
-        check(l.color[i], 0, 10, "LightningLook::color must be in [0, 10] in each channel");
-    check(l.strength, 0, 1e6, "LightningLook::strength must be in [0, 1000000]");
+        check(l.color[i], 0, most, "LightningLook::color must be in [0, 1000000] in each channel");
+    check(l.strength, 0, most, "LightningLook::strength must be in [0, 1000000]");
     check(l.bolts, 0, 1, "LightningLook::bolts must be in [0, 1]");
     check(l.crawlers, 0, 1, "LightningLook::crawlers must be in [0, 1]");
     check(l.forks, 0, 1, "LightningLook::forks must be in [0, 1]");
-    check(l.line, 0, 10, "LightningLook::line must be in [0, 10]");
+    check(l.line, 0, most, "LightningLook::line must be in [0, 1000000]");
     check(l.width, .1, 100, "LightningLook::width must be in [.1, 100]");
-    check(l.glow, 0, 10, "LightningLook::glow must be in [0, 10]");
+    check(l.glow, 0, most, "LightningLook::glow must be in [0, 1000000]");
     check(l.branches, 0, 3, "LightningLook::branches must be in [0, 3]");
     check(l.reach, 0, 3, "LightningLook::reach must be in [0, 3]");
     check(l.crooked, 0, 2, "LightningLook::crooked must be in [0, 2]");
-    check(l.clouds, 0, 10, "LightningLook::clouds must be in [0, 10]");
-    check(l.rain, 0, 10, "LightningLook::rain must be in [0, 10]");
-    check(l.ground, 0, 10, "LightningLook::ground must be in [0, 10]");
+    check(l.clouds, 0, most, "LightningLook::clouds must be in [0, 1000000]");
+    check(l.rain, 0, most, "LightningLook::rain must be in [0, 1000000]");
+    check(l.ground, 0, most, "LightningLook::ground must be in [0, 1000000]");
     check(l.duration, .3, 2, "LightningLook::duration must be in [.3, 2]");
 }
 } // namespace engine::render

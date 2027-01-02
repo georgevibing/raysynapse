@@ -4,7 +4,7 @@
 #include "graphics.hpp"
 
 namespace engine::gpu::vk {
-// The pass that draws opaque scattering surfaces into the picture, its motion and its depth, and keeps their diffuse
-// light and colour apart for passes/scatter.hpp. The two images come before the depth.
+// Render pass for opaque scattering surfaces. Writes colour, motion and depth, and stores diffuse light and albedo
+// separately for passes/scatter.hpp. Those two attachments precede the depth.
 Pass scatterPass(VkDevice, VkFormat depth, VkSampleCountFlagBits);
 } // namespace engine::gpu::vk

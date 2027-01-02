@@ -1,21 +1,21 @@
-// What clusters.mjs keeps for a mesh whose corners follow joints, and what a pose does to it.
+// Joint data of clusters.mjs for skinned meshes, and the effect of a pose on it.
 //
-// A corner has up to eight joints with weights that sum to one, so it stays between the places to which those joints
-// would each take it. That holds for any matrices, from a clip, a blend or a simulation. A cluster therefore lies
-// among the places that its own joints give its sphere.
+// A corner has up to eight joints with weights that sum to one, so it stays in the convex hull of its positions under
+// each of those joints. This holds for any matrices. A cluster therefore lies in the convex hull of its sphere under
+// each of its joints.
 //
-// An error is judged as it was made, times the largest stretch of the joints, at the nearest of those places. Both only
-// grow from a group to the simpler ones above it, so two versions change over together in every pose. The simplifier
-// sees the mesh bent in several ways, so its error holds for joints that bend against each other by about 40 degrees.
+// The error of the rest pose is scaled by the largest stretch of the joints and evaluated at the nearest of those
+// positions. Both only grow from a group to its simpler versions, so two versions switch together in every pose. The
+// simplifier receives several poses, so its error holds for joints that bend against each other by about 40 degrees.
 import { MOST_JOINTS } from './cluster-pack.mjs';
 
 export const WHOLE = 2047; // The sum of the stored weights of a corner. Each takes 11 bits.
-const SLOTS = 8, POSES = 7; // The simplifier takes 32 numbers a vertex. Nine have a use, and a pose is three more.
+const SLOTS = 8, POSES = 7; // The simplifier takes 32 floats per vertex: nine attributes and three for each pose.
 const TILT = .4; // The tangent of half the largest turn about one axis.
 
-// How a joint moves in those poses: seven times three rows, a turn less no turn, and a shift in parts of a length. They
-// are random, the same in every run and on every machine, and alike for the same joint everywhere in a mesh. A joint
-// turns by about 45 degrees. DeCoro and Rusinkiewicz (2005) sum the error over sampled poses in the same way.
+// Sampled joint transforms: three rows for each of seven poses, a rotation minus the identity and a shift in units of
+// the length. They are pseudo-random, identical in every run, and equal for one joint in the whole mesh. A joint turns
+// by about 45 degrees. DeCoro and Rusinkiewicz (2005) sum the error over sampled poses in the same way.
 function trials(joint) {
   let seed = (joint * 7919 + 1) % 2147483647;
   const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647 - .5;
@@ -26,8 +26,8 @@ function trials(joint) {
   });
 }
 
-// Up to eight [joint, weight] with whole weights that sum to WHOLE, always in the same order. Corners at one place
-// with the same joints then stay together to the last bit.
+// Up to eight [joint, weight] with integer weights that sum to WHOLE, in a fixed order. Corners with the same position
+// and joints then stay bit-identical.
 function settle(entries) {
   const joined = new Map();
   for (const [joint, weight] of entries) if (weight > 0) joined.set(joint, (joined.get(joint) ?? 0) + weight);
@@ -54,7 +54,7 @@ export class Skin {
     return out;
   }
   same(v, entries) { return this.list[v].length === entries.length && this.list[v].every(([joint, w], k) => entries[k][0] === joint && entries[k][1] === w); }
-  // The triangles of a cluster, apart where they follow too many joints for one. A triangle has at most 24.
+  // Splits a cluster whose triangles use more joints than it can store. A triangle has at most 24.
   fit(index) {
     if (this.joints(index).size <= MOST_JOINTS) return [index];
     const parts = [];
@@ -72,9 +72,9 @@ export class Skin {
     for (const v of new Set(index)) for (const [joint] of this.list[v]) out.add(joint);
     return out;
   }
-  // What the simplifier sees: the nine numbers a vertex in `extra`, and its place in some poses. In one pose alone a long
-  // edge across a joint costs nothing, and it is a chord of the curve once the joint bends. `reach` is about the size of
-  // the group, and `scale` what the simplifier divides places by.
+  // Input of the simplifier: the nine attributes in `extra`, and the position in some poses. In the rest pose alone an
+  // edge across a joint has no error, although it cuts the curve of the bent joint. `reach` is about the size of the
+  // group, and `scale` is the divisor of positions in the simplifier.
   widen(vertices, extra, weights, positions, reach, scale) {
     const joints = this.joints(vertices), moves = new Map([...joints].map((joint) => [joint, trials(joint)]));
     if (joints.size < 2) return { wide: 9, extra, weights };
@@ -92,7 +92,7 @@ export class Skin {
     return { wide, extra: out, weights: [...weights, ...Array(3 * POSES).fill(1 / Math.sqrt(POSES) / scale)] };
   }
   // The joints of corners that the simplifier moved, as a function of `i` and the new positions: those of the nearest
-  // point on the triangles before. They depend on the place alone, so corners that meet stay together.
+  // point on the previous triangles. They depend only on the position, so coincident corners stay together.
   weave(vertices, local, before) {
     const first = this.list[vertices[0]];
     if (vertices.every((v) => this.same(v, first))) return () => first;
@@ -105,8 +105,8 @@ export class Skin {
   }
 }
 
-// Finds the nearest point on some triangles, as three corners and their shares. Of triangles that are equally near it
-// takes the first one. The triangles lie in a tree of boxes, sorted along a curve that keeps neighbours together.
+// Nearest point on a set of triangles, as three corners and their barycentric weights. Ties take the first triangle.
+// Uses a bounding box tree over a space-filling curve.
 const LEAF = 4;
 export function nearest(index, positions) {
   const count = index.length / 3, low = [Infinity, Infinity, Infinity], high = low.map((v) => -v);
@@ -120,7 +120,7 @@ export function nearest(index, positions) {
   }
   keys.sort();
   const order = Uint32Array.from(keys, (key) => key % 2 ** 22), leaves = 2 ** Math.ceil(Math.log2(Math.max(1, count / LEAF))), box = new Float64Array(12 * leaves).fill(Infinity);
-  // Node i has the nodes 2i and 2i + 1 below it. The high side is stored with its sign turned.
+  // Node i has the children 2i and 2i + 1. The upper bounds are stored negated.
   for (let i = 0; i < count; ++i) for (let c = 0, at = 6 * (leaves + Math.floor(i / LEAF)); c < 3; ++c) for (let k = 0; k < 3; ++k) {
     const v = positions[3 * index[3 * order[i] + c] + k];
     if (v < box[at + k]) box[at + k] = v;
@@ -154,7 +154,7 @@ export function nearest(index, positions) {
     return [one, two, three].map((share, k) => [index[first + k], share]).filter(([, share]) => share > 0);
   };
 }
-// Writes the square of the distance to the nearest point of a triangle, and the shares of its corners there.
+// Writes the squared distance to the nearest point of a triangle and its barycentric weights.
 function onTriangle(p, a, b, c, x, y, z, out) {
   const ax = p[a], ay = p[a + 1], az = p[a + 2], bx = p[b], by = p[b + 1], bz = p[b + 2], cx = p[c], cy = p[c + 1], cz = p[c + 2];
   const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
@@ -174,13 +174,13 @@ function onTriangle(p, a, b, c, x, y, z, out) {
   out[0] = dx * dx + dy * dy + dz * dz, out[1] = 1 - v - w, out[2] = v, out[3] = w;
 }
 
-// Poses, for tests and tools. The shader will do the same. `palette` has a matrix of three rows of four numbers for
-// each joint, from the mesh as it was made to where the joint takes it now.
+// Posing on the CPU, for tests and tools. `palette` has a 3x4 matrix for each joint, from the rest pose to the current
+// one.
 const row = (m, k, [x, y, z]) => m[4 * k] * x + m[4 * k + 1] * y + m[4 * k + 2] * z + m[4 * k + 3];
 const named = (palette, joints) => (joints.length <= MOST_JOINTS ? joints : palette.map((_, joint) => joint));
 export const posed = (palette, entries, at) => [0, 1, 2].map((k) => entries.reduce((n, [joint, w]) => n + (w / WHOLE) * row(palette[joint], k, at), 0));
 
-// A box around everything that these joints can make of a sphere.
+// Bounding box of a sphere under all of these joints.
 export function posedBox(palette, joints, [x, y, z, r]) {
   const low = [Infinity, Infinity, Infinity], high = low.map((v) => -v);
   for (const joint of named(palette, joints))
@@ -191,13 +191,13 @@ export function posedBox(palette, joints, [x, y, z, r]) {
     }
   return { low, high };
 }
-// The largest stretch of a matrix, or a little more.
+// Upper bound of the largest singular value of a matrix.
 function stretch(m) {
   const dot = (a, b) => [0, 1, 2].reduce((n, k) => n + m[4 * k + a] * m[4 * k + b], 0);
   return Math.sqrt(Math.max(...[0, 1, 2].map((a) => [0, 1, 2].reduce((n, b) => n + Math.abs(dot(a, b)), 0))));
 }
-// The clusters that the graphics card should pick in a pose. `view` gives the depth of a point as a row of four numbers.
-// A unit at depth one covers `focal` pixels and `limit` pixels of error are allowed.
+// CPU reference of the GPU selection in a pose. `view` gives the depth of a point as a row of four numbers. A unit at
+// depth one covers `focal` pixels and `limit` pixels of error are allowed.
 export function pickPosed({ clusters, groups }, palette, view, focal, limit) {
   const fits = groups.map(({ joints, sphere: [x, y, z, r], error }) => {
     let near = Infinity, far = -Infinity, longer = 0;

@@ -14,53 +14,53 @@
 #include <utility>
 #include <vector>
 
-// An upscaler makes a sharp picture as large as the window from a smaller picture of the scene and from the frames before it.
-// FSR 3.1 is the one that every device has. This file holds what stands around it in one view, from top to bottom:
-//   Scene, Pictures   the images that a view borrows, and those of its own
-//   Around            the steps of one frame in their order. An upscaler with images of its own uses them too
-//   Shared            the programs, made once for all views
-//   Upscaler          what surrounds the frames: which size draws and which one is asked for, its memory, the change from one to
-//                     the other, and why there is none. temporal::UpscalePolicy asks, and a game reads the answers there
+// An upscaler reconstructs an image at display resolution from a scene rendered at a lower resolution and from earlier
+// frames. FSR 3.1 is available on every device. This file holds what surrounds it in one view:
+//   Scene, Pictures   the images that a view borrows, and its own images
+//   Around            the steps of one frame, in order. Upscalers with their own images use them too
+//   Shared            the programs, created once for all views
+//   Upscaler          state across frames: current and requested size, memory, the switch between them and the reason for
+//                     a failure. temporal::UpscalePolicy queries it, and an application reads the answers there
 //
-// One frame. The mask tells the upscaler where the frames before it are of no use:
+// Order of calls in one frame. The mask marks where the history is invalid:
 //   begin                       clears the mask
 //   reflections, clouds         mark reflected light and clouds that changed since the last frame
-//   snapshot                    keeps the scene as it is before its blended surfaces, which draw next
+//   snapshot                    copies the scene before its blended surfaces, which draw next
 //   composite, coverage         mark what they changed, and where gas can be
 //   remember                    keeps the reflected light for the next frame
-//   Upscaler::encode            compose, then FSR, then finish with what the view shows
+//   Upscaler::encode            composes, runs FSR and writes the displayed image
 //   submitted or discarded      with the ticket of encode
-// bridge::Masks says which of the middle steps a frame needs. Without an upscaler `spatial` is the only step.
+// bridge::Masks selects the intermediate steps that a frame needs. Without an upscaler `spatial` is the only step.
 //
-// `At` is what an adapter adds, one object for each view:
-//   Commands, recorder(commands)     a list of the API, and a recorder of the shared effects for it
-//   lent(resource, source, use)      an image of the scene or the numbers of the frame, for a step that uses it like this
-//   lent(image, use)                 the same of an image of the view
-//   target(picture)                  one of those, to draw into
-//   made(pictures)                   before the first frame that uses them. An API that draws through views makes its own here
-//   cost(tier, render, output, compares)   the memory of one size with its histories. One budget holds for all of them, but each
-//                                    API counts what it can know: the places on the card, or the sum of the texels
-//   leaves()                         an object that stays true until all frames that were sent before it are over
-//   overlaps                         what draws goes on until the next size is there. A browser gives that some frames later, and
-//                                    the others at once, so they never need the memory of both
+// `At` is the part that a backend provides, one object per view:
+//   Commands, recorder(commands)     a command list of the API, and an effect recorder for it
+//   lent(resource, source, use)      an image of the scene or the frame constants, for a step with this use
+//   lent(image, use)                 the same for an image of the view
+//   target(picture)                  an image of the view as a render target
+//   made(pictures)                   called before the first frame that uses them, to create image views where needed
+//   cost(tier, render, output, compares)   memory for one size with its histories, in bytes. All views share one budget. A
+//                                    backend reports allocation sizes if it can query them, and otherwise the sum of texels
+//   leaves()                         an object that stays true until all frames submitted before it are complete
+//   overlaps                         the current size keeps drawing until the next one is ready. WebGPU allocates
+//                                    asynchronously. The other APIs allocate at once and never hold both sizes
 namespace engine::gpu::passes::upscale {
 
-// Of the camera that the view draws with. The reflected light may be missing.
+// The images of the camera that the view draws with. The reflected light is optional.
 template<class Gpu>
 struct Scene {
     typename Gpu::Source colour{}, motion{}, depth{}, reflected{};
-    Extent size{}; // Of these images, and of what the view shows.
+    Extent size{}; // Size of these images and of the displayed image.
     bool operator==(const Scene&) const = default;
 };
 template<class Gpu>
 struct Pictures {
     Extent render{}, output{};
     std::array<typename Gpu::Image, unsigned(Picture::count)> all{};
-    bool compares = false; // Otherwise the second one is empty.
+    bool compares = false; // Otherwise the image `before` is empty.
     [[nodiscard]] typename Gpu::Image& operator[](Picture one) { return all[unsigned(one)]; }
     [[nodiscard]] const typename Gpu::Image& operator[](Picture one) const { return all[unsigned(one)]; }
 };
-// In their order, without the second one where nothing is compared.
+// Visits the images in order, without `before` when nothing is compared.
 void each(bool compares, auto&& work) {
     for (unsigned i = 0; i < unsigned(Picture::count); ++i)
         if (compares || Picture(i) != Picture::before)
@@ -77,7 +77,7 @@ void each(bool compares, auto&& work) {
     return made;
 }
 
-// The steps of upscale.hpp in one view, whoever made its images. `frame` is the constants of the scene in this frame.
+// The steps of upscale.hpp in one view, independent of who created its images. `frame`: the scene constants of this frame.
 template<rhi::EffectDevice Gpu, class At>
 class Around {
   public:
@@ -91,15 +91,15 @@ class Around {
     Around(Gpu& owner, const Programs<Gpu>& programs, At adapter, bool exposed)
         : at(std::move(adapter)), view(owner, programs), photometric(exposed) {}
 
-    // Until the next call. The spatial filter needs no pictures. An upscaler that takes the mask as a hint compares nothing and
-    // leaves out the clouds.
+    // Valid until the next call. The spatial filter needs no images. An upscaler that treats the mask as a hint compares
+    // nothing and ignores the clouds.
     void use(const Scene<Gpu>& from, const Pictures<Gpu>* own = nullptr, bool hint = false) {
         release();
         scene = from, hinted = hint;
         if (lit())
             draw(own);
     }
-    // The same scene with other pictures.
+    // Keeps the scene and replaces the images.
     void draw(const Pictures<Gpu>* own) {
         release();
         if (own)
@@ -107,12 +107,12 @@ class Around {
         pictures = own;
         view.create(compares());
     }
-    // Before the owner gives up the pictures. The spatial filter goes on.
+    // Call before the owner releases the images. The spatial filter stays usable.
     void release() {
         view.release();
         pictures = nullptr;
     }
-    // A scene is there.
+    // Whether a scene is set.
     [[nodiscard]] bool lit() const { return !(scene.colour == Source{}); }
     [[nodiscard]] const Scene<Gpu>& lights() const { return scene; }
     [[nodiscard]] bool compares() const { return pictures && pictures->compares && lit(); }
@@ -121,12 +121,12 @@ class Around {
             return *found;
         throw std::logic_error("This view has no image for that step of the upscaling");
     }
-    // The same one, or nothing while no upscaler draws. The result is sharp light, with the depth of the surface in alpha.
+    // The same image, or null while no upscaler draws. The result is sharpened light, with surface depth in alpha.
     [[nodiscard]] const typename Gpu::Image* picture(Picture one) const {
         return pictures && (one != Picture::before || pictures->compares) ? &(*pictures)[one] : nullptr;
     }
 
-    // Before the scene, with a target that clears. From here to finish() in the order of a frame.
+    // Call before the scene, with a target that clears. The functions from here to finish() are in frame order.
     void begin(Commands to, const Target& mask) {
         view.discarded();
         (void)own(Picture::mask);
@@ -140,9 +140,9 @@ class Around {
         if (compares())
             record(to, frame, [&](auto& recorder, const auto& lend) { view.reflections(recorder, lend, at.target(Picture::mask), area()); });
     }
-    // After the sky has encoded its maps. False if this view has no place for its high clouds.
+    // Call after the sky has recorded its maps. False if this view has no image for its high clouds.
     [[nodiscard]] bool take(const CloudInputs& of) { return view.take(hinted ? CloudInputs{} : of, compares()); }
-    // Whether it recorded anything.
+    // Returns whether anything was recorded.
     bool clouds(Commands to, const Source& frame, bool cut) {
         bool found = false;
         record(to, frame, [&](auto& recorder, const auto& lend) { found = view.drift(recorder, lend, at.target(Picture::mask), area(), cut); });
@@ -163,7 +163,7 @@ class Around {
     void compose(Commands to, const Source& frame) {
         record(to, frame, [&](auto& recorder, const auto& lend) { view.compose(recorder, lend, area()); });
     }
-    // A linear one leaves the display to the output pass, whose exposure it reads.
+    // With `linear` the output pass does the tone mapping and reads its exposure.
     void finish(Commands to, const Source& frame, const Target& into, bool linear, const Source& exposure) {
         finish(to, frame, into, linear, exposure, area());
     }
@@ -218,14 +218,14 @@ struct Refusal {
     std::string detail{};
     explicit operator bool() const { return reason != UpscaleReason::none; }
 };
-// Made once for a pipeline and read by all of its views. A browser compiles the programs after the first picture.
+// Created once for a pipeline and shared by all views. WebGPU compiles the programs after the first frame.
 template<rhi::EffectDevice Gpu>
 struct Shared {
     Programs<Gpu> around;
     reconstruction::Programs<Gpu> fsr;
-    bool ready = false, sharpens = false; // The first and the second of them can draw.
-    Refusal lost;                         // Nothing of this can draw, not even the spatial filter.
-    Refusal refused;                      // That filter still does.
+    bool ready = false, sharpens = false; // `around` and `fsr` can draw.
+    Refusal lost;                         // Nothing here can draw, not even the spatial filter.
+    Refusal refused;                      // Only the spatial filter can draw.
 };
 
 template<rhi::EffectDevice Gpu, class At>
@@ -239,7 +239,7 @@ class Upscaler {
         : around(owner, programs.around, std::move(adapter), photometric), gpu(owner), shared(programs) {}
     Around<Gpu, At> around;
 
-    // Another scene, or none. Everything starts again.
+    // Sets another scene, or none, and resets everything.
     void use(const Scene<Gpu>& scene) {
         if (scene == around.lights())
             return;
@@ -247,23 +247,24 @@ class Upscaler {
         if (around.lit())
             leaving.push_back({0, around.at.leaves(), around.lights()});
         if (!attempt([&] { around.use(scene); }))
-            around.use({}); // Not even the spatial filter has its tables.
+            around.use({}); // The spatial filter has no tables either.
     }
-    // Asks for a size. It draws once progress() has found everything for it.
+    // Requests a size. It is used once progress() has allocated all of its resources.
     void prepare(Extent render, Extent output, bool compares) {
         const Size size{render, output, compares};
         if (asked == size)
             return;
         next.reset();
         if (At::overlaps && now && now->size.output == output && now->size.compares == compares)
-            (void)histories.prepare(gpu, shared.fsr, now->size.render, output); // Forgets the histories of an earlier wish.
+            (void)histories.prepare(gpu, shared.fsr, now->size.render, output); // Drops the histories of an earlier request.
         else
             leave();
         asked = size;
-        if (around.lit()) // Without a scene the refusal of use() stays: nothing can draw.
+        if (around.lit()) // Without a scene the refusal of use() stays, since nothing can draw.
             refused = {};
     }
-    // One step further, between two frames. `room` is what this view may take, with all that bytes() counts.
+    // Advances a pending request. Call between two frames. `room`: bytes that this view may use, including those in
+    // bytes().
     void progress(std::uint64_t room) {
         settle();
         if (asked == Size{} || refusal() || !shared.sharpens || !spatial() || (now && now->size == asked) || histories.pending())
@@ -274,19 +275,19 @@ class Upscaler {
                 if (cost > room)
                     return refuse(UpscaleReason::memoryBudget, upscaling::budgetDetail("Upscale view", cost, room));
                 if (bytes() > room - cost)
-                    return leave(); // Both sizes do not fit. The next one waits for the frames that read this one.
+                    return leave(); // Both sizes do not fit. The next one waits for the frames that read the current one.
                 next.emplace(asked, cost, gpu.request(wanted(asked.render, asked.output, asked.compares), {}));
             }
             const auto here = next->memory.state(), beside = histories.prepare(gpu, shared.fsr, asked.render, asked.output);
             if (here == rhi::Fit::no || beside == rhi::Fit::no) {
                 const bool beneath = here != rhi::Fit::no;
                 const auto* const name = beneath ? histories.missing() : next->memory.missing();
-                return refuse(UpscaleReason::memoryRefused, std::string("The graphics card has no memory left for: ") +
+                return refuse(UpscaleReason::memoryRefused, std::string("The GPU has no memory left for: ") +
                                                                 (name ? name : beneath ? "the histories of FSR 3.1" : "the images around FSR 3.1"));
             }
             if (here != rhi::Fit::yes || beside != rhi::Fit::yes)
                 return;
-            take(); // Both change in one frame, never one before the other.
+            take(); // Images and histories change in the same frame.
         });
     }
     [[nodiscard]] Status status() {
@@ -308,7 +309,7 @@ class Upscaler {
             all += old.held ? old.bytes : 0;
         return all;
     }
-    // The upscaler is off. The spatial filter and a later wish find everything else in its place.
+    // Turns the upscaler off. The spatial filter and later requests still work.
     void release() {
         leave();
         asked = {}, refused = {};
@@ -319,8 +320,7 @@ class Upscaler {
         around.cut();
     }
 
-    // From the picture of the scene to its sharp result. One of submitted() and discarded() follows for each ticket, before the
-    // next frame.
+    // Reconstructs the sharp image from the scene. Call submitted() or discarded() for each ticket before the next frame.
     [[nodiscard]] std::uint64_t encode(Commands to, const Source& frame, const upscaling::fsr31::Constants& camera) {
         if (!now)
             throw std::logic_error("The upscaler draws before it is ready");
@@ -334,7 +334,7 @@ class Upscaler {
         return histories.record(gpu, recorder, shared.fsr,
                                 {.color = color, .depth = depth, .motion = motion, .masks = marks, .result = result, .scene = scene.size}, camera);
     }
-    // With what the view shows.
+    // Also writes the displayed image.
     [[nodiscard]] std::uint64_t encode(Commands to, const Source& frame, const upscaling::fsr31::Constants& camera, const Target& into, bool linear,
                                        const Source& exposure) {
         const auto ticket = encode(to, frame, camera);
@@ -377,14 +377,14 @@ class Upscaler {
     struct Leaving {
         std::uint64_t bytes;
         decltype(std::declval<At&>().leaves()) held;
-        Scene<Gpu> scene{}; // Its owner may have given it up as well.
+        Scene<Gpu> scene{}; // The owner may have released it as well.
     };
     [[nodiscard]] const Refusal& refusal() const { return shared.lost ? shared.lost : shared.refused ? shared.refused : refused; }
     [[nodiscard]] bool spatial() const { return shared.ready && !shared.lost && around.lit(); }
     void settle() {
         std::erase_if(leaving, [](const Leaving& old) { return !old.held; });
     }
-    // Whatever goes wrong is a refusal, except a card that is gone.
+    // Turns every error into a refusal, except for a lost device.
     bool attempt(auto&& work) {
         try {
             work();
@@ -421,7 +421,7 @@ class Upscaler {
     void take() {
         if (now)
             retire();
-        histories.accept(gpu); // With those of the last size.
+        histories.accept(gpu); // Together with those of the last size.
         now.emplace(next->size, next->bytes);
         auto& pictures = now->pictures;
         pictures.render = next->size.render, pictures.output = next->size.output, pictures.compares = next->size.compares;

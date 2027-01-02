@@ -14,17 +14,13 @@
 
 namespace engine::gpu::d3d12 {
 
-constexpr UINT64 minimumHistory(UINT64 w, UINT64 h) {
-    constexpr UINT64 alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-    return 2 * ((w * h * 8 + alignment - 1) / alignment) * alignment;
-}
-
 // Shared over raster profile switches (which always cut history), never
 // over simultaneous targets. The write index follows the colour history.
 struct TemporalPair {
     std::array<Resource, 2> data;
     UINT64 bytes = 0;
     UINT64 allocationBytes = 0; // Committed size, cached when the pair is made.
+    bool written = false;       // A submitted view has written it. Until then the history of the view is not read.
     // An ordinary target can stay single-sampled for its entire life. Keep
     // its place in the set's budget without reporting any resident buffers.
     struct Plan {
@@ -46,31 +42,21 @@ struct TargetView {
     UINT64 stockColorBytes = 0; // The resident HISTORY0/1 subset of imageBytes.
     TemporalPair temporal;
     std::array<Resource, IMAGES> images;
-    float farthest = 1; // What a clear writes into the depth.
+    float farthest = 1; // Clear value of the depth image.
     ReflectionView reflection; // Quality::screenReflections.
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.
     std::array<Flight, FRAME_COUNT> flights;
+    passes::view::HistoryWait historyWait;
+    passes::view::MirrorWait mirrorWait;
     unsigned write = 0;
     size_t cursor = 0;
 
     [[nodiscard]] UINT64 residentBytes() const noexcept { return imageBytes - temporal.plan.charge; }
-
-    // The first temporal request follows a cut (including a sampling change).
-    // Publish only a complete pair. A refusal keeps stock sampling until the
-    // next target set or profile change, both of which also cut history.
-    template <class Make> bool prepareDetail(UINT64 available, Make&& make) {
-        if (temporal.plan.perBuffer) {
-            // The adapter budget can change after configuration. Keep the
-            // original tier if it fits, then try the output-only history.
-            const auto pixels = UINT64(shape.width) * shape.height;
-            const auto bytes = available >= temporal.plan.charge ? temporal.plan.perBuffer
-                             : available >= minimumHistory(shape.width, shape.height) ? pixels * 8 : 0;
-            auto pair = bytes ? make(bytes) : TemporalPair{};
-            imageBytes = residentBytes() + pair.allocationBytes;
-            temporal = std::move(pair);
-        }
-        return temporal.bytes != 0;
+    // Replaces the plan of a view without a history. An empty pair only releases the planned bytes.
+    void setHistory(TemporalPair next) {
+        imageBytes = residentBytes() + next.allocationBytes;
+        temporal = std::move(next);
     }
 };
 
@@ -81,13 +67,6 @@ struct TargetSet {
     size_t cursor = 0;
     // Set while commands are recorded. It stays set if recording or submission throws.
     bool failed = false;
-
-    [[nodiscard]] UINT64 pendingHistory() const noexcept {
-        UINT64 bytes = 0;
-        for (const auto& target : targets)
-            bytes += target.temporal.plan.charge;
-        return bytes;
-    }
 };
 
 // A typeless depth image, which ambient occlusion reads, needs an explicit view format.
@@ -130,8 +109,8 @@ inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT
     return result;
 }
 
-// Fills every image of a new target and of its mirrored camera. A view that is skipped or draws only a part of an image then
-// never shows what the memory held before. A monitor shows black until its first view, and empty history can never be reused.
+// Clears every image of a new target and of its mirrored camera, because a skipped view writes none of them and a scaled one
+// only a part. A monitor shows black until its first view, and empty history can never be reused.
 inline void clearTarget(List& list, const TargetView& view) {
     for (UINT i = 0; i < TargetView::DEPTH; ++i) {
         auto& image = *view.images[i].Get();

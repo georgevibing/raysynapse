@@ -146,6 +146,8 @@ void scaling() {
     expect(is(scaledTarget(1920, 1080, 1), 1920, 1080), "native scale is exact");
     expect(is(scaledTarget(1920, 1080, .7f), 1344, 756), "fractional scale rounds");
     expect(is(scaledTarget(1280, 720, 2), 2560, 1440), "supersampling");
+    expect(is(scaledTarget(800, 600, 2.5f), 2000, 1500) && is(scaledTarget(320, 180, 8), 2560, 1440), "the scale has no upper end");
+    expect(is(scaledTarget(8192, 8192, 1), 8192, 8192), "the side is the only limit by default");
     expect(is(scaledTarget(3, 1, .01f), 1, 1), "at least one pixel");
     expect(scaledTarget(800, 600, 1)->material == UINT32_MAX, "no material by default");
 
@@ -160,20 +162,18 @@ void scaling() {
     expect(is(scaledTarget(1, 10000, 1, 16384, 100), 1, 100), "extreme aspect stays in budget");
     for (const unsigned w : {1u, 333u, 5793u, 7680u, 16384u, UINT32_MAX})
         for (const unsigned h : {1u, 777u, 4321u, 16384u, UINT32_MAX})
-            for (const std::uint64_t budget : {std::uint64_t(1), std::uint64_t(3), gpu::maxTargetPixels}) {
+            for (const std::uint64_t budget : {std::uint64_t(1), std::uint64_t(3), std::uint64_t(1) << 25, std::uint64_t(UINT64_MAX)}) {
                 const auto t = scaledTarget(w, h, 2, 16384, budget);
                 expect(t && std::uint64_t(t->width) * t->height <= budget, "pixel budget");
                 if (t)
                     gpu::detail::validateTargets(std::vector<gpu::RenderTarget>{*t}, 0, 16384);
             }
 
-    for (const float bad : {0.f, -1.f, 2.5f, float(inf), float(nan)})
+    for (const float bad : {0.f, -1.f, float(inf), float(nan)})
         rejects([&] { (void)scaledTarget(800, 600, bad); }, "bad scale rejected");
     rejects([] { (void)scaledTarget(0, 0, 0); }, "bad scale rejected while minimised");
     rejects([] { (void)scaledTarget(800, 600, 1, 0); }, "zero side limit rejected");
     rejects([] { (void)scaledTarget(800, 600, 1, 8192, 0); }, "zero pixel limit rejected");
-    rejects([] { (void)scaledTarget(800, 600, 1, 8192, gpu::maxTargetPixels + 1); },
-            "oversized pixel limit rejected");
 }
 } // namespace
 

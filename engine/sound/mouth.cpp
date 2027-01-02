@@ -1,6 +1,6 @@
-// Three parts: the sound at 16 kHz, how loud 28 bands of it are 100 times a second, and a small network that knows
-// from those what the mouth does. tools/mouth makes the numbers of the network. listen.py and net.py there do the same as
-// this file, step by step.
+// Three stages: resampling to 16 kHz, log energies of 28 mel bands at 100 frames per second, and a small convolutional
+// network that maps them to mouth shapes. tools/mouth trains the weights. listen.py and net.py there implement the same
+// steps.
 #include "mouth.hpp"
 
 #include <algorithm>
@@ -15,22 +15,23 @@ namespace {
 #include "mouth-weights.inc"
 
 constexpr unsigned RATE = 16000, HOP = 160, WINDOW = 400, SIZE = 512;
-constexpr unsigned HEARD = BANDS + 2; // Numbers the network gets for each 10 ms.
-constexpr float NOTHING = 1e-12f;     // Power of a band that counts as silence. Below the hiss of 16 bits.
+constexpr unsigned HEARD = BANDS + 2; // Network inputs for each frame of 10 ms.
+constexpr float NOTHING = 1e-12f;     // Power floor of a band, below the quantization noise of 16 bits.
 constexpr double PI = std::numbers::pi;
 
-// Any rate to 16 kHz. The bands end at 7.2 kHz, so the filter may take from 7.3 to 8.7 kHz to close.
+// Resamples any rate to 16 kHz with a windowed sinc. The bands end at 7.2 kHz, so a transition band from 7.3 to 8.7 kHz is
+// enough.
 class Resampler {
     static constexpr unsigned PHASES = 64;
     std::uint64_t rate, in = 0, out = 0;
     unsigned half, taps, at = 0;
-    std::vector<float> kernel; // One for each of 64 places between two samples, and one more to blend with.
-    std::vector<float> past;   // The last samples, twice in a row, so that they are always there in one piece.
+    std::vector<float> kernel; // PHASES + 1 filters of `taps` values. The last one is for interpolation.
+    std::vector<float> past;   // Ring buffer of the last samples, stored twice so that any window is contiguous.
 
   public:
     explicit Resampler(unsigned r) : rate(r) {
-        const double cut = .5 * std::min(r, RATE) / r; // Cycles in a sample.
-        half = (unsigned(std::ceil(9 / cut)) + 1) & ~1u, taps = 2 * half; // Four at a time below.
+        const double cut = .5 * std::min(r, RATE) / r; // Cutoff in cycles per sample.
+        half = (unsigned(std::ceil(9 / cut)) + 1) & ~1u, taps = 2 * half; // A multiple of four, for the loops below.
         kernel.resize(std::size_t(PHASES + 1) * taps), past.resize(std::size_t(2) * taps);
         for (unsigned p = 0; p <= PHASES; ++p) {
             auto* k = kernel.data() + std::size_t(p) * taps;
@@ -51,14 +52,14 @@ class Resampler {
         past[at] = past[at + taps] = x;
         at = at + 1 == taps ? 0 : at + 1;
         ++in;
-        // Number `out` is at out * rate / RATE of the input, and ready as soon as `half` samples after that are there.
+        // Output sample `out` is at input position out * rate / RATE and needs `half` input samples after it.
         for (; out * rate / RATE + half < in; ++out) {
             const float phase = float(out * rate % RATE) * (float(PHASES) / RATE);
             const auto p = std::min(unsigned(phase), PHASES - 1);
             const float blend = phase - float(p);
             const float *k = kernel.data() + std::size_t(p) * taps, *more = k + taps, *from = past.data() + at;
             float sums[4]{};
-            if (blend == 0) // As always from 48 or 96 kHz.
+            if (blend == 0) // Always the case at 48 and 96 kHz.
                 for (unsigned t = 0; t < taps; t += 4)
                     for (unsigned l = 0; l < 4; ++l)
                         sums[l] += from[t + l] * k[t + l];
@@ -71,15 +72,16 @@ class Resampler {
     }
 };
 
-// How loud the bands are in 25 ms of sound, beside the loudest that the voice was lately.
+// Log energies of the mel bands in a window of 25 ms, relative to the recent peak level. Two more values follow: the rise of
+// the peak, and the background level relative to it.
 class Ear {
     static constexpr unsigned HALF = SIZE / 2;
     std::array<float, WINDOW> window;
-    std::array<float, HALF> turnReal, turnImag; // Of SIZE steps for a full turn.
-    std::array<float, HALF + 1> rising;         // How far a bin is from the corner below it to the one above it.
-    std::array<std::uint16_t, BANDS + 2> edges; // The first bin at or above each corner of the triangles.
-    std::array<float, BANDS> even;              // Makes the sum of each triangle 1.
-    std::array<std::uint8_t, HALF> swap;        // Where a number starts in the transform.
+    std::array<float, HALF> turnReal, turnImag; // Twiddle factors, SIZE steps for a full turn.
+    std::array<float, HALF + 1> rising;         // Position of a bin between the triangle corners around it, 0 to 1.
+    std::array<std::uint16_t, BANDS + 2> edges; // First bin at or above each triangle corner.
+    std::array<float, BANDS> even;              // Normalizes the weights of each triangle to a sum of 1.
+    std::array<std::uint8_t, HALF> swap;        // Bit-reversed indices of the transform.
     float top = 0, low = 0;
     bool started = false;
 
@@ -99,7 +101,7 @@ class Ear {
                 back |= (i >> b & 1) << (7 - b);
             swap[i] = std::uint8_t(back);
         }
-        // Triangles, evenly on the mel scale, which has steps as the ear does.
+        // Triangular filters, equally spaced on the mel scale.
         const auto mel = [](double hertz) { return 1127 * std::log(1 + hertz / 700); };
         const double first = mel(LOW), step = (mel(HIGH) - first) / (BANDS + 1);
         for (unsigned e = 0; e < BANDS + 2; ++e) {
@@ -122,7 +124,8 @@ class Ear {
         }
     }
     void hear(const float* sound, float* out) {
-        // The even samples as real and the odd ones as imaginary parts: half the work.
+        // A real transform of SIZE samples through a complex one of half the size: even samples are the real parts, odd
+        // samples the imaginary parts.
         std::array<float, HALF> real{}, imag{};
         for (unsigned i = 0; i < WINDOW / 2; ++i)
             real[swap[i]] = sound[2 * i] * window[2 * i], imag[swap[i]] = sound[2 * i + 1] * window[2 * i + 1];
@@ -153,8 +156,8 @@ class Ear {
             out[b] = std::log(sum * even[b] + NOTHING);
             loudest = std::max(loudest, out[b]);
         }
-        // The loudest falls slowly, and hardly in a pause: a pause does not make the voice quieter. A change of the
-        // volume adds the same to all of these numbers and falls out.
+        // The peak level decays slowly, and more slowly during a pause, so that a pause does not raise the normalized
+        // levels. A change of volume adds a constant to all log energies and cancels in the difference.
         const float least = std::log(NOTHING) + 2, was = started ? top : least;
         low = started ? std::min(loudest, low + .01f) : loudest;
         top = std::max({loudest, was - (loudest > low + 2.5f ? .012f : .002f), least});
@@ -166,18 +169,18 @@ class Ear {
     }
 };
 
-// Layers one after the other. Each keeps what it still needs of the past, so every 10 ms are worked on once.
+// The layers of the network in order. Each layer keeps the past frames that it still needs, so each frame is computed once.
 class Network {
     static constexpr unsigned ROWS1 = (BANDS + 1) / 2, ROWS2 = (ROWS1 + 1) / 2, JOIN = SECOND * ROWS2 + 2;
-    std::vector<std::int8_t> numbers;    // All weights in the order they are used.
-    const std::int8_t* weight = nullptr; // These go on through the table while a step is made.
+    std::vector<std::int8_t> numbers;    // All weights in the order of use.
+    const std::int8_t* weight = nullptr; // Read position. This and the next two advance during a step.
     const std::int16_t *scale = scales, *offset = offsets;
     unsigned frame = 0, step = 0;
-    std::array<std::array<float, HEARD>, 3> heard{};               // The last three, by frame % 3.
-    std::array<std::array<float, FIRST * (ROWS1 + 2)>, 3> first{}; // With an empty row at both ends.
-    std::vector<float> past;                                       // Of the blocks: rings of vectors.
+    std::array<std::array<float, HEARD>, 3> heard{};               // The last three frames, indexed by frame % 3.
+    std::array<std::array<float, FIRST * (ROWS1 + 2)>, 3> first{}; // With a row of padding at both ends.
+    std::vector<float> past;                                       // Ring buffers of the blocks, WIDTH values per step.
 
-    // out = (weights * in) * scale + offset, all numbers of the table in turn.
+    // out = (weights * in) * scale + offset. Advances the read positions.
     void mix(const float* in, unsigned ins, float* out, unsigned outs) {
         std::fill_n(out, outs, 0.f);
         for (unsigned i = 0; i < ins; ++i, weight += outs)
@@ -190,7 +193,7 @@ class Network {
             out[o] = out[o] * (float(scale[o]) * SCALE) + float(offset[o]) * OFFSET;
         scale += outs, offset += outs;
     }
-    static void cut(float* out, unsigned outs) { // Nothing below zero.
+    static void cut(float* out, unsigned outs) { // ReLU.
         for (unsigned o = 0; o < outs; ++o)
             out[o] = std::max(out[o], 0.f);
     }
@@ -198,7 +201,7 @@ class Network {
   public:
     Network() {
         const auto* from = weights;
-        const auto unpack = [&](unsigned count, unsigned bits) { // Two in a byte where 4 bits are enough, the lower one first.
+        const auto unpack = [&](unsigned count, unsigned bits) { // Weights of 4 bits are packed in pairs, the low half first.
             for (unsigned i = 0; i < count; ++i) {
                 const int byte = bits == 8 ? int(*from++) : i % 2 ? int(*from++) >> 4 : int(*from) & 15;
                 numbers.push_back(std::int8_t(byte < 1 << (bits - 1) ? byte : byte - (1 << bits)));
@@ -213,16 +216,17 @@ class Network {
         }
         unpack(WIDTH * Mouth::SHAPES, 8);
         past.resize(size);
-        for (auto& f : first) // What the first patterns find in nothing at all.
+        for (auto& f : first) // Output of the first layer for zero input.
             for (unsigned i = FIRST; i < FIRST * (ROWS1 + 1); ++i)
                 f[i] = std::max(float(offsets[i % FIRST]) * OFFSET, 0.f);
     }
-    // True for every second frame, when `out` has new shapes. The first belong to AHEAD frames before time 0.
+    // Returns true on every second frame, when `out` has new shapes. The first ones belong to AHEAD frames before time 0.
     bool hear(const std::array<float, HEARD>& now, std::array<float, Mouth::SHAPES>& out) {
         const auto ago = [&](unsigned n) { return (frame + 3 - n) % 3; };
         weight = numbers.data(), scale = scales, offset = offsets;
         heard[ago(0)] = now;
-        // Small patterns of 5 bands and 3 frames, the same for all heights: a small head sounds like a big one, higher.
+        // Convolution over 5 bands and 3 frames. The weights are shared along the frequency axis, because a shorter vocal tract
+        // mainly shifts the spectrum upwards.
         const auto* keepWeight = weight;
         const auto *keepScale = scale, *keepOffset = offset;
         for (unsigned row = 0; row < ROWS1; ++row) {
@@ -239,7 +243,7 @@ class Network {
             ++frame;
             return false;
         }
-        // Patterns of those, over 3 rows and 3 frames.
+        // Second convolution, over 3 rows and 3 frames.
         std::array<float, JOIN> join;
         keepWeight = weight, keepScale = scale, keepOffset = offset;
         for (unsigned row = 0; row < ROWS2; ++row) {
@@ -253,7 +257,7 @@ class Network {
         join[JOIN - 2] = now[BANDS], join[JOIN - 1] = now[BANDS + 1];
         std::array<float, WIDTH> x, y;
         mix(join.data(), JOIN, x.data(), WIDTH), cut(x.data(), WIDTH);
-        // Each number looks along its own past, then all are mixed and added to what was there.
+        // Residual blocks: a dilated convolution in time for each channel, then a full mix of the channels.
         auto* ring = past.data();
         for (const auto& b : blocks) {
             const unsigned size = (b.taps - 1) * b.apart + 1;
@@ -273,7 +277,7 @@ class Network {
         }
         mix(x.data(), WIDTH, out.data(), Mouth::SHAPES);
         ++frame, ++step;
-        // To shares of one.
+        // Softmax.
         const float most = *std::ranges::max_element(out);
         float sum = 0;
         for (auto& o : out)
@@ -286,17 +290,17 @@ class Network {
 } // namespace
 
 struct MouthReader::Impl {
-    static constexpr unsigned ROOM = 272, SPARE = 16; // Shapes that can wait, and how many of them finish() may need.
+    static constexpr unsigned ROOM = 272, SPARE = 16; // Capacity of the output queue, and the entries reserved for finish().
     unsigned rate;
     Resampler resampler;
     Ear ear;
     Network network;
-    std::array<float, WINDOW> sound{}; // At 16 kHz. Starts with half a window of nothing, before time 0.
+    std::array<float, WINDOW> sound{}; // Samples at 16 kHz. Starts with half a window of silence before time 0.
     unsigned filled = WINDOW / 2, seen = 0;
-    std::array<Mouth, 2> last; // From the network, the two before the newest one.
+    std::array<Mouth, 2> last; // The two network outputs before the newest one.
     std::array<Mouth, ROOM> ready;
     unsigned from = 0, count = 0;
-    std::uint64_t taken = 0, made = 0; // Samples, and shapes.
+    std::uint64_t taken = 0, made = 0; // Number of input samples and of output shapes.
     bool done = false;
 
     explicit Impl(unsigned r) : rate(r), resampler(r) {}
@@ -312,18 +316,18 @@ struct MouthReader::Impl {
             Mouth now;
             if (!network.hear(heard, now.shapes))
                 return;
-            if (++seen <= AHEAD / 2) // Of the time before the start.
+            if (++seen <= AHEAD / 2) // Outputs for the time before 0.
                 return;
             if (seen == AHEAD / 2 + 1) {
                 last = {now, now};
                 return;
             }
-            // Each is blended with the ones beside it, which takes away most of the flicker.
+            // Smooths each output with its two neighbours (weights 1, 2, 1) to reduce flicker.
             Mouth out;
             for (unsigned i = 0; i < Mouth::SHAPES; ++i)
                 out.shapes[i] = .25f * last[0].shapes[i] + .5f * last[1].shapes[i] + .25f * now.shapes[i];
             last = {last[1], now};
-            if (count < ROOM && !(done && made * rate >= taken * 50)) // finish() goes on until the end is behind.
+            if (count < ROOM && !(done && made * rate >= taken * 50)) // finish() runs up to the end of the sound.
                 ready[(from + count++) % ROOM] = out, ++made;
         });
     }
@@ -338,7 +342,7 @@ std::size_t MouthReader::push(std::span<const float> samples) {
     auto& m = *impl;
     std::size_t used = 0;
     for (; used < samples.size() && !m.done && m.count < Impl::ROOM - Impl::SPARE; ++used, ++m.taken) {
-        const float x = samples[used]; // What is not a number is silence, and what is far too loud is only loud.
+        const float x = samples[used]; // NaN becomes 0. Other values are clamped to +-1e6.
         m.take(x > -1e6f ? std::min(x, 1e6f) : x <= -1e6f ? -1e6f : 0);
     }
     return used;
@@ -355,7 +359,7 @@ void MouthReader::finish() {
     auto& m = *impl;
     if (std::exchange(m.done, true))
         return;
-    while (m.made * m.rate < m.taken * 50) // Steps that start before the end.
+    while (m.made * m.rate < m.taken * 50) // Every step that starts before the end of the sound.
         m.take(0);
 }
 float MouthReader::behind() const {

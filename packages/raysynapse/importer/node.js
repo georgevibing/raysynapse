@@ -63,7 +63,7 @@ export const pathToFileURL = (path) => new URL('file:///' + path);
 export const fileURLToPath = (url) => new URL(url).pathname;
 export const inherits = () => {};
 // Only the command line uses these.
-const absent = (name) => () => { throw Error(`${name} is not in the browser`); };
+const absent = (name) => () => { throw Error(`${name} is not available in the browser`); };
 export const createRequire = absent('createRequire'), compileFunction = absent('compileFunction');
 
 // node:crypto. SHA-256 (FIPS 180-4), which tells equal textures. The one of the browser cannot answer at once.

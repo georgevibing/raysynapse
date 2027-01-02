@@ -19,11 +19,11 @@ import {
   KHRMaterialsTransmission,
   KHRMaterialsVolume,
 } from '@gltf-transform/extensions';
-import { drawableLobeMap, selectUVs } from './geometry.mjs';
+import { drawableLobeMap, readGeometry, selectUVs } from './geometry.mjs';
 import { compileScene } from './gltf.mjs';
 import {
-  COAT_MAPS, coatSection, gltfLobes, LOBE_MAPS, LOBE_RECORD_BYTES, LOBE_VERSION, lobeFloats, lobeSection, lobeTextures,
-  neutralLobes, readCoatChunk, readLobeChunk,
+  COAT_MAPS, coatSection, gltfLobes, gltfWetting, LOBE_MAPS, LOBE_RECORD_BYTES, LOBE_VERSION, lobeFloats, lobeSection, lobeTextures,
+  neutralLobes, readCoatChunk, readLobeChunk, readWettingChunk, WETTING_PROPERTY, wettingSection,
 } from './lobes.mjs';
 import { PNG } from 'pngjs';
 import { foresee } from '../animation/model-report.mjs';
@@ -446,6 +446,40 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   assert.throws(() => lobeSection([{ name: 'Lost', lobes: { ...neutralLobes(), transmission: 1, transmissionMap: 1 } }], 1),
     /Material 'Lost': MaterialLobes::transmissionMap is not a scene texture/);
 }
+// How a material gets wet: both importers read the custom property and write the same WETS chunk. Green grass that says
+// nothing is an ordinary material.
+{
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene();
+  const says = { Lawn: 'foliage', Grass: undefined, Cloth: 'porous', Stone: 'automatic', Paint: 'sealed' };
+  for (const [name, wetting] of Object.entries(says)) {
+    const m = doc.createMaterial(name).setBaseColorFactor([0.1, 0.3, 0.05, 1]).setRoughnessFactor(0.9).setMetallicFactor(0);
+    if (wetting) m.setExtras({ [WETTING_PROPERTY]: wetting, note: 'kept by the author' });
+    scene.addChild(doc.createNode(name).setMesh(doc.createMesh().addPrimitive(sphere(doc, buffer, 0.5, 4, 8).setMaterial(m))));
+  }
+  const glb = join(dir, 'garden.glb'), pack = join(dir, 'garden.pack');
+  await io.write(glb, doc);
+  await compileScene(glb, pack);
+  const { materials } = await readGeometry(glb);
+  const bytes = readFileSync(glb), browser = await packGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const payload = section(readFileSync(pack), 'WETS'), records = readWettingChunk(payload, 5);
+  assert.deepEqual(Object.fromEntries(records.map(({ material, wetting }) => [materials[material].name, wetting])),
+    { Lawn: 'foliage', Cloth: 'porous', Paint: 'sealed' });
+  assert.deepEqual(readWettingChunk(section(Buffer.from(browser.bytes), 'WETS'), 5).map(({ wetting }) => wetting), records.map(({ wetting }) => wetting));
+  assert.equal(wettingSection([{ name: 'Plain' }, { name: 'Stone', wetting: 'automatic' }]), null, 'A scene that says nothing keeps its bytes');
+  assert.throws(() => gltfWetting({ [WETTING_PROPERTY]: 'grass' }, 'Lawn', 'garden.glb'),
+    /garden\.glb: Material 'Lawn': the custom property raysynapseWetting is "grass"\. Use automatic, sealed, porous or foliage\./);
+  assert.throws(() => wettingSection([{ name: 'Lawn', wetting: 'grass' }]), /Material 'Lawn': invalid Material::wetting/);
+  const damaged = (at, value, why) => {
+    const copy = Buffer.from(payload);
+    copy.writeUInt32LE(value, at);
+    assert.throws(() => readWettingChunk(copy, 5), why);
+  };
+  assert.throws(() => readWettingChunk(payload.subarray(0, 8), 5), /length does not match/);
+  damaged(0, 0, /invalid record count/);
+  damaged(4, 5, /material index/);
+  damaged(12, records[0].material, /repeated material/);
+  damaged(8, 4, /invalid Material::wetting/);
+}
 // The base maps choose the UV set. A coat map on that set moves with it. One on another set has no
 // coordinates left, so it is not drawn with the wrong ones.
 {
@@ -484,6 +518,7 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   cream.setExtension('KHR_materials_anisotropy', brushExt.createAnisotropy().setAnisotropyStrength(0.9).setAnisotropyTexture(turn));
   cream.setExtension('KHR_materials_clearcoat', robot.createExtension(KHRMaterialsClearcoat).createClearcoat()
     .setClearcoatFactor(1).setClearcoatRoughnessFactor(0.5).setClearcoatNormalTexture(turn));
+  cream.setExtras({ [WETTING_PROPERTY]: 'porous' });
   const glb = join(dir, 'cloth-robot.glb'), rig = join(dir, 'cloth-robot.rig');
   await io.write(glb, robot);
   await compileRig(glb, rig);
@@ -498,6 +533,7 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   assert.equal(silkRecord.maps[field('sheenRoughnessMap')], -1, 'The UV1 sheen roughness map is not drawn');
   const [varnish] = readCoatChunk(section(readFileSync(rig), 'COAT'), 64, 64);
   assert.equal(varnish.material, brushRecord.material);
+  assert.deepEqual(readWettingChunk(section(readFileSync(rig), 'WETS'), 64), [{ material: brushRecord.material, wetting: 'porous' }]);
   assert.deepEqual([varnish.coat.coatRoughness, varnish.coat.coatNormalMap], [0.5, brushRecord.maps[field('anisotropyMap')]]);
   // Negative control: the colour and direction maps are different textures, so the two kinds stay apart.
   assert.notEqual(silkRecord.maps[field('sheenColourMap')], brushRecord.maps[field('anisotropyMap')]);

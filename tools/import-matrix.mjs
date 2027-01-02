@@ -1080,7 +1080,7 @@ export async function runMatrixEntry(entry, dir) {
     assert.ifError(error);
   }
 
-  // Run the browser model viewer's own drop packer (pack-glb.mjs) on the exact same GLB bytes (I6).
+  // Run the browser model viewer's own drop packer (pack-glb.mjs) on the exact same GLB bytes.
   const ab = glbBytes.buffer.slice(glbBytes.byteOffset, glbBytes.byteOffset + glbBytes.byteLength);
   let viewerPack = null;
   let viewerError = null;
@@ -1095,7 +1095,7 @@ export async function runMatrixEntry(entry, dir) {
     else globalThis.ImageDecoder = prevDecoder;
   }
 
-  // Derive both statuses from the actual runtime outcomes and verify against the matrix (I5, I6).
+  // Derive both statuses from the actual runtime outcomes and verify against the matrix.
   const derivedStatus = deriveGameStatus({ result, error });
   assert.equal(
     derivedStatus,
@@ -1128,7 +1128,7 @@ export async function runMatrixEntry(entry, dir) {
   const levelText = levelError ? levelFailure(displayName, levelError) : levelReport(displayName, levelResult);
   if (levelError) assert.match(levelText[0], new RegExp(displayName.replaceAll('.', '\\.')), `${entry.id}: the level refusal names the file`);
 
-  // Full viewer ("In a game") vs game importer report parity (I6).
+  // Full viewer ("In a game") vs game importer report parity.
   assertFullReportParity(entry.id, { foreseeResult, foreseeText, result, error, gameText });
 
   // For every row marked Supported in both game and browser viewer, assert byte-identical packs (m-new-1).

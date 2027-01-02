@@ -72,6 +72,7 @@ Try all of it in [Physics Yard](../examples/physics-yard/README.md) with **P**, 
 
 - **Only what uses the game's seconds stops.** An effect that reads the clock of the computer goes on.
 - **A step has a fixed length.** Set `stepSeconds` when your game runs at another rate.
+- **A high speed makes long steps.** Divide what `advance` returns when your simulation needs short ones.
 - **Only a stage can be asked.** Terrain, particles and your own draws are not on it. The [physics](physics.md) has its own rays.
 - **`what` sees the finest triangles**, also when a simpler version is drawn far away.
 
@@ -80,4 +81,4 @@ Try all of it in [Physics Yard](../examples/physics-yard/README.md) with **P**, 
 - **The game jumps after a pause.** Something counts the real seconds. Give it those that `advance` returns.
 - **`Nothing`.** The ray met no object on the stage. Hidden and clear ones are passed over.
 - **`A model without a name`.** Give `stage.load` a name as its second argument.
-- **`TimeControl::speed must be from 0 to 100`.** Time does not run backwards here. [Physics saves](physics-saves.md) can.
+- **`TimeControl::speed must be finite and not negative`.** Time does not run backwards here. [Physics saves](physics-saves.md) can.

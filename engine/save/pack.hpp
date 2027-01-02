@@ -1,12 +1,12 @@
 #pragma once
-// Inside the library: how bytes are read, pressed and named. Not installed.
+// Internal: byte encoding, compression and hashing. Not installed.
 
 #include "value.hpp"
 
 #include <cstring>
 
 namespace engine::save::detail {
-// Little endian, as on every machine that this runs on.
+// Values are little endian. Big-endian targets are not supported.
 template <class T> T load(const std::byte* from) {
     T out;
     std::memcpy(&out, from, sizeof(T));
@@ -26,8 +26,8 @@ template <class F> void eachNumber(Number type, F call) {
     case Number::f64: return call(double());
     }
 }
-// Blocks in the LZ4 format. press gives nothing when the result would not be smaller. unpress is given the
-// size that comes out and returns false for anything that does not end there exactly.
+// Blocks in the LZ4 format. press() returns an empty result when the output would not be smaller. unpress() takes the
+// exact decompressed size and returns false for invalid input.
 Bytes press(std::span<const std::byte> from);
 bool unpress(std::span<const std::byte> from, std::span<std::byte> to);
 } // namespace engine::save::detail

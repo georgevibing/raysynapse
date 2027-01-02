@@ -21,14 +21,14 @@ constexpr Constants prepare(Extent render, Extent output, bool reconstructed, bo
     return {render, output, unsigned(reconstructed), unsigned(photometric)};
 }
 
-// How far an upscaler of a view is, for the policy that asks for one.
+// Progress of the upscaler of a view, for the policy that requests it.
 struct Status {
     enum class State { empty, preparing, ready, failed } state = State::empty;
-    bool spatialReady = false; // The filter without a history can draw, also after a refusal.
-    Extent render{}, output{}; // Of what draws, and never of what was only asked for.
+    bool spatialReady = false; // The spatial filter can draw, also after a refusal.
+    Extent render{}, output{}; // Of the current size, not of a pending request.
     UpscaleReason reason = UpscaleReason::none;
     std::string detail{};
-    std::uint64_t bytes = 0; // With those that frames on their way still read.
+    std::uint64_t bytes = 0; // Includes resources that frames in flight still read.
 };
 
 constexpr Extent groups(Extent render) {
@@ -107,11 +107,11 @@ constexpr Split split(UpscaleActive provider, bool reactive, bool composition, b
     throw std::logic_error("Prepared mask outputs do not match the upscaling provider");
 }
 
-// Gas has no rigid motion. Sparks can escape the projected box and need
-// the whole view. A full attachment clear already covers subsequent boxes.
-// Everything that marks a pixel keeps the larger value, and none marks more
-// than gas does with .9 and 1. So a clear may stand for a draw, and gas can
-// come before or after the blended surfaces.
+// Gas has no rigid motion. Sparks can escape the projected box and need the
+// whole view. A full attachment clear already covers subsequent boxes. Mask
+// writes keep the maximum, and gas writes the largest values, .9 and 1. A clear
+// can therefore replace a draw, and gas can come before or after the blended
+// surfaces.
 enum class Coverage { draw, clear };
 template <class Mark>
 void reactive(const detail::VolumeFrame& frame, glm::uvec2 size, Coverage operation, Mark mark) {

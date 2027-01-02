@@ -133,8 +133,8 @@ Stage does not resample a clip over a driven player. Player edits such as `rotat
 
 ## Limits
 
-- **Sizes.** 64 samples per blend space. One transition per layer per update. No transition fires during the blend of a `bind`.
-- **Long steps.** An update fires the markers of at most five passes through a clip and the root motion of at most 4,096 loops. Clamp the time step after a pause if you need every marker.
+- **Sizes.** One transition per layer per update. No transition fires during the blend of a `bind`.
+- **Long steps.** An update fires the markers of at most five passes through a clip and the root motion of at most 4,096 loops. `droppedEvents()` counts the markers that were left out. Clamp the time step after a pause if you need every one.
 - **Interruptions and reloads** hold the shown pose for the rest of the blend, so a long blend looks briefly frozen.
 - **Root motion is a request.** Apply collision in your game and feed back the result.
 - **Not included.** No retargeting beyond [one shared skeleton](playback.md#one-library-of-clips-for-many-characters), motion matching or inertialized transitions. [Ragdolls](ragdolls.md) are in the physics module. Blend spaces use one parameter per axis.

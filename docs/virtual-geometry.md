@@ -111,7 +111,7 @@ Set `effects.finish.layer = engine::gpu::PictureLayer::clusters` to see each clu
 - **`technique` is `levels`, or `reason` is not empty.** Change what `reason` names, or leave it: the picture is complete.
 - **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_virtual_geometry` to CMakeLists.txt and build again. `engine_stage_baked_light` comes last.
 - **`reason` says that no model has clusters.** Import a model again. A small one needs `--virtual-geometry`.
-- **`reason` says that something is still on its way.** Wait a moment.
+- **`reason` says that clusters are not in GPU memory yet, or that the browser is still compiling.** Wait a moment.
 - **Leaves vanish at the edge of the picture or lose their shadow.** Raise `displacement` to the size of the movement.
 - **`reason` names too little free memory.** Detail levels or coarser pieces draw. It tries again after 300 frames, a scene edit or in a new pipeline.
 - **`missing` is not 0, or `waiting` stays above 0.** The pieces need more room. Raise `virtualGeometry`, or load fewer different models at once.

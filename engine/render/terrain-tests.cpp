@@ -1012,6 +1012,9 @@ void checkLayers() {
         set(lobe.layers[1].material);
         rejects([&] { checkTerrainLayers(lobe); }, std::string("layer 1 (layer1) sets ") + field);
     }
+    auto wetted = make(2);
+    wetted.layers[1].material.wetting = Wetting::foliage;
+    checkTerrainLayers(wetted);
     auto missing = make(2);
     missing.layers[1].material.normal = -1;
     rejects([&] { checkTerrainLayers(missing); }, "layer 1 (layer1) has no normal map");
@@ -1027,7 +1030,7 @@ void checkLayers() {
     auto linear = make(1);
     linear.textures[1].format = Format::srgb8;
     rejects([&] { checkTerrainLayers(linear); }, "normal and ORM maps hold linear values");
-    std::cout << "layers: 1, 2 and 4 accepted; count, tiling, 8 lobes, a missing map, an index, size, format "
+    std::cout << "layers: 1, 2 and 4 accepted; count, tiling, 9 material fields, a missing map, an index, size, format "
                  "and an sRGB normal map refused by name\n";
 }
 

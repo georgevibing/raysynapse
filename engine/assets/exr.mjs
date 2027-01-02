@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// One channel of a row: a count above 128 repeats the next byte, a smaller one copies that many.
+// Run-length encoding of one channel of a row: a count above 128 repeats the next byte, a smaller one copies that many.
 function packRow(values, out) {
   let at = 0;
   while (at < values.length) {

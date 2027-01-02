@@ -97,7 +97,7 @@ Extent renderSize(Extent output, UpscaleMode mode) {
     if (!output.width)
         return {};
     // AMD fsr3/internal/ffx_fsr3upscaler.cpp:1351–1393: FP32 division + truncation.
-    // The one-pixel minimum is only for our tiny-view spatial fallback.
+    // The one-pixel minimum applies to very small views, which use the spatial fallback.
     return {std::max(1u, unsigned(float(output.width) / ratio)),
             std::max(1u, unsigned(float(output.height) / ratio))};
 }
@@ -206,7 +206,7 @@ UpscaleReason portableReason(Extent render, Extent output, UpscaleFormatTier tie
     return portableLimit(render, output, tier, l) ? UpscaleReason::limits : UpscaleReason::none;
 }
 UpscaleAvailability portableSupport(Extent output, UpscaleFormatTier tier, const Limits& limits,
-                                     bool prepared, bool snapshot) {
+                                     bool prepared, bool snapshot, std::uint64_t budget) {
     validateOutput(output);
     UpscaleAvailability a;
     a.provider = UpscaleActive::fsr31;
@@ -225,7 +225,7 @@ UpscaleAvailability portableSupport(Extent output, UpscaleFormatTier tier, const
         m.reason = portableReason(render, output, tier, limits);
         if (m.reason == UpscaleReason::none) {
             m.estimatedBytes = memory(render, output, tier, snapshot).totalBytes;
-            if (m.estimatedBytes > viewBudget)
+            if (m.estimatedBytes > budget)
                 m.reason = UpscaleReason::memoryBudget;
         }
         m.available = m.reason == UpscaleReason::none;
@@ -238,7 +238,7 @@ UpscaleAvailability portableSupport(Extent output, UpscaleFormatTier tier, const
     else if (a.reason == UpscaleReason::limits)
         a.detail = portableDetail(output, output, tier, limits);
     else if (a.reason == UpscaleReason::memoryBudget)
-        a.detail = budgetDetail("FSR native", a.modes[1].estimatedBytes, viewBudget);
+        a.detail = budgetDetail("FSR native", a.modes[1].estimatedBytes, budget);
     return a;
 }
 
@@ -355,7 +355,7 @@ Choice choose(const PlanInput& in, const UpscaleSupport& support) {
                 bytes = memory(render, in.output, in.tier, in.compositeSnapshot).totalBytes;
             }
         }
-        if (reason == UpscaleReason::none && bytes > std::min(viewBudget, in.availableBytes))
+        if (reason == UpscaleReason::none && bytes > in.availableBytes)
             reason = UpscaleReason::memoryBudget;
         if (reason != UpscaleReason::none) {
             if (wish.technique != UpscaleTechnique::automatic ||
@@ -452,7 +452,7 @@ std::string choiceDetail(const PlanInput& in, const Choice& choice, const Upscal
         if (index == 2 && portableReason(render, in.output, in.tier, in.limits) == UpscaleReason::none)
             required = memory(render, in.output, in.tier, in.compositeSnapshot).totalBytes;
         return budgetDetail(index == 0 ? "DLSS" : index == 1 ? "AMD runtime" : "FSR",
-                            required, std::min(viewBudget, in.availableBytes));
+                            required, in.availableBytes);
     }
     if (provider.reason == reason && !provider.detail.empty()) return provider.detail;
     const std::string name = index == 0 ? "DLSS" : index == 1 ? "AMD runtime" : "FSR";

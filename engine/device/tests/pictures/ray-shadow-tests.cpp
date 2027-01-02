@@ -309,7 +309,7 @@ void empty(const gpu::Config& config, const fs::path& output) {
     const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .15f, .65f}, .radiance = glm::vec3(4)};
     gpu::Effects effects{.indirect = 0, .reflections = 0};
     const auto draw = [&](const char* name, bool contact, bool trace) {
-        effects.contactShadows = {.enabled = contact, .thickness = .015f, .lamps = 0};
+        effects.contactShadows = {.enabled = contact, .thickness = .015f, .length = .25f, .lamps = 0};
         effects.rayShadows = {.enabled = trace, .lamps = 0, .rays = 8};
         for (unsigned i = 0; i < 3; ++i)
             pipeline.draw(view, light, effects, NoCaster{});

@@ -7,45 +7,47 @@ struct Constants {
     float4 fog, optics;
     float4 probeLower, probeUpper, probeCenter, probeIrradiance[8];
     float4 occlusion; // Ambient occlusion: x strength or 0, zw field size. transport.slang, occlusionScale.
-    // Effects::cutaways: place and radius, then softness, margin, strength and the turn of the grain.
+    // Effects::cutaways: place and radius, then softness, margin, strength and the rotation of the grain.
     float4 cutaways[8];
     // Contact shadows: x first word, y width of the view, z strength of the sun's or 0, w height of the view with
     // those of lamps or 0. transport.slang, sunContact.
     float4 contact;
-    float4 contactLamps, contactStrengths; // Up to four lamps and how strong theirs are. lights.slang, lampContact.
-    float4 rays; // x: rays shade the sun. y: and those lamps. z: some casters are in the maps alone, so those count too. ray-shadows.slang.
+    float4 contactLamps, contactStrengths; // Up to four lamps, strengths of their shadows. See lampContact.
+    float4 rays; // ray-shadows.slang. x: traced sun. y: traced lamps. z: some casters are only in maps.
     float4 scene; // x: samples in a pixel of the scene, 1 or 4.
     float4 spare[3];
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
-// The programs that know the air of the open sky, clouds and weather. See fog.slang. A game that stages neither has none
-// of them, and its programs hold nothing of all this. Windows has cameras with SKY and with WEATHER beside its plain
-// ones. In the browser WEATHER takes the place of the plain ones, and a pipeline leaves out what a frame does not need.
+// Programs with the air of the open sky, clouds and weather. See fog.slang. An application that stages neither has none
+// of them. Windows has cameras with SKY and with WEATHER beside its plain ones. In the browser WEATHER replaces the
+// plain ones, and a pipeline leaves out the parts that a frame does not need.
 #if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY) && (defined(SKY) || defined(WEATHER))
 #define OPEN_AIR 1
 #endif
-// What a camera program holds, one bit each. detail::cameraParts in transport.hpp picks them for a
-// frame, and a WebGPU pipeline leaves out the rest. A branch that is never taken is not enough: the
-// code behind it still takes registers from every pixel.
+// Parts of a camera program, one bit each. detail::cameraParts in transport.hpp selects them for a frame, and a WebGPU
+// pipeline leaves out the rest, because an untaken branch still costs registers in every pixel.
 static const uint PART_RARE=1u;       // See detail::PART_RARE for the list.
-static const uint PART_REFLECT=2u;    // Reflection captures and what reads them.
+static const uint PART_REFLECT=2u;    // Reflection captures and the code that reads them.
 static const uint PART_LAMP_PAGES=4u; // Shadows of lamps.
-static const uint PART_SPOTS=8u;      // The short loop for spots without shadows.
+static const uint PART_SPOTS=8u;      // The reduced loop for spots without shadows.
 static const uint PART_BOUNCE=16u;    // One bounce from the light's own map.
 static const uint PART_SUN_PAGES=64u; // Sun cascades that are nested or refined. See fittedSun.
 static const uint PART_LAMP_LISTS=128u; // Lamp lists that localLights cannot read tile by tile.
 static const uint PART_COATS=256u;    // Clear coat and brushed grain. See Packet::coated.
 static const uint PART_EFFECTS=512u;  // Fog, ambient occlusion and the reflection box of a room.
-static const uint PART_DETAIL=1024u;  // What the resolve reads to rebuild fine detail, and the tint of widened views.
-static const uint PART_PROBES=2048u;  // The search for probes at every pixel. Without it the light points are read.
-static const uint PART_CUTAWAYS=8192u; // Soft holes in what hides a place. See cutaway.slang.
+static const uint PART_DETAIL=1024u;  // Data for fine detail in the resolve, and the tint of widened views.
+static const uint PART_PROBES=2048u;  // Probe lookup at every pixel. Without it the light points are read.
+static const uint PART_CUTAWAYS=8192u; // Soft holes in surfaces that hide a place. See cutaway.slang.
 static const uint PART_CONTACT=16384u; // Contact shadows of the sun. See contact-shadows.slang.
-static const uint PART_CONTACT_LAMPS=32768u; // And those of lamps. See lampContact.
-static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records. No other frame has it.
-static const uint PART_WEATHER=65536u; // Wet, snowy and dusty surfaces. See weather-ground.slang. Never on without a frame that needs it.
-static const uint PART_AIR=131072u; // The clear air, clouds and weather in front of surfaces. Never on without Quality::openSky or Quality::weather.
-static const uint PART_FLASH=262144u; // A bolt of lightning that shines on surfaces. Browsers only. See open-sky-flash-surface.slang.
-static const uint PART_LAYERS=32768u; // A layer of the picture. With PART_SURFACE nothing else. See layerParts.
+static const uint PART_CONTACT_LAMPS=32768u; // And those of lamps. See lampContact. The same bit as PART_LAYERS.
+static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records.
+static const uint PART_WEATHER=65536u; // Wet, snowy and dusty surfaces. See weather-ground.slang. Set only for frames that need it.
+static const uint PART_AIR=131072u; // The clear air, clouds and weather in front of surfaces. Set only with Quality::openSky or Quality::weather.
+static const uint PART_FLASH=262144u; // Light of a bolt of lightning on surfaces. Browsers only. See open-sky-flash-surface.slang.
+// A diagnostic layer. See layerParts. Shares its bit with PART_CONTACT_LAMPS. With PART_SURFACE it means the layer alone:
+// the program ends with it and has no contact shadows. Without PART_SURFACE it means both, and the mode of the frame
+// selects the layer.
+static const uint PART_LAYERS=32768u;
 static const uint PART_CLUSTERS=524288u; // PictureLayer::clusters, for draws from virtual geometry alone.
 #ifdef WEB
 [[vk::constant_id(14)]] const uint cameraParts = 61407u;

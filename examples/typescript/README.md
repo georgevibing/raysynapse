@@ -1,6 +1,6 @@
 # TypeScript example
 
-The robot walks around a yard with a lamp, shoves crates and throws balls at them, and its motor hums, in about 120 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) lists what the player can do and holds the flying camera. It plays with a keyboard and mouse or a gamepad, and fingers look around. Read [the guide](../../docs/typescript.md) for the package itself.
+The robot walks around a yard with a lamp, shoves crates and throws balls at them, and its motor hums, in about 150 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) lists what the player can do and holds the flying camera. It plays with a keyboard and mouse or a gamepad. On a touchscreen you can walk and look around. Read [the guide](../../docs/typescript.md) for the package itself.
 
 ## Play it
 
@@ -22,6 +22,8 @@ You need [Emscripten, Slang, CMake and Ninja](../../docs/build.md), because this
 | **F** | Left button | Fog on and off |
 | **1** **2** **3** | | Low, medium and high quality |
 | **`** | View or Create | Fly the camera: look and move as before, Q and E or the triggers for down and up. Press it again to return |
+
+On a touchscreen, a finger on the left half walks, and the stick moves to it. A drag on the right half looks around. The other actions need keys or a gamepad.
 
 ## Start your own
 

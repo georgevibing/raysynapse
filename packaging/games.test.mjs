@@ -61,7 +61,7 @@ test("the starter game, District, Sound Walk, Physics Yard, Toy Town and First W
     // Each hosted game carries the licences of what is built into it.
     for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","stb_truetype.txt","Emscripten.txt","Emdawnwebgpu.txt","fonts-OFL.txt"])
       assert.ok(statSync(output+game+"/licenses/"+file).size > 0, game+"/licenses/"+file);
-    // A game that plays sound carries the two readers of sound files, the head for headphones and what the mouth reader learned from.
+    // A game with sound carries the licences of the two audio decoders, the HRTF data and the speech training data.
     for (const file of ["stb_vorbis.txt","dr_mp3.txt","SADIE-II.txt","speech.txt"])
       assert.equal(existsSync(output+game+"/licenses/"+file), ["starter","sound-walk","first-words"].includes(game), game+"/licenses/"+file);
     assert.equal(existsSync(output+game+"/licenses/JoltPhysics.txt"), game === "physics-yard", game+" Jolt Physics licence");
@@ -73,7 +73,7 @@ test("the starter game, District, Sound Walk, Physics Yard, Toy Town and First W
     assert.equal(existsSync(output+game+"/licenses/BasisUniversal.txt"),transcoder,game+" Basis Universal licence");
     assert.equal(/Basis Universal/.test(notices),transcoder);
   }
-  // The download a player waits for. The guides state it.
+  // The download sizes that the guides state.
   assert.ok(statSync(output+"district/game.data").size < 10*1024*1024);
   assert.ok(statSync(output+"sound-walk/game.data").size < 8*1024*1024);
   assert.ok(statSync(output+"physics-yard/game.data").size < 5*1024*1024);
@@ -118,7 +118,7 @@ test("The Last Coal brings its shaders, its volume and its licensed sound", () =
 
 test("each world is one download within its budget and brings its player", async () => {
   for (const name of ["player.mjs","unpack.mjs","pace.mjs","support.js"]) assert.ok(statSync(output+"worlds/"+name).size>0,name);
-  // The worlds of the first screen stay small. A scene behind its own link may take longer to arrive.
+  // Download budgets in MiB. Worlds on the landing page have a smaller one than scenes behind their own link.
   for (const [id,limit] of [["choir",25],["heliopause",25],["meridian",25],["flats",40]]) {
     const sizes = ["world.js","world.wasm","world.data"].map(name=>statSync(output+"worlds/"+id+"/"+name).size);
     assert.ok(sizes.every(size=>size>0) && sizes.reduce((sum,size)=>sum+size) < limit*1024*1024,id+" "+sizes);

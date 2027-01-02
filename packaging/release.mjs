@@ -22,7 +22,7 @@ export function zip(files) {
   const seen = new Set(), local = [], central = [];
   let offset = 0;
   for (const {name, data, executable} of sorted) {
-    if (seen.has(name.toLowerCase())) throw new Error("Two files would share the name " + name);
+    if (seen.has(name.toLowerCase())) throw new Error("The archive has two files with the name " + name + ". Case is ignored.");
     seen.add(name.toLowerCase());
     const path = Buffer.from(name, "utf8"), crc = crc32(data) >>> 0;
     const deflated = data.length ? deflateRawSync(data, {level: 9}) : data;
@@ -43,7 +43,7 @@ export function zip(files) {
     offset += 30 + path.length + body.length;
   }
   const size = central.reduce((sum, part) => sum + part.length, 0);
-  if (offset + size > 0xffffffff || sorted.length > 0xffff) throw new Error("The archive is too large for a plain ZIP.");
+  if (offset + size > 0xffffffff || sorted.length > 0xffff) throw new Error("The archive exceeds the limits of a ZIP without ZIP64: 4 GiB and 65535 files.");
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(sorted.length, 8); end.writeUInt16LE(sorted.length, 10);
   end.writeUInt32LE(size, 12); end.writeUInt32LE(offset, 16);
@@ -66,19 +66,19 @@ export function untar(tar) {
     const name = long ?? (text(345, 155) ? text(345, 155) + "/" : "") + text(0, 100);
     long = null;
     if (kind === "5") continue;
-    if (kind !== "0") throw new Error("The source archive holds something that is not a file: " + name);
+    if (kind !== "0") throw new Error("The source archive has an entry that is neither a file nor a folder: " + name);
     files.push({name, data: Buffer.from(body), executable: (parseInt(text(100, 8), 8) & 0o111) !== 0});
   }
   return files;
 }
 
-// The repository at a commit, as git archive gives it on any computer.
+// The repository at a commit, without line-ending conversion, so that the bytes are the same on every computer.
 export function source(commit) {
   return zip(untar(git("-c", "core.autocrlf=false", "archive", "--format=tar", commit)));
 }
 
-// The licence of everything that a WebAssembly build of the renderer and the Basis Universal transcoder hold.
-// The transcoder's own licence depends on where it came from, so the caller adds it.
+// The licences of all libraries in a WebAssembly build of the renderer and in the Basis Universal transcoder. The
+// caller adds the licence of the transcoder itself, because its location depends on the build.
 export function licences(build, read) {
   const cache = readFileSync(join(build, "CMakeCache.txt"), "utf8");
   const set = name => new RegExp(`^${name}:[^=]*=(.+)$`, "m").exec(cache)?.[1].trim();
@@ -101,7 +101,7 @@ export function licences(build, read) {
     ["libunwind-license.txt", join(emscripten, "system/lib/libunwind/LICENSE.TXT")],
     ["llvm-libc-license.txt", join(emscripten, "system/lib/llvm-libc/LICENSE.TXT")],
   ].map(([name, path]) => {
-    if (!existsSync(path)) throw new Error("A licence text the archive must carry is missing: " + path);
+    if (!existsSync(path)) throw new Error("A required licence text is missing: " + path);
     return {name, data: readFileSync(path)};
   })];
 }
@@ -125,7 +125,7 @@ export function web(build, version, read) {
   const add = (name, data) => files.push({name, data: Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8")});
   add("LICENSE", read("LICENSE"));
   add("NOTICES.md", read("NOTICES.md"));
-  // Links into the repository mean nothing beside the player, so they become plain text.
+  // Relative links do not resolve outside the repository, so they become plain text.
   add("ASSETS.md", read("examples/model-viewer/ASSETS.md").toString("utf8").replace(/\[([^\]]+)\]\((?!https?:|mailto:)[^)]+\)/g, "$1"));
   add("serve.mjs", read("examples/model-viewer/serve.mjs"));
   const title = `RaySynapse ${version} - Local Web Playground`;
@@ -148,7 +148,7 @@ export function web(build, version, read) {
   return zip(files);
 }
 
-// Every way a file names the current release: the version, its badge spelling and its label.
+// Replaces the version in all three spellings: plain, in a badge URL and as a label.
 export function restamp(text, from, to) {
   const badge = version => version.replaceAll("-", "--");
   for (const [old, next] of [[from, to], [badge(from), badge(to)], [label(from), label(to)]])
@@ -175,7 +175,7 @@ function setVersion(next) {
   writeFileSync(join(root, "CHANGELOG.md"), text("CHANGELOG.md").replace(heading[0], () =>
     `## [Unreleased](${heading[1]}/compare/v${next}...HEAD)\n\n## [${next}](${heading[1]}/releases/tag/v${next}) · ${new Date().toLocaleDateString("sv")}`));
   execFileSync(process.execPath, [join(root, "tools/tool-revision.mjs"), "--write"], {cwd: root, stdio: "ignore"});
-  console.log(`${old} -> ${next} (${channel(next)})\n${[...changed, "CHANGELOG.md"].sort().join("\n")}\nReview the diff. packaging/viewer.json still holds the old SHA-256 until step 2.`);
+  console.log(`${old} -> ${next} (${channel(next)})\n${[...changed, "CHANGELOG.md"].sort().join("\n")}\nReview the diff. packaging/viewer.json has the old SHA-256 until step 2 of docs/releases.md.`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
@@ -191,7 +191,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
   }
   const out = join(root, "out/release");
   if (only) {
-    // Before the release commit exists: the files as they are in the working folder.
+    // Read the working folder, because the release commit does not exist yet.
     const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version, name = names(version).web;
     const archive = web(build, version, file => readFileSync(join(root, file)));
     mkdirSync(out, {recursive: true});
@@ -205,10 +205,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     const version = JSON.parse(read("package.json")).version, name = names(version);
     const port = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
     if (!channel(version)) throw new Error(version + " is not an alpha, beta or stable version.");
-    if (port !== version) throw new Error(`The vcpkg port is ${port} and the release is ${version}. One release carries one version.`);
+    if (port !== version) throw new Error(`The vcpkg port has version ${port} and package.json has ${version}. Both must be equal.`);
     rmSync(out, {recursive: true, force: true});
     mkdirSync(out, {recursive: true});
-    // Assembled again from this commit, around the WebAssembly module that make npm compiled.
+    // Assemble the npm package again from this commit, with the WebAssembly modules that make npm compiled.
     const beside = join(dirname(build), "npm");
     execFileSync(process.execPath, [join(root, "packages/raysynapse/build.mjs"), "--native", join(beside, "native"), "--out", beside], {cwd: root, stdio: ["ignore", "ignore", "inherit"]});
     writeFileSync(join(out, name.npm), readFileSync(join(beside, name.npm)));

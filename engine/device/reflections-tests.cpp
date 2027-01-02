@@ -50,19 +50,17 @@ void mirroredViews() {
            "round each dimension up, including a one-pixel side");
     expect(detail::mirrorBytes(1920, 1080, 1) == 29542224 && detail::mirrorBytes(1920, 1080, 4) == 93312000,
            "count colour, motion and depth, with the two mip chains only at one sample");
-    expect(!detail::canMirror(0, 1, 1) && !detail::canMirror(1, 0, 4), "an empty view has no mirror");
-    expect(detail::canMirror(1920, 1080, 4) && detail::canMirror(3840, 2160, 1) &&
-               !detail::canMirror(3840, 2160, 4),
-           "a four-sample 4K view falls back under the 128 MiB cap");
-    expect(detail::canMirror(4360, 2160, 1) && !detail::canMirror(4361, 2160, 1) &&
-               detail::canMirror(2761, 1080, 4) && !detail::canMirror(2762, 1080, 4),
-           "the next column breaks the mirror budget at one and four samples");
+    expect(idle.missingMirrorBytes == 0, "no memory is missing before a view asks for a mirror");
+    const auto fixed = [](unsigned w, unsigned h, unsigned samples, bool temporal = false) {
+        return detail::mirrorBytes(w, h, samples, temporal) <= detail::mirrorBudget;
+    };
+    expect(fixed(1920, 1080, 4) && fixed(3840, 2160, 1) && !fixed(3840, 2160, 4) && !fixed(3840, 2160, 1, true) &&
+               fixed(1920, 1080, 4, true),
+           "without reported memory 1080p always mirrors, and 4K with one sample and no history");
 
     expect(detail::mirrorBytes(1920, 1080, 1, true) == 48204624 &&
                detail::mirrorBytes(1920, 1080, 4, true) == 118188624,
            "temporal mirrors filter the resolved history at both sample counts");
-    expect(detail::canMirror(1920, 1080, 4, true) && !detail::canMirror(3840, 2160, 1, true),
-           "budget both mirror histories before choosing a plane");
 
     // At native size the two margins may differ by one pixel. The crop
     // still has to put every camera sample on a mirror pixel centre.
@@ -248,16 +246,26 @@ int main() {
         expect(image(int(start.x), int(start.y)) < 7.5f, "the origin is hidden behind the post in the image");
         expect(hit.hit() && glm::length(hit.pixel - pixelOf(camera, expected, size)) <= 1,
                "a ray behind the thin post reaches the wall");
-        // Negative control: with a thickness deeper than the gap the post captures the ray.
-        ScreenReflections thick;
-        thick.thickness = 5;
-        const auto wrong = march(camera, image, origin, direction, thick);
-        expect(wrong.hit() && glm::length(wrong.pixel - pixelOf(camera, expected, size)) > 4,
-               "control: a thickness of 5 m stops the ray on the post");
+        // A post is as deep as it is wide, however large the thickness is.
+        ScreenReflections deep;
+        deep.maxThickness = 100;
+        const auto passed = march(camera, image, origin, direction, deep);
+        expect(passed.hit() && glm::length(passed.pixel - pixelOf(camera, expected, size)) <= 1, "and with a thickness of 100 m");
+        // A wide panel with the same right edge looks like the front of something deep, and captures the ray. The
+        // thickness says that it is not.
+        const Box panel{{-1.5f, 0, -2.1f}, {.1f, 3, -1.9f}};
+        const auto wide = render(camera, Scene{true, {wall, panel}}, size);
+        const auto stopped = march(camera, wide, origin, direction);
+        expect(stopped.hit() && glm::length(stopped.pixel - pixelOf(camera, expected, size)) > 4, "a wide panel counts as deep");
+        ScreenReflections thin;
+        thin.maxThickness = .5f;
+        const auto beyond = march(camera, wide, origin, direction, thin);
+        expect(beyond.hit() && glm::length(beyond.pixel - pixelOf(camera, expected, size)) <= 1,
+               "with a thickness of 0.5 m a ray passes behind the panel");
     }
-    // Fix round 1: a ray that passes at least 0.1 m behind the back of a box 8 cm deep (0.18 m
-    // behind its stored front) continues to the wall beyond with a thickness of 0.05 m. Control:
-    // with the default 0.3 m the box stops it.
+    // A ray that passes at least 0.1 m behind the back of a box 8 cm deep (0.18 m behind its stored
+    // front) continues to the wall beyond with a thickness of 0.05 m. Control: with the default
+    // the box, 0.3 m wide, stops it.
     {
         const Box slab{{-.15f, 0, -2.04f}, {.15f, 3, -1.96f}};
         const auto image = render(camera, Scene{true, {wall, slab}}, size);
@@ -265,43 +273,49 @@ int main() {
         const glm::vec3 origin = glm::vec3(-.15f, .5f, -2.14f) - direction * (.85f / direction.x);
         const glm::vec3 expected = origin + direction * ((5 + origin.z) / -direction.z);
         ScreenReflections thin;
-        thin.thickness = .05f;
+        thin.maxThickness = .05f;
         for (const float dither : {0.f, .5f, .9f}) {
             const auto hit = march(camera, image, origin, direction, thin, dither);
             expect(hit.hit() && glm::length(hit.pixel - pixelOf(camera, expected, size)) <= 1.5f,
                    "a ray 0.1 m behind a thin box reaches the wall (dither " + std::to_string(dither) + ")");
             const auto stopped = march(camera, image, origin, direction, {}, dither);
             expect(stopped.hit() && glm::length(stopped.pixel - pixelOf(camera, expected, size)) > 4,
-                   "control: a thickness of 0.3 m stops the ray on the box (dither " + std::to_string(dither) + ")");
+                   "control: the default stops the ray on the box (dither " + std::to_string(dither) + ")");
         }
     }
-    // Wet ground. A ray may end up to 3 m behind the front of something, if that is as deep as it looks: a car, but no post,
-    // no leg of a bench and no wire, whether they stand alone or in front of a wall.
+    // A ray may end up to 3 m behind the front of an object whose visible extent suggests that depth, such as a car,
+    // but not behind a post, a bench leg or a wire, with or without a wall behind them. Water on the ground changes
+    // nothing of it.
     {
-        const auto wet = [&](const Scene& scene, glm::vec3 origin, glm::vec3 direction, bool water, float dither) {
+        const auto trace = [&](const Scene& scene, glm::vec3 origin, glm::vec3 direction, float dither, const ScreenReflections& r = {}) {
             const auto image = render(camera, scene, size);
-            auto c = constantsFor(camera, size);
-            if (water)
-                detail::reflectWet(c);
-            return detail::reflectionMarch(origin, glm::normalize(direction), c, size, dither, [&](int x, int y) { return image(x, y); });
+            auto c = constantsFor(camera, size, r);
+            const auto depth = [&](int x, int y) { return image(x, y); };
+            const auto dry = detail::reflectionMarch(origin, glm::normalize(direction), c, size, dither, depth);
+            detail::reflectWet(c);
+            const auto wet = detail::reflectionMarch(origin, glm::normalize(direction), c, size, dither, depth);
+            expect(dry.pixel == wet.pixel && dry.travelled == wet.travelled && dry.confidence == wet.confidence,
+                   "a wet surface reflects what a dry one does (dither " + std::to_string(dither) + ")");
+            return dry;
         };
         const Box car{{-.9f, .3f, -4.6f}, {.9f, 1.3f, -.5f}}, leg{{-.03f, 0, -2.1f}, {.03f, .44f, -1.7f}}, close{{-20, 0, -4.5f}, {20, 20, -4}};
         for (const float dither : {0.f, .5f, .9f}) {
             const std::string at = " (dither " + std::to_string(dither) + ")";
             // From the road below the car, 1.4 m behind its front, up to its underside.
             const glm::vec3 road{.2f, .05f, -1.9f};
-            const auto below = [&](bool water) { return wet({true, {wall, car}}, road, {0, .5f, -1}, water, dither); };
-            const auto front = below(true);
-            expect(front.hit() && glm::length(front.pixel - pixelOf(camera, road, size)) < 6, "a wet road reflects the car above it" + at);
-            expect(!(glm::length(below(false).pixel - front.pixel) < 6), "control: a dry one looks through the front of the car" + at);
+            const auto below = [&](const ScreenReflections& r) { return trace({true, {wall, car}}, road, {0, .5f, -1}, dither, r); };
+            const auto front = below({});
+            expect(front.hit() && glm::length(front.pixel - pixelOf(camera, road, size)) < 6, "a road reflects the car above it" + at);
+            expect(!(glm::length(below({.maxThickness = .3f}).pixel - front.pixel) < 6),
+                   "control: with a thickness of 0.3 m it looks through the front of the car" + at);
             for (const auto& [thing, behind, name, direction] : {std::tuple{post, wall, "a post", glm::vec3(.5f, .12f, -.6f)},
                                                                  {post, close, "a post close to a wall", glm::vec3(.5f, .12f, -.6f)},
                                                                  {leg, wall, "the leg of a bench", glm::vec3(.4f, .03f, -.3f)}}) {
                 const glm::vec3 origin{-.35f, .2f, -2.8f};
                 const float beyond = (behind.hi.z - origin.z) / direction.z;
-                const auto hit = wet({true, {behind, thing}}, origin, direction, true, dither);
+                const auto hit = trace({true, {behind, thing}}, origin, direction, dither);
                 expect(hit.hit() && glm::length(hit.pixel - pixelOf(camera, origin + direction * beyond, size)) <= 3,
-                       std::string("a ray from wet ground passes behind ") + name + at);
+                       std::string("a ray passes behind ") + name + at);
             }
         }
     }
@@ -385,8 +399,8 @@ int main() {
         bad.maxDistance = 0;
         rejects([&] { detail::validateReflections(1, bad); }, "maxDistance");
         bad = r;
-        bad.thickness = -1;
-        rejects([&] { detail::validateReflections(1, bad); }, "thickness");
+        bad.maxThickness = -1;
+        rejects([&] { detail::validateReflections(1, bad); }, "maxThickness");
         bad = r;
         bad.edgeFade = 1;
         rejects([&] { detail::validateReflections(1, bad); }, "edgeFade");

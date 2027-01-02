@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Gilded brass, gems and the planet: water runs off, and light wakes in them. parameters.w: 10 brass, 11 engraved, 12 gem, 13 planet, 14 dark works
+// Gilded brass, gems and the planet: water runs off, and the emission grows with the charge. parameters.w: 10 brass, 11
+// engraved, 12 gem, 13 planet, 14 dark works
 
 void goldSurface(MaterialInput i, float4 map, inout MaterialSurface s) {
     float kind = i.parameters.w - 10, charge = i.parameters.y;

@@ -9,6 +9,7 @@
 #include <numbers>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace engine::render::lights {
@@ -110,7 +111,7 @@ inline void pack(uint32_t* dest, const Light& l, bool reconstruct = false) {
                                          glm::vec4(axis, cosOuter), glm::vec4(scale, limit, inverse, 0)};
     const auto words = std::bit_cast<std::array<uint32_t, LIGHT>>(light);
     std::copy(words.begin(), words.end(), dest);
-    // The upper half holds the layers it leaves out, so a light for every layer stores what it always did.
+    // The upper 16 bits hold the inverted layer mask, so the default (all layers) is stored as zero.
     dest[LIGHT - 1] = uint32_t(l.bakedLamp + 1) | (~l.layers & LAYERS) << 16;
 }
 
@@ -314,10 +315,17 @@ inline void assign(const FrameView& view, std::span<const Light> lights, uint32_
 inline void validate(std::span<const Light> lights, Options options = {}) {
     const auto method = options.method;
     const auto tile = options.tileSize;
-    if ((method != Method::exhaustive && method != Method::tiled && method != Method::clustered) ||
-        !std::has_single_bit(tile) || tile < 16 || tile > 256 || !options.maxPerTile ||
-        options.maxPerTile > MAX_LIGHTS || lights.size() > MAX_LIGHTS)
-        throw std::invalid_argument("Invalid light set or grid options");
+    if (lights.size() > MAX_LIGHTS)
+        throw std::invalid_argument("The light set has " + std::to_string(lights.size()) + " lights. The limit is " +
+                                    std::to_string(MAX_LIGHTS));
+    if (method != Method::exhaustive && method != Method::tiled && method != Method::clustered)
+        throw std::invalid_argument("lights::Options::method is not a known method");
+    if (!std::has_single_bit(tile) || tile < 16 || tile > 256)
+        throw std::invalid_argument("lights::Options::tileSize must be a power of two from 16 to 256, not " +
+                                    std::to_string(tile));
+    if (!options.maxPerTile || options.maxPerTile > MAX_LIGHTS)
+        throw std::invalid_argument("lights::Options::maxPerTile must be from 1 to " + std::to_string(MAX_LIGHTS) +
+                                    ", not " + std::to_string(options.maxPerTile));
     for (const auto& light : lights)
         detail::validate(light);
 }

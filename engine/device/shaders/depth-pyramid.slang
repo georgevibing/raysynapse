@@ -30,7 +30,7 @@ void depthPyramid(uint2 p:SV_DispatchThreadID) {
     pyramid[mip.x+p.y*mip.y+p.x]=farthest;
 }
 #else
-[[vk::binding(3,0)]] ConstantBuffer<uint4> level : register(b1); // The level that is there.
+[[vk::binding(3,0)]] ConstantBuffer<uint4> level : register(b1); // The level to read.
 float finer(uint4 mip,uint2 p) { p=min(p,mip.yz-1); return pyramid[mip.x+p.y*mip.y+p.x]; }
 [numthreads(8,8,1)]
 void depthPyramid(uint2 p:SV_DispatchThreadID) {

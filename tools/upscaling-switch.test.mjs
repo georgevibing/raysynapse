@@ -264,7 +264,7 @@ test('Off leaves the ordinary history to the view until another technique gave i
   const policy = clean(read('engine/device/upscaling/policy.cpp'));
   // A history that does not fit, at 6K for example, must not hold back a picture that draws without it. New
   // pictures of a changed sample count do not mean that the finer history is there.
-  assert.match(policy, /const bool detail = off \?[^;]*\(!live\.pictures \|\| gone \|\| live\.unmade\) &&\s*live\.share\.value_or\(detail::temporalBytes\([^;]*windowBudget\)\) != 0/);
+  assert.match(policy, /const bool detail = off \?[^;]*\(!live\.pictures \|\| gone \|\| live\.unmade\) &&\s*live\.share\.value_or\(detail::temporalBytes\([^;]*2 \* offer\.historyLimit\)\) != 0/);
   const transport = clean(read('engine/device/d3d12/transport.cpp'));
   const release = body(transport, 'bool releaseStock(unsigned slot) {');
   const noted = release.indexOf('policy.gaveUp()'), gone = release.indexOf('stockDetail(slot) = {}');

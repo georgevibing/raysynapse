@@ -931,7 +931,7 @@ function decodeAstc4x4Block(src, off, dst, dstStride, width, height, bx, by, srg
   let cems = new Uint8Array(partCount);
   let extraCemBits = 0;
 
-  // Weight bits live at the top of the 128-bit block, stored bit-reversed!
+  // Weight bits live at the top of the 128-bit block, stored bit-reversed.
   const weightCount = bm.N * bm.M * (bm.D ? 2 : 1);
   const weightBits = biseBitCount(weightCount, bm.rangeIdx);
 

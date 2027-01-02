@@ -524,8 +524,8 @@ bool Session::configure(UINT width, UINT height, Quality quality) {
         state = Status::configurationFailed;
         return false;
     }
-    // Validation precedes retirement. The legacy caller has always promised GPU
-    // idle at configure; a bad size/mode never destroys its last usable settings.
+    // Validation precedes retirement. configure() requires an idle GPU; a bad size or mode never destroys the last usable
+    // settings.
     if (api->evaluated) {
         if (!api->okay(api->release(api->selected, api->viewport))) {
             state = Status::evaluationFailed;

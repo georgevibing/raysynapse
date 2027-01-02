@@ -47,7 +47,7 @@ void directions() {
     check(l.rightToLeft && order(l) == At{4, 2, 0}, "direction by request");
     check(!fonts.layout(font, "12", twenty).rightToLeft, "digits alone run from left to right");
 
-    // Sides.
+    // Alignment.
     const auto left = [&](Align align, std::string_view s, float width = 100) {
         return fonts.layout(font, s, {.size = 20, .width = width, .align = align}).quads[0].rect.x;
     };
@@ -124,7 +124,7 @@ void accents() {
 
 void words() {
     const auto file = makeFont({0xE01, 0xE02, U'a'});
-    const auto thai = text(u8"กกกขขข"); // Two words for this test.
+    const auto thai = text(u8"กกกขขข"); // Split into two words by the test dictionary.
     {
         Fonts fonts(256);
         const auto font = fonts.add(file);
@@ -138,7 +138,7 @@ void words() {
         check(fonts.layout(font, "aaaaaa", {.size = 20, .width = 60}).size.x == 60, "other scripts are not asked");
     }
 #if defined(__EMSCRIPTEN__) || defined(_WIN32)
-    Fonts fonts(256); // People and world, twice. Each word has three letters and nothing marks where one ends.
+    Fonts fonts(256); // Two words, twice. Each has three letters and no separator.
     const auto real = fonts.add(makeFont({0xE0A, 0xE32, 0xE27, 0xE42, 0xE25, 0xE01}));
     fonts.shape(shaper());
     const auto l = fonts.layout(real, text(u8"ชาวโลกชาวโลก"), {.size = 20, .width = 60});
@@ -146,7 +146,7 @@ void words() {
 #endif
 }
 
-// Only a break mark differs: a shaper kerns across it.
+// Differs only in a break mark, across which a shaper applies kerning.
 void sameAsBefore() {
     const auto file = makeFont({U'A', U'V', U'-', 0xFFFD, U'日', U'本', U'。'}, {U'A', U'V'});
     Fonts with(256), without(256);
@@ -174,7 +174,7 @@ void mistakes() {
     Fonts fonts(256);
     const auto font = fonts.add(makeFont({U'A', 0x628, 0x5D0}));
     fonts.shape(shaper());
-    const auto later = fonts.add(makeFont({U'B'})); // Fonts that come later are shaped too.
+    const auto later = fonts.add(makeFont({U'B'})); // Shaping also applies to fonts added later.
     fonts.fallback(font, later);
     check(!fonts.layout(font, "AB", twenty).missing, "a font added later");
     try {

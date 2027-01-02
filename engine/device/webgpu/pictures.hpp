@@ -1,6 +1,6 @@
 #pragma once
-// Quality::hostPictures on WebGPU, bound as group 2 of host surface programs. The queue keeps the order: a write lands
-// after the frames already submitted and before the next.
+// Quality::hostPictures on WebGPU, bound as group 2 of host surface programs. Queue order applies: a write takes
+// effect after the frames already submitted and before the next.
 #include "../passes/pictures.hpp"
 #include "effects.hpp"
 

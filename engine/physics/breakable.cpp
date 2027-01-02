@@ -17,8 +17,7 @@ namespace engine::physics {
 using namespace detail;
 namespace {
 constexpr std::uint32_t none = UINT32_MAX;
-constexpr float fading = .4f; // Seconds in which a piece that goes gets smaller.
-constexpr float tap = .15f;   // Of the strength of a joint. Weaker blows leave no trace.
+constexpr float fading = .4f; // Time a removed piece takes to shrink to nothing, s.
 
 struct Bounds {
     glm::vec3 low, high;
@@ -33,15 +32,15 @@ bool apart(const Bounds& a, const Bounds& b, float gap) {
 glm::vec3 centreOf(const Piece& piece) { return piece.pose * to(ShapeAccess::get(piece.shape)->GetCenterOfMass()); }
 void wrong(std::span<const Piece> pieces) {
     if (pieces.empty())
-        refuse("A thing that breaks needs pieces");
+        refuse("Cracks need at least one piece");
     for (std::size_t i = 0; i < pieces.size(); ++i) {
         if (!pieces[i].shape.solid())
-            refuse("The piece " + std::to_string(i) + " has no inside. Give it a hull, a box or a compound");
+            refuse("Piece " + std::to_string(i) + " has no shape with a volume. Use a hull, a box or a compound");
         if (!finite(pieces[i].pose.at) || !unit(pieces[i].pose.turn))
-            refuse("The piece " + std::to_string(i) + " has a place or a rotation that is no number");
+            refuse("Piece " + std::to_string(i) + " has a position or rotation that is not finite");
     }
 }
-// The groups that hang together: for each of `count` things the number of its group, from 0 in the order of their first.
+// Union-find over `count` elements. The root of a group is its smallest index.
 struct Groups {
     std::vector<std::uint32_t> parent;
     explicit Groups(std::size_t count) : parent(count) { std::iota(parent.begin(), parent.end(), 0u); }
@@ -61,7 +60,7 @@ std::vector<Bond> bondsOf(std::span<const Piece> pieces, float gap) {
     prepare();
     wrong(pieces);
     if (!(gap >= 0) || !finite(gap))
-        refuse("The gap between pieces is " + number(gap) + ". Give metres, from 0");
+        refuse("The gap between pieces is " + number(gap) + " metres. It has to be 0 or more");
     std::vector<Bounds> bounds;
     for (const auto& piece : pieces)
         bounds.push_back(boundsOf(piece.shape, piece.pose));
@@ -81,7 +80,7 @@ std::vector<Bond> bondsOf(std::span<const Piece> pieces, float gap) {
             if (found.HadHit())
                 std::ranges::sort(found.mHits, [](const auto& one, const auto& two) { return one.mPenetrationDepth > two.mPenetrationDepth; });
             Bond bond{a, b, glm::vec3(0), 0};
-            for (const auto& hit : found.mHits) { // Compounds touch in several places.
+            for (const auto& hit : found.mHits) { // A compound has one hit for each pair of parts.
                 JPH::ContactPoints on, off;
                 JPH::ManifoldBetweenTwoFaces(hit.mContactPointOn1, hit.mContactPointOn2, hit.mPenetrationAxis, gap + .02f, hit.mShape1Face, hit.mShape2Face, on, off
 #ifdef JPH_DEBUG_RENDERER
@@ -106,7 +105,7 @@ std::vector<Bond> bondsOf(std::span<const Piece> pieces, float gap) {
     const float average = bonds.empty() ? 1 : float(all / double(bonds.size()));
     for (auto& bond : bonds)
         bond.strength = std::clamp(bond.strength / average, .1f, 10.f);
-    // Two that touch only with an edge or a corner hold nothing when they have better neighbours.
+    // Drops contacts along an edge or at a corner when both pieces have a stronger joint.
     std::vector<float> best(pieces.size(), 0);
     for (const auto& bond : bonds)
         best[bond.a] = std::max(best[bond.a], bond.strength), best[bond.b] = std::max(best[bond.b], bond.strength);
@@ -117,12 +116,12 @@ std::vector<Bond> bondsOf(std::span<const Piece> pieces, float gap) {
 struct Cracks::Data {
     std::vector<Piece> pieces;
     std::vector<Bond> bonds;
-    std::vector<glm::vec3> centres; // In the thing.
-    std::vector<float> share;       // Of the weight.
+    std::vector<glm::vec3> centres; // Centres of mass, in the space of the thing.
+    std::vector<float> share;       // Fraction of the total mass.
     Shape whole;
     float volume = 0;
-    float reach = 0;  // How far the middle of a joint is from a blow on its piece.
-    float facing = 0; // Square metres that a piece shows to a blast.
+    float reach = 0;  // Radius within which a blow acts at full strength. It falls off with the square of the distance beyond.
+    float facing = 0; // Average largest face of the bounds of a piece, m^2.
     std::uint64_t print = 0;
 };
 Cracks::Cracks(std::span<const Piece> pieces, std::span<const Bond> bonds) {
@@ -136,7 +135,7 @@ Cracks::Cracks(std::span<const Piece> pieces, std::span<const Bond> bonds) {
     Groups groups(pieces.size());
     for (const auto& bond : bonds) {
         if (bond.a >= pieces.size() || bond.b >= pieces.size() || bond.a == bond.b || !finite(bond.at) || !(bond.strength > 0) || !finite(bond.strength))
-            refuse("A joint between pieces needs two of them, a place and a strength above 0");
+            refuse("A joint needs two different pieces of the list, a finite position and a strength above 0");
         groups.join(bond.a, bond.b);
     }
     double volume = 0;
@@ -151,7 +150,7 @@ Cracks::Cracks(std::span<const Piece> pieces, std::span<const Bond> bonds) {
     made->volume = float(volume);
     for (auto& share : made->share)
         share = float(share / volume);
-    for (;;) { // What hangs on nothing hangs on the nearest piece.
+    for (;;) { // Connects every separate group to the nearest piece of the first group.
         std::uint32_t a = none, b = none;
         float nearest = INFINITY;
         for (std::uint32_t i = 0; i < pieces.size(); ++i)
@@ -195,23 +194,23 @@ Shape Cracks::whole() const { return data ? data->whole : Shape{}; }
 struct Breakables::Data {
     struct Lump { // Pieces that move as one body.
         Body body{};
-        Pose origin{}; // Of the body, in the thing.
+        Pose origin{}; // Pose of the body in the space of the thing.
         std::vector<std::uint32_t> pieces;
         float age = 0;
-        std::uint32_t number = 0; // In the order in which they broke off. 0 for what is left of the thing.
-        float size = 1;           // Below 1 while it goes. Then it has no body and `last` is where it was.
-        Pose last{};              // From the origin of the world.
+        std::uint32_t number = 0; // Order of breaking off. 0 for the remaining original.
+        float size = 1;           // Scale. Below 1 while it shrinks; it then has no body and is drawn at `last`.
+        Pose last{};              // Relative to World::origin().
     };
     struct Entry {
-        std::uint32_t version = 0; // 0 while it is free.
+        std::uint32_t version = 0; // 0 for a free entry.
         std::uint32_t kind = 0;
         BreakSettings how;
         BodySettings body;
         float mass = 0;
-        std::vector<float> health; // Of each joint, from 1 to 0.
-        std::vector<float> grip;   // Of each piece on the world, the same way. 0 for one that is not held.
+        std::vector<float> health; // Of each joint, 1 is intact and 0 is broken.
+        std::vector<float> grip;   // Attachment of each piece to the world, 1 to 0. 0 for a piece that is not attached.
         std::vector<Lump> lumps;
-        std::vector<std::uint32_t> lumpOf; // Of each piece, or none.
+        std::vector<std::uint32_t> lumpOf; // Lump of each piece, or `none`.
         bool weigh = false, whole = true;
     };
     struct Blow {
@@ -220,7 +219,7 @@ struct Breakables::Data {
         float impulse, speed;
         Body striker;
     };
-    struct Place { // By the slot of a body.
+    struct Place { // Indexed by the slot of a body.
         std::uint32_t version = 0, thing = 0, lump = 0;
     };
 
@@ -231,7 +230,7 @@ struct Breakables::Data {
     std::uint32_t versions = 0, numbers = 0, loaded = 0;
     std::vector<Place> places;
     std::vector<Broke> broke, later;
-    std::vector<std::vector<Blow>> blows; // Of each thing.
+    std::vector<std::vector<Blow>> blows; // Per thing.
     bool updating = false;
 
     [[nodiscard]] WorldData& inside() const { return Access::data(*world); }
@@ -273,18 +272,18 @@ struct Breakables::Data {
         float share = 0;
         for (const auto piece : lump.pieces)
             share += cracks(entry).share[piece];
-        return std::max(1e-3f, entry.mass * share);
+        return std::max(1e-6f, entry.mass * share); // A mass of 0 would select the density.
     }
 
     // ---- Blows ----
-    // Weakens the joints near a blow. True when one breaks.
+    // Damages the joints near a blow. Returns true when one breaks.
     bool strike(std::uint32_t slot, const Blow& blow) {
         auto& entry = things[slot];
         const auto& c = cracks(entry);
         const auto& lump = entry.lumps[blow.lump];
         if (lump.pieces.empty() || (lump.pieces.size() == 1 && !(entry.grip[lump.pieces[0]] > 0)))
             return false;
-        const auto at = (world->exact(lump.body) * lump.origin.inverse()).inverse() * blow.at; // In the thing.
+        const auto at = (world->exact(lump.body) * lump.origin.inverse()).inverse() * blow.at; // In the space of the thing.
         if (entry.how.shatters) {
             if (blow.impulse < entry.how.strength)
                 return false;
@@ -298,7 +297,8 @@ struct Breakables::Data {
             return blow.impulse * (away > near ? near / away : 1);
         });
     }
-    // Each joint of a lump, and each hold of it on the world. `blow` says how hard it is hit at this place in the thing.
+    // Damages every joint of a lump and every attachment to the world. `blow` returns the impulse at a position in the
+    // space of the thing.
     template <class At> bool weaken(Entry& entry, std::uint32_t index, At&& blow) const {
         const auto& c = cracks(entry);
         bool any = false;
@@ -306,7 +306,7 @@ struct Breakables::Data {
             if (!(health > 0))
                 return;
             const float part = blow(at) / (entry.how.strength * strength);
-            if (part > tap)
+            if (part > entry.how.tap)
                 health = std::max(0.f, health - part);
             any |= !(health > 0);
         };
@@ -326,7 +326,7 @@ struct Breakables::Data {
             entry.grip[piece] = 0;
     }
 
-    // Takes a lump apart where its joints are gone. Returns how many pieces came loose.
+    // Splits a lump along its broken joints. Returns the number of pieces that separated.
     std::uint32_t split(std::uint32_t slot, std::uint32_t index, const Blow* blow) {
         auto& entry = things[slot];
         const auto& c = cracks(entry);
@@ -353,7 +353,7 @@ struct Breakables::Data {
         const bool stood = world->motion(body) == Motion::still;
         if (all.size() < 2 && (!stood || all[0].held))
             return 0;
-        // What stays is the largest part that is held, or the largest.
+        // The original body keeps the largest attached part, or the largest part when none is attached.
         std::ranges::stable_sort(all, [&](const Group& a, const Group& b) { return a.held != b.held ? a.held : a.pieces.size() > b.pieces.size(); });
 
         auto& inner = inside();
@@ -361,7 +361,7 @@ struct Breakables::Data {
         const auto origin = entry.lumps[index].origin;
         const auto old = origin.inverse();
         const auto spin = world->spin(body);
-        std::vector<glm::vec3> speeds; // Of the middle of each new part, before anything changes.
+        std::vector<glm::vec3> speeds; // Velocity of the centre of each new part, read before any change.
         std::vector<Lump> fresh;
         for (std::size_t i = 1; i < all.size(); ++i) {
             Lump lump;
@@ -379,7 +379,7 @@ struct Breakables::Data {
         for (const auto& lump : fresh)
             speeds.push_back(stood ? glm::vec3(0) : world->velocityAt(body, now * (old * middleOf(entry, lump))));
 
-        // The part that stays keeps the body, and with it its joints and its handle.
+        // This part keeps the handle and the joints of the body.
         std::uint32_t loose = 0;
         {
             auto& rest = entry.lumps[index];
@@ -411,15 +411,15 @@ struct Breakables::Data {
                 settings.layer = *entry.how.rubble;
             try {
                 fresh[i].body = world->add(shapeOf(entry, fresh[i]), settings);
-            } catch (const Full&) { // The pieces go at once.
-                inner.report("The world is full, so pieces of what broke are gone. Raise Settings::bodies, or give Breakables fewer pieces");
+            } catch (const Full&) { // Without a free body the pieces are removed immediately.
+                inner.report("The world has no capacity for more bodies, so pieces that broke off were removed. Raise Settings::bodies, or give Breakables a lower maximum");
                 fresh[i].last = {pose.at - world->origin(), pose.turn}, fresh[i].size = .999f;
             }
             if (!held) {
                 fresh[i].number = ++numbers;
                 loose += std::uint32_t(fresh[i].pieces.size());
             }
-            if (fresh[i].body && !held) { // It goes on from where the whole was drawn.
+            if (fresh[i].body && !held) { // Interpolation continues from the last drawn pose of the whole.
                 const std::unique_lock lock(inner.guard);
                 auto& s = inner.slots[fresh[i].body.slot];
                 s.before = before * (old * fresh[i].origin);
@@ -434,14 +434,14 @@ struct Breakables::Data {
         }
         if (blow)
             shove(entry, index, made, *blow, stood);
-        // One that is only a piece now moves around its own middle.
+        // A single piece uses its own centre of mass from here on.
         if (auto& rest = entry.lumps[index]; rest.pieces.size() == 1 && !all[0].held)
             rest.number = rest.number ? rest.number : ++numbers;
         entry.whole = false;
         entry.weigh = entry.how.carries > 0;
         return loose;
     }
-    [[nodiscard]] glm::vec3 middleOf(const Entry& entry, const Lump& lump) const { // In the thing.
+    [[nodiscard]] glm::vec3 middleOf(const Entry& entry, const Lump& lump) const { // In the space of the thing.
         const auto& c = cracks(entry);
         glm::vec3 out{0};
         float weight = 0;
@@ -449,8 +449,8 @@ struct Breakables::Data {
             out += c.centres[piece] * c.share[piece], weight += c.share[piece];
         return out / weight;
     }
-    // A wall stopped the one who hit it, as if it were not to move. What the joints did not take is shared between the two
-    // by their weight, so a car goes on through a fence and a ball does not.
+    // The step resolved the contact against a static body. The impulse that exceeds the strength of the joints is
+    // redistributed between the striker and the loose pieces in proportion to their mass.
     void shove(Entry& entry, std::uint32_t rest, const std::vector<std::uint32_t>& made, const Blow& blow, bool stood) {
         const float reach = cracks(entry).reach;
         struct Near {
@@ -484,7 +484,7 @@ struct Breakables::Data {
                 left -= back;
             }
         } else if (blow.striker || blow.speed > 0) {
-            left = 0; // It could move, so the step shared the blow already.
+            left = 0; // The body was dynamic, so the step already resolved the impulse.
         }
         for (const auto& one : near) {
             const float part = one.mass * one.weight / mass;
@@ -492,9 +492,9 @@ struct Breakables::Data {
             aside -= blow.way * glm::dot(aside, blow.way);
             const float size = std::sqrt(glm::dot(aside, aside));
             const auto out = size > 1e-4f ? aside / size : glm::vec3(0);
-            // Never faster than what hit it, nor than 30 m/s from a bullet.
-            const float fastest = (blow.speed > 0 ? blow.speed : 30) * one.mass;
-            world->push(one.body, blow.way * std::min(left * part, fastest) + out * (.25f * blow.speed * one.weight * one.mass), one.centre + .3f * (blow.at - one.centre));
+            // A piece leaves at most at the speed of its striker. An impulse without one is passed on in full.
+            const float given = blow.speed > 0 ? std::min(left * part, blow.speed * one.mass) : left * part;
+            world->push(one.body, blow.way * given + out * (.25f * blow.speed * one.weight * one.mass), one.centre + .3f * (blow.at - one.centre));
         }
     }
     void breakUp(std::uint32_t slot, std::uint32_t lump, const Blow* blow, glm::vec3 at) {
@@ -504,9 +504,9 @@ struct Breakables::Data {
             (updating ? broke : later).push_back({handle(slot), entry.body.tag, entry.body.material, at, blow ? blow->impulse : 0, loose, first});
     }
 
-    // ---- Weight ----
-    // How the weight of what stands flows through its joints to where it is held, as current through wires. Those that
-    // carry too much break, one round in each update, so a roof comes down in steps.
+    // ---- Load ----
+    // Solves the distribution of the weight over the joints, from the free pieces to the attached ones, as a resistor
+    // network. Joints above their capacity break, one round per update, so a collapse progresses over several frames.
     void weigh(std::uint32_t slot) {
         auto& entry = things[slot];
         const auto& c = cracks(entry);
@@ -527,7 +527,7 @@ struct Breakables::Data {
                 r[i] = double(entry.mass) * double(c.share[i]), size += r[i] * r[i];
         p = r;
         const double enough = size * 1e-6;
-        for (std::size_t round = 0; round < 2 * count + 10 && size > enough; ++round) { // Conjugate gradients.
+        for (std::size_t round = 0; round < 2 * count + 10 && size > enough; ++round) { // Conjugate gradient method.
             std::ranges::fill(ap, 0);
             for (const auto i : wires) {
                 const auto& bond = c.bonds[i];
@@ -564,10 +564,10 @@ struct Breakables::Data {
         }
         for (const auto lump : torn)
             breakUp(slot, lump, nullptr, at);
-        entry.weigh = !torn.empty(); // The rest carries more now.
+        entry.weigh = !torn.empty(); // The load on the remaining joints has changed.
     }
 
-    // ---- What lies around ----
+    // ---- Debris ----
     void age(float seconds) {
         struct Old {
             std::uint32_t number, thing, lump;
@@ -581,7 +581,7 @@ struct Breakables::Data {
                 auto& lump = entry.lumps[i];
                 if (lump.pieces.empty())
                     continue;
-                const bool taken = lump.size == 1 && !world->alive(lump.body); // By the game.
+                const bool taken = lump.size == 1 && !world->alive(lump.body); // Removed by the caller.
                 if (lump.size < 1 || taken) {
                     lump.size -= taken ? 1 : seconds / fading;
                     if (lump.size <= 0) {
@@ -631,15 +631,17 @@ Breakables& Breakables::operator=(Breakables&&) noexcept = default;
 
 Thing Breakables::add(const Cracks& cracks, const BreakSettings& how, const BodySettings& body) {
     if (!cracks)
-        refuse("The thing has no pieces. Make Cracks of them first");
+        refuse("The Cracks are empty. Create them from pieces first");
     if (!(how.strength > 0) || !finite(how.strength))
-        refuse("BreakSettings::strength is " + number(how.strength) + ". Give newton seconds above 0");
+        refuse("BreakSettings::strength is " + number(how.strength) + ". It has to be above 0, in newton seconds");
     if (!(how.carries >= 0) || !(how.life >= 0))
-        refuse("BreakSettings::carries and life start at 0");
+        refuse("BreakSettings::carries and life have to be 0 or more");
+    if (!(how.tap >= 0 && how.tap <= 1))
+        refuse("BreakSettings::tap is " + number(how.tap) + ". It can be from 0 to 1");
     if (body.trigger || body.motion == Motion::driven)
-        refuse("A thing that breaks stands or falls. Use Motion::still or Motion::moving, and no trigger");
+        refuse("A breakable thing has to be Motion::still or Motion::moving, and not a trigger");
     if (how.rubble && how.rubble->value > 31)
-        refuse("Layer " + std::to_string(how.rubble->value) + " is over 31");
+        refuse("BreakSettings::rubble is " + std::to_string(how.rubble->value) + ". Layers go from 0 to 31");
     auto& d = *data;
     const auto& c = *cracks.data;
     Data::Entry entry;
@@ -663,7 +665,7 @@ Thing Breakables::add(const Cracks& cracks, const BreakSettings& how, const Body
     if (body.motion == Motion::still) {
         for (std::size_t i = 0; i < c.pieces.size(); ++i)
             entry.grip[i] = c.pieces[i].held;
-        if (!std::ranges::contains(entry.grip, 1.f)) { // Where it touches what stands.
+        if (!std::ranges::contains(entry.grip, 1.f)) { // Attaches the pieces that touch static bodies.
             const std::shared_lock lock(inner.guard);
             struct Standing final : JPH::BroadPhaseLayerFilter {
                 bool ShouldCollide(JPH::BroadPhaseLayer layer) const override { return JPH::BroadPhaseLayer::Type(layer) == JPH::BroadPhaseLayer::Type(Kind::still); }
@@ -679,7 +681,7 @@ Thing Breakables::add(const Cracks& cracks, const BreakSettings& how, const Body
                 entry.grip[i] = found.HadHit() ? 1.f : 0.f;
             }
         }
-        if (!std::ranges::contains(entry.grip, 1.f)) { // It stands on nothing, so by its lowest pieces.
+        if (!std::ranges::contains(entry.grip, 1.f)) { // Without contact, attaches the lowest pieces.
             const auto down = [&](std::size_t i) { return boundsOf(c.pieces[i].shape, pose * c.pieces[i].pose).low.y; };
             float lowest = INFINITY;
             for (std::size_t i = 0; i < c.pieces.size(); ++i)
@@ -728,7 +730,7 @@ void Breakables::update(float seconds) {
                     blows.push_back({place->thing, blow});
             }
     }
-    for (const auto& [thing, blow] : blows) // Each lump once. The second blow on it finds nothing left to split.
+    for (const auto& [thing, blow] : blows) // A second blow on the same lump has nothing left to split.
         d.breakUp(thing, blow.lump, &blow, blow.at);
     for (std::uint32_t i = 0; i < d.things.size(); ++i)
         if (d.things[i].version && d.things[i].weigh)
@@ -760,7 +762,7 @@ unsigned Breakables::blast(glm::vec3 at, float radius, float impulse, const Filt
             if (!entry.version)
                 continue;
             const auto& c = d.cracks(entry);
-            const auto count = entry.lumps.size(); // Not those that break off now.
+            const auto count = entry.lumps.size(); // Excludes lumps created by this loop.
             for (std::uint32_t l = 0; l < count; ++l) {
                 const auto& lump = entry.lumps[l];
                 if (!lump.body || lump.body == filter.ignore)
@@ -847,9 +849,9 @@ void Breakables::know(const Cracks& cracks) {
 
 // ---- Save ----
 void Breakables::Data::notes(Notes& n) {
-    std::uint32_t mark = 0x4b415242, format = 1; // "BRAK"
+    std::uint32_t mark = 0x4b415242, format = 2; // "BRAK". Format 1 has no BreakSettings::tap.
     n(mark), n(format), n(versions), n(numbers);
-    if (mark != 0x4b415242 || format != 1)
+    if (mark != 0x4b415242 || format < 1 || format > 2)
         return n.refuse();
     std::vector<std::uint64_t> prints;
     for (const auto& kind : kinds)
@@ -870,6 +872,8 @@ void Breakables::Data::notes(Notes& n) {
             return n.refuse();
         const auto& c = cracks(entry);
         n(entry.how.strength), n(entry.how.shatters), n(entry.how.carries), n(entry.how.life);
+        if (format > 1)
+            n(entry.how.tap);
         auto layer = entry.how.rubble ? entry.how.rubble->value : std::uint16_t(UINT16_MAX);
         n(layer);
         entry.how.rubble = layer == UINT16_MAX ? std::optional<Id>() : Id(layer);
@@ -905,7 +909,7 @@ bool Breakables::load(const Save& save, std::span<const std::byte> own, const st
     if (in.good())
         next.notes(in);
     if (!in.good() || !in.done()) {
-        d.inside().report("Breakables::load() changed nothing. Its bytes are damaged, or the Cracks are others than then. Use the same ones in the same order first");
+        d.inside().report("Breakables::load() changed nothing. The data is damaged, or it was saved with other Cracks. Use the same Cracks in the same order first");
         return false;
     }
     for (std::uint32_t t = 0; t < next.things.size(); ++t)
@@ -923,7 +927,7 @@ bool Breakables::load(const Save& save, std::span<const std::byte> own, const st
     for (const auto& entry : next.things)
         for (const auto& lump : entry.lumps)
             if (lump.body && !d.world->alive(lump.body))
-                d.inside().report("Breakables::load() got its bytes and the save of the world from two moments");
+                d.inside().report("Breakables::load() got data that does not match the save of the world. Take both at the same moment");
     *data = std::move(next);
     return true;
 }

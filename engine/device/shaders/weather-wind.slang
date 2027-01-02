@@ -1,6 +1,6 @@
 #ifndef WEATHER_WIND
 #define WEATHER_WIND
-// The one wind, as engine/render/weather-state.hpp has it. Change both together.
+// Shared wind model, mirrored by engine/render/weather-state.hpp. Change both together.
 
 uint windMix(uint a) {
     a^=a>>16u; a*=0x7feb352du;
@@ -18,8 +18,8 @@ float2 windNoise(float2 p,int cells,uint seed) {
     return lerp(lerp(windCorner(x,y,cells,seed),windCorner(x+1,y,cells,seed),s.x),
                 lerp(windCorner(x,y+1,cells,seed),windCorner(x+1,y+1,cells,seed),s.x),s.y);
 }
-// How far the wind swings at a place, along itself and across, for a gustiness of 1. `carried` is the drift of the air,
-// wrapped at 2400 m.
+// Gust at a place as a share of the mean speed, along the wind and across, for a gustiness of 1. `carried` is the drift
+// of the air, wrapped at 2400 m.
 float2 windGust(float2 place,float2 carried) {
     float2 p=place-carried;
     float2 n=1.8*windNoise(p/200.,12,269u)+1.25*windNoise(p/60.,40,93u)+.85*windNoise(p/20.,120,3u);

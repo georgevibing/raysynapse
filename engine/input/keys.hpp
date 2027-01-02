@@ -1,7 +1,6 @@
 #pragma once
-// The keys of a keyboard by their place, not by what is printed on them. Key::w is the key above S on every
-// layout, so W, A, S and D stay under the same fingers on a French or a German keyboard. The numbers are those
-// of the USB standard (HID usage page 7) and never change, so recordings and saved controls keep their meaning.
+// Keys by physical position, independent of the keyboard layout. Key::w is the key above S on every layout. The values
+// are those of HID usage page 7 and are stable, so they can be stored in recordings and saved controls.
 
 #include <array>
 #include <cstdint>
@@ -18,7 +17,7 @@ enum class Key : std::uint8_t {
     printScreen = 0x46, scrollLock, pause, insert, home, pageUp, del, end, pageDown, right, left, down, up,
     numLock = 0x53, padDivide, padMultiply, padSubtract, padAdd, padEnter,
     pad1 = 0x59, pad2, pad3, pad4, pad5, pad6, pad7, pad8, pad9, pad0, padDecimal,
-    intlBackslash = 0x64, // Beside the left Shift on European keyboards.
+    intlBackslash = 0x64, // Next to the left Shift key on ISO keyboards.
     menu = 0x65,
     padEqual = 0x67,
     f13 = 0x68, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24,
@@ -30,9 +29,9 @@ enum class Key : std::uint8_t {
 
 struct KeyInfo {
     Key key = Key::none;
-    std::string_view code;  // The name in saved controls. The same as KeyboardEvent.code in a browser.
-    std::uint16_t scan = 0; // Windows scan code as key messages carry it. 0xE0 in the high byte for extended keys.
-    std::string_view label; // What a US keyboard shows. Ask the device for the player's own layout.
+    std::string_view code;  // Identifier in saved controls. Equal to KeyboardEvent.code.
+    std::uint16_t scan = 0; // Windows scan code as in key messages, with 0xE0 in the high byte for extended keys.
+    std::string_view label; // Label on a US keyboard. See Devices::label for the layout of the user.
 };
 
 inline constexpr auto keys = std::to_array<KeyInfo>({
@@ -94,16 +93,16 @@ inline constexpr auto keys = std::to_array<KeyInfo>({
             return &entry;
     return nullptr;
 }
-// From the name in a saved file or in a browser's event. Key::none when nothing has this name.
+// Finds a key by its KeyboardEvent.code. Returns Key::none for an unknown name.
 [[nodiscard]] constexpr Key keyFromCode(std::string_view code) {
     for (const auto& entry : keys)
         if (entry.code == code)
             return entry.key;
     return Key::none;
 }
-// From the scan code of a Windows key message, with 0xE000 added for an extended key. Print Screen and Pause
-// report other codes while Alt or Ctrl is down, and are the same keys here. Raw input swaps two of them: there
-// 0x45 is Num Lock, and Pause is 0x1D with the E1 flag.
+// Finds a key by the scan code of a Windows key message, plus 0xE000 for extended keys. The alternative codes of Print
+// Screen and Pause with Alt or Ctrl are mapped to the same keys. Raw input swaps two codes: there 0x45 is Num Lock, and
+// Pause is 0x1D with the E1 flag.
 [[nodiscard]] constexpr Key keyFromScan(std::uint16_t scan) {
     if (scan == 0x54)
         return Key::printScreen;

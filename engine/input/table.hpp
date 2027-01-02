@@ -1,5 +1,5 @@
 #pragma once
-// What the actions of a player share with their steps. For the files of this module only.
+// Data shared by the actions of a player and their steps. Internal to this module.
 #include "input.hpp"
 
 #include <algorithm>
@@ -10,33 +10,33 @@
 
 namespace engine::input {
 namespace detail {
-// The shortest text that reads back as the same number.
+// The shortest text that converts back to the same value.
 std::string shortest(double value);
 std::string shortest(float value);
 
 struct Table {
-    std::vector<Action> actions, defaults; // As they are now, and as the game made them.
-    std::vector<std::uint16_t> byId;       // Index into actions, or none.
+    std::vector<Action> actions, defaults; // The current bindings and the defaults.
+    std::vector<std::uint16_t> byId;       // Index into `actions`, or `none`.
     Settings settings, defaultSettings;
-    std::vector<std::string> foreign;      // Lines of saved controls that this version of the game does not know.
-    std::vector<std::pair<Id, std::string>> problems; // Of questions that make no sense, once for each action.
+    std::vector<std::string> foreign;      // Lines of saved controls that this version does not know. They are written again by save().
+    std::vector<std::pair<Id, std::string>> problems; // Invalid queries, one per action.
     static constexpr std::uint16_t none = 0xFFFF;
 
     void report(Id action, std::string text) {
         if (problems.size() >= 64 || std::ranges::contains(problems, action, &std::pair<Id, std::string>::first))
             return;
-        std::fputs(("Input: " + text + "\n").c_str(), stderr); // printf would be 8 kB of a page.
+        std::fputs(("Input: " + text + "\n").c_str(), stderr); // Avoids printf, which adds 8 kB to a WebAssembly build.
         problems.emplace_back(action, std::move(text));
     }
 };
-// The sets that are on. It never changes. Another one takes its place.
+// The enabled sets. Immutable; a change creates a new object.
 struct Sets {
     struct On {
         Id set;
         bool only;
     };
-    std::vector<On> on;                          // The last one is asked first.
-    std::vector<std::vector<std::uint8_t>> open; // Which parts of each binding no higher set takes away.
+    std::vector<On> on;                          // In ascending priority.
+    std::vector<std::vector<std::uint8_t>> open; // Bit mask of the parts of each binding that no higher set uses.
 
     Sets(const std::vector<Action>& actions, std::vector<On> list) : on(std::move(list)) {
         for (const auto& action : actions) {
@@ -59,7 +59,8 @@ struct Sets {
     }
 
   private:
-    // By a set above. A chord takes its last key only while the others are held, which press() looks after.
+    // True when a set above uses the control. Chords are resolved in press(), because they apply only while the other
+    // keys are held.
     [[nodiscard]] bool taken(const std::vector<Action>& actions, int below, Control control) const {
         for (auto i = std::size_t(below + 1); i < on.size(); ++i) {
             if (on[i].only)
@@ -92,7 +93,7 @@ inline bool fits(Type type, const Binding& binding) {
 }
 inline constexpr std::string_view typeNames[]{"a button", "an axis", "a stick", "a look"};
 
-// Why an action cannot use a control, or nothing.
+// Returns why an action cannot use a control, or an empty text.
 inline std::string misfit(const Action& action, const Binding& binding) {
     const auto wrong = [&](const std::string& why) { return "The action \"" + action.name + "\" cannot use " + name(binding) + ": " + why; };
     for (unsigned p = 0; p < binding.size(); ++p) {

@@ -1,6 +1,6 @@
 #pragma once
-// Reads .wav, .ogg (Vorbis) and .mp3 files from memory. Runs beside the game, never on the audio thread:
-// in a thread on Windows and in a worker in the browser. Nothing here throws. A broken file gives a reason.
+// Reads .wav, .ogg (Vorbis) and .mp3 files from memory. Never runs on the audio thread: on Windows it has a thread of
+// its own and in the browser a worker. Nothing here throws. An invalid file returns a reason.
 
 #include <cstddef>
 #include <cstdint>
@@ -25,7 +25,7 @@ class Reader {
     virtual bool seek(std::uint64_t frame) = 0;
     [[nodiscard]] const Info& info() const { return info_; }
 
-    // Null and a sentence when the bytes are not a sound that can be read.
+    // Null and a message when the bytes are not a readable sound.
     static std::unique_ptr<Reader> open(std::span<const std::byte> file, std::string& why);
 
   protected:
@@ -34,30 +34,32 @@ class Reader {
 
 // A file that is ready for the mixer: 48 kHz, 16 bits, interleaved.
 struct Pcm {
-    std::vector<std::int16_t> samples; // All of them, or the first `head` frames of a long file.
+    std::vector<std::int16_t> samples; // All of them, or the first `head` frames of a streamed file.
     std::uint32_t frames = 0, channels = 0, loopStart = 0, loopEnd = 0;
-    std::uint32_t head = 0; // 0: the whole file is here. The rest of a long one comes from Track::piece().
+    std::uint32_t head = 0; // 0: the whole file is in memory. Track::piece() reads the rest of a streamed one.
     std::uint32_t rate = 0; // Of the file.
     float loudness = -70;   // LUFS, by ITU-R BS.1770-5 with gating. A sound under 0.4 s counts as one block.
     float peak = 0;         // Largest sample, 1 is full scale.
     const char* format = "";
 };
 
-// A file on its way to the mixer. step() does a small part of the work, so that one thread can load a level and
-// keep music going at the same time. A file longer than `whole` seconds stays compressed. It is read once from
-// start to end, to know how loud it is, and then again in pieces while it plays.
+// Decodes a file for the mixer. step() does a small part of the work, so that one thread can load files and feed
+// streams at the same time. A file longer than `whole` seconds stays compressed. It is read once to measure its
+// loudness, and then again in pieces while it plays.
 class Track {
   public:
-    // Files longer than `limit` seconds are refused if they would have to be kept whole.
-    explicit Track(std::vector<std::byte> file, float whole = 1e9f, float limit = 600);
+    // Read positions for piece() and leave(): one for the search for mouth shapes, and one for each stream from STREAM on.
+    static constexpr unsigned SPEECH = 0, STREAM = 1;
+    // A file whose samples need more than `most` bytes in memory is refused before it is decoded.
+    explicit Track(std::vector<std::byte> file, float whole = 1e9f, std::uint64_t most = UINT64_MAX);
     ~Track();
-    bool step(); // False when nothing is left to do. Then problem is empty, or says what is wrong with the file.
+    bool step(); // False when it is finished. Then problem is empty, or holds the error.
     std::string problem;
     Pcm pcm;
     [[nodiscard]] std::uint64_t bytes() const; // In memory.
 
-    // The next `frames` frames for a copy that plays, from `at` of what it plays on. A copy that loops goes on at
-    // the loop's start, and one that does not is silent after the end. Each copy has a place in the file.
+    // The next `frames` frames for read position `copy`, from frame `at` counted across loops. A looping voice
+    // continues at the loop start, and any other is silent after the end.
     void piece(unsigned copy, std::uint64_t at, bool loop, std::int16_t* out, std::uint32_t frames);
     void leave(unsigned copy);
 
@@ -65,8 +67,8 @@ class Track {
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
-// The whole file at once. Returns an empty string, or what is wrong with it.
-std::string decode(std::span<const std::byte> file, Pcm& out, float limit = 600);
+// Decodes the whole file at once. Returns an empty string or the error.
+std::string decode(std::span<const std::byte> file, Pcm& out, std::uint64_t most = UINT64_MAX);
 
 namespace codecs { // codecs.cpp holds the two decoders. Null when the bytes are not that format.
 std::unique_ptr<Reader> vorbis(std::span<const std::byte> file, std::string& why);

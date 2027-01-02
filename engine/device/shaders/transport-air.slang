@@ -1,5 +1,5 @@
 // Volumetric fog (docs/fog.md) in the photometric programs that Quality::fogTile accepts, and the air of the open sky
-// (docs/open-sky.md) in all that know it.
+// (docs/open-sky.md) in all programs that support it.
 #if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY) && !defined(SAMPLE_CUTOUTS) && \
     !defined(JOINT_FILTER) && !defined(DIFFERENTIAL_MOTION)
 #define VOLUME_FOG 1
@@ -10,7 +10,7 @@
 #ifdef OPEN_AIR
 #include "weather-surface.slang"
 #include "open-sky-flash-surface.slang"
-// Whether something in the air lies in front of surfaces.
+// Whether fog, air, clouds or weather apply in front of surfaces.
 bool airOn() {
 #ifndef VOLUME_FOG
     if(!holds(PART_AIR)) return false;
@@ -19,10 +19,10 @@ bool airOn() {
 }
 #endif
 #if defined(BEHIND) || (defined(MATERIAL) && defined(LOBES))
-// The fog that psScene lays over a surface at the end, `path` metres from the eye: its light and what it lets through.
+// The fog that psScene adds to a surface at the end, `path` metres from the eye: in-scattered light and transmittance.
 #ifdef OPEN_AIR
-// The air in front of a surface, worked out once for all that needs it. Two copies of it in one program made
-// Apple's compiler for the graphics card stop, in a shader of a game with lobes.
+// The air in front of a surface, computed once and shared. Two inlined copies in one program make Apple's
+// Metal compiler fail in a shader with lobes.
 #define AIR_FIRST 1
 AirPath airOfSurface(float2 pixel,float depth) {
     AirPath air;
@@ -71,7 +71,7 @@ float surfaceBits(uint value) {
 }
 bool transmitting(Surface s) {
 #if defined(BEHIND) || defined(SEES_BEHIND)
-    return true; // The solid scene is in the picture without it, so what lies behind keeps its own light.
+    return true; // The solid scene is drawn without it, so a surface behind keeps its own light.
 #else
 #ifdef LOBES
     if(s.lobe.transmission>0) return true;

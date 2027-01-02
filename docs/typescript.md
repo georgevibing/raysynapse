@@ -433,7 +433,7 @@ Every error is a `RaySynapseError` with a `code` and a sentence that says what t
 |---|---|---|
 | `unsupported` | No WebGPU, or no adapter for it | Call `checkSupport` first and show its steps |
 | `option` | A name, type or number that the renderer does not take, or a camera offered twice in a frame | The message names it |
-| `asset` | A model or picture that cannot be read | Export it again as the message says |
+| `asset` | A model or picture that cannot be read, or a picture larger than the device allows | Export it again as the message says |
 | `budget` | The scene is full | Unload something, or raise `budget` in `createRenderer` |
 | `removed` | A copy, model or lamp that is gone | Check `alive` or `loaded` before you use it |
 | `disposed` | The renderer was disposed | Make a new one. The same canvas works |

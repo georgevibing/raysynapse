@@ -1,4 +1,4 @@
-// A page that saves and loads, for page.test.mjs. Every answer is a line of JSON.
+// Test page for page.test.mjs. Every answer is a line of JSON.
 #include "../save.hpp"
 
 #include <emscripten.h>

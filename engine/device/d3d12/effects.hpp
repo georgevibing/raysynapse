@@ -19,7 +19,7 @@
 #include <vector>
 
 namespace engine::gpu::d3d12 {
-// How a root signature names what programs find at an address, and a sampler. `filter` and `edge` are those of the program.
+// Root parameter of a buffer slot, and a static sampler. `filter` and `edge` are the program's defaults.
 [[nodiscard]] inline D3D12_ROOT_PARAMETER descriptor(const rhi::Slot& slot) {
     auto made = descriptor(slot.access == rhi::BindingAccess::uniform       ? D3D12_ROOT_PARAMETER_TYPE_CBV
                            : slot.access == rhi::BindingAccess::storageRead ? D3D12_ROOT_PARAMETER_TYPE_SRV
@@ -27,7 +27,7 @@ namespace engine::gpu::d3d12 {
     made.Descriptor.RegisterSpace = slot.space;
     return made;
 }
-[[nodiscard]] inline D3D12_STATIC_SAMPLER_DESC sampler(const rhi::Slot& slot, rhi::Filter filter, D3D12_TEXTURE_ADDRESS_MODE edge) {
+[[nodiscard]] inline D3D12_STATIC_SAMPLER_DESC sampler(const rhi::Slot& slot, rhi::Filter filter, D3D12_TEXTURE_ADDRESS_MODE edge, UINT anisotropy) {
     if (slot.compare) {
         auto made = sampler(slot.place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
         made.ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
@@ -39,13 +39,14 @@ namespace engine::gpu::d3d12 {
                         : wanted == rhi::Filter::anisotropic ? D3D12_FILTER_ANISOTROPIC
                                                              : D3D12_FILTER_MIN_MAG_MIP_LINEAR,
                         slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : edge);
+    made.MaxAnisotropy = anisotropy;
     if (slot.across)
         made.AddressV = made.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     return made;
 }
 
-// Effects that are written once, on Direct3D 12. All of them share one descriptor heap. Constants are root constants,
-// and kernels with the same shape share a root signature.
+// D3D12 backend of the effects that all graphics APIs share. They use one descriptor heap. Constants are root constants,
+// and kernels with the same layout share a root signature.
 class EffectContext {
     static constexpr UINT CAPACITY = rhi::heapPlaces;
     static constexpr auto MARKS = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -53,8 +54,8 @@ class EffectContext {
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     struct Heap {
         Descriptors views;
-        std::vector<std::pair<UINT, UINT>> free{{0, CAPACITY}}; // First and count, in order.
-        mutable Taken taken; // By the effects that bind it.
+        std::vector<std::pair<UINT, UINT>> free{{0, CAPACITY}}; // First and count, sorted.
+        mutable Taken taken; // Bindings that effects replaced on the list.
 
         UINT take(UINT count) {
             for (auto range = free.begin(); range != free.end(); ++range) {
@@ -84,9 +85,9 @@ class EffectContext {
 
   public:
     static constexpr unsigned flights = FRAME_COUNT;
-    static constexpr auto RESTS = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE; // Of a buffer: its bytes can be copied as well.
+    static constexpr auto RESTS = READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE; // Resting state of buffers, which also allows copies.
     struct Kernel {
-        // Another thread writes the first two, then the last one.
+        // The compiler thread writes the first two members before it sets `done`.
         struct Apart {
             Pipeline made;
             std::string fault;
@@ -94,21 +95,21 @@ class EffectContext {
         };
         ComPtr<ID3D12RootSignature> root;
         Pipeline program;
-        std::shared_ptr<Apart> apart; // Instead of that one.
+        std::shared_ptr<Apart> apart; // Set instead of `program` for background compilation.
         std::vector<rhi::Slot> slots;
-        UINT views = 0, buffers = 0, words = 0; // Resources in the descriptor table, as root addresses, and constants.
+        UINT views = 0, buffers = 0, words = 0; // Views in the descriptor table, buffers as root descriptors, and 32-bit constants.
         bool clears = false, strip = false;
-        std::optional<unsigned> from; // As in its description.
+        std::optional<unsigned> from; // As in the description.
 
         [[nodiscard]] ID3D12PipelineState* compiled() const { return apart ? apart->made.Get() : program.Get(); }
     };
     struct Image {
         Resource resource;
         UINT levels = 1, layers = 1;
-        DXGI_FORMAT read = DXGI_FORMAT_UNKNOWN; // Of a depth, for programs.
-        float alpha = 0;                        // What draws find there first.
+        DXGI_FORMAT read = DXGI_FORMAT_UNKNOWN; // SRV format of a depth image.
+        float alpha = 0;                        // Cleared alpha.
     };
-    // A copy on its way to the processor.
+    // State of a readback copy.
     struct Return {
         enum { free, recorded, sent } state = free;
         UINT flight = 0;
@@ -116,10 +117,10 @@ class EffectContext {
     };
     struct Buffer {
         Resource resource;
-        UINT64 stride = 0; // Of one frame in flight, where the processor writes.
-        std::shared_ptr<Return> back; // Where it reads.
+        UINT64 stride = 0; // Bytes per frame in flight of an upload buffer.
+        std::shared_ptr<Return> back; // Set for a readback buffer.
         D3D12_RESOURCE_STATES rest = RESTS;
-        D3D12_RESOURCE_STATES gives = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT; // In `arguments`.
+        D3D12_RESOURCE_STATES gives = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT; // State for rhi::State::arguments.
     };
     struct Request {
         Buffer buffer;
@@ -132,31 +133,31 @@ class EffectContext {
         [[nodiscard]] rhi::Fit state() const { return images.empty() && buffers.empty() ? rhi::Fit::no : rhi::Fit::yes; }
         [[nodiscard]] const char* missing() const { return refused; }
     };
-    // The graphics card cannot write where the processor does, so a patched block gets a copy.
+    // Constants in an upload buffer. A block that the GPU patches needs a copy in a default heap.
     struct Block {
         Resource upload, copy;
-        UINT64 stride = 0, place = 0; // Of the frame that was written last.
+        UINT64 stride = 0, place = 0; // `place`: offset of the last write.
     };
-    // Held, so that the address of a freed resource is never mistaken for its replacement.
+    // Holds a reference, so that a reused address is never mistaken for the previous resource.
     struct Source {
         Resource resource;
-        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // Unknown reads an image as it was made.
-        UINT64 offset = 0;                        // Of a buffer.
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // Unknown selects the format of the image.
+        UINT64 offset = 0;                        // Of a buffer, in bytes.
         UINT level = rhi::everyLevel;             // Of an image.
         bool operator==(const Source& other) const {
             return resource.Get() == other.resource.Get() && format == other.format && offset == other.offset && level == other.level;
         }
     };
     [[nodiscard]] static Source depth(ID3D12Resource& image) { return {&image, DXGI_FORMAT_R32_FLOAT}; }
-    // A level of an image of an effect, or a view that is a render target already. The second is such a view as well, or the
+    // A level of an effect's own image, or an existing render target view. The second target is a view as well, or the
     // `other` image.
     struct Target {
         ID3D12Resource* own = nullptr;
         D3D12_CPU_DESCRIPTOR_HANDLE view{}, second{};
         UINT level = 0;
-        const glm::vec4* background = nullptr; // Goes over all of a view that is lent, first.
+        const glm::vec4* background = nullptr; // Clears the whole borrowed view first.
         ID3D12Resource* other = nullptr;
-        float alpha = 0; // What `own` starts with.
+        float alpha = 0; // Cleared alpha of `own`.
     };
     struct Marks {
         List& list;
@@ -166,11 +167,11 @@ class EffectContext {
         Source source;
         D3D12_RESOURCE_STATES rest, use;
     };
-    // What the programs of the scene are made for.
+    // Properties of the scene pass that its programs are compiled for.
     struct SceneLayout {
         ID3D12RootSignature* root;
         UINT samples = 1;
-        bool reversed = false; // Its depth.
+        bool reversed = false; // Reversed depth.
     };
     struct Backdrop {
         Pipeline program;
@@ -202,13 +203,13 @@ class EffectContext {
             addresses.swap(other.addresses);
         }
         std::shared_ptr<Heap> heap;
-        UINT first = 0, count = 0, width = 0, roots = 0, words = 0; // The last three are the most that one table has.
+        UINT first = 0, count = 0, width = 0, roots = 0, words = 0; // The last three are the maximum of a single table.
         std::vector<UINT> constants;
         std::vector<D3D12_GPU_VIRTUAL_ADDRESS> addresses;
     };
 
   private:
-    // What a list has bound for the programs of effects.
+    // Bindings that a list holds for the programs of effects.
     class Bound {
       public:
         // Returns the root parameter after those of the table.
@@ -230,7 +231,7 @@ class EffectContext {
             UINT parameter = 0;
             if (kernel.words) {
                 const auto* words = &tables.constants[index * tables.words];
-                std::array<UINT, 64> own; // The most that a root signature holds.
+                std::array<UINT, 64> own; // Maximum size of a root signature in 32-bit values.
                 if (kernel.from) {
                     std::copy_n(words, kernel.words, own.begin());
                     own[*kernel.from] = first, words = own.data();
@@ -249,7 +250,7 @@ class EffectContext {
             for (const auto& slot : kernel.slots) {
                 if (!addressed(slot))
                     continue;
-                if (std::exchange(*last++, *address) == *address) { // The list has it.
+                if (std::exchange(*last++, *address) == *address) { // Already bound.
                     ++parameter, ++address;
                     continue;
                 }
@@ -268,15 +269,15 @@ class EffectContext {
       private:
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* program = nullptr;
-        std::array<GpuAddress, 32> held{}; // Of buffers and blocks, since the root signature.
-        bool drawing = false; // The root signature is that of draws.
+        std::array<GpuAddress, 32> held{}; // Root descriptors bound since the last root signature.
+        bool drawing = false; // `root` is set as the graphics root signature.
         bool heaped = false;
     };
 
   public:
-    // The open pass of the scene, with its root signature bound for backdrops. A picture beside one stands in the heap of the
-    // scene, where a material has its maps, so all other root arguments stay. Draws with a table need the address of the
-    // camera's constants instead, and that of the air of the view, or zero where it has none and no program reads it.
+    // The open scene pass with its root signature bound for backdrops. An image beside a backdrop takes the place of a
+    // material's maps in the scene heap, so all other root arguments stay valid. Draws with a table also need the address
+    // of the camera constants and of the view's air buffer, or zero if no program reads it.
     struct Scene {
         List& list;
         UINT direction = 0, maps = 0; // Root parameters for a backdrop.
@@ -284,7 +285,7 @@ class EffectContext {
         GpuAddress frame = 0, air = 0;
         Bound bound{};
 
-        // SV_VertexID starts at 0 whatever the first vertex is, so a constant tells the direction of depth.
+        // SV_VertexID starts at 0 regardless of the first vertex, so a root constant holds the direction of depth.
         void draw(const Backdrop& backdrop, bool reversed) const {
             if (backdrop.beside)
                 list.SetGraphicsRootDescriptorTable(maps, beside);
@@ -307,7 +308,7 @@ class EffectContext {
 
     class Recorder {
       public:
-        // Sets its own root signatures, and for programs that see images its descriptor heap. taken() then says so.
+        // Sets its own root signatures and, for programs with image views, its descriptor heap. taken() records both.
         Recorder(List& commands, const EffectContext& owner) : list(commands), effects(owner), heap(*owner.heap) {}
         void patch(const Block& block, UINT64 at, const Lent& from, UINT64 offset, UINT64 bytes) {
             auto& copy = *block.copy.Get();
@@ -316,7 +317,7 @@ class EffectContext {
             list.CopyBufferRegion(&copy, at, from.source.resource.Get(), from.source.offset + offset, bytes);
             transition(list, copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         }
-        void zero(const Image&) {} // The memory of a new resource holds zeros.
+        void zero(const Image&) {} // D3D12 zero-initializes committed resources.
         void zero(const Buffer&) {}
         void begin(const char* label) {
             pass.emplace(list, label);
@@ -328,7 +329,7 @@ class EffectContext {
                 auto& resource = *(change.image    ? change.image->resource
                                    : change.buffer ? change.buffer->resource
                                                    : change.lent->source.resource).Get();
-                // Every buffer is back in the common state when its list ends.
+                // Buffers decay to COMMON at the end of each ExecuteCommandLists.
                 const bool common = change.buffer && (change.from == rhi::State::none ||
                                                       (change.from == rhi::State::read && change.to == rhi::State::read));
                 const auto state = [&](rhi::State at) {
@@ -351,9 +352,9 @@ class EffectContext {
             std::optional<Mapping> mapped;
             if (memory)
                 mapped.emplace(*memory);
-            move(target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); // Its first use in this list. See order().
+            move(target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); // First use in this list. See order().
             flush();
-            // Each copy is over before the next one begins, as long as the state stays the same.
+            // Copies in COPY_DEST to the same resource are ordered without a barrier.
             rhi::gather(pieces, [&](UINT64 at, const auto& piece) { piece.put({mapped->data() + at, std::size_t(piece.length())}); },
                         [&](const auto& piece, UINT64 at, bool) {
                             list.CopyBufferRegion(&target, piece.at, piece.from ? piece.from->resource.Get() : memory,
@@ -371,7 +372,7 @@ class EffectContext {
             const D3D12_TEXTURE_COPY_LOCATION out{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
             move(to, 0, READABLE, D3D12_RESOURCE_STATE_COPY_DEST);
             flush();
-            // As above, a copy is over before the next one begins.
+            // Ordered without a barrier, as above.
             rhi::gather(strokes, {mapped.data(), std::size_t(bytes)}, [&](const rhi::Stroke& stroke, UINT64 at, bool) {
                 const auto& [left, top, width, height] = stroke.where;
                 D3D12_TEXTURE_COPY_LOCATION in{memory, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
@@ -386,7 +387,7 @@ class EffectContext {
             move(from, 0, READABLE, source);
             move(to, box.level, READABLE, target);
             flush();
-            // Each layer is a picture of its own here, and the slices of a volume are one.
+            // Each array layer is a subresource of its own, and all slices of a volume are one.
             const bool layers = from.layers > 1 || to.layers > 1;
             for (UINT i = 0; i < (layers ? box.depth : 1); ++i) {
                 const UINT first = box.from.z + i, into = box.to.z + i;
@@ -412,7 +413,7 @@ class EffectContext {
             flush();
         }
         void copy(const Source& from, const Buffer& to, UINT64 bytes) {
-            if (!to.back) { // Its first use in this list. See order().
+            if (!to.back) { // First use in this list. See order().
                 move(*to.resource.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
                 flush();
             }
@@ -471,7 +472,7 @@ class EffectContext {
             if (kernel.strip)
                 list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             list.DrawInstanced(vertices.each, vertices.many, 0, 0);
-            if (kernel.strip) // The scene relies on it.
+            if (kernel.strip) // The scene pass expects a triangle list.
                 list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         void close(const Target& target) {
@@ -488,7 +489,7 @@ class EffectContext {
             flush();
             const auto view = effects.marks.cpu(0);
             D3D12_DEPTH_STENCIL_VIEW_DESC desc{};
-            const bool alone = image.read != DXGI_FORMAT_UNKNOWN; // Without a stencil.
+            const bool alone = image.read != DXGI_FORMAT_UNKNOWN; // Depth without stencil.
             desc.Format = alone ? DEPTH_FORMAT : MARKS;
             desc.ViewDimension = resource.GetDesc().SampleDesc.Count > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
             effects.context.gpu->CreateDepthStencilView(&resource, &desc, view);
@@ -502,7 +503,7 @@ class EffectContext {
         void marked(const Image& image) {
             move(*image.resource.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READABLE);
             flush();
-            bound = {}; // The scene bound its own.
+            bound = {}; // The caller has changed the bindings in between.
         }
         void end() {
             named.end();
@@ -548,12 +549,12 @@ class EffectContext {
             for (UINT layer = 0; layer < image.layers; ++layer)
                 move(*image.resource.Get(), from, to, level + layer * image.levels);
         }
-        // Only a resource that programs write stays in its state here. It orders their writes.
+        // Equal states need a barrier only for UNORDERED_ACCESS, to order the writes.
         void move(ID3D12Resource& resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to,
                   UINT part = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
             if (from == to && to != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                 return;
-            // Nothing runs between two barriers of one call, so what goes on at once is one of them.
+            // No work runs between the barriers of one call, so consecutive transitions of a subresource merge.
             if (auto* const last = count ? &pending[count - 1] : nullptr; last && last->Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
                     last->Transition.pResource == &resource && last->Transition.Subresource == part && last->Transition.StateAfter == from) {
                 last->Transition.StateAfter = to;
@@ -577,7 +578,7 @@ class EffectContext {
         const Heap& heap;
         std::array<D3D12_RESOURCE_BARRIER, 8> pending;
         UINT count = 0;
-        rhi::Area inside{}; // What the scissors leave, since the viewport.
+        rhi::Area inside{}; // Current scissor rectangle. Reset with the viewport.
         std::optional<TimedPass> pass;
         MarkedPart named{list};
         Bound bound;
@@ -590,26 +591,26 @@ class EffectContext {
         counted = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
     }
 
-    // Asks whether a submission is over. It stands before its first use, which newer compilers want of a type that they deduce.
+    // Completion test for a submission. Defined before its first use because its return type is deduced.
     [[nodiscard]] auto finished() const {
         return [this](UINT64 serial) { return context.finished(serial); };
     }
-    // Before the first effect of a frame, with the frame whose submission has completed.
+    // Before the first effect of a frame. `flight` is the slot whose previous submission has completed.
     void begin(unsigned flight) {
         current = flight;
         staging.begin(context.latest(), finished()), retired.begin(context.latest());
         collect();
-        returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
+        returning([](Return& back) { back.state = Return::free; }); // Its frame was discarded.
     }
-    // When the list of the frame opens.
+    // When the command list of the frame opens.
     void open() { retired.open(); }
-    // After the frame was sent.
+    // After the submission of the frame.
     void submitted(UINT64 serial) {
         staging.submitted(serial), retired.submitted(serial);
         returning([&](Return& back) { back = {Return::sent, current, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
-    // For whoever else draws on the same list.
+    // For other code that records on the same list.
     [[nodiscard]] Taken& taken() const { return heap->taken; }
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
@@ -627,11 +628,11 @@ class EffectContext {
         const Shader code(directory / (std::string(desc.file) + ".dxil"));
         return kernel(std::move(made), desc, code.code());
     }
-    // One that a host has in memory.
+    // Compiles a program from bytecode in memory.
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc, std::span<const std::byte> code) {
         return kernel(layout(desc), desc, {code.data(), code.size()});
     }
-    // The driver compiles the others while it makes them, and throws when it cannot.
+    // Only background programs can be pending. All others are compiled during creation, which throws on failure.
     [[nodiscard]] static rhi::Compiled state(const Kernel& kernel) {
         using enum rhi::Compiled;
         return !kernel.apart ? ready : !kernel.apart->done ? coming : kernel.apart->fault.empty() ? ready : refused;
@@ -670,7 +671,7 @@ class EffectContext {
         made.clears = desc.clears, made.strip = desc.strip, made.from = desc.from;
         return made;
     }
-    // What an image or a buffer will be, for an adapter that asks for its size before it makes it.
+    // Description of an image before its creation, to query its allocation size.
     [[nodiscard]] static D3D12_RESOURCE_DESC described(const rhi::ImageDesc& desc) {
         const bool marks = desc.format == rhi::Format::depthStencil, alone = desc.format == rhi::Format::depth;
         auto shape = imageDesc(desc.size.width, desc.size.height, marks ? DXGI_FORMAT_R24G8_TYPELESS : alone ? DXGI_FORMAT_R32_TYPELESS : native(desc.format),
@@ -754,13 +755,13 @@ class EffectContext {
             made.program = describe([&](const auto& drawn) { return build(context, drawn); });
         return made;
     }
-    // Puts a picture where a heap of the scene has the maps of a material: three and six for its lobes.
+    // Binds an image in place of the maps of a material in a scene heap: three maps, then six lobe maps.
     static constexpr UINT MAPS = 9;
     void show(const Image& image, const Descriptors& scene, UINT first) const {
         for (UINT i = 0; i < MAPS; ++i)
             context.gpu->CreateShaderResourceView(image.resource.Get(), nullptr, scene.cpu(first + i));
     }
-    // Puts what a source reads into a heap of the caller. A source of nothing reads zeros.
+    // Writes the SRV of a source into the caller's heap. An empty source reads as zero.
     void show(const Source& source, D3D12_CPU_DESCRIPTOR_HANDLE at, rhi::Shape shape = rhi::Shape::flat) const {
         if (source.resource)
             return read(*source.resource.Get(), source.format, shape, source.level, at);
@@ -771,14 +772,14 @@ class EffectContext {
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         if (auto made = request(desc); made.state() == rhi::Fit::yes)
             return std::move(made.buffer);
-        const auto of = kind(desc); // Once more, to say what found no memory.
+        const auto of = kind(desc); // Repeated to throw with the name of the resource.
         return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest, of.gives};
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
         const auto make = [&] { return context.tryBuffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags); };
         auto made = make();
-        if (!made && retired.size()) { // Those still take memory.
+        if (!made && retired.size()) { // Retired resources still hold memory.
             idle();
             collect();
             made = make();
@@ -795,7 +796,7 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
-    // Not before the frame comes round again, so that every run is the same.
+    // Ready only when the same flight slot returns, unless `soon`. This keeps runs deterministic.
     [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to, bool soon = false) {
         auto& [state, flight, serial] = *buffer.back;
         if (state != Return::sent || (flight != current && !soon) || !context.finished(serial))
@@ -807,7 +808,7 @@ class EffectContext {
     }
     void write(Buffer& buffer, UINT64 at, std::span<const std::byte> bytes) {
         if (at + bytes.size() > buffer.stride)
-            throw std::invalid_argument("The processor writes past its buffer");
+            throw std::invalid_argument("A CPU write exceeds the size of its buffer");
         const Mapping mapped(*buffer.resource.Get());
         std::memcpy(mapped.data() + current * buffer.stride + at, bytes.data(), bytes.size());
     }
@@ -818,7 +819,7 @@ class EffectContext {
         UINT64 size = 0;
         rhi::turns(pieces, rhi::loadedAtOnce - context.reach(D3D12_HEAP_TYPE_UPLOAD), [&](auto some, UINT64 bytes) {
             if (size < bytes) {
-                memory.Reset(); // The turn before is over.
+                memory.Reset(); // The previous turn has completed.
                 memory = context.tryBuffer(size = bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(label));
                 if (!memory)
                     rhi::refuseLoad(label, bytes);
@@ -835,7 +836,7 @@ class EffectContext {
                 rhi::gather(some, [&](UINT64 at, const auto& piece) { piece.put({mapped.data() + at, std::size_t(piece.length())}); },
                             [&](const auto& piece, UINT64 at, bool) { list->CopyBufferRegion(to.resource.Get(), piece.at, memory.Get(), at, piece.length()); });
             }
-            context.wait(context.submit(*list.Get())); // Between two submissions the buffer is in the common state.
+            context.wait(context.submit(*list.Get())); // The buffer decays to COMMON between two submissions.
         });
         context.diagnostics();
     }
@@ -846,7 +847,7 @@ class EffectContext {
         retire(std::move(old.copy));
     }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
-        Block made{.stride = (desc.bytes + 511) & ~UINT64(511)}; // Rows of texels start at such a step.
+        Block made{.stride = (desc.bytes + 511) & ~UINT64(511)}; // Texture data placement alignment.
         made.upload = context.buffer(flights * made.stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(desc.label));
         return made;
     }
@@ -944,19 +945,18 @@ class EffectContext {
         return {(context.*make)(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), rhi::deep(desc.format) || desc.drawn || desc.either ? &clear : nullptr, NewMemory::zeroed),
                 desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth, alone ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN, desc.alpha};
     }
-    // Or nothing.
+    // Creates all resources or none.
     [[nodiscard]] Set all(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
-        // They leave the rest of the frame its memory. Past its budget a card moves textures over the bus each frame.
+        // Beyond the budget Windows pages resources out of video memory.
         std::vector<D3D12_RESOURCE_DESC> needed;
         for (const auto& desc : images)
             needed.push_back(described(desc));
         for (const auto& desc : buffers)
             if (const auto of = kind(desc); of.heap == D3D12_HEAP_TYPE_DEFAULT)
                 needed.push_back(bufferDesc(of.bytes, of.flags));
-        DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
-        if (!needed.empty() && SUCCEEDED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)) && memory.Budget &&
-            memory.CurrentUsage + context.gpu->GetResourceAllocationInfo(0, UINT(needed.size()), needed.data()).SizeInBytes > memory.Budget)
-            return {};
+        if (!needed.empty())
+            if (const auto left = context.optionalRoom(); left && context.gpu->GetResourceAllocationInfo(0, UINT(needed.size()), needed.data()).SizeInBytes > *left)
+                return {};
         Set made;
         for (const auto& desc : images)
             if (made.images.push_back(image(desc, &Context::tryCreate)); !made.images.back().resource)
@@ -976,7 +976,7 @@ class EffectContext {
     [[nodiscard]] std::shared_ptr<Return> back(const rhi::BufferDesc& desc) {
         return desc.returned ? returns.emplace_back(std::make_shared<Return>()) : nullptr;
     }
-    // The copies that this frame recorded.
+    // Visits the readback copies recorded in this frame.
     void returning(auto&& visit) {
         std::erase_if(returns, [](const auto& back) { return back.use_count() == 1; });
         for (const auto& back : returns)
@@ -1001,18 +1001,18 @@ class EffectContext {
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, desc.numbers || desc.constants ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS,
                 desc.indices ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT};
     }
-    rhi::Staging<Resource> staging; // Where the processor puts what a frame copies.
+    rhi::Staging<Resource> staging; // Upload memory for the copies of a frame.
     [[nodiscard]] ID3D12Resource* stage(UINT64 bytes) {
         return staging.take(bytes, finished(), [&](UINT64 room) {
             return context.buffer(room, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"What a frame loads");
         }).Get();
     }
-    // One thread makes these programs. The device serves all.
+    // Compiles on the worker thread. ID3D12Device is free-threaded.
     void apart(Kernel& kernel, const char* name, auto make) {
         kernel.apart = std::make_shared<Kernel::Apart>();
         compiler.add([to = kernel.apart, device = context.gpu, name = std::string(name), make = std::move(make)] {
             try {
-                HRESULT result = device->GetDeviceRemovedReason(); // A lost device ends the rest at once.
+                HRESULT result = device->GetDeviceRemovedReason(); // After a device loss the remaining programs fail immediately.
                 if (SUCCEEDED(result))
                     result = make(*device.Get(), to->made);
                 if (FAILED(result))
@@ -1024,7 +1024,7 @@ class EffectContext {
         });
     }
     void collect() { retired.free(finished()); }
-    // Images are in descriptor tables. Buffers go by address, so another buffer needs no descriptor.
+    // Images use descriptor tables. Buffers use root descriptors, so replacing one needs no descriptor.
     [[nodiscard]] static bool viewed(rhi::BindingAccess access) {
         return access == rhi::BindingAccess::sample || access == rhi::BindingAccess::store;
     }
@@ -1035,7 +1035,7 @@ class EffectContext {
         return slot.block || slot.access == rhi::BindingAccess::storageRead || stored(slot.access);
     }
     [[nodiscard]] static std::wstring wide(std::string_view name) { return {name.begin(), name.end()}; }
-    // The view that an image has by itself fits all but a single layer, which would become a flat image.
+    // The default view fits every shape except an array of one layer, for which it would be TEXTURE2D.
     void write(ID3D12Resource& image, rhi::Shape shape, UINT level, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
         if (level == rhi::everyLevel && shape != rhi::Shape::layers)
             return context.gpu->CreateUnorderedAccessView(&image, nullptr, nullptr, at);
@@ -1104,7 +1104,7 @@ class EffectContext {
         case rhi::Format::srgb8: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         case rhi::Format::bc7: return DXGI_FORMAT_BC7_UNORM;
         case rhi::Format::bc7srgb: return DXGI_FORMAT_BC7_UNORM_SRGB;
-        case rhi::Format::astc4x4: // No card has these here.
+        case rhi::Format::astc4x4: // Not supported by D3D12.
         case rhi::Format::astc4x4srgb:
         case rhi::Format::etc2:
         case rhi::Format::etc2srgb:
@@ -1119,7 +1119,7 @@ class EffectContext {
         UINT words;
         rhi::Edge edge;
         rhi::Filter filter;
-        bool scene; // Draws in its pass, with its constants, the direction of its depth and its air behind the table.
+        bool scene; // Draws in the scene pass. Its constants, depth direction and air buffer follow the table.
         ComPtr<ID3D12RootSignature> root;
     };
     [[nodiscard]] Kernel layout(const auto& desc, bool scene = false) {
@@ -1131,12 +1131,12 @@ class EffectContext {
     ComPtr<ID3D12RootSignature> shape(const auto& desc, bool scene) {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter, .scene = scene};
-        for (const auto& slot : desc.slots) // Without what the programs alone depend on.
+        for (const auto& slot : desc.slots) // Without the fields that do not affect the root signature.
             next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats, .across = slot.across, .filter = slot.filter});
         for (const auto& known : shapes)
             if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter && known.scene == scene)
                 return known.root;
-        // One range for each image, because a program may skip numbers.
+        // One range per image, because register numbers can have gaps.
         std::vector<D3D12_DESCRIPTOR_RANGE> views;
         std::vector<D3D12_ROOT_PARAMETER> buffers;
         std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
@@ -1151,7 +1151,7 @@ class EffectContext {
             else if (addressed(slot))
                 buffers.push_back(descriptor(slot));
             else if (access == rhi::BindingAccess::sampler)
-                samplers.push_back(d3d12::sampler(slot, desc.filter, address));
+                samplers.push_back(d3d12::sampler(slot, desc.filter, address, context.anisotropy));
             else
                 constants.Constants = {place, 0, next.words};
         }
@@ -1178,10 +1178,10 @@ class EffectContext {
     }
     Context& context;
     std::filesystem::path directory;
-    rhi::Worker compiler; // The device serves every thread, and Windows keeps what the driver compiles.
+    rhi::Worker compiler; // ID3D12Device is free-threaded.
     std::shared_ptr<Heap> heap;
-    // Two views and one, for the draws that a recorder begins. Each writes them again, for a list copies such a view when it
-    // records it. It does not copy what programs read: a place in that heap stays as it is until the work is over.
+    // RTVs and the DSV for the pass being opened. They are rewritten for every pass, because recording copies these
+    // descriptors. Shader-visible descriptors are not copied and stay unchanged until the work has completed.
     Descriptors colour, marks;
     ComPtr<ID3D12CommandSignature> counted; // One dispatch.
     std::vector<Shape> shapes;

@@ -57,7 +57,7 @@ bool OutputPass::prepare(unsigned slot, const Effects& settings, detail::Constan
                     high ? high->white : 1.f);
     if (blurred)
         focus.prepare(effects, slot, {extent.width, extent.height});
-    // They live as long as the images of the camera, which `forget` ends for both.
+    // These framebuffers reference the images of the camera. `forget` releases both.
     if (auto& view = views.at(slot); !view) {
         View made;
         for (unsigned i = 0; i < 2; ++i)

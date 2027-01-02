@@ -1,6 +1,6 @@
-// The devices of a Windows program. Keys, buttons, wheel, touch and pen come from the messages of the game's own
-// window. Raw mouse movement, the search for gamepads and rumble have a thread of their own, because each of them
-// can take longer than a frame has time for. Gamepads are read at every poll.
+// Windows backend. Keys, buttons, wheel, touch and pen come from the messages of the application's window. Raw mouse
+// motion, the detection of gamepads and rumble run on a separate thread, because these calls can take longer than a
+// frame. Gamepads are read at every poll.
 #include "backend.hpp"
 #include "hid.hpp"
 
@@ -11,7 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-// After windows.h.
+// Requires windows.h.
 #include "hid-windows.hpp"
 #include <commctrl.h>
 #include <windowsx.h>
@@ -35,8 +35,8 @@ double seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// XInput comes with Windows, and Steam speaks through it. Two of its calls have no name but have been the same
-// since Windows 8: 100 also tells about the Xbox button and 108 about who made the pad.
+// XInput is part of Windows, and Steam emulates gamepads through it. Two exports have no name; their ordinals are
+// unchanged since Windows 8: 100 also returns the guide button, and 108 the vendor and product ID.
 class XInput {
     HMODULE library = nullptr;
     struct Capabilities {
@@ -71,7 +71,7 @@ class XInput {
             FreeLibrary(library);
     }
     [[nodiscard]] bool read(DWORD slot, XINPUT_GAMEPAD& out) const {
-        struct { // The unnamed call writes four bytes more.
+        struct { // The unnamed export writes four more bytes than XINPUT_GAMEPAD.
             XINPUT_STATE state{};
             DWORD extra = 0;
         } answer;
@@ -88,7 +88,7 @@ class XInput {
     [[nodiscard]] DeviceInfo about(DWORD slot) const {
         DeviceInfo out;
         out.kind = DeviceKind::pad;
-        out.family = Family::xbox; // Everything here has the buttons of an Xbox pad, whoever made it.
+        out.family = Family::xbox; // XInput devices have the button labels of an Xbox gamepad.
         out.name = "Xbox controller";
         out.rumble = setCall != nullptr;
         Capabilities all;
@@ -96,14 +96,14 @@ class XInput {
             out.vendor = all.vendor, out.product = all.product;
         else if (aboutCall)
             aboutCall(slot, 0, &all.known);
-        out.wireless = (all.known.Flags & 2) != 0; // XINPUT_CAPS_WIRELESS.
-        // Steam passes every pad on as an Xbox pad and tells in a file which one the player holds.
+        out.wireless = (all.known.Flags & 2) != 0; // XINPUT_CAPS_WIRELESS
+        // Steam emulates an Xbox gamepad for every device and lists the physical one in a file.
         if (std::array<wchar_t, 1024> path{}; out.vendor == 0x28DE && out.product == 0x11FF &&
                                               GetEnvironmentVariableW(L"SteamVirtualGamepadInfo", path.data(), DWORD(path.size())) - 1 < path.size() - 1) {
             std::ifstream file(path.data(), std::ios::binary);
             if (const auto real = hid::steamPad(std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()), all.more)) {
                 out.vendor = real->vendor, out.product = real->product, out.name = real->name;
-                if (real->vendor == 0x054C) // Others can have their letters swapped by Steam.
+                if (real->vendor == 0x054C) // Steam can swap the labels of other families.
                     out.family = Family::playstation;
             }
         }
@@ -111,7 +111,7 @@ class XInput {
     }
 };
 
-// The thread. It sleeps unless the mouse is held, a motor runs or a device was plugged in.
+// Sleeps unless the mouse is captured, a motor is on or a device was connected.
 class Reader {
   public:
     struct Step {
@@ -129,7 +129,7 @@ class Reader {
         wantRaw = on;
         SetEvent(wake);
     }
-    void look() { // Something was plugged in. A pad can need a moment until it answers.
+    void look() { // A device was connected. Repeats the search for a short time because a gamepad may not respond at once.
         lookUntil = seconds() + 3;
         SetEvent(wake);
     }
@@ -142,7 +142,7 @@ class Reader {
         const std::scoped_lock lock(gate);
         return std::exchange(steps, {});
     }
-    // One bit for each slot of XInput. The game clears one when its pad stops answering.
+    // One bit per XInput slot. The main thread clears it when the gamepad stops responding.
     std::atomic<unsigned> present = 0;
 
   private:
@@ -160,25 +160,25 @@ class Reader {
     HANDLE wake;
     glm::ivec2 place{0};
     bool placed = false;
-    std::thread thread; // Last, it uses all of the above.
+    std::thread thread; // Last member: it uses all of the above.
 
     void moved(const RAWINPUT& input, double now) {
         if (input.header.dwType != RIM_TYPEMOUSE)
             return;
         const auto& mouse = input.data.mouse;
         glm::vec2 by(float(mouse.lLastX), float(mouse.lLastY));
-        if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) { // Remote desktops and tablets tell where, not how far.
+        if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) { // Remote desktops and tablets report absolute positions.
             const bool all = (mouse.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
             const glm::ivec2 size(GetSystemMetrics(all ? SM_CXVIRTUALSCREEN : SM_CXSCREEN), GetSystemMetrics(all ? SM_CYVIRTUALSCREEN : SM_CYSCREEN));
             const glm::ivec2 at(MulDiv(mouse.lLastX, size.x, 65535), MulDiv(mouse.lLastY, size.y, 65535));
             by = placed ? glm::vec2(at - place) : glm::vec2(0);
             place = at, placed = true;
-            if (std::max(std::abs(by.x), std::abs(by.y)) > float(size.y) / 6) // The pen came down elsewhere.
+            if (std::max(std::abs(by.x), std::abs(by.y)) > float(size.y) / 6) // A jump of a pen to another position is not a motion.
                 return;
         }
         if (by == glm::vec2(0))
             return;
-        // A mouse with 8000 reports a second needs no more than one entry each millisecond.
+        // Merges the reports of mice with high polling rates into one entry per millisecond.
         const std::scoped_lock lock(gate);
         if (!steps.empty() && now - steps.back().at < .001)
             steps.back().x += by.x, steps.back().y += by.y;
@@ -188,7 +188,7 @@ class Reader {
     void drain() {
         alignas(8) static thread_local std::array<std::byte, 64 * 1024> room;
         const double now = seconds();
-        if constexpr (sizeof(void*) == 8) // A 32-bit program gets rows of another size.
+        if constexpr (sizeof(void*) == 8) // The layout of the rows differs in a 32-bit process.
             for (;;) {
                 UINT size = UINT(room.size());
                 const UINT count = GetRawInputBuffer(reinterpret_cast<RAWINPUT*>(room.data()), &size, sizeof(RAWINPUTHEADER));
@@ -201,7 +201,7 @@ class Reader {
                     next += (input.header.dwSize + 7u) & ~7u;
                 }
             }
-        // Those that arrived in between come as messages.
+        // Input that arrived in the meantime is delivered as messages.
         MSG message;
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_INPUT) {
@@ -231,7 +231,7 @@ class Reader {
             {
                 const std::scoped_lock lock(gate);
                 for (auto& motor : motors) {
-                    // A game that hangs or forgets must not leave a pad shaking.
+                    // The timeout stops the motors when the application hangs.
                     if (motor.until > 0 && now >= motor.until)
                         motor = {.changed = true};
                     if (motor.until > 0)
@@ -244,7 +244,7 @@ class Reader {
             for (unsigned slot = 0; slot < 4; ++slot)
                 if (work[slot].changed && present >> slot & 1)
                     xinput.shake(slot, work[slot].low, work[slot].high);
-            // To ask an empty slot is slow, so it happens here and seldom.
+            // Polling an empty XInput slot is slow, so it happens on this thread and at a low rate.
             const bool soon = now < lookUntil;
             if (now >= nextLook || soon) {
                 for (unsigned slot = 0; slot < 4; ++slot)
@@ -289,21 +289,21 @@ class Desktop final : public Backend {
         Held held;
         hid::Reading last;
     };
-    std::map<std::uint32_t, Other> others; // By the number that their reader gave.
+    std::map<std::uint32_t, Other> others; // Keyed by the ID that the reader assigned.
     std::optional<DirectPads> direct;
-    std::array<bool, 256> down{}; // By the number of the key.
-    char32_t high = 0;            // The first half of a letter that Windows sends in two.
-    unsigned buttons = 0;         // One bit for each mouse button.
+    std::array<bool, 256> down{}; // Indexed by key.
+    char32_t high = 0;            // High surrogate of a character that is sent in two messages.
+    unsigned buttons = 0;         // One bit per mouse button.
     POINT last{};
     bool capturedByUs = false, inside = false;
-    // The mouse is held only in front, never while a button is down, and after the player came back from
-    // another window only when they click into the picture.
+    // The mouse is captured only while the window is active and no button is down. After a loss of focus the next click
+    // restores the capture.
     bool want = false, may = false, holding = false;
     RECT clip{};
     POINT before{};
     struct Finger {
         glm::vec2 at{0};
-        float way = 0; // How far it went.
+        float way = 0; // Distance moved.
         double began = 0;
     };
     std::map<UINT32, Finger> fingers;
@@ -313,7 +313,7 @@ class Desktop final : public Backend {
         if (all)
             direct.emplace(&seconds);
         for (auto& slot : slots)
-            slot.held.away(); // What is held before the game starts is not meant for it.
+            slot.held.away(); // Buttons held before the start are ignored until released.
         readLabels();
     }
     ~Desktop() override {
@@ -340,7 +340,7 @@ class Desktop final : public Backend {
         const double here = clock(), now = seconds();
         if (want && may && !holding && !buttons && window && GetFocus() == window)
             hold();
-        if (holding) { // Other programs and the system can take the fence away.
+        if (holding) { // Other programs and the system can remove the clip rectangle.
             RECT fence;
             if (GetClipCursor(&fence) && !EqualRect(&fence, &clip))
                 ClipCursor(&clip);
@@ -348,7 +348,7 @@ class Desktop final : public Backend {
         for (const auto& step : reader.take())
             if (holding)
                 devices.post(devices.mouse(), Mouse::move, {step.x, -step.y}, std::clamp(here - (now - step.at), lastPoll(), here));
-        // Windows forgets to tell that these came up: the first of two Shift keys, and the Windows key.
+        // Windows does not report the release of the first of two Shift keys, nor reliably of the Windows key.
         for (const auto [key, code] : {std::pair(Key::leftShift, VK_LSHIFT), std::pair(Key::rightShift, VK_RSHIFT),
                                        std::pair(Key::leftMeta, VK_LWIN), std::pair(Key::rightMeta, VK_RWIN)})
             if (down[std::size_t(key)] && !(GetAsyncKeyState(code) & 0x8000))
@@ -374,7 +374,7 @@ class Desktop final : public Backend {
             auto& pad = others[entry.pad];
             if (entry.what == DirectPads::News::What::came) {
                 pad.device = devices.connect(entry.info);
-                pad.held.away(); // What is held already is not meant for the game.
+                pad.held.away(); // Buttons that are held already are ignored until released.
             } else if (entry.what == DirectPads::News::What::gone) {
                 devices.disconnect(pad.device);
                 others.erase(entry.pad);
@@ -401,7 +401,7 @@ class Desktop final : public Backend {
                     devices.disconnect(slot.device);
                     slot = {};
                     reader.present &= ~(1u << i);
-                    reader.look(); // Steam moves pads to other slots.
+                    reader.look(); // Steam can move a gamepad to another slot.
                 }
                 continue;
             }
@@ -428,7 +428,7 @@ class Desktop final : public Backend {
         }
     }
 
-    // ---- The mouse of a camera ----
+    // ---- Mouse capture ----
     void hold() {
         RECT area;
         GetClientRect(window, &area);
@@ -452,12 +452,12 @@ class Desktop final : public Backend {
             return;
         reader.raw(false);
         ClipCursor(nullptr);
-        SetCursorPos(before.x, before.y); // The system asks for the pointer's picture by itself.
+        SetCursorPos(before.x, before.y); // The system then requests the cursor with WM_SETCURSOR.
         captured(false);
     }
 
     // ---- Messages ----
-    // When the message that is handled now was sent.
+    // Time at which the current message was sent.
     [[nodiscard]] double sent() const {
         const double here = clock(), age = double(GetTickCount() - DWORD(GetMessageTime())) / 1000;
         return std::clamp(here - (age < .25 ? age : 0), lastPoll(), std::max(here, lastPoll()));
@@ -475,12 +475,12 @@ class Desktop final : public Backend {
         buttons ^= 1u << button;
         devices.post(devices.mouse(), names[button], on ? 1.f : 0.f, at);
     }
-    // A mouse button of the player, not one that Windows makes up for a finger or a pen.
+    // Ignores mouse events that Windows generates from touch and pen input.
     void click(unsigned button, bool on) {
         if ((GetMessageExtraInfo() & 0xFFFFFF00) == 0xFF515700)
             return;
         if (on && want && !holding && !may) {
-            may = true; // This click only takes the mouse.
+            may = true; // This click only starts the capture.
             return;
         }
         press(button, on, sent());
@@ -504,7 +504,7 @@ class Desktop final : public Backend {
         }
         last = at;
     }
-    // False when it is none of ours.
+    // Returns false when the pointer is neither touch nor pen.
     bool touch(UINT message, UINT32 id) {
         POINTER_INPUT_TYPE type = PT_POINTER;
         POINTER_INFO info{};
@@ -532,9 +532,8 @@ class Desktop final : public Backend {
                 devices.post(devices.touch(), Touch::look, {by.x, -by.y}, when);
             }
         } else if (finger != fingers.end()) {
-            // Short and in place is a tap. One that the system took over is nothing.
-            if (message == WM_POINTERUP && !(info.pointerFlags & POINTER_FLAG_CANCELED) && finger->second.way < 10 && when - finger->second.began < .3)
-                devices.post(devices.touch(), Touch::tap, 1, when), devices.post(devices.touch(), Touch::tap, 0.f, when);
+            if (message == WM_POINTERUP && !(info.pointerFlags & POINTER_FLAG_CANCELED)) // A cancelled touch is no tap.
+                lifted(when - finger->second.began, finger->second.way, when);
             fingers.erase(finger);
         }
         return true;
@@ -548,7 +547,7 @@ class Desktop final : public Backend {
         may = false;
         devices.focusLost();
     }
-    // What the player's keyboard shows. Keys without a letter keep the names in keys.hpp.
+    // Labels in the current keyboard layout. Keys without a character keep the label of keys.hpp.
     void readLabels() {
         const auto layout = GetKeyboardLayout(0);
         for (const auto& key : keys) {
@@ -558,7 +557,7 @@ class Desktop final : public Backend {
             const auto code = MapVirtualKeyExW(key.scan, MAPVK_VSC_TO_VK_EX, layout);
             constexpr std::array<BYTE, 256> none{};
             std::array<wchar_t, 8> text{};
-            // 4 leaves alone what the player is typing. Below zero is an accent that waits for a letter.
+            // The flag 4 keeps the keyboard state, including a pending dead key. A negative result is a dead key.
             const int count = code ? ToUnicodeEx(code, key.scan, none.data(), text.data(), int(text.size()), 4, layout) : 0;
             if (const int length = std::min(std::abs(count), int(text.size())); length > 0 && text[0] > L' ') {
                 CharUpperBuffW(text.data(), DWORD(length));
@@ -577,7 +576,7 @@ class Desktop final : public Backend {
         }
         return DefSubclassProc(handle, message, first, second);
     }
-    // The game sees every message too, except those answered here.
+    // Messages are passed on to the application, except for those answered here.
     std::optional<LRESULT> on(UINT message, WPARAM first, LPARAM second) {
         const POINT at{GET_X_LPARAM(second), GET_Y_LPARAM(second)};
         switch (message) {
@@ -589,28 +588,28 @@ class Desktop final : public Backend {
             auto scan = std::uint16_t(HIWORD(second) & 0xFF);
             if (HIWORD(second) & KF_EXTENDED)
                 scan |= 0xE000;
-            if (!scan) // Some keyboards and programs send only the meaning.
+            if (!scan) // Some keyboards and programs send only a virtual key.
                 scan = std::uint16_t(MapVirtualKeyW(UINT(first), MAPVK_VK_TO_VSC_EX));
             const auto key = keyFromScan(scan);
-            // Windows sends a left Ctrl of its own before AltGr.
+            // Windows sends a synthetic left Ctrl before AltGr.
             if (MSG next; on && key == Key::leftControl && PeekMessageW(&next, window, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) &&
                           (next.message == WM_KEYDOWN || next.message == WM_SYSKEYDOWN) && next.wParam == VK_MENU &&
                           HIWORD(next.lParam) & KF_EXTENDED && next.time - DWORD(GetMessageTime()) < 3)
                 break;
-            // It went down in another window and still repeats. It starts nothing here until it was let go.
+            // A repeat of a key that was pressed in another window. Ignored until it is released.
             if (on && HIWORD(second) & KF_REPEAT && !down[std::size_t(key)])
                 break;
             press(key, on, sent());
-            // Only its release is certain to be told.
+            // Only the release of this key is reported reliably.
             if (on && key == Key::printScreen)
                 press(key, false, sent());
             break;
         }
-        case WM_SYSCOMMAND: // Alt and F10 would open a menu that is not there and stop the game.
+        case WM_SYSCOMMAND: // Alt and F10 would open the system menu and block the message loop.
             if ((first & 0xFFF0) == SC_KEYMENU && !second && !GetMenu(window))
                 return 0;
             break;
-        case WM_CHAR: { // Two of them make one letter outside the first 65,536.
+        case WM_CHAR: { // Characters above U+FFFF arrive as two surrogates.
             const auto unit = char32_t(first & 0xFFFF);
             if (unit >= 0xD800 && unit < 0xDC00) {
                 high = unit;
@@ -626,7 +625,7 @@ class Desktop final : public Backend {
                 typed(unit);
             break;
         }
-        case WM_SYSCHAR: // And Alt with a letter would beep. Alt and Space still open the window's own menu.
+        case WM_SYSCHAR: // Suppresses the system sound for Alt with a letter. Alt + Space still opens the system menu.
             if (first != L' ' && !GetMenu(window))
                 return 0;
             break;
@@ -642,7 +641,7 @@ class Desktop final : public Backend {
         case WM_XBUTTONDOWN:
         case WM_XBUTTONDBLCLK: click(GET_XBUTTON_WPARAM(first) == XBUTTON1 ? 3 : 4, true); break;
         case WM_XBUTTONUP: click(GET_XBUTTON_WPARAM(first) == XBUTTON1 ? 3 : 4, false); break;
-        case WM_CAPTURECHANGED: // Another window took it, so no button is seen to come up.
+        case WM_CAPTURECHANGED: // Another window took the capture, so button releases are no longer received.
             if (reinterpret_cast<HWND>(second) != window && buttons) {
                 capturedByUs = false;
                 for (unsigned i = 0; i < 5; ++i)
@@ -671,7 +670,7 @@ class Desktop final : public Backend {
         case WM_POINTERUP:
         case WM_POINTERCAPTURECHANGED:
             if (touch(message, GET_POINTERID_WPARAM(first)))
-                return 0; // Or Windows would make a mouse of it.
+                return 0; // Prevents the conversion to mouse messages.
             break;
         case WM_KILLFOCUS: leave(); break;
         case WM_SIZE:
@@ -694,12 +693,12 @@ class Desktop final : public Backend {
 std::unique_ptr<Backend> openBackend(Devices& devices, const Window& window) {
     const auto handle = static_cast<HWND>(window.window);
     if (!handle || !IsWindow(handle)) {
-        std::fprintf(stderr, "Input: Window::window is no window\n");
+        std::fprintf(stderr, "Input: Window::window is not a valid window handle. No device is read\n");
         return nullptr;
     }
     auto desktop = std::make_unique<Desktop>(devices, handle, window.directPads);
     if (!desktop->listen()) {
-        std::fprintf(stderr, "Input: make Devices on the thread that made the window\n");
+        std::fprintf(stderr, "Input: Devices has to be created on the thread that created Window::window. No device is read\n");
         return nullptr;
     }
     return desktop;

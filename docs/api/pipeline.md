@@ -7,17 +7,17 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 ## Free Functions, Enums and Constants
 - `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
-- `enum class engine::gpu::ScatterMode { none, edge, blur }` — Surfaces with MaterialLobes::scatter: none in view, a softer edge of the shadow, or their light blurred in the picture.
-- `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
+- `enum class engine::gpu::ScatterMode { none, edge, blur }` — How surfaces with MaterialLobes::scatter draw. none: no such surface is in view. edge: a softened terminator. blur: a screen-space blur of their light.
+- `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from highest quality to lowest cost.
 - `enum class engine::gpu::TemporalScale { off, native, percent67, percent50 }` — Shared photometric raster resolve.
 - `enum class engine::gpu::TemporalHistory { automatic, output, surface }`
 - `enum class engine::gpu::TemporalTechnique { single, stock, shared, supersampled }`
 - `enum class engine::gpu::TemporalCoverage { none, estimated, samples }` — When a view settles, record which coverage observations feed the finer history.
 - `enum class engine::gpu::TemporalIdentity { none, packed }` — The packed key can collide.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
-- `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
-- `enum class engine::gpu::GeometryTechnique { off, levels, clusters }` — What draws the models that have clusters.
-- `enum class engine::gpu::CullingTechnique { view, occlusion }` — How the camera leaves out objects.
+- `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: a compact 5x5 filter above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
+- `enum class engine::gpu::GeometryTechnique { off, levels, clusters }` — How models with clusters draw.
+- `enum class engine::gpu::CullingTechnique { view, occlusion }` — How objects are culled for the camera.
 - `enum class engine::gpu::ResolveSampler { nearestClamp, linearClamp, linearRepeat, anisotropicRepeat }`
 - `enum class engine::gpu::FieldAccess : uint32_t { read = 1, write, atomic }` — Logical resources are slices of one persistent arena of float4 records. Ordering between conflicting accesses must be explicit, including across aliases.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
@@ -48,7 +48,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `unsigned historyFrames = 0` — Frames this view has built on since its history last started. Stays 0 when something restarts it on every frame, such as light that changes without Effects::continuousLighting.
 - `constexpr TemporalIdentity identity() const noexcept`
 
-### `engine::gpu::ViewProfile` — What every view of a Pipeline keeps between frames, out of what Quality prepared.
+### `engine::gpu::ViewProfile` — Images that every view of a Pipeline keeps between frames, chosen from what Quality prepared.
 - `TemporalScale temporalScale = TemporalScale::off`
 - `TemporalHistory temporalHistory = TemporalHistory::automatic`
 - `bool screenReflections = false`
@@ -56,19 +56,20 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 ### `engine::gpu::Quality`
 - `unsigned shadowResolution = 1024`
 - `Tracing tracing = Tracing::raster`
-- `bool computeBend = false` — Own the declared deformation tail on this device.
+- `bool computeBend = false` — Bend the Scene::deform tail in a compute pass.
 - `unsigned sceneSamples = 1` — 1 or 4. Four requires the photometric resolve.
 - `bool photometric = false` — Requires engine_stage_photometric in addition to the stock shaders.
 - `bool reversedDepth = false` — Reverse the D32 scene pass only, preserving CPU view and shadow space.
+- `unsigned anisotropy = 16` — Samples of the anisotropic filter for material textures, 1 to 16.
 - `unsigned shadowPages = 0` — Optional raster depth array. See setShadowPages().
 - `unsigned pageSize = 256`
-- `bool movingShadows = false` — Keep the depth of what stands still apart in every shadow page, so that a character that moves in it costs its own triangles and not those of the place. Takes as much memory again as the pages, at most 64 MiB, and nothing without shadow pages.
-- `unsigned virtualGeometry = 256` — The most megabytes of clusters on the graphics card, for draws with DrawStyle::clusters. Zero is off. Needs photometric raster and shadow pages.
-- `bool occlusionCulling = true` — Skip objects that something else hides. Needs photometric raster and shadow pages.
+- `bool movingShadows = false` — Cache the depth of static casters separately for every shadow page, so that a moving caster redraws only its own triangles. Takes as much memory again as the pages, at most 64 MiB, and nothing without shadow pages.
+- `unsigned virtualGeometry = 256` — Pool size in MiB for virtual geometry: the clusters of draws with DrawStyle::clusters. Zero disables it. Needs photometric raster and shadow pages.
+- `bool occlusionCulling = true` — GPU occlusion culling: tests the bounds of each object against the depth of the view. Does not change the image. Needs photometric raster and shadow pages.
 - `const materials::Environment* environment = nullptr` — Borrowed only during construction.
 - `const materials::SkyPicture* sky = nullptr` — A panorama drawn behind the scene, borrowed only during construction. Requires environment, photometric raster and engine_stage_sky.
-- `bool openSky = false` — Reserve a sky that is worked out from sun and air while the game runs, for Effects::openSky. Requires photometric raster and engine_stage_open_sky.
-- `bool weather = false` — Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Requires photometric raster, outputPass and engine_stage_weather.
+- `bool openSky = false` — Reserve the procedural atmospheric sky of Effects::openSky. Requires photometric raster and engine_stage_open_sky.
+- `bool weather = false` — Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Allocates about 7 MB on first use and draws nothing in dry weather. Requires photometric raster, outputPass and engine_stage_weather.
 - `const render::atmosphere::Atlas* atmosphere = nullptr` — Immutable upload, also borrowed only at setup.
 - `bool sampleCutouts = false` — Four explicit alpha tests per pixel in the 4x photometric scene pass.
 - `bool directionalRefinement = false` — Reserve the centroid-capable program at creation. setShadowPages can then toggle Options::refineDirectional without rebuilding a pipeline.
@@ -80,32 +81,32 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `const render::Skinning* skinning = nullptr` — Opt-in GPU skinning of the whole deformation tail (see docs/skinning.md). Borrowed for the pipeline lifetime; palettes are read at each draw. Exclusive with computeBend. Requires engine_stage_skinning.
 - `bool layerInspection = false` — Create additive raster states for Finish::layers.
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
-- `std::vector<HostPicture> hostPictures{}` — Up to two pictures that the game paints with Pipeline::paint and its surface shaders read as hostPicture0 and hostPicture1. 1 or 4 bytes a texel on the graphics card, and on Direct3D 12 as much again in memory. Requires shaders.
+- `std::vector<HostPicture> hostPictures{}` — Up to two textures that the host updates with Pipeline::paint and surface shaders read as hostPicture0 and hostPicture1. Initially zero. 1 or 4 bytes per texel of GPU memory, and as much again in system memory on Direct3D 12. Requires shaders.
 - `bool fixedMaterials = false` — No material will change its shader, blend or doubleSided, and no edit will bring a new combination of them.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
 - `bool lobes = false` — Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with their own programs. Requires photometric raster and engine_stage_lobes.
-- `bool scatterBlur = false` — Reserve the blur of light under surfaces with MaterialLobes::scatter, for Effects::scatterBlur. Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel, or 69 with four sceneSamples.
+- `bool scatterBlur = false` — Reserve screen-space subsurface blur for surfaces with MaterialLobes::scatter, selected by Effects::scatterBlur. Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel, or 69 with four sceneSamples.
 - `bool ambientOcclusion = false` — Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute programs and light points. Traced contact adds a history and scratch per view, about 9.5 bytes per pixel from points or 12 after tracing at every pixel. A change to a larger scratch buffer can wait for the GPU. Requires photometric raster and engine_stage_ambient_occlusion.
 - `bool contactShadows = false` — Reserve contact shadows for Effects::contactShadows: readable camera depth, two compute programs and 4 bytes a pixel of the largest view, or 8 with lamps. Requires photometric raster and engine_stage_contact_shadows.
 - `bool rayShadows = false` — Reserve ray-traced shadows for Effects::rayShadows.
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
-- `unsigned volumes = 0` — Live fire and smoke for Pipeline::setVolumes: how many at once, zero for none, at most 16, and the cells that each may have, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
+- `unsigned volumes = 0` — Simulated fire and smoke for Pipeline::setVolumes: the maximum number at once, 0 (none) to 16, and the cells of each, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
 - `unsigned volumeCells = 1u << 19`
-- `VolumeTechnique volumeTechnique = VolumeTechnique::full` — VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the device has room for more.
+- `VolumeTechnique volumeTechnique = VolumeTechnique::full` — VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the device supports the full technique.
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
-- `bool focusBlur = false` — Draw Finish::defocus in near and far layers after the resolve: wider, smoother and with the light of small lamps kept. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of each view that blurs, from its first blurred frame on.
+- `bool focusBlur = false` — Draw Finish::defocus in separate near and far layers after the resolve, with a larger radius and preserved highlights. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of each view that blurs, allocated at its first blurred frame.
 - `unsigned outlineSamples = 0` — Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires photometric raster and engine_stage_outlines.
 - `bool debugDraw = false` — Reserve Effects::debugDraw. Requires photometric raster and engine_stage_debug_draw.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
-- `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.; `float sunReach = 0` — Metres around the camera with sun shadows beyond the cascades, from two coarser maps of what stands still. Zero ends the shadows at sunDistance.
+- `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.; `float sunReach = 0` — Radius in metres around the camera of sun shadows beyond the cascades, from two coarser maps of static casters. Zero ends the shadows at sunDistance.
 - `bool sunCache = true` — Cache fitted sun shadows on a fixed grid when the reserved pages suffice.; `unsigned sunPoolMiB = 0` — Optional depth budget for fitted sun tiles, in MiB. Zero keeps the caller's pool.
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
-- `unsigned diffuseDraws = 128` — The most draws that live light sees at once, 1 to 2048. Mesh storage grows as needed up to 12 MiB per group of 512 draws. A browser whose buffers are too small for the full tier stays at 128.
-- `bool bakedLight = false` — Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by the caller. 12 bytes a vertex.
+- `unsigned diffuseDraws = 128` — Maximum number of draws that Effects::diffuseLight traces at once, 1 to 2048. Mesh storage grows as needed up to 12 MiB per group of 512 draws. A browser whose buffers are too small for the full tier stays at 128.
+- `bool bakedLight = false` — Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, sky visibility and the shadows of up to four overlapping lamps, precomputed by the caller. 12 bytes a vertex.
 - `TemporalScale temporalScale = TemporalScale::off` — Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
 - `std::optional<Upscale> upscale{}` — Optional temporal upscaling. ViewInput dimensions remain output pixels. Native is full-size temporal AA. Windows reports FSR notPrepared and uses reconstruction; its history-free fallback currently requires output size or holds a completed image.
 - `TemporalHistory temporalHistory = TemporalHistory::automatic` — output limits storage, surface also integrates coverage on stationary views.
@@ -123,18 +124,18 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `float contrast = 1` — Display-linear contrast about 0.18 in [0.5, 2].
 - `float saturation = 1` — Display-linear chroma scale in [0, 2].
 - `float bloom = 0` — Local HDR bloom in [0, 1].
-- `PictureLayer layer = PictureLayer::finished` — Show one layer of the picture.
-- `int debug = 0` — The number of a PictureLayer, for code from before `layer`. A layer wins.
+- `PictureLayer layer = PictureLayer::finished` — Show one layer of the image.
+- `int debug = 0` — Number of a PictureLayer, kept for compatibility. `layer` takes precedence.
 - `float focusDistance = 1` — Depth in metres that stays sharp. See docs/game-optics.md.
-- `float defocus = 0` — Focus blur: radius in pixels at an endless distance, in [0, 128].
-- `float shutter = 0` — Motion blur: how many frames of motion one streak covers, in [0, 8].
-- `float maxBlurPixels = 12` — Limit in pixels for the radius and for half a streak, in [1, 128].
+- `float defocus = 0` — Focus blur: radius in pixels at infinite distance. Not negative. maxBlurPixels limits the drawn radius.
+- `float shutter = 0` — Motion blur: streak length in frames of motion. Not negative.
+- `float maxBlurPixels = 12` — Limit in pixels of the focus radius and of half a streak, in [1, 128].
 - `bool coverageBloom = false` — Extract bloom before averaging raster samples. Dormant when bloom is zero.
 - `bool luminanceShoulder = false` — Use the luminance-based filmic curve even if filmic is false.
-- `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
+- `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local uses the compact filter.
 - `float sharpen = 0` — Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD. Zero turns it off. Requires Quality::outputPass.
-- `void blur(const render::LensBlur& lens)` — Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
-- `bool inspectsSurface() const` — Whether the camera shows a value of the surfaces, without any light.
+- `void blur(const render::LensBlur& lens)` — Copies the focus and motion blur of a lens, such as the result of camera::Director::frame.
+- `bool inspectsSurface() const` — Whether the selected layer is an unlit surface property.
 
 ### `engine::gpu::Effects`
 - `glm::vec3 center{0}` — World-space focus point (metres) for the non-cascaded sun shadow map.
@@ -153,7 +154,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `unsigned channel = 0`
 - `bool traceLocalShadows = false` — Automatic tracing uses shadow pages when queries are unavailable.
 - `InferredFlag filterNormals{}`
-- `bool continuousLighting = false` — The host guarantees continuous lighting within this take.
+- `bool continuousLighting = false` — Declares that lighting changes continuously, which keeps colour history.
 - `float seaLevel = 0` — World-space Y in metres, relative to the current origin.
 - `unsigned atmosphereSteps = 24`
 - `bool preciseShadowDepth = false` — Photometric raster only.
@@ -167,24 +168,24 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `bool guardHistory = false` — Photometric raster only.
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
-- `ContactShadows contactShadows{}` — Fine shadows of the sun and of lamps where things touch. Off by default. Needs Quality::contactShadows.
-- `RayShadows rayShadows{}` — Shadows from rays where the card can trace. Off by default. Needs Quality::rayShadows.
+- `ContactShadows contactShadows{}` — Short-range screen-space shadows of the sun and of lamps. Off by default. Needs Quality::contactShadows.
+- `RayShadows rayShadows{}` — Ray-traced shadows on adapters that support them. Off by default. Needs Quality::rayShadows.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
-- `render::OpenSky openSky{}` — The sky with its sun and moon, and the air in front of everything. Off by default. Needs Quality::openSky.
-- `render::Weather weather{}` — Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and dry by default. Both need Quality::weather.
+- `render::OpenSky openSky{}` — Procedural sky with sun, moon and aerial perspective. Off by default. Needs Quality::openSky.
+- `render::Weather weather{}` — Precipitation, dust, fog and wind around the camera, and the resulting water and snow on the ground. Clear and dry by default. Both need Quality::weather.
 - `render::GroundWater groundWater{}`
 - `WeatherLook weatherLook{}`
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
-- `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
-- `float outlineMargin = .05f` — Metres in front of a draw from which something counts as hiding it.
-- `const render::DebugDraw* debugDraw = nullptr` — Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs Quality::debugDraw.
-- `LastPass* lastPass = nullptr` — Your own drawing over everything else in the window, such as a panel of Dear ImGui. Borrowed until the draw call returns.
-- `std::array<Cutaway, maxCutaways> cutaways{}` — Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that has to stay in sight.
+- `std::array<Outline, maxOutlines> outlines{}` — Outlines around selected draws, optionally visible through occluders. Needs Quality::outlineSamples.
+- `float outlineMargin = .05f` — Distance in metres in front of a draw beyond which geometry occludes its outline.
+- `const render::DebugDraw* debugDraw = nullptr` — Debug shapes and text drawn over this view. Borrowed until the draw call returns. Null draws none. Needs Quality::debugDraw.
+- `LastPass* lastPass = nullptr` — Host callback that draws last in the window, such as a Dear ImGui panel. Borrowed until the draw call returns.
+- `std::array<Cutaway, maxCutaways> cutaways{}` — Soft-edged openings in draws with DrawStyle::cutaway that stand between the camera and a target point.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
 - `bool scatterBlur = true` — Blur the light under scattering surfaces where Quality::scatterBlur reserved it.
 - `DiffuseLight diffuseLight = DiffuseLight::off`
-- `LightPoints lightPoints = LightPoints::automatic` — Where the view works out probe light and ambient occlusion.
+- `LightPoints lightPoints = LightPoints::automatic` — Where the view evaluates probe light and ambient occlusion.
 - `unsigned diffuseSamples = 8` — 4, 8 or 16 area samples and four times as many visibility rays.
 - `ResolveFrame resolve{}`
 - `ProbeTracing probeTracing = ProbeTracing::software` — Experimental DXR 1.1 acceleration for DiffuseLight::probes.
@@ -207,61 +208,61 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `std::uint64_t targets = 0`
 - `std::uint64_t total() const noexcept`
 
-### `engine::gpu::DeviceLimits` — The largest buffers, in bytes, and images that a device takes. See Pipeline::limits.
+### `engine::gpu::DeviceLimits` — Largest buffers, in bytes, and images that a device supports. See Pipeline::limits.
 - `std::uint64_t buffer = 0` — Any one buffer. All vertices of a scene share one, at 64 bytes each.
-- `std::uint64_t storage = 0` — One that a shader reads: the instances of a scene, or the pose of GPU skinning.
+- `std::uint64_t storage = 0` — A storage binding: the instances of a scene, or the pose of GPU skinning.
 - `std::uint32_t texture = 0` — Texels along a side of an image.
 
-### `engine::gpu::GeometryState` — What Quality::virtualGeometry does.
+### `engine::gpu::GeometryState` — State of Quality::virtualGeometry for one view.
 - `GeometryTechnique technique = GeometryTechnique::off`
-- `std::string reason` — The setting or limit in the way, or while clusters draw, how many draws and how many shadows of animated draws come from triangles, and why the first of each does.
-- `std::uint64_t capacity = 0` — Bytes for clusters on the graphics card.
+- `std::string reason` — The setting or limit that prevents clusters. Empty otherwise.
+- `std::uint64_t capacity = 0` — Bytes of the cluster pool.
 - `std::uint64_t used = 0`
-- `std::uint64_t working = 0` — Bytes of its other buffers.
-- `unsigned missing = 0` — Meshes that found no room. Their draws keep the ordinary triangles.
-- `unsigned waiting = 0` — Pieces that the picture looked for and that are not there yet, and models that a browser has no answer for. Coarser ones draw.
-- `unsigned failed = 0` — Those of them that a .pages file did not give. They are tried again.
+- `std::uint64_t working = 0` — Bytes of the working buffers.
+- `unsigned missing = 0` — Meshes that did not fit in the pool. Their draws use the ordinary triangles.
+- `unsigned waiting = 0` — Cluster pages requested but not resident yet, and models whose memory a browser has not granted yet. Coarser clusters draw.
+- `unsigned failed = 0` — Of those, pages that a .pages file failed to deliver. They are retried.
 - `std::string error` — Why the last one failed, or empty.
-- `unsigned draws = 0` — Draws of the last view that it stood for, the camera's alone.
-- `unsigned clusters = 0` — From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
+- `unsigned draws = 0` — Draws of the last view that used clusters, in the camera pass alone.
+- `unsigned clusters = 0` — Totals of the camera and the shadow pages, from a completed frame a few frames back.
 - `unsigned triangles = 0`
-- `float coarser = 1` — Over 1: the picture and the shadows in it took this much more error than asked, to make them fit.
+- `float coarser = 1` — Factor by which the error target of the view and of its shadows was raised to fit the buffers.
 - `float coarserShadows = 1`
-- `bool full = false` — Even so something was left out of the picture or of a shadow. Lower the detail.
+- `bool full = false` — Some clusters were dropped even so. Reduce the detail.
 
-### `engine::gpu::CullingState` — What Quality::occlusionCulling does.
+### `engine::gpu::CullingState` — State of Quality::occlusionCulling for one view.
 - `CullingTechnique technique = CullingTechnique::view`
-- `std::string reason` — Why it is not occlusion, or empty.
-- `unsigned tested = 0` — From the last test of the view that the graphics card has finished.
-- `unsigned hidden = 0` — Of those, the ones it left out.
-- `unsigned triangles = 0` — That they have.
-- `std::uint64_t bytes = 0` — Of all buffers of the test, also those that the processor writes or reads in each frame in flight.
+- `std::string reason` — Why `technique` is not occlusion, or empty.
+- `unsigned tested = 0` — Counts of the last completed test of the view.
+- `unsigned hidden = 0` — Tested objects that were culled.
+- `unsigned triangles = 0` — Triangles of the culled objects.
+- `std::uint64_t bytes = 0` — All buffers of the test, including the upload and readback buffers of each frame in flight.
 
 ### `engine::gpu::Pipeline`
 - `Pipeline(render::Scene& scene, const Config& config, Quality quality = {})`
 - `std::string adapter() const` — Active GPU adapter description string.
-- `std::optional<LostDevice> lost() const` — What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with the same report.
-- `render::MemoryReport memory() const` — What lies in memory now, by name with Config::trackMemory. Sorts a list, so ask once a second and not in every frame.
-- `void loseDevice()` — Ends the graphics device as a failing driver would, without harm, to see what your game does then.
+- `std::optional<LostDevice> lost() const` — Report of a lost graphics device, empty while it works. After a loss every frame throws DeviceLost with the same report.
+- `render::MemoryReport memory() const` — Current memory use, by name with Config::trackMemory. Sorts a list, so avoid calling it in every frame.
+- `void loseDevice()` — Simulates the loss of the graphics device, to test how the host recovers.
 - `TextureStats textureStats() const` — Uploaded texture counts, memory bytes and selected compression formats.
 - `render::CompressionSupport compressionSupport() const` — Hardware block-compression support detected on this adapter.
-- `render::Texture prepareTexture(const render::Texture& image) const` — The image in the format this device draws.
-- `DeviceLimits limits() const noexcept` — The largest buffers of this device, so a game can load less on a small one. A browser grants what its page asked for, or 256 MiB and 128 MiB. A larger scene throws std::length_error naming both sizes. See docs/stage.md#limits.
+- `render::Texture prepareTexture(const render::Texture& image) const` — Converts an image to a format that this device supports.
+- `DeviceLimits limits() const noexcept` — Largest buffers and images of this device, for choosing how much content to load. A browser grants what its page asked for, or 256 MiB and 128 MiB. A larger scene throws std::length_error naming both sizes. See docs/stage.md#limits.
 - `bool directSkinning() const noexcept` — True when a fixed GPU skin writes directly into the scene vertex buffer. False without skinning, with separate output, or when the device needs a copy.
-- `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
+- `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage and Config::reservedMiB, in bytes, on the selected adapter.
 - `unsigned compiling() const noexcept` — Render pipelines compiling in the background. Windows includes optional upscaling cameras; other native profile programs compile synchronously. Draw once to request the programs needed by that frame, then wait for zero to avoid a loading hitch. Optional upscaling and raster switches hold the last picture while their requested programs compile.
 - `ProgramState programState() const` — Programs refused in the background.
-- `GeometryState virtualGeometry(unsigned target = UINT32_MAX) const` — Whether Quality::virtualGeometry draws, and what the last view of the window or a target used.
-- `CullingState occlusionCulling(unsigned target = UINT32_MAX) const` — Whether Quality::occlusionCulling runs, and what it left out of the last view of the window or a target.
+- `GeometryState virtualGeometry(unsigned target = UINT32_MAX) const` — Whether Quality::virtualGeometry draws, and what it used in the last view of the window or a target.
+- `CullingState occlusionCulling(unsigned target = UINT32_MAX) const` — Whether Quality::occlusionCulling runs, and what it culled in the last view of the window or a target.
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
 - `ShadowTechnique shadowTechnique() const noexcept`
 - `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer, the light points and the peak acceleration payload, excluding driver alignment and shader binaries.
 - `bool diffuseLimited() const noexcept` — True when the last submitted view used a reduced region or incomplete geometry.
 - `FocusTechnique focusBlur() const noexcept` — Which filter drew Finish::defocus in the last submitted view.
-- `LightPointState lightPoints() const noexcept` — What the last submitted view worked out at light points and not at every pixel.
+- `LightPointState lightPoints() const noexcept` — What the last submitted view evaluated at light points instead of at every pixel.
 - `const RayShadowState& rayShadows() const noexcept` — Whether rays drew the shadows of the last submitted view with Effects::rayShadows, and why not.
 - `const OpenSkyState& openSkyState() const noexcept` — What Effects::openSky did in the last submitted view: its tier, and the light it gave the scene.
-- `const WeatherState& weatherState() const noexcept` — What Effects::weather did in the last submitted view: its numbers, the drops and what is missing.
+- `const WeatherState& weatherState() const noexcept` — State of Effects::weather in the last submitted view: its derived parameters, drop count and why drops do not draw.
 - `bool contactShadows() const noexcept` — True when the last submitted view drew Effects::contactShadows.
 - `unsigned contactLamps() const noexcept` — How many lamps had them in that view, at most ContactShadows::lamps.
 - `bool occlusionTraced() const noexcept` — True when the last submitted view ran OcclusionQuality::traced and not its fallback.
@@ -285,40 +286,40 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `void setUpscale(Upscale request)` — Between frames on the render thread. The same request does nothing; the newest request is prepared before the next view's commands are recorded. Invalid enums throw invalid_argument naming Upscale.mode/technique; absent preparation names Quality::upscale and engine_stage_upscaling. Size/mode changes may allocate; hardware refusal chooses a fallback or holds the last completed picture. Steady draws allocate/compile no upscaling resources.; `void setUpscale(unsigned target, Upscale request)` — Independent request for an existing target slot. Replacement by setTargets invalidates its history and starts the new slot with the construction request. An invalid target throws out_of_range before changing anything.
 - `UpscaleState upscaleState() const` — Owned snapshot; reads do not wait for the GPU. Before the first completed view active is off and dimensions zero; support already describes all prepared techniques.; `UpscaleState upscaleState(unsigned target) const` — The corresponding target's last completed view, with independent history/exposure. Invalid target throws out_of_range.
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
-- `void setTargets(std::span<const RenderTarget> targets)` — Declare the offscreen views, between frames and best while loading: it allocates every image, and D3D12 waits for the GPU once.
-- `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. In a browser also zero until the images of the last setTargets are there. To draw a target once, call renderTo until this is not zero behind the call. WebGPU reports logical texel storage.
+- `void setTargets(std::span<const RenderTarget> targets)` — In a browser with Quality::upscale, drawing and presenting keep the last window image until the new images exist, and upscaleState reports waiting.
+- `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. In a browser also zero until the images of the last setTargets exist. To draw a target once, call renderTo until this is nonzero after the call. WebGPU reports logical texel storage.
 - `RasterStorage rasterStorage() const noexcept`
-- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Show the batch's targets through the HUD and present the window without a view of its own. Without a renderTo in the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a loading screen; it then restarts every target's history. Needs the same pipeline as setTargets: photometric raster, fixed maps and no compute bend.
+- `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Show the batch's targets through the HUD and present the window without a view of its own. Without a renderTo in the batch it shows only the clear colour (sRGB, while Lighting::clear is linear) and the HUD, for a loading screen; it then restarts every target's history. Needs the same pipeline as setTargets: photometric raster, fixed maps and no compute bend.
 - `void setOutput(const Output& output)` — Choose SDR or HDR for the window between frames. Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
 - `OutputState output() const` — What the window presents now.
 - `std::optional<ExposureReading> exposure() const` — The newest exposure the GPU has finished for the window or a render target. Never waits. Empty before the first result. A reported submission failure invalidates both kinds of reading.; `std::optional<ExposureReading> exposure(unsigned target) const`
-- `void setVolumes(std::span<const Volume> volumes, double seconds)` — Live fire and smoke. Call once a frame before drawing, after setLights, with every volume there is. The gas moves on by `seconds`: zero holds it still and 1/60 takes one step. Throws std::invalid_argument before anything changes when a volume is not usable. Needs Quality::volumes.
+- `void setVolumes(std::span<const Volume> volumes, double seconds)` — Set the simulated fire and smoke volumes. Call once a frame before drawing, after setLights, with the complete list, which is copied. Advances the simulation by `seconds`: zero pauses it and 1/60 takes one step. Throws std::invalid_argument before anything changes when a volume is invalid. Needs Quality::volumes.
 - `VolumeState volumeState() const` — What the last view drew, with which technique and why.
 - `void setHud(const Hud& hud)` — Copy a HUD composited after the display resolve on every later draw. Throws std::invalid_argument for a target that is not declared. draw checks again, because the set can change and a target can still be without a picture.
 - `void setMaterialMaps(std::span<const MaterialMap> maps)` — Between frames only, outside policy callbacks, on the render thread. The host can release source data after the call.
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.
 - `bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled)`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that it cannot decode as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
-- `PictureLayer layerShown() const noexcept` — The layer in the last picture.
-- `bool shows(PictureLayer layer) const` — Whether this pipeline can show a layer, and the next one that it can show, for a key that goes through them.
+- `PictureLayer layerShown() const noexcept` — Layer shown by the last view.
+- `bool shows(PictureLayer layer) const` — Whether this pipeline can show a layer, and the next layer that it can show, for cycling through them.
 - `PictureLayer layerAfter(PictureLayer layer) const`
-- `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
+- `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 32 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
 - `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
-- `std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride = 0)` — Write a rectangle of a picture from Quality::hostPictures, for the next frame and every one after it. Between frames, as often as you like. `pixels` holds the rows from the first, 1 byte a texel for Picture::r8 and 4 for rgba8, and is free after the call. With `stride`, the texels from one row to the next, it can be a part of a larger array. Does not wait for the GPU. Throws std::invalid_argument before anything changes. Returns the bytes taken.
-- `void setIndirectSurfaces(std::span<const IndirectSurface> surfaces)` — Copy up to 32 rectangles between draws. Empty removes the dynamic return.
-- `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources. If the new ones need more pages than the pool has, this throws std::invalid_argument naming Quality::shadowPages and the old list stays.
+- `std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride = 0)` — Write a rectangle of a texture from Quality::hostPictures, for the next frame and every one after it. Call between frames, any number of times. `pixels` holds the rows from the first, 1 byte a texel for Picture::r8 and 4 for rgba8, and can be released after the call. With `stride`, the texels from one row to the next, it can be a part of a larger array. Does not wait for the GPU. Throws std::invalid_argument before anything changes. Returns the bytes taken.
+- `void setIndirectSurfaces(std::span<const IndirectSurface> surfaces)` — Copy up to 32 rectangles between draws.
+- `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources. If the new list needs more pages than the pool has, this throws std::invalid_argument naming Quality::shadowPages and the old list stays.
 - `render::lights::Stats lightStats() const`
-- `void setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options = {})` — Soft shade behind characters: capsules that follow their joints dim the sky, the bounce and every lamp without its own shadow. At most 64 bodies of 16 capsules, or std::invalid_argument. Needs Quality::photometric.
+- `void setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options = {})` — Capsule occlusion for characters: capsules attached to joints occlude the sky, bounced light and every lamp without its own shadow. At most 64 bodies of 16 capsules, or std::invalid_argument. Needs Quality::photometric, and neither a shadow map nor an extra pass.
 - `render::shade::Stats bodyShadeStats() const` — What the last view uploaded. Zero bodies while it is off.
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.
-- `void setSunCascades(unsigned cascades, float distance, float reach = 0)` — Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera, keeping the local lights already selected. Reserve Quality::shadowPages of at least `cascades` for each view that draws them. Zero cascades turns them off. A `reach` above `distance` adds shadows of what stands still out to that many metres around the camera, from two more pages.
+- `void setSunCascades(unsigned cascades, float distance, float reach = 0)` — Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera, keeping the local lights already selected. Reserve Quality::shadowPages of at least `cascades` for each view that draws them. Zero cascades turns them off. A `reach` above `distance` adds shadows of static casters out to that many metres around the camera, from two more pages.
 - `render::shadows::Stats shadowStats() const`
 - `void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits)` — Optionally order split glass after culling and before the device sees the packet. Passing nullopt restores draw-centre ordering.
 - `render::TriangleOrderStats triangleOrderStats() const`
 - `bool pollField(uint64_t tag, std::span<glm::vec4> destination)` — Poll on the submitting thread.
 - `void drawField(render::ViewInput input, FieldFrame field, const Lighting& lighting = {}, const Effects& effects = {})` — Convenience overload for callers using ordinary scene policy and no bend.
 - `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr, FieldFrame field = {})` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission. When the HUD shows a target without a picture (std::logic_error) or one that is no longer declared (std::invalid_argument) nothing is drawn, the window keeps its last picture and the frame stays open. While the first picture of a target that renderTo asked for is still being prepared, the window keeps its last picture and nothing is thrown.
-- `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view of this frame, before the draw or present that shows it.
+- `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view of this frame, before the draw or present that shows it. Under an open sky the light is complete in a single draw, and the clouds are once openSkyState().cloudsComing is false after the call.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)* — Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
 
 ### `engine::gpu::ResolveTexture` — Application-authored photometric resolve. Borrowed only during construction.
@@ -397,18 +398,18 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `float peak = 0` — Nits the curve reaches, zero in SDR.
 - `float displayPeak = 0` — Nits the display reported, zero if it reported none.
 - `std::string reason` — Why HDR was requested and not used. Empty otherwise.
-- `unsigned width = 0` — The size the scene is drawn at before it is shown, in pixels.
+- `unsigned width = 0` — Size in pixels at which the scene is drawn before presentation. The window is empty when the image for that is refused too.
 - `unsigned height = 0`
 - `std::string imagesReason` — Why a browser still draws with images of an earlier size or ViewProfile, with shadow pages of an earlier size or with the render targets of an earlier setTargets, or why its window is empty. Empty otherwise.
 
-### `engine::gpu::RayShadows` — Rays find what stands between a pixel and its light, so a shadow is as fine as the mesh that throws it.
+### `engine::gpu::RayShadows` — Traces shadow rays from each pixel to its lights, so the resolution of a shadow is that of the mesh.
 - `bool enabled = false`
-- `unsigned lamps = 4` — How many lamps with a shadow map are traced: those that light the view most. [0, 4].
-- `unsigned rays = 8` — More rays for a pixel at the edge of a shadow, after the first one. [1, 256]. Above 32 no filter runs.
+- `unsigned lamps = 4` — Maximum number of shadow-casting lamps that are traced, those that light the view most. [0, 4].
+- `unsigned rays = 8` — Additional rays for a pixel in a penumbra, after the first one. [1, 256]. Above 32 no filter runs.
 
-### `engine::gpu::RayShadowState` — What drew the shadows of a view that asked for rays.
-- `bool drawn = false` — Rays did. The shadow maps and contact shadows did otherwise.
-- `unsigned lamps = 0` — How many lamps were among them.
-- `std::uint64_t triangles = 0` — Of the different meshes that rays can hit now.
-- `std::uint64_t bytes = 0` — Memory of their trees.
-- `std::string_view reason` — Why rays did not draw. Empty when they did, and when nobody asked.
+### `engine::gpu::RayShadowState` — Result of Effects::rayShadows in a view.
+- `bool drawn = false` — Rays drew the shadows. Otherwise the shadow maps and contact shadows did.
+- `unsigned lamps = 0` — Number of lamps that were traced.
+- `std::uint64_t triangles = 0` — Triangles of the distinct meshes in the acceleration structures.
+- `std::uint64_t bytes = 0` — Memory of the acceleration structures.
+- `std::string_view reason` — Why rays did not draw. Empty when they did, and when they were not requested.

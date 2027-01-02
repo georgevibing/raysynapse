@@ -18,7 +18,7 @@
 namespace meridian::baked {
 using namespace engine;
 inline constexpr unsigned side = 256, tiles = 12, table = 11;
-inline constexpr unsigned dropped = 3; // Bits of a half number that nobody sees.
+inline constexpr unsigned dropped = 3; // Dropped mantissa bits of a half float. The error is not visible.
 
 // One tile with its border, three half numbers for each point.
 struct Tile {

@@ -15,7 +15,7 @@ namespace engine::render {
 enum class MemoryKind : std::uint8_t {
     texture,
     buffer,
-    transfer, // On its way between the processor and the graphics card.
+    transfer, // Staging memory between CPU and GPU.
 };
 [[nodiscard]] inline const char* memoryKindName(MemoryKind kind) {
     return kind == MemoryKind::texture ? "texture" : kind == MemoryKind::buffer ? "buffer" : "transfer";
@@ -25,7 +25,7 @@ enum class MemoryHeap : std::uint8_t { unknown, device, upload, readback };
 struct TransferMemory {
     std::uint64_t upload = 0, peakUpload = 0, readback = 0, peakReadback = 0;
 };
-// All that has one name, kind and heap.
+// Total of all resources with the same name, kind and heap.
 struct MemoryUse {
     std::string name;
     MemoryKind kind = MemoryKind::buffer;
@@ -42,22 +42,22 @@ struct MemoryUse {
     return text;
 }
 
-// What lies in memory. See docs/memory.md.
+// Memory use of the renderer and the process. See docs/memory.md.
 struct MemoryReport {
-    bool tracked = false;        // Without Config::trackMemory there are no names and no sums.
-    std::vector<MemoryUse> uses; // The largest first.
-    std::uint64_t bytes = 0, peak = 0; // Of the renderer in graphics memory. A browser gives no number, so there it is worked out.
-    // What Windows counts for the whole program on this graphics card, and what it lets it have. Past that, it
-    // moves textures over the bus and frames take far longer. Nothing in a browser.
+    bool tracked = false;        // False without Config::trackMemory. Names and sums are then missing.
+    std::vector<MemoryUse> uses; // Largest first.
+    std::uint64_t bytes = 0, peak = 0; // GPU memory of the renderer. Estimated in browsers, which do not report it.
+    // GPU memory of the process and its budget from the operating system (DXGI). Above the budget, resources are paged
+    // over the bus and frame times rise sharply. Empty in browsers.
     std::optional<std::uint64_t> used, budget;
-    // Of the program in the memory of the computer. In a browser it is what WebAssembly has taken, which never shrinks.
+    // CPU memory of the process. In a browser, the size of the WebAssembly memory, which never shrinks.
     std::uint64_t program = 0;
-    // Independent Windows counters in bytes. Never add process, heap and adapter counters.
+    // Independent Windows counters in bytes. Process, heap and adapter counters overlap and must not be added.
     std::optional<std::uint64_t> workingSet, privateWorkingSet, peakWorkingSet, peakCommit, sharedCommit;
     std::optional<std::uint64_t> nonLocalUsed, nonLocalBudget;
-    // Default process heap only. Private heaps and direct virtual allocations are outside this view.
+    // Default process heap only, without private heaps and direct virtual allocations.
     std::optional<std::uint64_t> heapAllocated, heapCommitted, heapReserved;
-    // Transfer allocations are included in bytes. Peaks need not coincide.
+    // Transfer allocations are included in `bytes`. The peaks may occur at different times.
     std::optional<TransferMemory> transfers;
     std::optional<std::uint64_t> failedResourceAllocations;
 
@@ -110,10 +110,10 @@ struct MemoryReport {
 };
 
 namespace detail {
-// Sums by name, for a backend that hears of every creation and every end.
+// Sums by name, for backends that report every allocation and release.
 class MemoryBook {
   public:
-    // A live allocation keeps its slot. Reuse holes without moving other owners.
+    // A live allocation keeps its slot. Free slots are reused without moving others.
     std::size_t add(std::string_view name, MemoryKind kind, std::uint64_t bytes, MemoryHeap heap = MemoryHeap::unknown) {
         auto found = std::ranges::find_if(uses, [&](const MemoryUse& use) {
             return use.count && use.kind == kind && use.heap == heap && use.name == name;

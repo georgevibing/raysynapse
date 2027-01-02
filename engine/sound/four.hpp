@@ -1,6 +1,6 @@
 #pragma once
-// Four numbers at once, for the loops that take most of the time of a mix. Every platform does the same steps
-// in the same order and rounds each number the same way.
+// SIMD vector of four floats, for the inner loops of the mixer. Every platform runs the same operations in the same
+// order, so results round identically.
 
 #include <cstdint>
 

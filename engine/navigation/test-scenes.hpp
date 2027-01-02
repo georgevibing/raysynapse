@@ -141,7 +141,7 @@ inline Level town(unsigned blocks, unsigned seed = 7) {
             }
             }
         }
-    const float edge = whole; // Nobody falls off.
+    const float edge = whole; // A wall around the edge.
     for (const Pose& side : {Pose{{0, 0, 0}, 0}, Pose{{edge, 0, edge}, 3.14159265f}, Pose{{0, 0, edge}, 1.57079633f}, Pose{{edge, 0, 0}, -1.57079633f}})
         box(out, side, {0, -2, 0}, {edge, 4, .4f});
     return out;

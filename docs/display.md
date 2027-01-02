@@ -275,17 +275,17 @@ A host that never calls these functions keeps the original path and never loads 
 
 | Memory | Size |
 |---|---|
-| A set of Pipeline targets | Up to **768 MiB** |
+| A set of Pipeline targets | Up to the [GPU memory that is free](memory.md#keep-memory-for-your-own-work). **768 MiB** in a browser |
 | A Pipeline target pixel | 40 bytes with one scene sample, 100 with four |
 | Three 1920 × 1080 Pipeline targets at four samples | About 593 MiB, and 673 with reflections |
 | [Reflections](reflections.md) reserved at 1920 × 1080 | About 26.4 MiB more per view, even at zero strength. Use fewer targets or reduce their dimensions |
-| Forward Device targets at their limit | About 256 MiB of colour and depth |
+| A forward Device target pixel | 8 bytes of colour and depth |
 
 Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`](frame-stats.md#read-target-storage) reports the images in use.
 
 ## Limits
 
-- **Size.** Up to 16 targets and 33,554,432 pixels in total. Up to 65,536 HUD quads, one per rectangle, sprite, target or visible character.
+- **Size.** Up to 16 targets. Up to 65,536 HUD quads, one per rectangle, sprite, target or visible character.
 - **HUD pictures in one sheet.** The smaller levels mix neighbours. Leave 4 pixels between pictures drawn at a quarter of their size.
 - **HDR screens.** The light of `add` looks a little different there on Windows.
 - **Forward Device targets** are 8-bit display colour without MSAA and need `Config::materialMaps = false`. `renderTo` takes only direct packets: leave `ViewInput::gpuDriven` false, even with `Config::gpuCulling` on.
@@ -296,7 +296,7 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 
 | | Direct3D 12 | WebGPU |
 |---|---|---|
-| How the 768 MiB is counted | Allocation sizes reported by the adapter, which can be larger than the pixel total | The pixel total above, as on Vulkan |
+| How memory is counted | Allocation sizes reported by the adapter, which can be larger than the pixel total | The pixel total above, as on Vulkan |
 | Changing the set | Waits for the GPU | Does not wait. The browser says some frames later whether it has the memory. Until then a target draws into the earlier image with its ID, at the size of that one. Without one the window waits if the HUD shows the target. With [upscaling](upscaling.md) the window always waits. With `Config::repeatable` the set changes at once |
 | `renderTo` calls per window frame | No separate check | Up to 64 |
 | Largest side | 16,384 pixels | The smaller of 16,384 and the device texture limit |
@@ -305,9 +305,9 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 
 | What happens | What to do |
 |---|---|
-| A target keeps plainer edges, and `temporalState().historyBytes` is 0 after you drew it | There was no memory for its finer history. Call `setTargets({})` and then set your list again |
+| A target keeps plainer edges, and `temporalState().historyBytes` is 0 after you drew it | There was no memory for its history. It [returns when the memory is free](memory.md#keep-memory-for-your-own-work). In a browser call `setTargets({})` and then set your list again |
 | In a browser a target stays black or keeps its earlier size, and `output().imagesReason` names render targets | There was no memory for the new set. The earlier one goes on, and the window draws as before. Set fewer or smaller targets, or `setTargets({})` first. The pipeline asks for the same set again after an edit of the scene or 300 views. With [upscaling](upscaling.md) the window keeps its last picture, `upscaleState()` has the reason, and only another set goes on |
-| `setTargets` throws `std::length_error` | This synchronous rejection keeps the old set. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
+| `setTargets` throws `The render targets need ... MiB of GPU memory and ... MiB are available` | The old set stays. Use fewer or smaller targets, or recreate the pipeline with `sceneSamples = 1` |
 | `setTargets` rejects a size, material ID or clear hint | The current set stays. Correct the value. Hints must be finite and within 0 to 1 |
 | `setTargets` asks for photometric raster with fixed maps and no compute bend | Recreate the pipeline without ray tracing, `materialMaps` or `computeBend`, or draw one view with `draw` |
 | `renderTo` throws `std::invalid_argument` | Correct the target, size, camera, lighting or effects and repeat that view. Earlier views stay recorded. An unknown target or a packet prepared at another size is rejected before anything is recorded |

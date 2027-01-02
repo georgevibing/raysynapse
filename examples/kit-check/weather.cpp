@@ -179,6 +179,8 @@ struct Check {
     unsigned width = 1280, height = 720;
     unsigned lift = 0; // The draw of a platform that moves.
     unsigned card = 0; // That of a white card which stays dry.
+    unsigned railing = 0; // That of a railing across the road, shown with `railing=1`.
+    std::vector<render::Wetting> wettings; // Those of the materials. `unstated=1` draws without them.
 
     explicit Check(fs::path programs, bool debugLayer = false, bool processor = false) : shaders(std::move(programs)), debug(debugLayer), software(processor) { build(); }
 
@@ -190,7 +192,7 @@ struct Check {
             return b.material(m, {.albedo = b.texture(p.albedo), .normal = b.texture(p.normal), .orm = b.texture(p.orm)});
         };
         const auto road = look("Asphalt", 1024, 4, asphalt), pavement = look("Slabs", 512, 2, flags), brick = look("Brick", 512, 2, bricks),
-                   wood = look("Planks", 512, 1, planks), grass = look("Grass", 512, 2, soil);
+                   wood = look("Planks", 512, 1, planks), grass = look("Grass", 512, 2, soil, {.wetting = render::Wetting::foliage});
         const auto plaster = b.material({.name = "Plaster", .base = {.62f, .57f, .47f, 1}, .roughness = .9f});
         const auto stone = b.material({.name = "Kerb", .base = {.34f, .33f, .31f, 1}, .roughness = .8f});
         const auto tiles = b.material({.name = "Roof", .base = {.24f, .09f, .06f, 1}, .roughness = .7f});
@@ -201,8 +203,8 @@ struct Check {
         const auto glass = b.material({.name = "Panes", .base = {.02f, .025f, .03f, 1}, .roughness = .05f});
         const auto lit = b.material({.name = "Lit panes", .base = {.05f, .04f, .03f, 1}, .emissive = {.55f, .32f, .13f}, .roughness = .05f});
         const auto glow = b.material({.name = "Lamp", .base = {.5f, .5f, .5f, 1}, .emissive = {6, 4.2f, 2.4f}, .roughness = .3f});
-        const auto leaves = b.material({.name = "Leaves", .base = {.05f, .09f, .025f, 1}, .roughness = .8f});
-        const auto rubber = b.material({.name = "Rubber", .base = {.02f, .02f, .02f, 1}, .roughness = .9f});
+        const auto leaves = b.material({.name = "Leaves", .base = {.05f, .09f, .025f, 1}, .roughness = .8f, .wetting = render::Wetting::foliage});
+        const auto rubber = b.material({.name = "Rubber", .base = {.02f, .02f, .02f, 1}, .roughness = .9f, .wetting = render::Wetting::sealed});
         const auto white = b.material({.name = "Marking", .base = {.62f, .62f, .58f, 1}, .roughness = .75f});
 
         const auto at = [](vec3 p, vec3 s = vec3(1)) { return glm::scale(glm::translate(glm::mat4(1), p), s); };
@@ -332,11 +334,31 @@ struct Check {
         // Ground whose right half blends, with nothing to see through. Both get as wet and as white.
         for (const bool blend : {false, true})
             (void)sheet(b.material({.name = blend ? "Pane" : "Plate", .base = {.8f, .8f, .8f, 1}, .roughness = 1, .blend = blend}), {blend ? 62.f : 60.f, .5f, 20}, {2, 0, 0}, {0, 0, -4}, 4);
+        // Green ground of one colour and roughness that takes water in the four ways of Material::wetting, in their order.
+        for (const auto wetting : {render::Wetting::automatic, render::Wetting::sealed, render::Wetting::porous, render::Wetting::foliage})
+            (void)sheet(b.material({.name = "Green ground", .base = {.25f, .4f, .12f, 1}, .roughness = .7f, .wetting = wetting}), {68 + 2 * float(wetting), .5f, 20}, {2, 0, 0}, {0, 0, -4}, 4);
+        // Bars 2 cm wide and 12 cm apart between two rails. From the start of the street they are less than a pixel wide.
+        render::Geometry bars;
+        const auto bar = [&](vec3 middle, vec3 size) {
+            auto shape = render::box(size.x, size.y, size.z);
+            const auto first = std::uint32_t(bars.vertices.size());
+            for (auto& vertex : shape.vertices)
+                vertex.position += middle, bars.vertices.push_back(vertex);
+            for (const auto index : shape.indices)
+                bars.indices.push_back(first + index);
+        };
+        for (int i = -32; i <= 32; ++i)
+            bar({.12f * float(i), .5f, -15}, {.02f, .9f, .02f});
+        for (const float y : {.07f, .97f})
+            bar({0, y, -15}, {7.8f, .04f, .04f});
+        railing = unsigned(b.mesh(bars, dark).index());
         // A white card and the same as ground that takes the weather, to measure the light and what falls on it.
         for (const char* name : {"Card", "White ground"})
             (void)sheet(b.material({.name = name, .base = {.8f, .8f, .8f, 1}, .roughness = 1}), {name[0] == 'C' ? 40.f : 44.f, .5f, 20}, {4, 0, 0}, {0, 0, -4}, 4);
         (void)block(wood, {40, 3.2f, -3}, {3, .12f, 3});
         scene = b.finish();
+        for (const auto& material : scene.materials)
+            wettings.push_back(material.wetting);
         card = unsigned(scene.draws.size() - 3);
         lift = unsigned(scene.draws.size() - 1);
     }
@@ -377,6 +399,8 @@ struct Check {
     // One frame. `k` counts those of the shot. Settings with `-step` move by that much each frame.
     void draw(const Settings& s, int k) {
         prepare(s);
+        for (std::size_t i = 0; i < wettings.size(); ++i)
+            scene.materials[i].wetting = s("unstated") ? render::Wetting::automatic : wettings[i];
         const auto now = [&](const char* name, float otherwise = 0) { return s(name, otherwise) + float(k) * s((std::string(name) + "-step").c_str()); };
         const float step = s("step", 1 / 60.f);
         gpu::Lighting l;
@@ -422,7 +446,7 @@ struct Check {
         if (s("ao", 1))
             e.ambientOcclusion.enabled = true;
         if (s("mirrors", 1))
-            e.reflections = 1, e.screenReflections.thickness = s("thick", .3f), e.screenReflections.quality = gpu::ReflectionQuality(int(s("mirror-quality", 1)));
+            e.reflections = 1, e.screenReflections.maxThickness = s("thick", gpu::ScreenReflections{}.maxThickness), e.screenReflections.quality = gpu::ReflectionQuality(int(s("mirror-quality", 1)));
         if (s("auto"))
             e.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = s("compensation", render::weather::snowExposure(e.groundWater)), .seconds = step};
         e.finish.bloom = s("bloom", .15f);
@@ -449,12 +473,12 @@ struct Check {
                                      .sampling = s("temporal", 1) != 0 ? render::Sampling::temporal : render::Sampling::single, .cut = k == 0};
         // Something that moves on its own, high above the street, so that its shelter would show.
         struct Moves : render::ScenePolicy {
-            unsigned id = 0, card = 0;
+            unsigned id = 0, card = 0, hidden = 0;
             glm::mat4 place{1};
-            void configure(unsigned draw, const render::Material&, render::DrawStyle& style) const { style.weathers = draw != card; }
+            void configure(unsigned draw, const render::Material&, render::DrawStyle& style) const { style.weathers = draw != card, style.visible = draw != hidden; }
             const glm::mat4& world(const render::Scene& from, unsigned draw) const { return draw == id ? place : render::ScenePolicy::world(from, draw); }
         } moves;
-        moves.id = lift, moves.card = card;
+        moves.id = lift, moves.card = card, moves.hidden = s("railing") ? UINT32_MAX : railing;
         moves.place = glm::scale(glm::translate(glm::mat4(1), platform), vec3(3, tall, 3));
         pipeline->draw(view, l, e, moves);
         const auto& state = pipeline->weatherState();

@@ -1,5 +1,5 @@
-// What hangs together: where links begin, which ground is one island and which is a dead end. A change of a few tiles
-// looks only at what is near to them, so that it costs as much in a large world as in a small one.
+// Connectivity: where links begin, which ground is one island, and which is a dead end. A change only visits the
+// surroundings of its tiles, so that its cost does not depend on the size of the world.
 #include "map.hpp"
 
 namespace engine::navigation::detail {
@@ -65,7 +65,7 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
         if (looked && !waits && half && std::ranges::none_of(link.anchors, [](const Anchor& on) { return on.from != nobody && on.to != nobody; })) {
             const bool starts = half->from == nobody;
             const auto p = starts ? link.set.from : link.set.to;
-            problem("Link " + std::to_string(number_) + (starts ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. Nobody can use it");
+            problem("Link " + std::to_string(number_) + (starts ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. It cannot be used");
         }
         for (auto& on : link.anchors)
             if (on.from == nobody || on.to == nobody)
@@ -109,7 +109,7 @@ void World::ground(glm::vec3 a, glm::vec3 b, std::uint32_t in, std::uint32_t bod
     const auto from = flat(a), way_ = flat(b) - from;
     const float size = length(way_), beside_ = recipe.cell * 1.5f, step_ = body(body_).step * 1.5f;
     const auto low = glm::min(from, flat(b)) - beside_, high = glm::max(from, flat(b)) + beside_;
-    std::vector<Part> near; // With that little, for the holes that are left.
+    std::vector<Part> near; // Within that tolerance, for the gaps that are left.
     for (int z = tileAt(double(low.y)); z <= tileAt(double(high.y)); ++z)
         for (int x = tileAt(double(low.x)); x <= tileAt(double(high.x)); ++x) {
             const auto index = slotAt(x + int(in) * spaceApart, z + int(body_) * spaceApart);
@@ -243,9 +243,9 @@ void World::leap(std::uint32_t index, std::vector<std::uint32_t>& again, std::ve
     }
 }
 
-// Pieces around a change that had one label before may be apart now, and others may have come together. Everybody who
-// may be apart looks around in turns until they meet, or until one of them has seen all of its ground. So the work is
-// that of the smaller part, or of the way around, and not that of the world.
+// Pieces near a change that had one label can be separate now, and others can have been connected. All candidates search
+// in turns until they meet, or until one of them has seen all of its ground. The work is that of the smaller part, or of
+// the connection, and not that of the world.
 void World::relabel(std::span<const std::uint32_t> seeds, bool linked) {
     const auto label = linked ? &Piece::island : &Piece::together;
     struct List {
@@ -354,7 +354,7 @@ void World::relabel(std::span<const std::uint32_t> seeds, bool linked) {
             all(group.seen, [&](std::uint32_t piece) { pieces[piece].*label = labels, of[piece] = 0; });
             continue;
         }
-        // The rest is somewhere out there, and keeps its label. Of several that have come together the largest one stays.
+        // The remaining group keeps its label. Of several groups that were connected, the largest keeps it.
         std::vector<std::vector<std::uint32_t>> parts(group.labels.size());
         const auto sort = [&](std::uint32_t piece) {
             of[piece] = 0;
@@ -406,7 +406,7 @@ void World::reopen(std::uint32_t polygon, std::vector<std::uint32_t>& again) {
     }
 }
 
-// Takes away what has one way out, again and again. What remains is where a way can lead through.
+// Removes polygons with a single exit, repeatedly. Paths can lead through those that remain.
 void World::blinds(std::vector<std::uint32_t> open) {
     const auto at = [&](std::uint32_t polygon) -> Poly& { return slots[polygon >> 12].polys[polygon & 0xfff]; };
     std::vector<std::uint32_t> ended;

@@ -22,20 +22,20 @@ struct Program {
     bool lobed;
 };
 
-// Whether depth can go ahead of colour. `program` says that the API has the programs for it.
+// Whether a depth prepass is possible. `program`: the API has the depth-only programs.
 [[nodiscard]] constexpr bool separateDepth(bool program, bool inspect, bool jointFiltering) {
     return program && !inspect && !jointFiltering;
 }
 
-// How the capture for reflections draws the solid surfaces in front, once separateDepth allows it. Those that cannot
-// reflect write their depth alone. The others run a program that ends before the light. Where their triangles are
-// large, their depth goes first too, so that only the pixels in front run it. An adapter keeps its order of the draws.
+// How the reflection capture draws the solid front surfaces, if separateDepth() allows it. Surfaces that cannot reflect
+// write depth only. The others use a program that ends before lighting. Where their triangles are large, a depth prepass
+// limits it to the visible pixels. The draw order of the backend is kept.
 struct Front {
     bool fill;  // The depth of surfaces that cannot reflect is missing, and so is that of `behind`.
-    bool first; // The depth of the surfaces in `behind` is there before their program runs.
+    bool first; // `behind` has a depth prepass.
 
-    // `mark` tells which draws have a program for depth alone. `stored` says that all depth is there, and `always`
-    // that this API gains from depth first whatever the size of the triangles.
+    // `mark` tells which draws have a depth-only program. `stored`: all depth already exists. `always`: a depth prepass is
+    // faster on this API for every triangle size.
     template<class Mark>
     [[nodiscard]] static Front prepare(detail::ReceiverDraws& parts, Draws opaque, Draws receivers,
                                        std::span<const render::Draw> draws, std::size_t count, glm::uvec2 size,
@@ -47,12 +47,12 @@ struct Front {
     }
 };
 
-// The solid part of the camera's picture and what stands behind it, in one pass and in this order on every API.
+// Draws the solid part of the camera image and the background in one pass, in the same order on every API.
 //   surfaces()      see Surfaces::opaque
 //   pieces(marked)  thin draws: the strips that are marked as thin, or the rest of their triangles
 //   sky()
-//   fog(), mist()   the air in front of the background, which has no surface to carry it. Fog has the far air in it
-// With `foreground` the strips wait for the finished picture. See output::foreground.
+//   fog(), mist()   the air in front of the background, which has no surface to apply it. Fog includes the far air
+// With `foreground` the strips are drawn after the image is finished. See output::foreground.
 template<class Thin, class Solid, class Pieces, class Sky, class Fog, class Mist>
 void solids(const Thin& thin, bool foreground, bool fogged, bool misty, Solid&& surfaces, Pieces&& pieces, Sky&& sky, Fog&& fog, Mist&& mist) {
     surfaces();
@@ -76,7 +76,7 @@ class Surfaces {
         : camera(attempt), mesh(buffers), scene(source), programs(splitPrograms), lobes(route), seeing(behind) {}
     [[nodiscard]] const render::Scene& content() const { return scene; }
 
-    // The runs of a list whose depth goes ahead, with the glass of a lobed shader apart: emit(run, program, glass).
+    // The runs of a list with a depth prepass. Glass of a shader with lobes is separate: emit(run, program, glass).
     template<class Emit>
     void parts(Binding live, Draws ids, Emit&& emit) const {
         runs(live, ids, false, [&](Draws run, const Program& program) {

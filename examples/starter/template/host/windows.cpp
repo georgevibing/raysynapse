@@ -1,4 +1,4 @@
-// Window and frame loop for Windows. Your game is in main.cpp.
+// Window and frame loop for Windows. The game is in main.cpp.
 #include "game.hpp"
 #include "input.hpp"
 #include "live.hpp"
@@ -9,6 +9,7 @@
 #include "upscaling.hpp"
 
 #include <engine/device/capture-tool.hpp>
+#include <engine/device/no-memory.hpp>
 #include <engine/render/console.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
@@ -28,7 +29,7 @@
 #include <vector>
 
 #include <windows.h>
-// After all others. The headers of Windows take the words near and far.
+// Included last: the Windows headers define near and far as macros.
 #include "keep.hpp"
 
 namespace {
@@ -38,7 +39,7 @@ using Clock = std::chrono::steady_clock;
 constexpr const char* usage = R"(Options
   --size WxH      Window size. Default 1280x720
   --smoke N       Draw N scripted frames without a window, then exit
-  --tour N        Play N scripted frames in the window at its own pace, then exit
+  --tour N        Play N scripted frames in the window at the rate of the display, then exit
   --capture FILE  Save the last scripted frame as PNG. Uses --smoke 180 if absent
   --frames DIR    With --smoke, also save every scripted frame as DIR/N.png
   --state FILE    Write the last scripted frame's JSON state to FILE
@@ -57,7 +58,7 @@ constexpr const char* usage = R"(Options
   --debug-shaders The same, and check what shaders read and write. Very slow
   --software      Draw with the processor, for a test without a graphics card. Very slow
   --gpu-capture FILE  With --smoke, let RenderDoc or PIX record the last frame to FILE
-  --capture-tool  Get PIX ready, so that `capture` in the console can record a frame
+  --capture-tool  Load PIX, so that `capture` in the console can record a frame
   --hdr-probe N   Play N scripted frames in the window, press 5 at a third and two thirds
                   of them and print the output state every 30 frames and after each press
 )";
@@ -94,12 +95,12 @@ struct Options {
     std::optional<host::Preset> quality;
     bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
 };
-unsigned number(std::wstring_view text) {
+unsigned number(std::wstring_view option, std::wstring_view text) {
     const auto digits = narrow(text);
     unsigned value = 0;
     const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
     if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size())
-        throw std::invalid_argument("Expected a whole number, received " + digits);
+        throw std::invalid_argument(narrow(option) + " needs a whole number, received \"" + digits + '"');
     return value;
 }
 Options parse(int argc, wchar_t** argv) {
@@ -127,11 +128,11 @@ Options parse(int argc, wchar_t** argv) {
         else if (arg == L"--software")
             out.software = true;
         else if (arg == L"--smoke")
-            out.smoke = number(next());
+            out.smoke = number(arg, next());
         else if (arg == L"--tour")
-            out.tour = number(next());
+            out.tour = number(arg, next());
         else if (arg == L"--hdr-probe")
-            out.tour = number(next()), out.hdrProbe = true;
+            out.tour = number(arg, next()), out.hdrProbe = true;
         else if (arg == L"--capture")
             out.capture = fs::path(next());
         else if (arg == L"--gpu-capture")
@@ -151,7 +152,7 @@ Options parse(int argc, wchar_t** argv) {
         else if (arg == L"--record")
             out.record = fs::path(next());
         else if (arg == L"--warm")
-            out.warm = number(next());
+            out.warm = number(arg, next());
         else if (arg == L"--locale")
             out.locale = narrow(next());
         else if (arg == L"--console")
@@ -165,8 +166,8 @@ Options parse(int argc, wchar_t** argv) {
             const auto x = size.find(L'x');
             if (x == size.npos)
                 throw std::invalid_argument("Use --size WIDTHxHEIGHT, for example 1280x720");
-            out.width = number(size.substr(0, x));
-            out.height = number(size.substr(x + 1));
+            out.width = number(arg, size.substr(0, x));
+            out.height = number(arg, size.substr(x + 1));
             out.sizeSet = true;
         } else
             throw std::invalid_argument("Unknown option " + narrow(arg) + "\n" + usage);
@@ -187,7 +188,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     config.debug = options.debug;
     config.debugShaders = options.debugShaders;
     config.softwareAdapter = options.software;
-    config.markPasses = true; // Then a crash says which pass was running.
+    config.markPasses = true; // Lets a crash report name the active pass.
     config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
     host::locale = options.locale.empty() ? "en-US" : options.locale;
@@ -212,7 +213,7 @@ struct Window {
     unsigned upscaleCommand = 0;
     std::string upscaleProblem;
 };
-// host::Listener hears every message of the window first. Handle here what it has no action for.
+// host::Listener receives every window message first. Handle only messages without an action here.
 LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
     if (!w)
@@ -224,7 +225,7 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
             return 0;
         }
         break;
-    case WM_CLOSE: // Only raise a flag. The renderer must go before its window.
+    case WM_CLOSE: // Only set a flag: the renderer must be destroyed before its window.
         w->closing = true;
         return 0;
     case WM_KEYDOWN:
@@ -272,7 +273,7 @@ void play(const Options& options) {
                                   CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
                                   type.hInstance, nullptr);
     if (!window.handle)
-        throw std::runtime_error("Cannot create the game window");
+        throw std::runtime_error("Cannot create the game window. Windows error " + std::to_string(GetLastError()));
     SetWindowLongPtrW(window.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&window));
     struct Guard { // Declared before the game, so the renderer is released first.
         HWND handle;
@@ -282,7 +283,7 @@ void play(const Options& options) {
         }
     } guard{window.handle};
 
-    // A tour plays the game's own script in place of the player.
+    // A tour replays the script of the game instead of reading devices.
     host::Listener listener(options.tour ? std::nullopt : std::optional(engine::input::Window{.window = window.handle}));
     host::detail::window = options.tour ? nullptr : window.handle;
     const auto game = start(options, window.handle);
@@ -301,7 +302,8 @@ void play(const Options& options) {
     auto lastChoice = window.quality;
     std::string lastUpscale;
     host::Live live(options.live);
-    // After a restart by ./dev the window returns to its place and leaves the editor in front.
+    // After a restart by ./dev, restore the window placement without taking the focus from the
+    // editor.
     const auto placement = options.live.wstring() + L".window";
     if (std::ifstream place(placement); !options.resume.empty() && place >> rect.left >> rect.top >> rect.right >> rect.bottom) {
         SetWindowPos(window.handle, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
@@ -408,10 +410,10 @@ void writeFileText(const fs::path& file, std::string_view text) {
         fs::create_directories(file.parent_path());
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     if (!out)
-        throw std::runtime_error("Cannot write " + file.string());
+        throw std::runtime_error("Cannot open " + file.string() + " for writing. Check the path and the access rights.");
     out.write(text.data(), std::streamsize(text.size()));
     if (!out)
-        throw std::runtime_error("Failed writing " + file.string());
+        throw std::runtime_error("Cannot write all of " + file.string() + ". Check the free space on the disk.");
 }
 
 void writeReport(const fs::path& file, bool ok, std::string_view stage, std::string_view adapter, unsigned frames,
@@ -469,7 +471,7 @@ void writeRecording(const fs::path& folder, std::optional<host::Recording>& reco
 void smoke(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
     stage = "start";
     phase = "createGame";
-    host::Listener listener(std::nullopt); // Before the game and after it.
+    host::Listener listener(std::nullopt); // Declared before the game and destroyed after it.
     const auto game = start(options, nullptr);
     const std::string adapter = game->renderer().adapter();
     // Fixed captures preserve the requested dimensions unless a preset is explicitly tested.
@@ -609,7 +611,8 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
     std::cout << "Drew " << schedule.frames.size() << " frames" << std::endl;
 }
 
-// The game opens no console window. Started from a terminal, its text still goes there.
+// The program has no console window. When started from a terminal, its output is attached to that
+// terminal.
 void useTerminal() {
     const DWORD kind = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
     if (kind == FILE_TYPE_DISK || kind == FILE_TYPE_PIPE || !AttachConsole(ATTACH_PARENT_PROCESS))
@@ -647,9 +650,12 @@ int wmain(int argc, wchar_t** argv) {
         try {
             writeReport(reportFile, false, stage, {}, framesDone, {}, 0, 0, error.what(), phase);
         } catch (...) {}
-        std::cerr << error.what() << std::endl;
+        std::string text = error.what();
+        if (dynamic_cast<const engine::gpu::NoMemory*>(&error))
+            text += "\nClose other programs that use the graphics card, or start with --quality low.";
+        std::cerr << text << std::endl;
         if (window)
-            MessageBoxW(nullptr, widen(error.what()).c_str(), widen(GAME_TITLE).c_str(), MB_OK | MB_ICONERROR);
+            MessageBoxW(nullptr, widen(text).c_str(), widen(GAME_TITLE).c_str(), MB_OK | MB_ICONERROR);
         return 1;
     }
 }

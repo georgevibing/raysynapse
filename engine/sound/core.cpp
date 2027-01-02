@@ -7,22 +7,22 @@
 
 namespace engine::sound::core {
 namespace {
-namespace ears { // What a head does to a sound from each direction.
+namespace ears { // Head-related transfer functions: weights of shared filters for each direction.
 #include "headphones.inc"
 } // namespace ears
-// Eight samples around the wanted moment, for 256 moments between two samples. Playing faster than recorded
-// folds high tones back as noise, so faster rates use filters that cut lower.
+// Resampling filters: Kaiser-windowed sinc with 8 taps and 256 phases. Rates above 1 use filters with a lower cutoff,
+// which prevents aliasing.
 constexpr unsigned TAPS = 8, PHASES = 256;
 constexpr std::array<float, 5> CUTS{1.f, .8f, .6f, .42f, .27f};
 constexpr float PI = 3.14159265358979f;
-constexpr std::uint32_t PATIENCE = RATE;     // Without a beat for this long the mix rests.
-constexpr std::uint32_t LATE = RATE / 2;     // A short sound that loads longer than this is not played.
-constexpr std::uint32_t TAIL = 96;           // The end of a file that does not end in silence is rounded off.
+constexpr std::uint32_t PATIENCE = RATE;     // Samples without a beat until the mix pauses.
+constexpr std::uint32_t LATE = RATE / 2;     // Samples that a one-shot sound waits for its file before it is dropped.
+constexpr std::uint32_t TAIL = 96;           // Samples of the fade at the end of a file.
 constexpr float SETTLE = .005f, BREATH = .04f;
-constexpr float QUIET = .001f; // Nobody hears a peak of -60 dBFS.
-constexpr float OPEN = 20000; // From here on the treble filter does nothing.
+constexpr float QUIET = .001f; // -60 dBFS. A voice with a lower peak is not mixed.
+constexpr float OPEN = 20000; // Hertz. The low-pass filter is off from here on.
 constexpr unsigned AWAKE = RATE / BLOCK; // Blocks in a second.
-constexpr unsigned AHEAD = 4; // Samples the delay to an ear looks ahead.
+constexpr unsigned AHEAD = 4; // Look-ahead of the fractional delay to an ear, in samples.
 static_assert(ears::TAPS == 64 && ears::FILTERS == 8 && BLOCK >= 64);
 
 // From 0 to 1 over a block.
@@ -51,13 +51,13 @@ unsigned filterOf(float rate) {
         ++i;
     return i;
 }
-double bessel(double x) { // I0, for the window.
+double bessel(double x) { // Modified Bessel function I0, for the Kaiser window.
     double sum = 1, term = 1;
     for (int k = 1; k < 24; ++k)
         term *= x * x / (4. * k * k), sum += term;
     return sum;
 }
-// A fade by sound power, so that two sounds that cross keep their loudness.
+// Equal-power fade.
 float power(float x) {
     return x <= 0 ? 0.f : x >= 1 ? 1.f : std::sin(x * PI * .5f);
 }
@@ -73,11 +73,11 @@ void Ease::begin() {
         sum += v;
 }
 float Ease::next(float need) {
-    static const float back = 1 - std::exp(-1.f / (.12f * RATE)); // Comes back in 0.12 s.
+    static const float back = 1 - std::exp(-1.f / (.12f * RATE)); // Release time constant of 0.12 s.
     needed[at] = need;
     if (need <= lowest)
         lowest = need, age = 0;
-    else if (++age == AHEAD) { // The lowest one left.
+    else if (++age == AHEAD) { // The minimum has left the window.
         lowest = need, age = 0;
         for (unsigned k = 1; k < AHEAD; ++k)
             if (const float v = needed[(at + AHEAD - k) % AHEAD]; v < lowest)
@@ -90,7 +90,7 @@ float Ease::next(float need) {
     sum += double(released) - double(held[at]);
     held[at] = released;
     at = (at + 1) % AHEAD;
-    return float(sum / AHEAD); // Every value in the average already allows for the sample that leaves now.
+    return float(sum / AHEAD); // Every averaged value is at or below the gain that the outgoing sample needs.
 }
 void Ease::reset() {
     needed.fill(1);
@@ -98,11 +98,11 @@ void Ease::reset() {
     released = lowest = 1, age = 0;
 }
 
-float Limiter::process(float* samples, unsigned channels) {
+float Limiter::process(float* samples, unsigned channels, float ceiling) {
     float loudest = 0;
     for (unsigned i = 0; i < channels * BLOCK; ++i)
         loudest = std::max(loudest, std::abs(samples[i]));
-    const bool idle = loudest <= CEILING && ease.idle(); // Nothing to do but wait for what comes.
+    const bool idle = loudest <= ceiling && ease.idle();
     float least = 1;
     if (idle)
         ease.pass(BLOCK);
@@ -119,11 +119,11 @@ float Limiter::process(float* samples, unsigned channels) {
             float peak = 0;
             for (unsigned c = 0; c < channels; ++c)
                 peak = std::max(peak, std::abs(samples[c * BLOCK + i]));
-            const float applied = ease.next(peak > CEILING ? CEILING / peak : 1.f);
+            const float applied = ease.next(peak > ceiling ? ceiling / peak : 1.f);
             least = std::min(least, applied);
             for (unsigned c = 0; c < channels; ++c) {
                 delayed[c][at] = samples[c * BLOCK + i];
-                samples[c * BLOCK + i] = std::clamp(delayed[c][oldest] * applied, -CEILING, CEILING);
+                samples[c * BLOCK + i] = std::clamp(delayed[c][oldest] * applied, -ceiling, ceiling);
             }
         }
         at = oldest;
@@ -138,9 +138,10 @@ void Limiter::reset() {
 
 float Press::process(float* samples, unsigned channels, float before, float after, const Curves& curves) {
     std::array<float, LATE + BLOCK> x;
-    std::array<float, BLOCK + 1> between{}; // Highest point after each sample, from the one before the first on.
+    // Highest interpolated value after each sample, from the sample before the first one on.
+    std::array<float, BLOCK + 1> between{};
     std::array<float, BLOCK> peak{};
-    constexpr unsigned FIRST = LATE - REACH; // The sample whose peak is known when the first one of the block is here.
+    constexpr unsigned FIRST = LATE - REACH; // First sample in x whose inter-sample peak is known.
     const float lowest = std::min(before, after);
     const bool open = lowest < 0;
     for (unsigned c = 0; c <= SPEAKERS; ++c) {
@@ -158,7 +159,7 @@ float Press::process(float* samples, unsigned channels, float before, float afte
             loudest = std::max(loudest, std::abs(x[i]));
         for (unsigned i = 0; i < BLOCK; ++i)
             peak[i] = std::max(peak[i], std::abs(x[FIRST + i]));
-        if (loudest <= lowest * .4f) // No curve through these samples goes that high.
+        if (loudest <= lowest * .4f) // The absolute sum of each interpolation filter is below 2.5.
             continue;
         for (const auto& curve : curves) {
             const auto add = [&](unsigned i) {
@@ -202,7 +203,7 @@ void Meter::reset() {
 }
 void Meter::add(const float* samples, unsigned channels) {
     constexpr unsigned STEP = RATE / 10;
-    // Sounds from the sides are heard louder. The low effects do not count.
+    // Channel weights of BS.1770-5: 1.5 dB more for the side channels. The low effects are excluded.
     static constexpr float six[]{1, 1, 1, 0, 1.41f, 1.41f}, eight[]{1, 1, 1, 0, 1, 1, 1.41f, 1.41f};
     const float* weigh = channels == 8 ? eight : six;
     const auto lufs = [](double power) { return power > 1e-7 ? float(std::max(-70., -.691 + 10 * std::log10(power))) : -70.f; };
@@ -271,21 +272,37 @@ float Core::Ramp::step() {
     return value;
 }
 
-Core::Core(const Limits& limits)
-    : limits_(limits), voices(limits.voices), sounds(limits.sounds), buses(std::max(limits.groups, 1u)),
-      kernels(CUTS.size() * PHASES * TAPS * 2), pending(limits.voices + limits.sounds), lanes(1 + LANES) {
+Core::Tables::Tables(const Grow& size)
+    : buses(std::max(size.groups, 1u)), ducks(size.rules), blends(size.mixes, Ramp{0, 0}),
+      shares(std::size_t(size.mixes) * buses.size()), lanes(std::size_t(size.lanes) + 1) {
     for (auto& lane : lanes)
         lane.head.resize(2 * ears::FILTERS);
     lanes[0].used = true;
-    shares.resize(MIXES * buses.size()), ranks.resize(voices.size());
-    wanted.resize(2 * STREAMS * PIECES), window.resize(2 * (16 * BLOCK + 4 * TAPS));
-    for (auto& b : blends)
-        b = {0, 0};
+}
+void Core::grow(Tables& next) {
+    if (next.buses.size() < buses.size() || next.ducks.size() < ducks.size() || next.blends.size() < blends.size() || next.lanes.size() < lanes.size())
+        return;
+    std::ranges::copy(buses, next.buses.begin());
+    std::ranges::copy(ducks, next.ducks.begin());
+    std::ranges::copy(blends, next.blends.begin());
+    for (std::size_t m = 0; m < blends.size(); ++m) // A row for each mix.
+        std::copy_n(shares.data() + m * buses.size(), buses.size(), next.shares.data() + m * next.buses.size());
+    std::ranges::swap_ranges(lanes, next.lanes); // A swap moves their memory and allocates nothing.
+    buses.swap(next.buses), ducks.swap(next.ducks), blends.swap(next.blends), shares.swap(next.shares), lanes.swap(next.lanes);
+}
+
+Core::Core(const Limits& limits)
+    : limits_(limits), voices(std::size_t(limits.voices) + FADING), sounds(limits.sounds), streams(limits.streams),
+      kernels(CUTS.size() * PHASES * TAPS * 2), pending(voices.size() + limits.sounds + 16) { // 16 for Op::grow.
+    Tables first(Grow{});
+    grow(first);
+    ranks.resize(voices.size()), mixed.resize((voices.size() + 31) / 32), told.resize(reportWords(limits.voices));
+    wanted.resize(2 * streams.size() * PIECES), window.resize(2 * (FASTEST * BLOCK + 4 * TAPS));
     limiter.reset();
     double all = 0;
     std::array<double, ears::FILTERS + 1> mean{};
     for (unsigned h = 0; h < ears::HEIGHTS; ++h) {
-        const double share = std::max(std::sin(3.141592653589793 * h / (ears::HEIGHTS - 1)), .01); // Of the sphere.
+        const double share = std::max(std::sin(3.141592653589793 * h / (ears::HEIGHTS - 1)), .01); // Solid angle of this row.
         for (unsigned t = 0; t < ears::TURNS; ++t, all += share)
             for (unsigned k = 0; k <= ears::FILTERS; ++k)
                 mean[k] += share * ears::directions[h * ears::TURNS + t][k];
@@ -306,7 +323,7 @@ Core::Core(const Limits& limits)
                            : (std::abs(x) < 1e-9 ? 1 : std::sin(x) / x) * bessel(beta * std::sqrt(1 - edge * edge)) / scale;
                 total += value[t];
             }
-            // Each filter, then the way to the next one.
+            // Taps of each filter, then the difference to the next phase.
             for (unsigned t = 0; t < TAPS; ++t) {
                 const auto now = float(value[t] / total);
                 if (p < PHASES) {
@@ -349,8 +366,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
     case Op::reset:
         for (auto& v : voices)
             v.active = false;
-        streams.fill({}), wantedCount = 0, tune = {}, turning = cues = false;
-        watched.fill({});
+        std::ranges::fill(streams, Stream{}), wantedCount = 0, tune = {}, turning = cues = false;
         for (std::uint32_t s = 0; s < sounds.size(); ++s) {
             sounds[s].users = 0;
             drop(s);
@@ -388,12 +404,12 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         v.group = s.group < buses.size() ? s.group : 0;
         v.loop = s.loop != 0, v.held = s.held != 0;
         v.volume.set(s.volume, 0), v.volume.step();
-        v.pitch.set(s.pitch, 0), v.rate = v.pitch.step();
+        v.pitch.set(s.pitch, 0), v.rate = std::min(v.pitch.step(), float(FASTEST));
         v.pan = s.pan;
         v.treble = {s.treble, s.treble}, v.priority = std::min(s.priority, 3u);
         v.tune = s.tune, v.when = s.tune ? 1 : std::min(s.when, 3u), cues |= v.when != 0;
         v.delay = std::uint32_t(double(s.delay) * RATE + .5);
-        v.at = std::uint64_t(double(s.from) * RATE + .5) << 32;
+        v.at = std::uint64_t(std::min(double(s.from) * RATE + .5, double(UINT32_MAX))) << 32;
         if (s.fade > 0)
             v.fade.value = 0, v.fade.set(1, s.fade);
         if (v.held)
@@ -465,9 +481,9 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
                 if (now.rule.group != d.group)
                     now.zeros = 1;
                 now.rule = d;
-                if (d.from > 0) // The edge lies a little higher, so that a tone at `from` stays.
+                if (d.from > 0) // The corner frequency lies above `from`, which keeps a tone at `from`.
                     now.bend = float(std::tan(3.141592653589793 * std::min(double(d.from) * 1.3, .45 * RATE) / RATE));
-            } else // It ends by coming back as slowly as always.
+            } else // A removed rule ends with its normal release.
                 now.rule.above = 1e9f, now.wait = 0;
         }
         break;
@@ -480,13 +496,13 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
     }
     case Op::part: {
         const auto p = read(Part{});
-        if (p.mix < MIXES && p.group < buses.size())
+        if (p.mix < blends.size() && p.group < buses.size())
             shares[p.mix * buses.size() + p.group] = {p.volume, p.treble};
         break;
     }
     case Op::blend: {
         const auto b = read(Blend{});
-        if (b.mix < MIXES)
+        if (b.mix < blends.size())
             blends[b.mix].set(b.amount, b.seconds);
         break;
     }
@@ -497,7 +513,8 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
     }
     case Op::change:
         coming = read(Change{}), turning = true;
-        for (std::uint32_t i = 0; i < voices.size(); ++i) // What waited for another change never plays.
+        // Voices that waited for a replaced change end without playing.
+        for (std::uint32_t i = 0; i < voices.size(); ++i)
             if (auto& v = voices[i]; v.active && v.tune && v.tune != coming.tune && v.when)
                 finish(v, i, What::stopped);
         break;
@@ -509,13 +526,27 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         break;
     case Op::watch: {
         const auto w = read(Watch{});
-        if (!find(w.voice, w.version) || std::ranges::any_of(watched, [&](const Watch& o) { return o.voice == w.voice && o.version == w.version; }))
-            break;
-        auto free = std::ranges::find_if(watched, [&](const Watch& o) { return !o.version || !find(o.voice, o.version); });
-        if (free == watched.end())
-            free = watched.begin();
-        std::move(free + 1, watched.end(), free);
-        watched.back() = w;
+        if (auto* v = find(w.voice, w.version))
+            v->watched = true;
+        break;
+    }
+    case Op::grow: {
+        const auto g = read(Grow{});
+        if (const auto at = std::uint64_t(g.address[1]) << 32 | g.address[0]) {
+            grow(*reinterpret_cast<Tables*>(std::uintptr_t(at)));
+            if (pendingCount < pending.size())
+                pending[pendingCount++] = {g.address[0], g.address[1], What::grown, 0};
+        } else if (g.groups > buses.size() || g.rules > ducks.size() || g.mixes > blends.size() || g.lanes >= lanes.size()) {
+            Tables larger(g);
+            grow(larger);
+        }
+        break;
+    }
+    case Op::ceiling: {
+        const float level = read(Ceiling{}).level;
+        if ((level > 0) != (ceiling > 0))
+            limiter.reset(); // Its delayed samples are from before the change.
+        ceiling = level;
         break;
     }
     case Op::ears:
@@ -537,9 +568,9 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
 }
 
 void Core::free(Voice& voice) {
-    if (voice.stream < STREAMS)
+    if (voice.stream != NONE)
         streams[voice.stream] = {};
-    voice.stream = STREAMS;
+    voice.stream = NONE;
 }
 void Core::finish(Voice& voice, std::uint32_t index, What what) {
     voice.active = false;
@@ -560,15 +591,34 @@ void Core::drop(std::uint32_t sound) {
     s = Samples{};
 }
 
-// A long file has its first frames in memory. What follows is asked for piece by piece, a while before it is due.
-// The pieces count on when the file loops, so the seam is like any other place.
+// A streamed loop counts its frames across repetitions, in 32 bits. Halfway it moves back by whole repetitions, to a
+// frame behind the intro and the frames that stay in memory. The pieces that it has keep their samples and their slots,
+// and only their numbers and the phase change, so nothing is read again.
+void Core::rewind(Voice& v) {
+    const auto& s = sounds[v.sound];
+    const std::uint64_t at = v.at >> 32, length = s.loopEnd - s.loopStart, turn = std::uint64_t(PIECE) * PIECES;
+    const auto least = std::uint64_t(std::max(s.loopStart, s.head)) + 2 * PIECE;
+    if (at < least)
+        return;
+    const auto back = (at - least) / length * length, phase = v.phase + back;
+    v.at -= back << 32, v.phase = std::uint32_t(phase % turn);
+    if (v.stream != NONE)
+        for (auto& piece : streams[v.stream].piece)
+            piece -= std::uint32_t(phase / turn * PIECES);
+}
+
+// Streaming: the first frames of a file stay in memory, and the pieces after them are requested ahead of the playback
+// position. Piece numbers keep increasing across loops, so a loop point needs no special case.
 bool Core::supply(Voice& v, std::uint32_t index, bool audible) {
     const auto& samples = sounds[v.sound];
+    if (v.loop && v.at >> 63)
+        rewind(v);
     const auto at = v.at >> 32, end = v.loop ? std::uint64_t(UINT32_MAX) : std::uint64_t(samples.frames);
     const auto speed = double(std::max(v.rate, v.rateNext));
     const auto kept = (v.loop ? std::min(samples.head, samples.loopEnd) : samples.head) / PIECE;
-    const auto first = std::uint32_t((at - std::min<std::uint64_t>(at, TAPS)) / PIECE);
-    if (audible && v.stream == STREAMS && first + PIECES > kept) {
+    const auto first = std::uint32_t((at - std::min<std::uint64_t>(at, TAPS) + v.phase) / PIECE);
+    const auto begins = [&](std::uint32_t k) { return std::uint64_t(k) * PIECE - v.phase; };
+    if (audible && v.stream == NONE && first + PIECES > kept) {
         auto it = std::ranges::find(streams, UINT32_MAX, &Stream::voice);
         if (it == streams.end())
             it = std::ranges::find(streams, false, &Stream::wanted);
@@ -580,26 +630,26 @@ bool Core::supply(Voice& v, std::uint32_t index, bool audible) {
             v.stream = std::uint32_t(it - streams.begin()), it->voice = index;
         }
     }
-    auto* stream = v.stream < STREAMS ? &streams[v.stream] : nullptr;
+    auto* stream = v.stream != NONE ? &streams[v.stream] : nullptr;
     if (stream)
         stream->wanted = audible;
     if (stream && audible)
-        for (auto k = first; k < first + PIECES && std::uint64_t(k) * PIECE < end; ++k) {
+        for (auto k = first; k < first + PIECES && begins(k) < end; ++k) {
             const auto slot = k % PIECES;
             if (k < kept || (stream->asked[slot] && stream->piece[slot] == k) || wantedCount == wanted.size())
                 continue;
             stream->asked[slot] = true, stream->here[slot] = false, stream->piece[slot] = k, stream->ticket[slot] = ++tickets;
-            wanted[wantedCount++] = {v.sound, v.soundVersion, k * PIECE, v.loop, v.stream, slot, tickets};
+            wanted[wantedCount++] = {v.sound, v.soundVersion, std::uint32_t(begins(k)), v.loop, v.stream, slot, tickets};
         }
     const auto has = [&](unsigned blocks) {
         const auto to = std::min(end, at + std::uint64_t(speed * blocks * BLOCK) + TAPS);
-        for (auto k = first; std::uint64_t(k) * PIECE < to; ++k)
+        for (auto k = first; begins(k) < to; ++k)
             if (k >= kept && !(stream && stream->piece[k % PIECES] == k && stream->here[k % PIECES]))
                 return false;
         return true;
     };
     v.here = has(1);
-    return v.here && has(3); // A voice needs two blocks to fade out, so it has to know that early.
+    return v.here && has(3); // A fade-out takes two blocks, so an underrun has to be known that early.
 }
 std::uint32_t Core::wants(std::span<Want> to) {
     const auto count = std::min(std::uint32_t(to.size()), wantedCount);
@@ -609,7 +659,7 @@ std::uint32_t Core::wants(std::span<Want> to) {
     return count;
 }
 void Core::have(const Want& piece) {
-    if (piece.stream < STREAMS && piece.slot < PIECES)
+    if (piece.stream < streams.size() && piece.slot < PIECES)
         if (auto& s = streams[piece.stream]; s.asked[piece.slot] && s.ticket[piece.slot] == piece.ticket)
             s.here[piece.slot] = true;
 }
@@ -631,7 +681,8 @@ void Core::conduct() {
         return;
     const auto* lead = leader();
     double line = 0;
-    // The sample of this block at which it comes, or BLOCK. The end of the file, or of its loop, ends a bar too.
+    // Sample of this block at which it falls, or BLOCK when it is later. The end of the file, or of its loop, ends a
+    // bar too.
     const auto due = [&](std::uint32_t kind) -> unsigned {
         if (!kind || !lead || (kind < 3 && tune.tempo <= 0))
             return 0;
@@ -645,7 +696,7 @@ void Core::conduct() {
         if (lead->held || buses[lead->group].still)
             return BLOCK;
         auto pitch = lead->pitch;
-        const double rate = double(std::max({lead->rate, pitch.step() * (lead->placed ? lead->spot[8] : 1), 1e-3f}));
+        const double rate = double(std::clamp(std::max(lead->rate, pitch.step() * (lead->placed ? lead->spot[8] : 1)), 1e-3f, float(FASTEST)));
         return unsigned(std::clamp(std::ceil((line - at) / rate), 0., double(BLOCK)));
     };
     if (std::exchange(cues, false))
@@ -663,7 +714,7 @@ void Core::conduct() {
         ready &= !v.active || v.tune != coming.tune || !v.tune || attach(v);
     const auto at = due(coming.when);
     if (coming.along && lead)
-        for (auto& v : voices) // It is known where they begin, so a long file can be read ahead.
+        for (auto& v : voices) // The start position is known here, so a streamed file can be read ahead.
             if (v.active && v.tune == coming.tune && v.when && v.attached) {
                 const auto& s = sounds[v.sound];
                 const auto from = std::uint64_t(coming.when ? line : placeOf(*lead)), end = std::uint64_t(v.loop ? s.loopEnd : s.frames);
@@ -678,7 +729,7 @@ void Core::conduct() {
             v.leaving = true, v.fade.set(0, std::max(coming.fade, SETTLE));
         else if (v.when)
             v.when = 0, v.delay = at;
-        else if (v.leaving) // The game went back before the change was over.
+        else if (v.leaving) // The previous piece was requested again during the crossfade.
             v.leaving = false, v.fade.set(1, coming.fade);
     }
     tune = coming, turning = false;
@@ -687,7 +738,7 @@ void Core::conduct() {
 // Fill source[0], and source[1] of a stereo file, from the voice's position on.
 void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned count, float rate) {
     const unsigned channels = samples.channels;
-    const bool loop = voice.loop && !samples.head; // The pieces of a long file loop already.
+    const bool loop = voice.loop && !samples.head; // Streamed pieces are already unrolled across loops.
     const std::int64_t start = samples.head ? 0 : samples.loopStart;
     const std::int64_t end = samples.head && voice.loop ? std::int64_t(UINT32_MAX) : voice.loop ? samples.loopEnd : samples.frames, length = end - start;
     const std::int16_t* data = samples.data;
@@ -698,9 +749,9 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
         const auto room = std::int64_t(window.size() / channels);
         const auto to = std::min({end, origin + room, at + std::int64_t(double(std::max(voice.rate, rate)) * count) + 2 * TAPS});
         for (auto f = origin; f < to;) {
-            const auto k = f / PIECE, run = std::min(to, (k + 1) * PIECE) - f;
+            const auto place = f + std::int64_t(voice.phase), k = place / PIECE, run = std::min(to, f + PIECE - place % PIECE) - f;
             const auto* in = k < kept ? samples.data + f * channels
-                                      : pool + (std::size_t(voice.stream) * PIECES + std::size_t(k % PIECES)) * PIECE * 2 + (f % PIECE) * channels;
+                                      : pool + (std::size_t(voice.stream) * PIECES + std::size_t(k % PIECES)) * PIECE * 2 + (place % PIECE) * channels;
             std::copy_n(in, run * channels, window.data() + (f - origin) * channels);
             f += run;
         }
@@ -718,8 +769,8 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
     const unsigned last = from + count;
     const std::array to{source[0].data() + PAST, source[1].data() + PAST};
     for (unsigned c = 0; c < channels; ++c)
-        std::fill(to[c], to[c] + from, 0.f); // Another voice was here.
-    if (voice.rate == 1 && rate == 1 && !(voice.at & (one - 1))) { // As recorded.
+        std::fill(to[c], to[c] + from, 0.f); // Clear the samples of the previous voice.
+    if (voice.rate == 1 && rate == 1 && !(voice.at & (one - 1))) { // No resampling.
         while (i < last) {
             wrap();
             const auto at = std::int64_t(voice.at >> 32);
@@ -750,7 +801,7 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
             const std::int16_t* in;
             if (first >= (voice.looped ? start : 0) && first + std::int64_t(TAPS) <= end)
                 in = data + (first - origin) * channels;
-            else { // Near a seam or an end.
+            else { // The filter crosses a loop point or an end of the file.
                 for (unsigned t = 0; t < TAPS; ++t) {
                     auto f = first + t;
                     if (loop && f >= end)
@@ -778,7 +829,7 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
         std::fill(to[c] + i, to[c] + last, 0.f);
     if (voice.loop)
         return wrap();
-    // A file cut in the middle of a wave would click. Its last 2 ms go to silence.
+    // Fade out the last 2 ms, so that a file that does not end at zero does not click.
     const auto now = std::int64_t(voice.at >> 32);
     const auto tail = std::min<std::int64_t>(TAIL, end / 4);
     if (now + tail <= end || rate <= 0)
@@ -791,7 +842,7 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
     }
 }
 
-// Connects a voice with its samples. False: they are not here yet.
+// Binds a voice to its samples. False: they are not loaded yet.
 bool Core::attach(Voice& v) {
     auto& samples = sounds[v.sound];
     if (v.attached || samples.version != v.soundVersion || !samples.data || samples.leaving)
@@ -799,8 +850,8 @@ bool Core::attach(Voice& v) {
     v.attached = true;
     ++samples.users;
     for (auto g = v.group; samples.loudness > -70; g = buses[g].parent) {
-        if (const float to = buses[g].level; to != 0) { // Turned up only as far as its peaks allow.
-            v.trim = std::min(std::pow(10.f, (to - samples.loudness) / 20), std::max(1.f, Limiter::CEILING / std::max(samples.peak, 1e-3f)));
+        if (const float to = buses[g].level; to != 0) { // The peak of the file limits the gain.
+            v.trim = std::min(std::pow(10.f, (to - samples.loudness) / 20), std::max(1.f, (ceiling > 0 ? ceiling : 1) / std::max(samples.peak, 1e-3f)));
             break;
         }
         if (!g)
@@ -811,7 +862,7 @@ bool Core::attach(Voice& v) {
     return true;
 }
 
-// Moves everything about a voice to the end of the next block, except its position in the file.
+// Advances the state of a voice to the end of the next block, except its position in the file.
 bool Core::prepare(Voice& v, std::uint32_t index) {
     const auto& samples = sounds[v.sound];
     if (!v.attached) {
@@ -828,7 +879,7 @@ bool Core::prepare(Voice& v, std::uint32_t index) {
             return false;
         }
     }
-    if (v.when) { // For the music.
+    if (v.when) { // Waits for a position in the music.
         if (v.leaving)
             finish(v, index, What::stopped);
         else if (samples.head)
@@ -869,14 +920,14 @@ bool Core::prepare(Voice& v, std::uint32_t index) {
         v.spotLeft -= BLOCK;
     } else if (v.spotLeft)
         v.spot = v.spotTo, v.spotLeft = 0;
-    v.rateNext = v.pitch.step() * (v.placed ? v.spot[8] : 1);
+    v.rateNext = std::min(v.pitch.step() * (v.placed ? v.spot[8] : 1), float(FASTEST));
     v.octaves = std::min(v.treble.step(), bus.cut);
     v.volume.step(), v.fade.step(), v.gate.step();
     level(v.next, v.echo);
     return true;
 }
 
-// The most important voices are mixed, and of those that are as important the loudest.
+// Selects the voices to mix: by priority, then by level.
 void Core::choose() {
     ranked = 0;
     for (std::uint32_t i = 0; i < voices.size(); ++i) {
@@ -887,7 +938,7 @@ void Core::choose() {
         ++seen.playing;
         if (v.ready = prepare(v, i); !v.ready)
             continue;
-        // One that is heard now stays unless another is clearly louder, so that two do not take turns.
+        // Hysteresis: a voice that is mixed now stays unless another one is clearly louder.
         const auto& samples = sounds[v.sound];
         const bool now = v.real.target == 1;
         const float level = std::max({v.before, v.next, v.echo});
@@ -905,7 +956,7 @@ void Core::choose() {
         voices[ranks[i].voice].chosen = true;
 }
 
-// As read() moves, to the last bit, so a sound comes back exactly where it would be.
+// Advances the position exactly as read() does, so that the voice resumes at the right sample.
 void Core::skip(Voice& v, std::uint32_t index) {
     constexpr std::uint64_t one = 1ull << 32;
     const auto& samples = sounds[v.sound];
@@ -963,7 +1014,7 @@ void Core::mixVoice(Voice& v, std::uint32_t index) {
         const auto next = aim(v, channels, c, level);
         if (v.around == around)
             paint(lane, c, v.aims[c], next, around);
-        else { // Headphones were turned on or off. One way fades out while the other fades in.
+        else { // The binaural mode changed: crossfade between the two paths.
             auto silent = v.aims[c];
             silent.gain.fill(0);
             paint(lane, c, v.aims[c], silent, v.around);
@@ -976,7 +1027,7 @@ void Core::mixVoice(Voice& v, std::uint32_t index) {
     if (v.leaving && v.fade.value == 0)
         finish(v, index, What::stopped);
     else if (!v.loop && (v.at >> 32) >= samples.frames && (!around || std::exchange(v.drained, true)))
-        finish(v, index, What::finished); // One block later with headphones, because the last samples are on their way.
+        finish(v, index, What::finished); // One block later in binaural mode, until the delay to the ears is empty.
 }
 
 Core::Aim Core::aim(const Voice& v, unsigned channels, unsigned channel, float level) const {
@@ -1001,7 +1052,7 @@ Core::Aim Core::aim(const Voice& v, unsigned channels, unsigned channel, float l
         const float height = length > 1e-6f ? (std::asin(std::clamp(y / sure, -1.f, 1.f)) / PI + .5f) * (ears::HEIGHTS - 1) : 0;
         const auto low = std::min(unsigned(std::max(height, 0.f)), ears::HEIGHTS - 2);
         const float up = height - float(low);
-        for (unsigned ear = 0; ear < 2; ++ear) { // The right ear hears what the left one hears from the mirrored side.
+        for (unsigned ear = 0; ear < 2; ++ear) { // The right ear uses the table of the left one with the direction mirrored.
             float turn = std::atan2(ear ? x : -x, z) * (ears::TURNS / (2 * PI));
             turn += turn < 0 ? float(ears::TURNS) : 0.f;
             const auto first = std::min(unsigned(turn), ears::TURNS - 1), second = (first + 1) % ears::TURNS;
@@ -1023,9 +1074,9 @@ Core::Aim Core::aim(const Voice& v, unsigned channels, unsigned channel, float l
         a.gain[0] = level * std::cos(turn), a.gain[1] = level * std::sin(turn);
         return a;
     }
-    // The two speakers beside the direction share it. What has no direction comes from all of them.
+    // Equal-power panning between the two nearest speakers. The diffuse part goes to all of them.
     struct Speaker {
-        float turn; // Degrees to the right.
+        float turn; // Azimuth in degrees, positive to the right.
         unsigned channel;
     };
     static constexpr Speaker six[]{{-110, 4}, {-30, 0}, {0, 2}, {30, 1}, {110, 5}};
@@ -1046,16 +1097,16 @@ Core::Aim Core::aim(const Voice& v, unsigned channels, unsigned channel, float l
     return a;
 }
 
-// Cuts tones above `treble` hertz, 12 dB for each octave.
+// Low-pass filter at `treble` hertz, 12 dB per octave.
 void Core::soften(Voice& v, unsigned channels, float treble) {
     const bool on = treble < OPEN;
     if (!on && !v.cutting)
         return;
-    // Two integrators whose memory is the sound itself and not a mix of it with the settings. So nothing ticks
-    // when the setting moves.
+    // State-variable filter with trapezoidal integrators. Its state does not depend on the coefficients, so a moving
+    // cutoff does not click.
     const double g = std::tan(3.141592653589793 * double(std::clamp(treble, 60.f, OPEN)) / RATE), n = 1 / (1 + g * (g + 1.4142135623730951));
     const auto a1 = float(n), a2 = float(g * n), a3 = float(g * g * n);
-    // Four samples at once: what each of them and each of the two memories adds to the next four and to the memories.
+    // Coefficients for four samples at once: what each input and both states add to the outputs and to the next states.
     std::array<std::array<float, 4>, 6> next{}, kept{};
     for (unsigned j = 0; j < 6; ++j) {
         float s1 = j == 4, s2 = j == 5;
@@ -1069,7 +1120,7 @@ void Core::soften(Voice& v, unsigned channels, float treble) {
     for (unsigned c = 0; c < channels; ++c) {
         float* x = source[c].data() + PAST;
         auto [s1, s2] = v.cut[c];
-        if (!v.cutting) // As if the first sample had been there forever.
+        if (!v.cutting) // Steady state for the first sample.
             s1 = 0, s2 = x[0];
         std::array<float, 4> memory{s1, s2, 0, 0};
         for (unsigned i = 0; i < BLOCK; i += 4) {
@@ -1086,7 +1137,7 @@ void Core::soften(Voice& v, unsigned channels, float treble) {
             }
             state.store(memory.data());
         }
-        // Numbers too small to hear make some processors slow.
+        // Flush denormals, which are slow on some processors.
         for (unsigned k = 0; k < 2; ++k)
             v.cut[c][k] = std::abs(memory[k]) < 1e-15f ? 0.f : memory[k];
     }
@@ -1100,7 +1151,7 @@ void Core::paint(Lane& lane, unsigned channel, const Aim& from, const Aim& to, b
             add(lane.out.data() + s * BLOCK, x, from.gain[s], to.gain[s]);
         return;
     }
-    // The sound as it was `late` samples ago, between two samples too.
+    // Fractional delay by `late` samples.
     const auto delay = [&](float late, std::array<float, BLOCK>& y) {
         const float all = std::min(late, float(PAST - TAPS - AHEAD)) + AHEAD;
         const auto whole = unsigned(std::ceil(all));
@@ -1157,7 +1208,8 @@ void Core::listen(Lane& lane) {
 }
 
 void Core::balance() {
-    for (std::size_t g = buses.size(); g-- > 1;) // Children come last, so one pass brings all of it up.
+    // Children follow their parents, so one pass from the end sums the energy of each subtree.
+    for (std::size_t g = buses.size(); g-- > 1;)
         buses[buses[g].parent].energy += buses[g].energy;
     for (auto& bus : buses)
         bus.duck = 1, bus.watched = false;
@@ -1172,11 +1224,11 @@ void Core::balance() {
         else
             d.wait -= std::min(d.wait, BLOCK);
         d.down = std::clamp(d.down + (d.wait ? float(BLOCK) / samples(rule.attack) : -float(BLOCK) / samples(rule.release)), 0.f, 1.f);
-        // Evenly in decibels, with a soft start and end. The strongest of several rules counts.
+        // Smoothstep in decibels. The strongest of several rules applies.
         const float gain = d.gain = std::pow(std::max(rule.volume, 1e-3f), d.down * d.down * (3 - 2 * d.down));
         auto& bus = buses[rule.group];
         seen.duck = std::min(seen.duck, gain);
-        if (rule.from <= 0) // The others work on the sum of the group.
+        if (rule.from <= 0) // Rules with `from` filter the lane of the group instead.
             bus.duck = std::min(bus.duck, gain);
         buses[rule.under].watched = true;
     }
@@ -1210,7 +1262,7 @@ void Core::assign(std::uint32_t group) {
         if (!own)
             return;
         it = std::ranges::find(lanes.begin() + 1, lanes.end(), false, &Lane::used);
-        if (it == lanes.end()) // One that ended is still letting go.
+        if (it == lanes.end()) // All are in use, possibly by a lane that still fades out.
             return;
         it->used = true, it->group = group, it->ringing = it->awake = 0, it->wet = 0, it->filled = it->echoing = false, it->cap = {-1, -1}, it->after = -1;
     } else if (!own && it->wet == 0 && !it->ringing) {
@@ -1232,8 +1284,8 @@ void Core::assign(std::uint32_t group) {
         it->before = it->after;
 }
 
-// Turns the tones of a lane down that lie above the edge of a rule. A shelf of fourth order: two sections with fixed poles, whose
-// output is what came in, plus a share of what lies above the edge and a share of what lies at it.
+// High shelf of fourth order at the corner frequency of a rule: two sections with fixed poles. Their output is the
+// input plus weighted high-pass and band-pass parts.
 void Core::soften(Ducker& rule, Lane& lane, float gain) {
     const float from = rule.zeros, to = gain == 1 ? 1.f : std::sqrt(std::sqrt(gain));
     rule.zeros = to;
@@ -1249,7 +1301,7 @@ void Core::soften(Ducker& rule, Lane& lane, float gain) {
     };
     std::array<Section, 2> sections{};
     for (unsigned s = 0; s < 2; ++s) {
-        const float k = s ? .76536686f : 1.8477591f, g = rule.bend, n = 1 / (1 + g * (g + k)); // Of a Butterworth filter.
+        const float k = s ? .76536686f : 1.8477591f, g = rule.bend, n = 1 / (1 + g * (g + k)); // Damping of a Butterworth filter.
         sections[s] = {k, n, g * n, g * g * n};
     }
     for (unsigned first = 0; first < count; first += 4) {
@@ -1259,7 +1311,7 @@ void Core::soften(Ducker& rule, Lane& lane, float gain) {
             for (unsigned i = 0; i < BLOCK; ++i)
                 x[i * 4 + c] = lane.out[runs[first + c] * BLOCK + i];
         auto* memory = rule.memory.data() + first;
-        if (from == 1) // As if the first sample had been there forever.
+        if (from == 1) // Steady state for the first sample.
             for (unsigned k = 0; k < 4; ++k)
                 memory[k].fill(0), std::copy_n(x.data(), k & 1 ? 4 : 0, memory[k].begin());
         std::array<Four, 4> m{Four::load(memory[0].data()), Four::load(memory[1].data()), Four::load(memory[2].data()), Four::load(memory[3].data())};
@@ -1288,8 +1340,8 @@ void Core::soften(Ducker& rule, Lane& lane, float gain) {
     }
 }
 
-// Holds a lane at its level. It begins at once in silence. Under a sound that plays already it first listens for one block and
-// then fades over, because what is held comes out a little later.
+// Applies the peak ceiling of a lane. It starts at once in silence. Under a playing sound it fills its history for one
+// block and then crossfades, because the limited signal is delayed.
 void Core::press(Lane& lane) {
     const bool on = lane.after >= 0;
     if (lane.wet == 0 && !lane.filled) {
@@ -1323,7 +1375,7 @@ void Core::join(Lane& lane) {
         auto& d = ducks[i];
         if (d.rule.group != lane.group || !d.splits())
             continue;
-        // Of several rules with one edge the strongest counts.
+        // The strongest of several rules with the same edge applies.
         const auto same = [&](const Ducker& other) { return other.rule.group == lane.group && other.rule.from == d.rule.from && other.splits(); };
         const bool later = std::any_of(ducks.begin(), ducks.begin() + std::ptrdiff_t(i), same);
         float gain = d.rule.from > 0 && !later ? d.gain : 1.f;
@@ -1359,7 +1411,7 @@ const float* Core::mix() {
     auto& out = all.out;
     balance();
     seen.playing = seen.heard = seen.crowded = 0;
-    std::ranges::fill(seen.mixed, 0u);
+    std::ranges::fill(mixed, 0u);
     if (breath.value > 0 || breath.target > 0) {
         conduct();
         choose();
@@ -1368,7 +1420,7 @@ const float* Core::mix() {
             if (!v.active || !v.ready)
                 continue;
             if (v.chosen != (v.real.target == 1)) {
-                if (v.fresh && !v.chosen) // It was never heard.
+                if (v.fresh && !v.chosen) // Not mixed yet.
                     v.real = {0, 0};
                 else
                     v.real.set(v.chosen ? 1.f : 0.f, SETTLE);
@@ -1376,7 +1428,7 @@ const float* Core::mix() {
             if (!v.here)
                 v.real = {0, 0};
             if (v.chosen || v.real.value > 0)
-                mixVoice(v, i), ++seen.heard, seen.mixed[i / 32 % 128] |= 1u << (i % 32);
+                mixVoice(v, i), ++seen.heard, mixed[i / 32] |= 1u << (i % 32);
             else
                 v.fresh = true, skip(v, i);
         }
@@ -1392,7 +1444,7 @@ const float* Core::mix() {
             for (unsigned i = 0; i < BLOCK; ++i)
                 out[c * BLOCK + i] *= before + (after - before) * RISE[i];
     const std::span<const float> heard(out.data(), SPEAKERS * BLOCK);
-    float probe = 0; // Zero times anything finite is zero.
+    float probe = 0; // 0 * x is 0 for a finite x and NaN otherwise.
     for (const float x : heard)
         probe += x * 0.f;
     if (probe != 0) {
@@ -1407,14 +1459,16 @@ const float* Core::mix() {
         limiter.reset(), echo.reset();
         ++seen.faults;
     }
-    seen.reduction = std::min(seen.reduction, limiter.process(out.data(), channels_));
+    if (ceiling > 0)
+        seen.reduction = std::min(seen.reduction, limiter.process(out.data(), channels_, ceiling));
     for (const float x : heard)
         seen.peak = std::max(seen.peak, std::abs(x));
-    if (breath.value > 0) // Time that stands still does not count.
+    if (breath.value > 0) // Not measured while paused.
         meter.add(out.data(), channels_);
     seen.resting = breath.value == 0;
     clock += BLOCK;
-    return out.data();
+    std::copy_n(out.data(), channels_ * BLOCK, block.data());
+    return block.data();
 }
 
 std::uint32_t Core::events(std::span<Event> to) {
@@ -1432,12 +1486,22 @@ Snapshot Core::snapshot() {
     now.tune = tune.tune;
     if (const auto* lead = leader())
         now.place = std::uint32_t(placeOf(*lead));
-    for (std::size_t i = 0; i < watched.size(); ++i)
-        if (const auto* v = watched[i].version ? find(watched[i].voice, watched[i].version) : nullptr; v && v->attached)
-            now.watched[i] = {watched[i].voice, watched[i].version, std::uint32_t(std::max(placeOf(*v), 0.))};
     seen.peak = 0;
     seen.reduction = seen.cap = 1;
     return now;
+}
+std::span<const std::uint32_t> Core::report() {
+    auto now = snapshot();
+    now.voices = std::uint32_t(voices.size());
+    auto* to = std::ranges::copy(mixed, told.data() + 1 + sizeof now / 4).out;
+    for (std::uint32_t i = 0; i < voices.size(); ++i)
+        if (const auto& v = voices[i]; v.active && v.watched && v.attached) {
+            const Watched w{i, v.version, std::uint32_t(std::max(placeOf(v), 0.))};
+            std::memcpy(to, &w, sizeof w), to += sizeof w / 4, ++now.watching;
+        }
+    std::memcpy(told.data() + 1, &now, sizeof now);
+    told[0] = std::uint32_t(to - told.data());
+    return {told.data(), told[0]};
 }
 
 Outlet::Outlet(double rate) : same(rate == RATE), step(RATE / rate), kernels(same ? 0 : std::size_t(STEPS + 1) * WIDTH) {

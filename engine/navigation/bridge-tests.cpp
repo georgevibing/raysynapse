@@ -58,7 +58,7 @@ void models() {
     other.add(meshOf(stage, shown), {.at = {0, 3, 0}});
     other.finish();
     CHECK(other.nearest({1, 3, 1}) && !other.nearest({9, 3, 1}));
-    CHECK(refusal([&] { (void)meshOf(stage, engine::stage::Model{}); }).contains("is gone"));
+    CHECK(refusal([&] { (void)meshOf(stage, engine::stage::Model{}); }).contains("does not exist"));
     CHECK(refusal([] { (void)meshOf(engine::render::Scene{}); }).contains("no triangles"));
 }
 void terrain() {
@@ -107,6 +107,7 @@ void levels() { // Only empties: what a model gives is tested above and in the s
     map.open(ground.door("Gate"), true);
     CHECK(map.reaches({-3, 0, 0}, {3, 0, 0}) && map.reaches({3, 0, 0}, {3, 5, 14}) && !map.reaches({3, 5, 14}, {3, 0, 0}) && !map.reaches({3, 0, 0}, {3, 5, 14}, {.links = 7}));
     ground.remove(map), map.finish();
+    CHECK(map.nearest({6, 0, 0}, {.side = .2f})); // The column, which the level has as an obstacle.
     CHECK(map.nearest({-6, 0, 0})->kind == 0 && !map.reaches({3, 0, 0}, {3, 5, 14}) && map.reaches({-3, 0, 0}, {3, 0, 0}) && map.problems().empty());
     { // The same level as a ship, 100 metres away and turned around.
         const auto ship = map.platform({.at = {100, 0, 0}, .turn = {0, 0, 1, 0}});
@@ -130,7 +131,7 @@ void levels() { // Only empties: what a model gives is tested above and in the s
     CHECK(wrong({says("link", "Cellar")}).contains("no node with this name"));
     CHECK(wrong({says("link", "Gate"), says("seconds", "two")}).contains("has to be a number"));
     level.nodes.back().world[1] = glm::vec4(0);
-    CHECK(wrong({says("door")}).contains("has no size"));
+    CHECK(wrong({says("door")}).contains("zero scale"));
 }
 #ifdef TEST_PHYSICS
 void bodies() {
@@ -158,6 +159,22 @@ void bodies() {
     CHECK(at.x > 1 && !free({at.x, 0, 0}) && free({at.x - 3, 0, 0}));
     world.remove(crate), run(30);
     CHECK(free({at.x, 0, 0}) && map.problems().empty());
+    // A body that rests beyond the tiles of its map is left out, until it comes back.
+    Map fine({.body = {.radius = .05f, .height = .3f, .step = .08f}, .cell = .01f, .tile = 16, .threads = 0});
+    const std::vector<glm::vec3> plate{{-1, 0, -1}, {1, 0, -1}, {-1, 0, 1}, {1, 0, 1}};
+    fine.add({.points = plate, .indices = indices}), fine.finish();
+    const auto post = world.add(physics::box({.5f, .5f, .5f}), {.at = {400000, 0, 0}, .motion = physics::Motion::still});
+    Bodies far(world, fine);
+    far.add(post, box({.5f, .5f, .5f}));
+    const auto settle = [&] {
+        for (int i = 0; i < 40; ++i)
+            world.step(), far.update();
+        fine.finish();
+        return bool(fine.nearest({0, 0, 0}, {.side = .1f}));
+    };
+    CHECK(settle() && fine.problems().size() == 1 && fine.problems()[0].contains("A body at rest is no obstacle") && fine.problems()[0].contains("The maximum is 335541 m"));
+    CHECK(world.place(post, {}));
+    CHECK(!settle() && fine.problems().size() == 1);
 }
 #endif
 } // namespace

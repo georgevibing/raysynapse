@@ -7,7 +7,7 @@
 #include "glass.slang"
 
 void materialSurface(MaterialInput i, inout MaterialSurface s) {
-    float4 map = albedo.Sample(wrap, i.uv); // Before any branch, WebGPU asks for that.
+    float4 map = albedo.Sample(wrap, i.uv); // Implicit derivatives have to be in uniform control flow in WGSL, so this comes before any branch.
     if (i.parameters.w < 9) stoneSurface(i, map, s);
     else if (i.parameters.w < 19) goldSurface(i, map, s);
     else glassSurface(i, map, s);
@@ -18,7 +18,7 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
     if (kind > 12.5 && kind < 13.5) {
         float facing = saturate(dot(view, s.normal)), charge = i.parameters.y;
         lit += float3(.08, .22, .55) * pow(1 - facing, 3.5) * (.35 + 1.1 * charge); // Air at the edge of the planet.
-        // A lamp wakes in its middle and shines through sea and cloud.
+        // The lamp at the centre lights up and shines through sea and cloud.
         float thin = .2 + 2.4 * dot(s.color, .33);
         lit += float3(1.0, .64, .22) * charge * 20 * pow(facing, 60); // The flame itself.
         lit += float3(1.0, .50, .11) * charge * thin * (21 * pow(facing, 34) + 3 * pow(facing, 6));

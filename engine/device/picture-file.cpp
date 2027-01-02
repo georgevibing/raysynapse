@@ -23,7 +23,7 @@ void big(Bytes& out, std::uint32_t value) {
         out.push_back(std::uint8_t(value >> shift));
 }
 
-// A part of a PNG file (W3C, section 5.3): size, name, content and a checksum of the last two.
+// A PNG chunk (W3C, section 5.3): size, type, data and a CRC of the last two.
 void chunk(std::ostream& out, std::string_view name, std::span<const std::uint8_t> body) {
     static constexpr auto table = [] {
         std::array<std::uint32_t, 256> made{};
@@ -46,8 +46,9 @@ void chunk(std::ostream& out, std::string_view name, std::span<const std::uint8_
         out.write(reinterpret_cast<const char*>(part.data()), std::streamsize(part.size()));
 }
 
-// One zlib stream (RFC 1950 and 1951) of rows with the same size. A row repeats the pixel before it or the row above with the
-// fixed codes, or is stored as it is where that is shorter. Pictures of a test shrink to a few percent. No library is needed.
+// One zlib stream (RFC 1950 and 1951) of rows with the same size. A row repeats the previous pixel or the row above
+// with the fixed Huffman codes, or is stored uncompressed where that is shorter. Avoids a dependency on a compression
+// library.
 class Squeeze {
   public:
     Bytes out{0x78, 0x01};
@@ -67,7 +68,7 @@ class Squeeze {
                 at += most;
             }
         }
-        code(0, 7); // The end of the block.
+        code(0, 7); // End of block.
         const auto blocks = (now.size() + STORED - 1) / STORED;
         if (out.size() - size > now.size() + blocks * 5) {
             out.resize(size), held_ = held, count_ = count;
@@ -88,7 +89,7 @@ class Squeeze {
   private:
     static constexpr std::size_t PIXEL = 4, NEAR = 3, LONGEST = 258, FAR = 32768, STORED = 65535;
     static constexpr std::uint32_t PRIME = 65521;
-    static constexpr std::size_t STEPS = 5552; // So many bytes fit in 32 bits before the rest is taken.
+    static constexpr std::size_t STEPS = 5552; // Maximum number of bytes before the sums overflow 32 bits.
 
     static std::size_t run(std::span<const std::uint8_t> now, std::size_t at, const std::uint8_t* from) {
         const auto most = std::min(now.size() - at, LONGEST);
@@ -97,12 +98,12 @@ class Squeeze {
             ++same;
         return same;
     }
-    void put(std::uint32_t bits, unsigned count) { // The lowest bit first.
+    void put(std::uint32_t bits, unsigned count) { // Least significant bit first.
         held_ |= std::uint64_t(bits) << count_;
         for (count_ += count; count_ >= 8; count_ -= 8, held_ >>= 8)
             out.push_back(std::uint8_t(held_));
     }
-    void code(std::uint32_t bits, unsigned count) { // The highest bit first.
+    void code(std::uint32_t bits, unsigned count) { // Most significant bit first.
         std::uint32_t turned = 0;
         for (unsigned i = 0; i < count; ++i)
             turned |= ((bits >> i) & 1u) << (count - 1 - i);
@@ -113,7 +114,8 @@ class Squeeze {
             put(0, 8 - count_);
     }
     void literal(unsigned value) { value < 144 ? code(0x30 + value, 8) : code(0x190 + value - 144, 9); }
-    // Codes above 8 (for a length) and 4 (for a distance) cover 2, 4, 8 and more values with the lower bits after them.
+    // Codes above 8 (for a length) and 4 (for a distance) cover ranges of 2, 4, 8 and more values, selected by the
+    // extra bits after them.
     void repeat(std::size_t length, std::size_t distance) {
         if (length == LONGEST) {
             code(0xc0 + 285 - 280, 8);
@@ -161,7 +163,7 @@ void png(std::ostream& out, const PictureRows& picture) {
     head.insert(head.end(), {8, 6, 0, 0, 0}); // RGBA8 without interlacing.
     chunk(out, "IHDR", head);
     const auto pitch = std::size_t(picture.width) * 4;
-    Bytes row(pitch + 1); // Each row begins with the number of its filter: none.
+    Bytes row(pitch + 1); // Each row begins with its filter type: none.
     std::vector<std::uint16_t> source(picture.linear ? pitch : 0);
     const float scale = picture.linear ? scRgbWhite / picture.paperWhite : 0.f;
     Squeeze stream;
@@ -183,7 +185,8 @@ void png(std::ostream& out, const PictureRows& picture) {
     chunk(out, "IEND", {});
 }
 
-// A portable float map keeps negative values and light above display white. Its first row is the lowest one.
+// A portable float map keeps negative values and values above display white. Its first row is the bottom
+// one.
 void pfm(std::ostream& out, const PictureRows& picture) {
     out << "PF\n" << picture.width << ' ' << picture.height << (std::endian::native == std::endian::little ? "\n-1\n" : "\n1\n");
     std::vector<std::uint16_t> source(std::size_t(picture.width) * 4);

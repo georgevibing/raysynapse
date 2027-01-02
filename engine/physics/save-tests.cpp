@@ -1,4 +1,4 @@
-// Saves: a world that goes back goes on as it did, to the last digit, and a damaged save changes nothing.
+// Saves: a restored world continues bit-exactly, and a damaged save changes nothing.
 #include "character.hpp"
 #include "vehicle.hpp"
 
@@ -24,7 +24,7 @@ void check(bool condition, const std::string& label) {
 }
 constexpr float sixtieth = 1.f / 60;
 
-// Everything at once: piles, joints of all kinds, a door with a motor, a lift, a trigger, someone who walks and a car.
+// All features at once: piles, joints of every type, a motor, a lift, a trigger, a character and a vehicle.
 struct Yard {
     enum Tag : std::uint64_t { floor = 1, crate, stone, plank, ring, lamp, panel, lift, zone, body, late };
     static Shape shape(std::uint64_t tag) {
@@ -188,7 +188,7 @@ void goesBack() {
         std::uint64_t sum = 14695981039346656037u;
         for (const auto byte : other.world.save().bytes())
             sum = (sum ^ std::uint64_t(byte)) * 1099511628211u;
-        constexpr std::uint64_t everywhere = 4202052280313535109u;
+        constexpr std::uint64_t everywhere = 390576868042421457u;
         check(sum == everywhere, "The save has the sum " + std::to_string(sum) + ". Every platform has " + std::to_string(everywhere));
     }
 }

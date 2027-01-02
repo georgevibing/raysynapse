@@ -17,11 +17,11 @@ export interface PaintedPart {
   readonly y?: number;
   readonly width: number;
   readonly height: number;
-  /** Pixels from the start of one row to the next in your array, when it is wider than the part. */
+  /** Row stride of the array in pixels, when it is wider than the part. */
   readonly stride?: number;
 }
 
-/** What the file says about each shader. */
+/** Description of each shader in the file. */
 interface Surface { readonly name: string; readonly behind: boolean; readonly pictures: number }
 /** @internal */
 export interface Surfaces extends Packed { readonly id: string; readonly shaders: readonly Surface[] }
@@ -30,18 +30,18 @@ const again = 'Run npx raysynapse shaders in the folder of your game';
 /** @internal */
 export async function fetchSurfaces(source: string | URL): Promise<Surfaces> {
   const url = new URL(source, globalThis.location?.href).href;
-  // The newest one, also from a server that lets the browser keep files. An unchanged file does not travel again.
+  // Revalidate the cached copy. An unchanged file is not downloaded again.
   const response = await download(url, { cache: 'no-cache' }).catch((error: unknown) => fail('network', `The surface shaders did not load. ${error instanceof RaySynapseError ? error.message : String(error)}. ${again}`, error));
   const found = await response.json().catch(() => null) as Surfaces | null;
   if (!found || !Array.isArray(found.shaders) || !Array.isArray(found.files)) return fail('asset', `${url} holds no surface shaders. ${again}, which writes public/shaders.json`);
   return found;
 }
-/** @internal A file of another version could name lines that are now others. */
+/** @internal Reject a file of another version, whose line numbers can differ. */
 export function checkSurfaces({ id }: Surfaces, base: Packed): void {
   if (id !== base.id) fail('asset', `The surface shaders were compiled for another version of raysynapse. ${again} again`);
 }
 
-/** @internal Between the name of a shader and its place in Quality::shaders. */
+/** @internal Maps the names of shaders to their indices in Quality::shaders. */
 export class SurfaceNames {
   readonly list: string[] = [];
   /** Whether one of them reads what is behind it. */

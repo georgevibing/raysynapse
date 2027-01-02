@@ -184,7 +184,8 @@ inline Maps maps(render::MeshBuilder& b) {
             skin[to] = vec4(glm::mix(vec3(.66f, .50f, .40f), vec3(.78f, .65f, .54f), patch) * (.92f + .08f * hash(x, y, 74)), 1);
             const auto h = [&](std::uint32_t u, std::uint32_t v) { return pore[(v % side) * side + u % side]; };
             bumps[to] = vec4(h(x + side - 1, y) - h(x + 1, y), h(x, y + side - 1) - h(x, y + 1), 3.2f, 1);
-            // The eye from the front: a brown white, an amber iris and the pupil of a sheep, a lying slot.
+            // The eye from the front: a brown sclera, an amber iris and the horizontal slit pupil of a
+            // sheep.
             const vec2 p = (vec2(x, y) + .5f) / float(side) * 2.f - 1.f;
             const float r = glm::length(p) / iris, a = std::atan2(p.y, p.x);
             const float fibre = ground::noise(a / (2 * pi) * 48 + 48, r * 3, 48, 75);
@@ -364,7 +365,7 @@ class Ram {
         const float chew = .02f * std::sin(5 * time) * std::max(0.f, std::sin(.7f * time));
         return glm::rotate(glm::rotate(glm::translate(at, neck), look.x, vec3(0, 1, 0)), .30f - look.y + chew, vec3(1, 0, 0));
     }
-    // Turn the head towards a point of the world, as far as a neck goes.
+    // Turn the head towards a point of the world, within the limits of the neck.
     void update(stage::Stage& stage, vec3 watched, float seconds) {
         time += seconds;
         const vec3 to = vec3(glm::inverse(at) * vec4(watched, 1)) - neck;

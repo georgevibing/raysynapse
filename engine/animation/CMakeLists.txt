@@ -61,7 +61,7 @@ if(BUILD_TESTING)
         target_link_options(engine-living-tests PRIVATE -sENVIRONMENT=node)
     endif()
     add_test(NAME engine-living-tests COMMAND engine-living-tests)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU") # They count allocations, and GCC takes their own new and delete for a pair that does not match.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU") # These tests replace new and delete to count allocations, which GCC reports as a mismatched pair.
         target_compile_options(engine-graph-tests PRIVATE -Wno-mismatched-new-delete)
         target_compile_options(engine-living-tests PRIVATE -Wno-mismatched-new-delete)
     endif()

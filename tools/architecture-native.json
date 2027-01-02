@@ -22,6 +22,7 @@
     "Context::commandList": "CreateCommandList",
     "Context::end": "Reset",
     "Context::follow": "Attach SetPrivateDataInterface",
+    "Context::localMemory": "QueryVideoMemoryInfo",
     "Context::lost": "As GetDeviceRemovedReason GetPageFaultAllocationOutput",
     "Context::memory": "QueryVideoMemoryInfo*2",
     "Context::messages": "ClearStoredMessages GetMessage*2 GetNumStoredMessagesAllowedByRetrievalFilter",
@@ -51,9 +52,6 @@
     "ForwardAdapter::replace": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
     "ForwardAdapter::resize": "CreateDepthStencilView",
     "ForwardAdapter::write": "GetDesc"
-  },
-  "engine/device/d3d12/diffuse.hpp": {
-    "DiffusePass::createHierarchy": "QueryVideoMemoryInfo"
   },
   "engine/device/d3d12/display.cpp": {
     "Display::attach": "CreateRenderTargetView GetBuffer",
@@ -92,7 +90,7 @@
     "EffectContext::Recorder::open": "ClearRenderTargetView*2 CreateRenderTargetView*2 GetDesc IASetPrimitiveTopology OMSetRenderTargets",
     "EffectContext::Recorder::patch": "CopyBufferRegion*2",
     "EffectContext::Scene::draw": "DrawInstanced*2 IASetPrimitiveTopology SetGraphicsRoot32BitConstant*2 SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetPipelineState",
-    "EffectContext::all": "GetResourceAllocationInfo QueryVideoMemoryInfo",
+    "EffectContext::all": "GetResourceAllocationInfo",
     "EffectContext::apart": "GetDeviceRemovedReason",
     "EffectContext::cover": "CreateGraphicsPipelineState",
     "EffectContext::fill": "GetGPUVirtualAddress",
@@ -221,7 +219,6 @@
     "Pipeline::Impl::giveUp": "Close",
     "Pipeline::Impl::historyPair": "GetDesc GetResourceAllocationInfo",
     "Pipeline::Impl::lightTargets": "CreateDepthStencilView",
-    "Pipeline::Impl::localHeadroom": "QueryVideoMemoryInfo",
     "Pipeline::Impl::lose": "RemoveDevice",
     "Pipeline::Impl::openFieldRead": "GetDeviceRemovedReason",
     "Pipeline::Impl::pageSlices": "CreateDepthStencilView",
@@ -293,7 +290,7 @@
     "Context::createDevice": "PFN_vkCmdBindVertexBuffers2EXT PFN_vkCmdSetDepthWriteEnableEXT vkCreateDevice*2 vkEnumeratePhysicalDevices vkGetDeviceProcAddr*2 vkGetDeviceQueue vkGetPhysicalDeviceFeatures vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceQueueFamilyProperties*2 vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceSupportKHR",
     "Context::createInstance": "vkCreateInstance vkCreateWin32SurfaceKHR vkEnumerateInstanceExtensionProperties*2",
     "Context::finished": "vkGetFenceStatus",
-    "Context::headroom": "vkGetPhysicalDeviceMemoryProperties2",
+    "Context::localMemory": "vkGetPhysicalDeviceMemoryProperties2",
     "Context::present": "vkAcquireNextImageKHR vkCmdBlitImage vkCmdPipelineBarrier*2 vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
     "Context::rebuild": "vkCreateSemaphore*2 vkCreateSwapchainKHR vkDestroySemaphore vkDeviceWaitIdle vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfacePresentModesKHR vkGetSwapchainImagesKHR",
     "Context::release": "vkDestroyCommandPool vkDestroyDevice vkDestroyFence vkDestroyInstance vkDestroySemaphore vkDestroySurfaceKHR vkDeviceWaitIdle",

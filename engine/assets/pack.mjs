@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
-import { MATERIAL_MAPS, coatSection, lobeSection } from './lobes.mjs';
+import { MATERIAL_MAPS, coatSection, lobeSection, wettingSection } from './lobes.mjs';
 import { PAGES_WORDS, clusterSection, pagesHead } from './cluster-pack.mjs';
 import { levelSection } from './levels.mjs';
 import { mipSection, streamImage } from './mips.mjs';
@@ -23,6 +23,9 @@ export const EXTENSION_FLAG = Object.freeze({
   required: 1 << 0,
   knownMask: 1 << 0,
 });
+
+// Limits of the fields that refer to a record: node parents and material maps are int32, all others uint32.
+const SIGNED_INDEX = 0x7fffffff, ANY_INDEX = 0xffffffff;
 
 function count(n, max, min = 1) {
   assert(Number.isInteger(n) && n >= min && n <= max, 'Invalid scene record count');
@@ -84,10 +87,16 @@ function emit(
     pages,
   },
 ) {
-  const vertexCount = count(elements(vertices, Float32Array, 16), 16_000_000);
-  const indexCount = count(elements(indices, Uint32Array, 3) * 3, 96_000_000);
+  const vertexCount = count(elements(vertices, Float32Array, 16), ANY_INDEX);
+  const indexCount = count(elements(indices, Uint32Array, 3) * 3, ANY_INDEX);
+  // One call of writeSync takes less than 2 GiB.
   function write(bytes) {
-    assert.equal(writeSync(fd, bytes), bytes.byteLength, 'Incomplete scene write');
+    const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let at = 0; at < view.length; ) {
+      const written = writeSync(fd, view, at, Math.min(view.length - at, 2 ** 30));
+      assert(written > 0, 'Incomplete scene write');
+      at += written;
+    }
   }
   function ints(...values) {
     write(new Int32Array(values));
@@ -110,8 +119,8 @@ function emit(
   }
   let detectedFeatures = requiredFeatures >>> 0;
   const textureRecords = [], streamed = [];
-  // The colour, normal and roughness maps of materials can stream. A browser joins the maps of a lobe into one
-  // texture, and a program may read any other image from its first level.
+  // Base colour, normal and ORM maps can stream. A browser packs lobe maps into one texture, and a program may read any
+  // other image from its first level.
   const shown = new Set(materials.flatMap((m) => m.maps)), lobed = lobeMaps(materials);
   function image(source, id) {
     const cut = pages && shown.has(id) && !lobed.has(id) ? streamImage(source, pages) : null;
@@ -129,17 +138,15 @@ function emit(
     else if (format >= 5 && format <= 8) detectedFeatures |= SCENE_FEATURE.mobileBlockTextures;
     const block = format >= 3;
     assert(!block || (width % 4 === 0 && height % 4 === 0), 'Misaligned block-compressed image');
-    let bytes = 0;
     let w = width,
       h = height;
-    for (const mip of mips) {
+    for (const [level, mip] of mips.entries()) {
       const expected = block
         ? Math.ceil(w / 4) * Math.ceil(h / 4) * 16
         : w * h * (format === 2 ? 8 : 4);
-      bytes += expected;
       assert(
-        ArrayBuffer.isView(mip) && mip.byteLength === expected && bytes <= 512 * 1024 ** 2,
-        'Invalid mip payload',
+        ArrayBuffer.isView(mip) && mip.byteLength === expected,
+        `Mip level ${level} of the image ${name} has ${mip?.byteLength ?? 'no'} bytes. At ${w} x ${h} pixels it needs ${expected}`,
       );
       write(mip);
       w = Math.max(1, w >> 1);
@@ -166,11 +173,11 @@ function emit(
     uints(version, detectedFeatures, headerFlags >>> 0);
     string(toolRevision, 128, 0);
   }
-  ints(
-    count(nodes.length, 65536),
-    count(draws.length, 65536),
-    count(materials.length, 16384),
-    count(textures.length, 4096, 0),
+  uints(
+    count(nodes.length, SIGNED_INDEX),
+    count(draws.length, ANY_INDEX),
+    count(materials.length, ANY_INDEX),
+    count(textures.length, SIGNED_INDEX, 0),
     vertexCount,
     indexCount,
   );
@@ -182,13 +189,16 @@ function emit(
     const local = affine(node.matrix);
     world.push(node.parent < 0 ? local : affine(local, world[node.parent]));
   }
+  let drawn = 0;
   for (const draw of draws) {
     assert(draw.count % 3 === 0, 'Expected triangles');
+    drawn += draw.count;
+    assert(drawn <= ANY_INDEX, 'The draws of the scene have more than 4294967295 indices together');
     assert(
       draw.min.every((x, i) => x <= draw.max[i]),
       'Reversed mesh bounds',
     );
-    ints(
+    uints(
       count(draw.node, nodes.length - 1, 0),
       count(draw.material, materials.length - 1, 0),
       count(draw.first, indexCount - draw.count, 0),
@@ -217,11 +227,13 @@ function emit(
   for (const [id, source] of textures.entries()) image(typeof source === 'function' ? source() : source, id);
   if (version >= 2) {
     assert(Array.isArray(extensions), 'Invalid extensions list');
-    // Material lobes and clear coats travel as the optional LOBE and COAT chunks (engine/assets/lobes.mjs).
+    // What a material record has no place for travels as the optional chunks LOBE, COAT and WETS (engine/assets/lobes.mjs).
     const lobes = lobeSection(materials, textures.length);
     assert(!lobes || !extensions.some((ext) => ext.tag === 'LOBE'), 'The LOBE extension is written from materials');
     const coats = coatSection(materials, textures.length);
     assert(!coats || !extensions.some((ext) => ext.tag === coats.tag), 'The COAT extension is written from materials');
+    const wettings = wettingSection(materials);
+    assert(!wettings || !extensions.some((ext) => ext.tag === wettings.tag), 'The WETS extension is written from materials');
     const levels = levelSection(draws);
     assert(!levels || !extensions.some((ext) => ext.tag === levels.tag), 'The LODS extension is written from draws');
     const clusters = clusterSection(draws, pages ? { apart: true, first: pages.first } : {});
@@ -229,8 +241,7 @@ function emit(
     assert(!clusters || !extensions.some((ext) => ext.tag === clusters.tag), 'The CLUS extension is written from draws');
     const mips = mipSection(streamed);
     assert(!mips || !extensions.some((ext) => ext.tag === mips.tag), 'The MIPS extension is written from textures');
-    const chunks = [lobes, coats, levels, clusters, mips, ...extensions].filter(Boolean);
-    assert(chunks.length <= 64, 'Invalid extensions list');
+    const chunks = [lobes, coats, wettings, levels, clusters, mips, ...extensions].filter(Boolean);
     uints(chunks.length);
     for (const ext of chunks) {
       const tag = Buffer.from(ext.tag ?? '', 'ascii');
@@ -262,10 +273,10 @@ function emit(
   };
 }
 
-// The images that a lobe or a coat of these materials shows.
+// Images used by the lobes and coats of these materials.
 export const lobeMaps = (materials) => new Set(materials.flatMap((m) => MATERIAL_MAPS.map(({ field }) => m.lobes?.[field] ?? -1)));
 
-// The file with the detail that streams (cluster-pack.mjs and mips.mjs), for one pack or for all packs of a level.
+// The .pages file with the streamed detail (cluster-pack.mjs and mips.mjs), for one pack or for all packs of a level.
 export class PagesFile {
   #file; #name; #words = 0;
   constructor(name) {
@@ -274,7 +285,7 @@ export class PagesFile {
     writeSync(this.#file, pagesHead(0));
   }
   get #part() { return `${this.#name}.${process.pid}.tmp`; }
-  // Where the next page goes, in words from the start of the file.
+  // Word offset of the next page in the file.
   get first() { return PAGES_WORDS + this.#words; }
   get bytes() { return this.#words ? 4 * this.first : 0; }
   add(pages) {
@@ -283,7 +294,7 @@ export class PagesFile {
       this.#words += page.length;
     }
   }
-  // The file appears whole, and only when a pack put something into it. Then an old one goes too.
+  // Replaces the file atomically, and only when a pack wrote to it. An old one is deleted otherwise.
   finish() {
     writeSync(this.#file, pagesHead(this.#words), 0, 4 * PAGES_WORDS, 0);
     closeSync(this.#file);
@@ -313,7 +324,7 @@ export function writePack(
     toolRevision = TOOL_REVISION,
     extensions = [],
     writePrefix,
-    pages, // Where the detail that streams goes: a file name, or a PagesFile that others share. Without it the pack keeps it.
+    pages, // File for the streamed detail: a name, or a PagesFile shared by several packs. Without it the pack holds everything.
   } = {},
 ) {
   mkdirSync(dirname(output), { recursive: true });

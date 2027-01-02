@@ -1,5 +1,5 @@
-# Upscaling on Windows, beside CI because only this part needs it. Windows draws with its processor here:
-# pictures and messages of the debug layer count, times do not.
+# Upscaling checks for Direct3D 12, separate from CI because only upscaling changes need them. They run on the WARP
+# software adapter, so images and debug layer messages are checked and timings are not.
 name: Upscaling
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: upscaling-${{ github.sha }} # Two states may be tested beside each other.
+  group: upscaling-${{ github.sha }} # Different commits may run in parallel.
   cancel-in-progress: true
 
 jobs:
@@ -40,8 +40,8 @@ jobs:
           echo "effects=$effects" >> "$GITHUB_OUTPUT"
           echo "$effects"
 
-  # AMD's signed program and its original shaders, on the sequences that the replay records in a browser.
-  # Its files come from AMD's repository at one commit, stay in this job and never reach a game or a release.
+  # Runs AMD's signed program and its original shaders on the input sequences of the replay. The files of AMD are
+  # fetched at a pinned commit and stay in this job. They are not part of any game or release.
   reference:
     name: Draw the sequences with AMD's FSR 3.1
     # AMD's signed program crashes on the software adapter of Server 2025, and that of Server 2022 lacks Shader Model 6.5.
@@ -68,7 +68,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/amd" "$RUNNER_TEMP/runtime" && cd "$RUNNER_TEMP/amd"
           git init -q && git remote add origin https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git
-          # No slash in front: Git for Windows would turn it into a folder of its own.
+          # No leading slash: Git for Windows would convert the pattern to a Windows path.
           git sparse-checkout set --no-cone Kits/FidelityFX/api/ Kits/FidelityFX/upscalers/ Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll
           for attempt in 1 2 3; do
             if git -c core.autocrlf=false fetch -q --depth 1 --filter=blob:none origin "$SDK_COMMIT"; then
@@ -82,8 +82,8 @@ jobs:
           cp Kits/FidelityFX/signedbin/*.dll "$RUNNER_TEMP/runtime/"
           ls -l "$RUNNER_TEMP/runtime"
 
-      # Also fetches the root certificate, which the reference reads from the store of Windows.
-      - name: Check who signed them
+      # Also fetches the root certificate, which the reference reads from the Windows certificate store.
+      - name: Check the signatures of the AMD files
         shell: pwsh
         run: |
           Get-ChildItem "$env:RUNNER_TEMP/runtime" | ForEach-Object {
@@ -102,7 +102,7 @@ jobs:
           cd out/upscaling/inputs && find . -type f | sort | xargs sha256sum --text | sed 's/ \*/  /' > ../inputs.sha256
           wc -l ../inputs.sha256
 
-      # One scene with the debug layer first: a message here means that the comparison itself is wrong.
+      # Runs one scene with the debug layer first. A message here is an error in the comparison program.
       - name: Check the comparison with the debug layer
         shell: bash
         run: |
@@ -149,7 +149,7 @@ jobs:
           done
           exit $failed
 
-      # The inputs can be made again on any computer: upscaling-inputs.
+      # The inputs are left out. upscaling-inputs generates them again on any computer.
       - name: Pack the pictures
         if: always()
         shell: bash
@@ -214,7 +214,7 @@ jobs:
             --input out/upscaling/inputs --out out/upscaling/native --reference out/upscaling/runtime \
             2>&1 | tee out/upscaling/native-replay.log
 
-      # The inputs can be made again on any computer: upscaling-inputs.
+      # The inputs are left out. upscaling-inputs generates them again on any computer.
       - name: Pack the pictures
         if: always()
         shell: bash

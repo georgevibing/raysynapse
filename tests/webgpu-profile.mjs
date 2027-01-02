@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Draw image profiles in a browser and keep their pictures, as the native programs do.
+// Runs an image profile in a browser and saves its images, as the native programs do.
 // node tests/webgpu-profile.mjs <profiles-dir> <profile> <new-output-dir> [--software]
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -10,6 +10,17 @@ import {basename, extname, isAbsolute, join, resolve, sep} from 'node:path';
 
 const types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json'};
 const software = /swiftshader|llvmpipe|lavapipe|basic render|\bwarp\b/i;
+
+// Returns a name for the adapter of the page and throws unless it is a hardware GPU of any vendor. `info` is the
+// GPUAdapterInfo of the page, and `devices` the GPUs in SystemInfo.getInfo of the browser. WebGPU may leave `description`
+// empty, so the name comes from the browser where a GPU there has the same vendor.
+export function hardwareAdapter(info, devices = []) {
+  const same = info.vendor ? devices.find(one => `${one.vendorString} ${one.deviceString}`.toLowerCase().includes(info.vendor.toLowerCase())) : undefined;
+  const name = info.description || same?.deviceString || [info.vendor, info.architecture].filter(Boolean).join(' ') || 'an unnamed GPU';
+  assert(info.isFallbackAdapter === false && !software.test([name, info.vendor, info.architecture, info.description].join(' ')),
+    'Hardware WebGPU required, got ' + JSON.stringify(info));
+  return name;
+}
 
 function serve(root) {
   return createServer((request, response) => {
@@ -47,10 +58,7 @@ export async function drawProfile(folder, profile, output, option = '') {
     const query = new URLSearchParams({profile, ...option && {option}});
     await page.goto(`http://127.0.0.1:${server.address().port}/?${query}`);
     const info = await page.evaluate(() => window.ready.then(({adapter}) => adapter));
-    const vendor = {nvidia: 0x10de, amd: 0x1002, intel: 0x8086}[info.vendor];
-    const card = gpu.devices.find(device => device.vendorId === vendor)?.deviceString;
-    assert(card && !software.test(card), 'Hardware WebGPU required, got ' + JSON.stringify(info));
-    console.log(`WebGPU on ${card} (${info.vendor} ${info.architecture}), Chromium ${browser.version()}`);
+    console.log(`WebGPU on ${hardwareAdapter(info, gpu.devices)} (${info.vendor} ${info.architecture}), Chromium ${browser.version()}`);
     const {code, lines, errors, files} = await page.evaluate(() => window.run());
     for (const line of lines) console.log(line);
     for (const [name, text] of Object.entries(files)) {

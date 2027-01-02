@@ -11,8 +11,8 @@
 #include <type_traits>
 
 namespace engine::render {
-// Light the caller worked out ahead of time for one vertex or one draw. Your own tool or
-// loading code bakes it. The renderer only stores and applies it. See docs/baked-light.md.
+// Precomputed light of one vertex or one draw. Baking is up to an external tool or the loading
+// code. The renderer stores and applies it. See docs/baked-light.md.
 struct BakedLight {
     std::uint32_t bounce = 0;                            // R9G9B9E5. Set it with bakeLight().
     std::array<std::uint8_t, 4> lamps{255, 255, 255, 255}; // Open share of each lamp channel.

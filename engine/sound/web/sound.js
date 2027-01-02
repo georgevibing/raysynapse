@@ -1,7 +1,7 @@
-// Runs web/module.cpp twice: on the browser's audio thread and in a worker that reads files. The worker also runs
-// web/mouth.cpp, when the game asks for mouths.
-// output-web.cpp starts both. No SharedArrayBuffer, so any web host will do.
-const WANT = 7, PIECE = 1 << 17 // Words of a core::Want, and bytes that are sent at once.
+// Runs web/module.cpp twice: on the audio thread of the browser and in a worker that reads files. The worker also runs
+// web/mouth.cpp when the game asks for mouth shapes. output-web.cpp starts both. No SharedArrayBuffer, so no
+// cross-origin isolation headers are needed.
+const WANT = 7, PIECE = 1 << 17 // Words of a core::Want, and bytes in one message.
 const start = (bytes) => {
   const imports = { env: { emscripten_notify_memory_growth() {} }, wasi_snapshot_preview1: { proc_exit() {}, fd_write: () => 0, fd_close: () => 0, fd_seek: () => 0 } }
   const { exports } = new WebAssembly.Instance(bytes instanceof WebAssembly.Module ? bytes : new WebAssembly.Module(bytes), imports)
@@ -11,15 +11,15 @@ const start = (bytes) => {
 
 if (typeof registerProcessor === 'function') {
   registerProcessor('raysynapse-sound', class extends AudioWorkletProcessor {
-    constructor({ processorOptions: { wasm, voices, sounds, groups, channels } }) {
+    constructor({ processorOptions: { wasm, voices, sounds, streams, channels } }) {
       super()
       this.mixer = start(wasm)
-      this.mixer.open(voices, sounds, groups, sampleRate, 1024, channels)
+      this.mixer.open(voices, sounds, streams, sampleRate, channels)
       this.port.onmessage = ({ data }) => (data.samples ? this.listen(data.samples) : this.exchange(data))
-      this.spare = [] // Buffers of pieces, to be sent back and used again.
+      this.spare = [] // Buffers of pieces, returned and reused.
       this.port.postMessage('ready')
     }
-    // Commands come in one buffer a frame. It goes back with what happened, so nothing is left to collect.
+    // One buffer of commands for each frame. It returns with the report, which avoids garbage.
     exchange(buffer) {
       const words = new Uint32Array(buffer), at = this.mixer.words(words.length)
       new Uint32Array(this.mixer.memory.buffer, at, words.length).set(words)
@@ -29,12 +29,12 @@ if (typeof registerProcessor === 'function') {
       words.set(new Uint32Array(this.mixer.memory.buffer, at, words.length))
       this.port.postMessage(buffer, [buffer])
     }
-    // Samples come from the worker in pieces, so that a long file does not hold up the sound.
+    // Samples arrive in pieces, so that a long file does not block the audio thread.
     listen(port) {
       let into = 0
       this.worker = port
       port.onmessage = ({ data }) => {
-        if (data.want) { // A piece of a long file.
+        if (data.want) { // A piece of a streamed file.
           new Uint32Array(this.mixer.memory.buffer, this.mixer.arrived(), WANT).set(data.want)
           new Uint8Array(this.mixer.memory.buffer, this.mixer.place(0), data.samples.byteLength).set(new Uint8Array(data.samples))
           this.mixer.have()
@@ -42,7 +42,7 @@ if (typeof registerProcessor === 'function') {
         }
         if (data.frames) into = this.mixer.reserve(data.bytes)
         if (into && data.piece) new Uint8Array(this.mixer.memory.buffer, into + data.at, data.piece.byteLength).set(new Uint8Array(data.piece))
-        if (into && data.last) this.mixer.attach(data.sound, data.version, into, data.last.frames, data.last.channels, data.last.loopStart, data.last.loopEnd, data.last.loudness, data.last.peak, data.last.head)
+        if (into && data.last && !this.mixer.attach(data.sound, data.version, into, data.last.frames, data.last.channels, data.last.loopStart, data.last.loopEnd, data.last.loudness, data.last.peak, data.last.head)) into = 0
         port.postMessage(into !== 0)
       }
     }
@@ -62,21 +62,21 @@ if (typeof registerProcessor === 'function') {
   })
 } else {
   let module, mouth, mixer, busy = false
-  const files = new Map(), queue = [] // Files are kept, to read them again for a new audio thread.
+  const files = new Map(), queue = [] // Files are kept and read again for a new audio thread.
   const formats = ['WAV', 'Ogg Vorbis', 'MP3']
-  // Lets messages in between two steps, so that music goes on while a level loads.
+  // Handles messages between two steps, so that streams are served while files load.
   const { port1, port2 } = new MessageChannel()
   const waiting = []
   port1.onmessage = () => waiting.shift()()
   const pause = () => new Promise((resolve) => { waiting.push(resolve), port2.postMessage(0) })
-  const open = async (entry) => { // A copy for each file, because the memory of a module never shrinks.
+  const open = async (entry) => { // An instance for each file, because the memory of a module never shrinks.
     const x = start(module), at = x.input(entry.file.byteLength)
     new Uint8Array(x.memory.buffer, at, entry.file.byteLength).set(new Uint8Array(entry.file))
-    x.read(entry.whole)
+    x.read(entry.whole, entry.most)
     while (x.step()) await pause()
     return x
   }
-  // The mouth shapes of a file, in parts. A long file is open already, any other is read once more.
+  // Mouth shapes of a file, in parts. A streamed file is open already, and any other is read once more.
   const talks = []
   let hearing = false
   const hear = async () => {
@@ -96,7 +96,7 @@ if (typeof registerProcessor === 'function') {
           first += bytes / 15
           await pause()
         }
-      } catch { } // Out of memory. The mouth stays shut.
+      } catch { } // Out of memory. The mouth stays closed.
     }
     hearing = false
   }
@@ -105,17 +105,17 @@ if (typeof registerProcessor === 'function') {
       entry.open ??= await open(entry)
       const x = entry.open, a = x.about() >> 2, w = new Uint32Array(x.memory.buffer), f = new Float32Array(x.memory.buffer), head = w[a + 12]
       if (w[a]) return { problem: new TextDecoder().decode(new Uint8Array(x.memory.buffer, w[a + 1], w[a])) }
-      if (head) entry.file = null // It stays open and has a copy of its own.
+      if (head) entry.file = null // A streamed file stays open and has a copy of its own.
       else entry.open = null
       return {
         samples: x.memory.buffer.slice(w[a + 2], w[a + 2] + w[a + 3]), size: w[a + 3], frames: w[a + 4], channels: w[a + 5],
         loopStart: w[a + 6], loopEnd: w[a + 7], rate: w[a + 8], loudness: f[a + 9], peak: f[a + 10], format: formats[w[a + 11]], head, bytes: w[a + 13]
       }
     } catch (error) {
-      return { problem: `The browser ran out of memory while it was read (${error.message})` }
+      return { problem: `The browser ran out of memory while it read the file (${error.message})` }
     }
   }
-  // The way to one audio thread. ask() gives true, false when it has no room, or null when it is gone.
+  // Connection to one audio thread. ask() returns true, false when its queue is full, or null when it is closed.
   const connect = (port) => {
     let answer = () => {}, gone = false
     const spare = [], last = [] // last: the file that each stream read from.
@@ -144,7 +144,7 @@ if (typeof registerProcessor === 'function') {
     busy = true
     while (queue.length) {
       const job = queue.shift(), { sound, version } = job, entry = files.get(sound)
-      if (entry?.version !== version) continue // Unloaded since.
+      if (entry?.version !== version) continue // Unloaded in the meantime.
       const about = job.about ?? await read(entry)
       const { samples, ...rest } = about
       if (!job.told) postMessage({ sound, version, ...rest })
@@ -162,7 +162,7 @@ if (typeof registerProcessor === 'function') {
         const piece = samples.slice(at, at + PIECE), last = at + PIECE >= about.size && rest
         room = await ask({ at, piece, last, sound, version }, [piece])
       }
-      if (room === false) postMessage({ sound, version, problem: 'The browser has no memory left for it' })
+      if (room === false) postMessage({ sound, version, problem: 'The browser does not have enough memory for the samples of this file' })
     }
     busy = false
   }

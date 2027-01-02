@@ -1,5 +1,5 @@
-// CPU checks for Quality::virtualGeometry: room on the graphics card, the lists of a frame, the measure of an
-// error that shaders/clusters.slang uses, and what follows when a frame needs more than there is.
+// CPU checks for Quality::virtualGeometry: GPU memory of the store, the lists of a frame, the error metric of
+// shaders/clusters.slang, and the handling of frames that exceed the lists or the pool.
 #include "clusters.hpp"
 #include "passes/cluster-walk.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
@@ -21,7 +21,7 @@ void expect(bool ok, const char* what) {
     }
 }
 
-// A mesh of one group with `words` in its page, enough for a list. Only render::clusters::check() looks closer.
+// A mesh of one group with `words` in its page, enough for a list. Only render::clusters::check() validates more.
 std::shared_ptr<const Data> mesh(unsigned words, unsigned pages = 1) {
     auto made = std::make_shared<Data>();
     made->head.roots = made->head.depth = 1;
@@ -43,7 +43,7 @@ void places() {
     free.give(40, 40);
     expect(free.take(60) == 40u, "neighbours grow together");
     expect(!free.take(0) && !Places().take(1), "nothing comes from nothing");
-    // Against a plain map of the same places.
+    // Compared with a plain map of the same allocations.
     std::mt19937 random(3);
     Places list(512);
     std::vector<bool> used(512);
@@ -95,7 +95,7 @@ void store() {
     follow();
     expect(store.copies.empty(), "nothing copies twice");
     expect(store.poolBytes() == 4 * 5000 && store.mostBytes() == 4 * 5000, "the pool stays below its limit");
-    // One too many. Its draws keep their detail levels until another one leaves.
+    // One mesh more than fits. Its draws keep their detail levels until another one leaves.
     set.meshes[2] = mesh(2500);
     follow();
     expect(!store.has(2) && store.missing() == 1 && store.copies.empty(), "a mesh that does not fit stays out");
@@ -107,7 +107,8 @@ void store() {
     set.meshes[0] = mesh(1500);
     follow();
     expect(store.has(0) && store.used() == 4 * 4000 && store.copies.size() == 4, "a new mesh takes the place of the old one");
-    // The copies outlive the scene that asked for them, and leave with their mesh. No frame may come that takes them.
+    // The copies outlive the scene that requested them and are released with their mesh, because no frame may ever
+    // consume them.
     const auto bytes = std::ranges::find(store.copies, true, &Store::Copy::pool)->bytes;
     set.meshes.clear();
     expect(bytes.size() == 4 * 1500 && !std::to_integer<int>(bytes.front()), "a copy keeps its mesh");
@@ -121,7 +122,7 @@ void store() {
     }
 }
 
-// The buffers follow the meshes. This device keeps the pool when it grows, as both backends do.
+// The buffers grow with the meshes. This device preserves the pool when it grows, as every backend does.
 void growth() {
     Store store(64ull << 20, 16);
     render::clusters::Set set;
@@ -133,7 +134,7 @@ void growth() {
         store.follow(set);
         store.turn(0);
         if (tree.size() * 4 < store.treeBytes())
-            tree.assign(store.treeBytes() / 4, 0xdeadu); // Nothing of the old one stays.
+            tree.assign(store.treeBytes() / 4, 0xdeadu); // The old contents are discarded.
         moves += pool.size() * 4 < store.poolBytes();
         pool.resize(store.poolBytes() / 4);
         for (const auto& c : store.copies) {
@@ -214,7 +215,7 @@ void growth() {
 }
 
 // A model whose finer pages hang below coarser ones, FAN below each, and a device that holds a part of them.
-// A file that takes its time. Some reads fail and some return the words of something else.
+// A file with delayed reads. Some reads fail and some return other data.
 struct Slow : render::clusters::Source {
     struct Read {
         int left;
@@ -224,8 +225,8 @@ struct Slow : render::clusters::Source {
     std::vector<std::uint32_t> file;
     std::map<std::uint64_t, Read> reads;
     std::mt19937 random{9};
-    int wait = 3; // Frames on average, or exactly so many when negative.
-    unsigned bad = 0, asked = 0, most = 0; // Of a hundred, reads so far, and how many at once.
+    int wait = 3; // Mean delay in frames, or the exact delay when negative.
+    unsigned bad = 0, asked = 0, most = 0; // Failure rate in percent, reads so far, and the most at once.
     void ask(std::uint64_t at, std::uint32_t words) override {
         const unsigned luck = random() % 100;
         asked += reads.try_emplace(at, Read{wait > 0 ? int(random() % unsigned(2 * wait)) : -wait, luck < bad, luck >= bad && luck < 2 * bad, words}).second;
@@ -273,10 +274,10 @@ struct Streamed {
     render::clusters::Set set;
     Store store;
     std::vector<unsigned> pool, tree;
-    std::vector<std::shared_ptr<const Data>> drawn; // What the last frame knew. Only of that can it say what it looked for.
+    std::vector<std::shared_ptr<const Data>> drawn; // Meshes known to the last frame. Its feedback refers only to these.
     std::size_t copied = 0; // Words into the pool by the last frame.
     std::mt19937 random{5};
-    // Like Direct3D 12: all buffers are made before a frame looks at the copies, and memory can be short.
+    // As on Direct3D 12, all buffers are created before a frame reads the copies, and memory can be limited.
     std::optional<std::uint64_t> memory;
     unsigned longer = 0; // How often a turn asked for a longer pool.
     std::size_t joints = 0; // Of the bodies in view.
@@ -347,7 +348,7 @@ struct Streamed {
             expect(inside, "a copy stays inside its buffer");
             if (!inside)
                 continue;
-            for (const auto& [from, end] : written[c.pool]) // A device may do them in any order.
+            for (const auto& [from, end] : written[c.pool]) // A device may execute them in any order.
                 expect(c.to >= end || c.to + c.bytes.size() <= from, "no two copies of a frame meet");
             written[c.pool].emplace_back(c.to, c.to + c.bytes.size());
             std::memcpy(reinterpret_cast<std::byte*>(to.data()) + c.to, c.bytes.data(), c.bytes.size());
@@ -397,20 +398,21 @@ void streaming() {
     for (int i = 0; i < 3; ++i)
         test.frame(branch(1, 60));
     expect(test.at(1, 60) != NONE && !test.store.waiting() && !test.copied, "what a view needs comes in, once");
-    // A step in time brings no more than it may, and the rest a little later.
+    // A frame with a time budget uploads no more than that, and the rest follows later.
     test.frame(branch(2, 80), 1);
     expect(test.store.waiting() == 2 && test.copied < 30000, "a frame takes no more than it may");
     for (int i = 0; i < 4; ++i)
         test.frame(branch(2, 80), 1);
     expect(test.at(2, 80) != NONE && !test.store.waiting(), "the rest follows");
-    // It travels through all models. What nobody looks at makes room.
+    // The view moves through all models. Pages that are no longer requested are evicted.
     for (unsigned step = 0; step < 400; ++step) {
         const unsigned leaf = 21 + step / 6 % 64;
         test.frame(branch(step / 130 % 3, leaf));
         if (step % 6 == 5)
             expect(test.at(step / 130 % 3, leaf) != NONE, "the view gets what it needs all the way");
     }
-    // It wants four times what fits. The pages that show most stay, and nothing swaps while it stands still.
+    // The requests are four times the pool size. The pages with the largest screen size stay, without swapping while
+    // the view is static.
     Wants far;
     for (unsigned m = 0; m < 3; ++m)
         for (unsigned p = 0; p < PAGES; ++p)
@@ -423,7 +425,7 @@ void streaming() {
         for (unsigned p = 0; p < PAGES; ++p)
             coarse &= (p >= 5 && p < 21) || (test.at(m, p) != NONE) == (p < 5);
     expect(coarse && test.store.used() > test.store.mostBytes() * 7 / 10, "with the coarser pages first, in a full pool");
-    // Random views, models that come and go, and any budget for a frame.
+    // Random views, changing models and random frame budgets.
     for (int i = 0; i < 600; ++i) {
         Wants wants;
         for (unsigned k = 0; k < test.random() % 5; ++k)
@@ -435,7 +437,7 @@ void streaming() {
             test.set.meshes[i / 40 % 3] = Streamed(1, PAGES - test.random() % 40, 1).set.meshes[0];
         test.frame(wants, test.random() % (1 << 20));
     }
-    // A pool that grows in the middle of a frame, on a device that has made its buffers by then.
+    // The pool grows during a frame on a device that has already created its buffers.
     Wants every;
     for (unsigned m = 0; m < 3; ++m)
         for (unsigned p = 0; p < PAGES; ++p)
@@ -452,7 +454,7 @@ void streaming() {
     for (int i = 0; i < 200 && rich->there() < 3 * PAGES; ++i)
         rich->frame(every);
     expect(rich->there() == 3 * PAGES && rich->longer > 2, "a pool grows with what comes from files");
-    const auto poor = apart(3ull << 20); // About 10 MB want to come.
+    const auto poor = apart(3ull << 20); // About 10 MB are requested.
     for (int i = 0; i < 200; ++i)
         poor->frame(every);
     const auto held = poor->there();
@@ -519,8 +521,8 @@ void streaming() {
     for (int i = 0; i < 100; ++i)
         file.frame({});
     expect(file.at(1, 60) != NONE && slow->asked == 3, "what has room stays");
-    // A browser may draw a frame before the graphics card has answered for the last ones, and a second view starts its own
-    // turn in the same frame. Neither says that all is there.
+    // A browser may draw a frame before the GPU has answered for the previous ones, and a second view starts its own
+    // turn in the same frame. Neither means that all pages are resident.
     slow->wait = -20;
     file.frame(branch(0, 70));
     expect(file.store.waiting() == 3, "a slow disk keeps the view waiting");
@@ -538,7 +540,7 @@ void streaming() {
         file.frame({});
     expect(!file.store.waiting(), "nor does one that no longer draws");
     const auto had = file.there();
-    // One that no view looks for any more is not placed, and a model that leaves takes its reads along.
+    // A page that no view requests any more is not placed, and a removed model cancels its reads.
     slow->wait = -200;
     file.frame(branch(2, 80));
     expect(slow->reads.size() == 3 && file.store.waiting() && !file.store.quiet(), "it is on its way");
@@ -549,7 +551,7 @@ void streaming() {
     file.set.meshes[2] = nullptr;
     file.frame({});
     expect(slow->reads.empty(), "reads of a model that left are dropped");
-    // A file that fails says so, the coarser version stays, and later it is tried again.
+    // A failed read is reported, the coarser version stays, and the read is retried later.
     slow->wait = 0;
     slow->bad = 50; // Every read fails or is wrong.
     for (int i = 0; i < 50; ++i)
@@ -559,7 +561,7 @@ void streaming() {
     for (int i = 0; i < 300; ++i)
         file.frame(branch(0, 40));
     expect(!file.store.waiting() && !file.store.failed() && file.at(0, 40) != NONE, "it recovers");
-    // Four times the budget: the journey and the random views of before, now from a disk that also fails.
+    // Four times the budget: the moving and random views from above, with failing reads.
     const auto disk = std::make_shared<Slow>();
     disk->bad = 2;
     Streamed far4(3, PAGES, 2ull << 20);
@@ -588,7 +590,7 @@ void streaming() {
         far4.frame(wants, far4.random() % (1 << 20));
     }
     expect(disk->most <= 64, "at most so many reads at once");
-    // When a model leaves and the others fit, all of them come.
+    // When a model is removed and the others fit, all of them become resident.
     test.set.meshes = {test.set.meshes[1] ? test.set.meshes[1] : test.set.meshes[2]};
     Streamed small(1, 21, 2ull << 20);
     small.set.meshes.push_back(test.set.meshes[0]);
@@ -725,7 +727,7 @@ std::shared_ptr<const Data> bodyMesh(unsigned words, unsigned joints) {
     return made;
 }
 
-// A body draws its detail levels until all its pages are there, so they need not come in one frame.
+// A body draws its detail levels until all its pages are resident, so they can arrive over several frames.
 void portions() {
     render::clusters::Set set;
     set.meshes = {mesh(1000), bodyMesh(1000, 7), bodyMesh(500, 7)};
@@ -741,7 +743,7 @@ void portions() {
     store.turn(4000);
     expect(store.settled(2) && !store.owes() && pages() == 3 && store.used() == 4 * 2500, "the next one brings the rest");
     store.copies.clear();
-    // One that leaves while it waits.
+    // Removed while it waits.
     set.meshes[1] = bodyMesh(2000, 7);
     store.follow(set);
     expect(!store.settled(1) && store.owes(), "another one in its place waits again");
@@ -749,13 +751,13 @@ void portions() {
     store.follow(set);
     store.turn(1 << 20);
     expect(!store.owes() && !pages() && store.used() == 4 * 1500, "nothing waits for a body that left");
-    // With too little room for all of them a view asks for what it needs, so nothing waits here.
+    // When not all of them fit, pages are streamed by view requests, so nothing waits here.
     set.meshes = {bodyMesh(3000, 7), bodyMesh(2500, 7)};
     store.follow(set);
     expect(store.streams() && store.has(0) && store.settled(0) && !store.owes() && !store.has(1), "a pool that is too small does not wait");
 }
 
-// Bodies alone wait for a view with enough of them, so a scene does not start the programs for them.
+// Bodies alone wait for a view with enough of them, so that a scene does not compile the programs for them.
 void alone() {
     render::clusters::Set set;
     expect(!stands(set), "a scene without clusters starts nothing");
@@ -768,7 +770,7 @@ void alone() {
     expect(stands(set) && !store.bodiesAlone(), "a mesh that stands still does");
 }
 
-// The joints of a mesh lie behind the page list, and leave with it.
+// The joints of a mesh are stored behind the page list and are released with it.
 void names() {
     render::clusters::Set set;
     set.meshes = {mesh(100), bodyMesh(100, 7)};
@@ -789,7 +791,7 @@ void names() {
     const auto at = joints(1);
     expect(at >= 4 * store.nameBase() && at + 6 <= tree.size() && tree[at] == 7 && std::equal(set.meshes[1]->joints.begin(), set.meshes[1]->joints.end(), tree.begin() + at + 1),
            "a body has how many joints it has, and then those of its records");
-    // The matrices of a frame have room of their own, beside that of every entry.
+    // The matrices of a frame have their own range, beside that of every entry.
     const auto base = store.meshBase();
     expect(base == 2 * store.entries() && !store.joints(), "without bodies in view they take none");
     store.hold(1500);
@@ -802,7 +804,7 @@ void names() {
     expect(store.joints() == room, "a smaller crowd keeps the room");
     store.hold(1u << 30);
     expect(store.joints() == MOST_JOINTS, "which has a limit");
-    for (int i = 0; i < 3000; ++i) { // More than its area holds, if any of it stayed behind.
+    for (int i = 0; i < 3000; ++i) { // Exceeds the range if any allocation leaked.
         set.meshes[1] = i % 2 ? bodyMesh(100, 7) : nullptr;
         store.follow(set);
         store.turn(0);
@@ -832,7 +834,7 @@ void bodies() {
     expect(next() == 1 && now(1) == 3 && before(1) == 1 && now(2) == 4 && before(2) == 2, "it moves from the frame before, wherever that lay");
     all.begin(0, 0);
     expect(next() == 1 && before(1) == 1, "a frame that begins without draws forgets nothing");
-    // This frame was never drawn.
+    // This frame was not drawn.
     hero = {moved(6), moved(7)};
     expect(next() == 1 && now(2) == 7 && before(2) == 2, "a lost frame changes nothing");
     expect(next(true) == 1 && before(1) == 6, "a restart has no motion");
@@ -843,7 +845,7 @@ void bodies() {
     all.begin(4, 100);
     all.drew();
     expect(next() == 1 && before(1) == 6 && now(1) == 6, "and neither has one that comes back");
-    // Two draws of one body. The first was out of the last view, whichever of them comes first now.
+    // Two draws of one body. The first was outside the last view, regardless of their order now.
     for (const unsigned seen : {0u, 1u}) {
         all.begin(4, 100);
         (void)all.add(seen, crowd, false);
@@ -878,7 +880,7 @@ void posed() {
     expect(f.add({4, 5, 6}) == std::vector<unsigned>{4, 5, 6} && !f.lists.of(1).size(), "its shadow is the one of its triangles");
     const auto weight = [&](std::vector<unsigned> ids) { return f.lists.weight(f.store, f.choices, ids); };
     expect(!weight({4, 5}).draws && !weight({4, 5}).triangles, "and counts as such");
-    // The pages may take bodies too. One that the camera does not see gets its matrices after the camera's view.
+    // Shadow pages can draw bodies too. One outside the camera view gets its matrices after the camera's view.
     f.lists.casts = true;
     expect(!pose(6, other) && weight({4, 5, 6, 7}).draws == 3 && weight({4, 5, 6, 7}).triangles == 3 * f.store.triangles(1), "a page counts the bodies that it takes, and no draw without clusters");
     const auto cast = f.add({4, 5, 6});
@@ -901,8 +903,7 @@ void posed() {
            "a body too many draws its triangles, and the rest go on");
 }
 
-// The shader measures with View what the Pipeline measures with ErrorScale for detail levels, so that a pixel
-// means the same in both.
+// The shader uses View and the Pipeline uses ErrorScale for detail levels. Both must give the same size in pixels.
 void measure() {
     std::mt19937 random(7);
     const auto any = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(random); };
@@ -924,7 +925,7 @@ void measure() {
             most = (std::max)(most, std::abs(view.depths.z / depth / wanted - 1));
         else
             expect((depth > 0) == std::isfinite(wanted), "both see the eye plane");
-        // A sphere allows no more than any that lies in it.
+        // The error allowed by a sphere must not exceed that of any sphere inside it.
         const float inside = any(0, radius), all = allowed(view, {center, radius}, 3);
         const auto away = (radius - inside) * .999f * glm::normalize(glm::vec3(any(-1, 1), any(-1, 1), any(-1, 1)));
         expect(std::abs(all * 3 * view.depths.z - depth) <= 1e-4f * depth && all <= 1.0001f * allowed(view, {center + away, inside}, 3), "the nearest place allows the least");
@@ -932,11 +933,11 @@ void measure() {
     expect(most < 1e-3, "a pixel is a pixel");
 }
 
-// A mesh whose groups are simplified again and again. `made` says for each cluster which group it came from.
+// A mesh whose groups are simplified repeatedly. `made` holds the source group of each cluster.
 struct Tree {
     Data data;
     std::vector<unsigned> made, group;
-    // `grows` gives the first simpler version of each group more triangles than what it replaces.
+    // `grows` gives the first simplified version of each group more triangles than its source.
     Tree(std::mt19937& random, unsigned finest, bool grows = false) {
         const auto any = [&](unsigned lo, unsigned hi) { return lo + unsigned(random() % (hi - lo + 1)); };
         struct Piece {
@@ -989,13 +990,13 @@ struct Tree {
         data.pages.push_back(unsigned(data.words.size()));
     }
     static constexpr unsigned GROUP_BIT = render::clusters::GROUP;
-    // What a view takes that allows a different error at every group, and at least `least`.
+    // The triangles selected with a different error threshold at every group, each at least `least`.
     Need take(std::mt19937& random, float least) const {
         const auto count = data.records.size();
         std::vector<bool> simple(count);
         for (std::size_t g = 1; g < count; ++g)
             simple[g] = data.records[g].error <= least * std::exp2(std::uniform_real_distribution<float>(0, 6)(random));
-        // What is simple once it is simplified further was simple before.
+        // Thresholds are monotonic: when a simplified version is accepted, its sources are too.
         for (std::size_t i = made.size(); i--;)
             if (made[i] != NONE && simple[group[i]])
                 simple[made[i]] = true;
@@ -1011,7 +1012,7 @@ struct Tree {
     }
 };
 
-// No view takes more than the processor expects, so a turn whose lists hold that much never has to begin again.
+// No view selects more than the CPU estimate, so a turn whose lists hold the estimate never repeats.
 void needs() {
     std::mt19937 random(11);
     double close = 0;
@@ -1032,7 +1033,7 @@ void needs() {
         expect(needs.most(1e6f).triangles <= needs.most(0).triangles && needs.most(.04f).clusters <= needs.most(.002f).clusters, "more error takes less");
     }
     expect(close < 1.1, "and a view that asks for everything takes about that");
-    // Two of them far away fit the lists of a turn, and as many before the eye do not.
+    // Two distant objects fit the lists of a turn. The same number close to the camera does not.
     Tree tree(random, 200);
     Frame f(100);
     f.scene.clusters.meshes[0] = std::make_shared<Data>(tree.data);
@@ -1048,7 +1049,7 @@ void needs() {
     };
     const auto all = unsigned(2 * Needs(tree.data).most(0).triangles);
     for (const unsigned turn : {PICTURE, SHADOWS}) {
-        const unsigned room = turn == PICTURE ? all / 3 * 4 + 200 : all + 200; // The lists of clusters have a place for 64 triangles.
+        const unsigned room = turn == PICTURE ? all / 3 * 4 + 200 : all + 200; // Each list entry is sized for 64 triangles.
         expect(tries(3, turn, 4 * room) == 0 && tries(3, turn, all / 2) == RETRIES + (turn == PICTURE) && tries(900, turn, all / 2) == 0,
                "a turn begins again only where its lists may be too short, and the picture once more");
         for (auto& choice : f.choices)
@@ -1057,8 +1058,8 @@ void needs() {
         for (auto& choice : f.choices)
             choice.texels = SHADOW;
     }
-    // The last try of the picture takes an error that is sure to fit, and hardly more than it has to. Here only the last group
-    // has nothing simpler.
+    // The last retry of the main view uses an error that is guaranteed to fit and close to the minimum. Here only the
+    // last group has no simpler version.
     const auto simpler = [](Tree of) {
         for (auto& record : of.data.records)
             if (record.group() && record.error > 1e20f && &record != &of.data.records.back())
@@ -1081,7 +1082,7 @@ void needs() {
         expect(most.second >= most.first && most.second < 1e6f && 4 * needed(8, most.second) <= all / part, "and once more the second");
     }
     expect(sure(2, all / 4).first == LAST && sure(2, all / 4).second == LAST, "around an eye inside a model only the simplest of everything is sure to fit");
-    // What the picture begins with, after a frame that says nothing.
+    // The initial error of the main view after a frame without feedback.
     const auto plan = [&](float away, unsigned triangles, float used = 0) {
         (void)tries(away, PICTURE, triangles);
         std::vector<unsigned> last(BINS);
@@ -1094,8 +1095,8 @@ void needs() {
     expect(warm.error == 1.5f && warm.tries == RETRIES + 1, "or goes on with the error of the last frame");
     expect(full.error == most.first && !full.tries && !full.sure.first, "with an error that is sure to fit it needs no other try, and never takes more");
     expect(roomy.error == 1 && !roomy.tries, "nor where all of it fits");
-    // A quarter of these lists does not hold the simplest of both, so nothing is sure to fit the second round. The picture still
-    // begins with all detail, and the lists get longer at once.
+    // A quarter of these lists does not hold the simplest version of both, so no error is guaranteed to fit the second
+    // round. The main view still starts with full detail, and the lists grow immediately.
     const auto simplest = 2 * Needs(lean.data).simplest().triangles;
     const auto tight = unsigned(4 * simplest - 4);
     const auto far = plan(8, tight), eye = plan(2, tight);
@@ -1103,7 +1104,7 @@ void needs() {
         expect(one.error == 1 && one.tries == RETRIES + 1 && one.sure.second == LAST && one.triangles > tight && 4 * simplest <= one.triangles, "longer lists hold the simplest of everything once more");
     expect(far.sure.first < LAST && eye.sure.first == LAST, "the first round has an error that is sure to fit, but not around an eye");
     expect(4 * Needs(tree.data).places >= float(Needs(tree.data).simplest().triangles) / 24 && Needs(lean.data).places < 4, "the places of a mesh stand for its simplest version");
-    // Joints may stretch a body to any size, so nothing but its simplest version is sure to fit.
+    // Joints can stretch a body to any size, so only its simplest version is guaranteed to fit.
     Tree own = lean;
     own.data.body = 2;
     own.data.joints.assign(own.data.records.size(), unsigned(own.data.records.size()) | 1u << 24);
@@ -1119,7 +1120,7 @@ void needs() {
     (void)g.add({4, 5});
     expect(g.lists.parts[PICTURE].seeds.size() == 2, "both draw from clusters");
     expect(g.lists.sure(g.store, Room(all / 4), views).first == LAST && g.lists.sure(g.store, Room(8 * all), views).second == 1, "a body may need all it has");
-    // Many objects count together, and that says the same as each one for itself.
+    // Grouping many objects gives the same result as evaluating each one separately.
     std::mt19937 dice(7);
     const auto any = [&](float from, float to) { return std::uniform_real_distribution<float>(from, to)(dice); };
     unsigned known = 0, unknown = 0;
@@ -1174,8 +1175,9 @@ void needs() {
         known += first > 1 && second < LAST, unknown += second == LAST;
     }
     expect(known > 5 && unknown > 5, "both kinds of sets are there");
-    // With more groups than MOST_ALIKE the search would take too long, and the last try is the simplest of everything.
-    const auto kinds = [&](unsigned many, unsigned triangles) { // So many objects at one distance, each of a mesh of its own.
+    // With more groups than MOST_ALIKE the search would take too long, and the last retry uses the simplest version of
+    // everything.
+    const auto kinds = [&](unsigned many, unsigned triangles) { // This many objects at one distance, each with its own mesh.
         Store store(1ull << 30, many);
         render::Scene scene;
         scene.materials.resize(1);
@@ -1195,12 +1197,12 @@ void needs() {
         expect(crowd.parts[PICTURE].seeds.size() == many, "all of them draw from clusters");
         return crowd.plan(PICTURE, store, Room(triangles), views, std::vector<unsigned>(BINS));
     };
-    const auto many = unsigned(MOST_ALIKE), room = many * unsigned(simplest); // The simplest of everything twice, so a quarter is too little.
+    const auto many = unsigned(MOST_ALIKE), room = many * unsigned(simplest); // Twice the simplest version of everything, so a quarter is too small.
     const auto few = kinds(many, 8 * room), above = kinds(many + 1, 8 * room), tightly = kinds(many + 1, room);
     expect(few.sure.first < LAST && few.tries == RETRIES + 1, "so many groups can be searched");
     expect(above.sure.first == LAST && above.sure.second == LAST && above.tries == RETRIES + 1 && above.error == few.error && !above.triangles, "with one more only the last try changes");
     expect(tightly.triangles > room && 2 * std::uint64_t(many + 1) * simplest <= tightly.triangles, "and a quarter of the lists still has to hold the simplest of everything");
-    // Nobody knows how many triangles a page has that is still in a file.
+    // The triangle count of a page that is still in a file is unknown.
     const auto here = Needs(tree.data).most(0);
     tree.data.words.clear();
     tree.data.pages = {0, 0};
@@ -1209,7 +1211,7 @@ void needs() {
     expect(away.triangles >= here.triangles && away.clusters >= here.clusters, "a page in a file counts as full");
 }
 
-// A view where nothing is hidden looks for it now and then, and one where much is hidden always.
+// A view without hidden objects runs the second test occasionally, one with many hidden objects every frame.
 void second() {
     Second view;
     std::vector<unsigned> last(BINS);
@@ -1263,7 +1265,7 @@ void second() {
 void room() {
     const Room room;
     std::array<unsigned, BINS> last{};
-    // A picture with this much error whose lists were so full.
+    // Feedback of a frame with this error and this list occupancy.
     const auto next = [&](float used, float full, unsigned seeds = 100) {
         last[COARSER] = std::bit_cast<unsigned>(used);
         last[TRIANGLES] = unsigned(full * float(room.triangles));
@@ -1273,7 +1275,7 @@ void room() {
     expect(coarser(std::array<unsigned, BINS>{}, room, 9) == 1, "a view that never drew asks for all detail");
     expect(next(1, .6f) == 1 && next(1, .74f) == 1 && next(6, .72f) == 6, "a steady scene keeps its error");
     expect(next(6, .1f) == 1 && next(6, .5f) < 6 && next(6, .5f) > 3, "room to spare brings detail back at once");
-    // How full the lists were says nothing when only the simplest of everything was left.
+    // The occupancy is not meaningful when only the simplest version of everything was left.
     last[TRIED] = std::bit_cast<unsigned>(7.f);
     expect(next(LAST, .001f) == 14 && next(LAST, .9f) == 14, "after the last resort a view goes on from the error before it");
     expect(aim(PICTURE, room) == room.triangles && aim(SHADOWS, room) == AIM && aim(TURNS - 1, Room(Room::LEAST)) == Room::LEAST, "each turn has its aim");
@@ -1282,9 +1284,9 @@ void room() {
     early.lists.page(0, 100'000, aim(SHADOWS, Room(0)));
     early.lists.page(1, 100'000, aim(SHADOWS, Room(0)));
     expect(early.lists.turns() == SHADOWS + 1 && early.lists.parts[SHADOWS].error == 1, "shadows start with the error asked for before there are lists");
-    // A scene whose need falls as the error grows comes to rest instead of swinging.
+    // A scene whose triangle count falls with the error converges instead of oscillating.
     const auto need = [](float error) { return 2.4f / error; };
-    const auto turn = [&](float error) { // What the graphics card does with it.
+    const auto turn = [&](float error) { // Emulates the GPU retries.
         while (need(error) > 1)
             error *= 1.25f * need(error);
         return error;
@@ -1340,7 +1342,7 @@ void watch() {
         }
     };
     using Slots = std::vector<unsigned>;
-    // Pages share a turn as long as they fit it.
+    // Pages share a turn while they fit.
     Test share;
     const auto first = share.drew({4, 5}), second = share.drew({});
     expect(first != second && share.lists.turns() == SHADOWS, "each frame has its number, and one without pages has no turn for them");
@@ -1353,10 +1355,10 @@ void watch() {
     expect(share.lists.parts[SHADOWS].error > 1 && share.lists.parts[SHADOWS].error <= SPARED, "which starts where it will end");
     (void)share.done(third, {{1, 800}, {1, 700}});
     expect(!share.watch.waiting() && share.watch.expects(4, 0) == 800 && share.watch.expects(9, 7) == 7, "both have their detail");
-    // There are only so many turns.
+    // The number of turns is limited.
     (void)share.drew({10, 11, 12, 13, 14, 15, 16, 17, 18}, 900);
     expect(share.lists.turns() == TURNS && share.lists.changed(TURNS - 1).size() == 4 && share.lists.parts[TURNS - 1].error == SPARED, "the last one takes the rest");
-    // It asks once and waits for the answer. Another one may go meanwhile.
+    // A page requests a redraw once and waits for the result. Another page can request one meanwhile.
     Test once;
     (void)once.done(once.drew({1, 2}), {{3, 900}});
     const auto calm = once.drew({}), next = once.drew({}), later = once.drew({});
@@ -1364,10 +1366,10 @@ void watch() {
     const auto redrawn = once.drew({1});
     expect(once.done(next) == Slots{2} && once.done(later).empty(), "and nobody asks twice");
     expect(once.done(redrawn, {{2, 200}}) == Slots{1}, "before the answer is there");
-    // One with only a little too much error asks as well.
+    // A page with slightly too much error also requests a redraw.
     Test little;
     expect(little.done(little.drew({7}), {{1.1f, 500}}).empty() && little.done(little.drew({})) == Slots{7}, "a little too much is too much");
-    // One that cannot get better does not ask, and none asks for ever.
+    // A page that cannot improve does not request a redraw, and the number of requests is bounded.
     Test large;
     (void)large.done(large.drew({4}), {{3.2f, 990}});
     expect(large.done(large.drew({})).empty() && large.watch.waiting() == 1, "a page that takes a turn alone stays as it is");
@@ -1382,19 +1384,21 @@ void watch() {
     Test lost;
     expect(lost.done(lost.drew({9}), {{40, 100, true}}) == Slots{9}, "a page with holes draws again");
     expect(share.watch.again({}, AIMED).empty() && share.done(0).empty(), "no answer, no work");
-    // It goes on where it ended until all of it fits, also when that takes more tries than a page has to get finer.
-    const auto asks = [](Test& test, Took took) { // After that frame, or after the calm one behind it.
+    // It continues from its last error until everything fits, even when that takes more attempts than a refinement is
+    // allowed.
+    const auto asks = [](Test& test, Took took) { // After that frame, or after the next one without pages.
         const auto now = test.done(test.drew({4}), {took});
         return !now.empty() || !test.done(test.drew({})).empty();
     };
     Test torn;
     int holes = 0;
-    for (float error = 3; error < 100'000 && holes < 20; ++holes) { // One frame ends with 2.5 times the error that it began with.
+    for (float error = 3; error < 100'000 && holes < 20; ++holes) { // Each frame ends with 2.5 times its initial error.
         expect(asks(torn, {error, 1000, true}) && torn.watch.torn(4) && torn.begins(4) == (std::min)(2 * error, PageWatch::LIMIT), "a page with holes begins with more error");
         error = 2.5f * torn.begins(4);
     }
     expect(!asks(torn, {80'000, 400}) && holes == 7 && !torn.watch.torn(4) && torn.watch.error(4) == 80'000, "until it has none");
-    // The pages of a turn share its error, so one that begins with much gets a turn for itself, however little it takes.
+    // The pages of a turn share its error, so a page with a large initial error gets its own turn, whatever its
+    // triangle count.
     Test among;
     (void)asks(among, {40, 10, true});
     (void)among.drew({5, 4, 6, 7});
@@ -1402,7 +1406,7 @@ void watch() {
     expect(among.watch.expects(4, 0) == 80 && among.lists.turns() == SHADOWS + 3 && among.lists.changed(SHADOWS + 1).size() == 1 &&
                among.lists.changed(SHADOWS + 2).size() == 2 && parts[SHADOWS].error == 1 && parts[SHADOWS + 1].error == 80 && parts[SHADOWS + 2].error == 1,
            "which costs no other page its detail");
-    // A page of another light, cascade or place in the same slot has nothing to do with it, also when the answer comes later.
+    // A page of another light, cascade or position in the same slot is unrelated, also when the result arrives later.
     Test other;
     (void)asks(other, {40, 1000, true});
     const auto before = other.drew({4});
@@ -1419,7 +1423,7 @@ void watch() {
     while (finer < 40 && asks(roomy, {2 * roomy.begins(4), 400}))
         ++finer;
     expect(finer <= 8 && !roomy.watch.torn(4), "it does not ask for ever, and does not end with a hole");
-    // Where not even the coarsest shape fits it stops at LIMIT, and looks again now and then.
+    // When even the coarsest version does not fit, the error stops at LIMIT and is retried at intervals.
     Test hollow;
     int hopeless = 0;
     for (float error = 3; hopeless < 100 && asks(hollow, {error, 1000, true}); ++hopeless)
@@ -1430,7 +1434,7 @@ void watch() {
     expect(hopeless < 3 && still > 200 && still < 400 && hollow.watch.torn(4) && hollow.begins(4) == PageWatch::LIMIT, "one that fits with no error rests, and says that a part is missing");
     for (int i = 0; i < 20; ++i)
         (void)asks(hollow, {1e30f, 1000, true});
-    // Then most of it goes away. Twice the error takes half of the triangles.
+    // Then most of the geometry is removed. Doubling the error halves the triangles.
     const auto draws = [&](Test& test, float triangles) {
         int count = 0;
         for (bool more = true; more && count < 40; ++count)
@@ -1440,18 +1444,18 @@ void watch() {
     (void)asks(hollow, {hollow.begins(4), 1});
     const int back = 1 + draws(hollow, 600);
     expect(back <= 6 && hollow.begins(4) == 1 && hollow.watch.error(4) == 1, "and one that fits again has all its detail after a few draws");
-    // Longer lists give back what they have room for.
+    // Longer lists reduce the error again.
     Test grows;
     (void)asks(grows, {32, 1000, true});
     expect(draws(grows, 32'000) == 1 && grows.watch.error(4) == 64, "a page rests with the error that fits");
     grows.aimed = 8 * AIMED;
     expect(grows.done(grows.drew({})) == Slots{4} && grows.begins(4) == 8, "and draws again when there is more room");
     expect(draws(grows, 32'000) < 4 && grows.watch.error(4) <= 8, "with that much less error");
-    // After a hitch a browser tells of several frames at once.
+    // After a stall a browser reports several frames at once.
     Test several;
     const auto slow = several.drew({3}), after = several.drew({6});
     expect(several.done({Test::answer(slow, {{3, 300}}), Test::answer(after, {{1, 100}})}) == Slots{3}, "and every answer counts");
-    // One that drew something coarser waits until more clusters have come, and no longer than it must.
+    // A page drawn from a coarser version waits until more clusters are resident, and no longer than necessary.
     const auto lacks = [](unsigned serial, bool lacked) {
         auto answer = Test::answer(serial, {{1, 100}});
         answer[SHADOWS][LACKED] = lacked;
@@ -1483,11 +1487,11 @@ void watch() {
         (void)silent.drew({});
     expect(silent.watch.again({}, AIMED).size() == 1, "a page whose answer never came draws again");
 }
-// A device that has to ask before anything grows, like a browser. It answers a few frames later.
+// A device that confirms allocations some frames later, like a browser.
 struct Asked {
-    Fit answer = Fit::yes; // To what is asked now.
+    Fit answer = Fit::yes; // Result of the current request.
     unsigned asks = 0;
-    std::uint64_t tree = 0, pool = 0; // The last yes.
+    std::uint64_t tree = 0, pool = 0; // Last confirmed sizes.
     void of(Store& store) {
         store.fits = [this](std::uint64_t treeBytes, std::uint64_t poolBytes) {
             ++asks;
@@ -1496,11 +1500,11 @@ struct Asked {
             return answer;
         };
     }
-    // Whether the store is as long as the device allowed.
+    // Whether the store is within the confirmed sizes.
     [[nodiscard]] bool holds(const Store& store) const { return store.treeBytes() <= tree && store.poolBytes() <= pool; }
 };
 
-// What a device can know before the first frame. A stage names no draws in the scene.
+// Estimates available before the first frame. A stage names no draws in the scene.
 void crowded() {
     render::Scene scene;
     const auto dense = [](unsigned words, unsigned triangles) {
@@ -1517,7 +1521,7 @@ void crowded() {
     const auto all = crowd(scene, store);
     expect(scene.clusters.draws.empty() && all.objects == 6 && all.detail == 3 * store.triangles(0) + store.triangles(2),
            "every object as large as a mesh with clusters counts with its 1.5 places, and nothing else");
-    // Too short lists would leave out whole models when a wall in front of them goes away.
+    // Lists that are too short would omit whole models when an occluder in front of them is removed.
     const auto first = Growth().before(0, all.objects, all.detail, {960, 540});
     expect(first > Room::LEAST && first == Growth().before(0, 6, 3 * store.triangles(0) + store.triangles(2), {960, 540}),
            "the first lists are as long as those of a frame that sees all of it");
@@ -1563,7 +1567,7 @@ void asked() {
     };
     follow();
     expect(store.has(0) && store.has(1) && !store.coming() && !store.missing() && device.holds(store), "with a yes everything moves in");
-    // More than half of what is there, so that the pool has to grow.
+    // More than half of the current size, so that the pool has to grow.
     const auto tree = store.treeBytes(), pool = store.poolBytes();
     device.answer = Fit::later;
     set.meshes.push_back(mesh(400000));
@@ -1578,7 +1582,7 @@ void asked() {
     asks = device.asks;
     follow();
     expect(device.asks == asks, "nothing asks for what is there");
-    // Later, and then no, while a second one asks.
+    // Deferred and then refused, while a second request is pending.
     device.answer = Fit::later;
     set.meshes.push_back(mesh(900000));
     follow();
@@ -1596,13 +1600,13 @@ void asked() {
     asks = device.asks;
     follow();
     expect(device.asks == asks && store.missing() == 2, "and nobody asks again until models come or go");
-    // One leaves. There is room for the other after a yes.
+    // One is removed. The other fits after a confirmation.
     device.answer = Fit::yes;
     const auto changes = store.changes();
     set.meshes[3] = nullptr;
     follow();
     expect(store.changes() == changes + 1 && !store.missing() && store.has(4) && !store.has(3), "then it does");
-    // One that leaves before the answer.
+    // One that is removed before the result arrives.
     device.answer = Fit::later;
     set.meshes[3] = mesh(3000000);
     follow();
@@ -1611,7 +1615,7 @@ void asked() {
     asks = device.asks;
     follow();
     expect(!store.coming() && !store.missing() && device.asks == asks && !store.has(3) && store.has(4), "a model that left waits for nothing");
-    // The joints in view.
+    // Joints in view.
     Lists lists;
     const std::vector<glm::mat4> pose(7, glm::mat4(1));
     set.meshes = {bodyMesh(1000, 7)};
@@ -1629,7 +1633,7 @@ void asked() {
     expect(why().empty() && store.joints() >= 7 && device.holds(store), "and has them after a yes");
 }
 
-// A model whose simplest piece has room while the rest of it waits for the answer.
+// A model whose simplest page fits while the rest waits for the confirmation.
 void askedWhole() {
     Streamed test(3, 30, 64ull << 20);
     Asked device;
@@ -1652,12 +1656,12 @@ void askedWhole() {
     test.set.meshes[2] = later[1];
     test.frame({});
     expect(!test.store.has(2) && test.store.missing() == 1 && !test.store.coming() && !test.store.streams() && test.store.used() == both, "after a no it keeps its simpler versions, and the others stay whole");
-    device.answer = Fit::yes; // A change may bring the memory.
+    device.answer = Fit::yes; // A change of the scene can free memory.
     test.set.meshes.push_back(mesh(100));
     test.frame({});
     expect(!test.store.coming() && !test.store.streams() && test.store.used() == both + bytes(*later[1]) + 400, "and in the end all of it is there");
 
-    // Two of them while the answer is on its way, then a no, then there is memory again.
+    // Two models while the result is pending, then a refusal, then memory is available again.
     Streamed two(3, 30, 64ull << 20);
     Asked other;
     other.of(two.store);
@@ -1678,17 +1682,17 @@ void askedWhole() {
         for (unsigned p = 0; p < 30; ++p)
             every[{m, p}] = 1000 - p;
     for (int i = 0; i < 20; ++i)
-        two.frame(every); // It goes on without the memory.
+        two.frame(every); // Continues without the additional memory.
     expect(!two.store.coming() && other.holds(two.store) && two.store.has(0), "and what there is goes on");
     other.answer = Fit::yes;
-    two.set.meshes.push_back(mesh(100)); // Only a model that comes or goes makes a browser ask again.
+    two.set.meshes.push_back(mesh(100)); // In a browser only an added or removed model repeats the request.
     two.frame(every);
     expect(two.store.has(1) && two.store.has(2) && !two.store.coming() && !two.store.missing() && !two.store.streams() &&
                two.store.used() == alone + bytes(*later[0]) + bytes(*later[1]) + 400,
            "and neither stays coarse once there is memory");
 }
 
-// Pieces that come and go while the pool may not grow yet, or not at all.
+// Pages that arrive and leave while the pool cannot grow yet, or at all.
 void askedStreams() {
     constexpr unsigned PAGES = 1 + 4 + 16 + 64;
     std::map<std::pair<unsigned, unsigned>, unsigned> every;
@@ -1702,7 +1706,7 @@ void askedStreams() {
     device.of(test.store);
     test.frame({});
     device.answer = Fit::later;
-    std::map<std::pair<unsigned, unsigned>, unsigned> near, nearer; // The last model takes all of the room, then another one shows more.
+    std::map<std::pair<unsigned, unsigned>, unsigned> near, nearer; // The last model fills the pool, then another one needs more.
     for (unsigned p = 0; p < PAGES; ++p)
         near[{2, p}] = 100, nearer[{2, p}] = 100, nearer[{0, p}] = 9000;
     for (int i = 0; i < 60; ++i)
@@ -1721,7 +1725,7 @@ void askedStreams() {
         test.frame(nearer);
     expect(!stays() && test.at(0, 1) != NONE && test.store.waiting() && test.store.has(0) && test.store.has(1) && test.store.has(2) && device.holds(test.store),
            "without memory for more what shows least leaves");
-    // Any answer in any frame, while models come and go.
+    // Any result in any frame, while models are added and removed.
     std::mt19937 random{9};
     for (int i = 0; i < 600; ++i) {
         device.answer = Fit(random() % 3);

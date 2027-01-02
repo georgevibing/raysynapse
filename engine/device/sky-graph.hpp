@@ -1,6 +1,6 @@
 #pragma once
-// Compute passes as data: the programs that there are, the images and buffers they share and what one view does with
-// them. D3D12, Vulkan and WebGPU lower the same list for the clouds of Quality::openSky.
+// Compute passes as data: the available programs, the images and buffers that they share and the passes of one view.
+// D3D12, Vulkan and WebGPU execute the same list for the clouds of Quality::openSky.
 
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -21,7 +21,7 @@ inline constexpr bool skyBits(SkyFormat f) { return f == SkyFormat::bits2 || f =
 enum class SkyShape : std::uint8_t { flat, layers, volume, numbers }; // The last one is a buffer.
 inline constexpr unsigned skyTexelBytes(SkyFormat f) { return f == SkyFormat::bits4 ? 16 : f == SkyFormat::half4 || f == SkyFormat::bits2 ? 8 : f == SkyFormat::byte2 ? 2 : 4; }
 
-// An image or a buffer that lasts from frame to frame. It starts as zeros. Without a size there is none.
+// A persistent image or buffer, initially zero. With a zero size it is not created.
 struct SkyItem {
     const char* name = "";
     SkyShape shape = SkyShape::flat;
@@ -41,19 +41,19 @@ struct SkyItem {
     }
 };
 
-// One binding of a program. `at` is its number for WebGPU and `slot` its register of Direct3D 12, whose letter follows
-// from the kind: b for constants, s for samplers, t for what is read and u for what is written.
+// One binding of a program. `at` is its WebGPU binding number and `slot` its Direct3D 12 register, whose class follows
+// from the kind: b for constants, s for samplers, t for reads and u for writes.
 enum class SkyBind : std::uint8_t {
     constants,
-    smooth, // Linear, ends at the edge.
+    smooth, // Linear, clamps to the edge.
     wrap,   // Linear, repeats.
     reads,
-    exact,  // Read without a filter: r32f, or the depth of the scene.
-    many,   // The depth of the scene with four samples.
-    bits,   // Packed bits, which nothing can filter.
+    exact,  // Unfiltered: r32f, or the depth of the scene.
+    many,   // The multisampled depth of the scene, with four samples.
+    bits,   // Packed bits, which cannot be filtered.
     writes
 };
-inline constexpr unsigned skyReads = 20, skyWrites = 3; // Registers that Direct3D 12 keeps for a pass.
+inline constexpr unsigned skyReads = 20, skyWrites = 3; // Registers that the Direct3D 12 root signature reserves for a pass.
 struct SkyBinding {
     std::uint8_t at = 0;
     SkyBind kind = SkyBind::constants;
@@ -63,30 +63,30 @@ struct SkyBinding {
     std::uint8_t stride = 0;             // Bytes of an element of a buffer.
 };
 struct SkyProgram {
-    const char* name = "";  // Of its file, without what the device adds.
+    const char* name = "";  // File name without the suffix of the backend.
     const char* entry = "";
     std::span<const SkyBinding> binds;
 };
 
-// What stands at a binding: an item and one of its levels, or bytes from the start of the constants of the list.
+// Resource at a binding: an item and one of its levels, or a byte offset into the constants of the list.
 struct SkyUse {
     static constexpr std::uint32_t ALL = ~0u;
     std::uint32_t id = 0, level = ALL;
 };
 struct SkyPass {
     static constexpr std::uint32_t COPY = ~0u; // Copies the first item into the second one, `groups` texels to `origin`.
-    static constexpr std::uint32_t FILL = ~1u; // Fills an item with what fill() has put between the constants.
+    static constexpr std::uint32_t FILL = ~1u; // Fills an item with data that fill() stored among the constants.
     static constexpr std::uint32_t PLACE = ~2u; // Copies the start of a buffer into one level of an image, in rows of SkyList::row().
     std::uint32_t program = 0, count = 0;
-    std::array<SkyUse, 20> uses{}; // In the order of the program's bindings. A sampler has none.
+    std::array<SkyUse, 20> uses{}; // In the order of the program's bindings. Samplers have no entry.
     glm::uvec3 groups{1}, origin{0};
-    std::uint32_t layer = 0; // The first one that COPY reads.
+    std::uint32_t layer = 0; // First layer that COPY reads.
 };
 
-// The passes of one view. `before` run ahead of everything that reads the light of the sky, `after` once the surfaces
-// have written their depth.
+// The passes of one view. `before` runs ahead of everything that reads the light of the sky, `after` once the
+// surfaces have written their depth.
 struct SkyList {
-    static constexpr std::uint32_t BLOCK = 768; // Bytes that a program may read as one block of constants.
+    static constexpr std::uint32_t BLOCK = 768; // Maximum bytes of one constant block of a program.
     std::vector<std::byte> constants;
     std::vector<SkyPass> before, after;
 
@@ -104,9 +104,9 @@ struct SkyList {
         std::memcpy(constants.data() + at, &block, sizeof(T));
         return std::uint32_t(at);
     }
-    // Bytes that one row of an image takes between the constants, for either device.
+    // Row pitch in bytes of image data among the constants, valid for every backend.
     static constexpr std::uint32_t row(unsigned width, SkyFormat format) { return (width * skyTexelBytes(format) + 255) / 256 * 256; }
-    // Fills level 0 of a flat image. `texels`: its rows without gaps.
+    // Fills level 0 of a flat image. `texels`: its rows, tightly packed.
     SkyPass fill(std::uint32_t id, const SkyItem& item, std::span<const std::byte> texels) {
         const std::size_t line = item.size.x * skyTexelBytes(item.format), step = row(item.size.x, item.format);
         if (item.shape != SkyShape::flat || texels.size() != line * item.size.y)
@@ -139,7 +139,7 @@ struct SkyList {
     }
 };
 
-// Calls each(binding, use) for all but the samplers.
+// Calls each(binding, use) for every binding except samplers.
 template <class Each>
 void skyUses(const SkyProgram& program, const SkyPass& pass, Each&& each) {
     std::uint32_t k = 0;
@@ -148,7 +148,8 @@ void skyUses(const SkyProgram& program, const SkyPass& pass, Each&& each) {
             each(bind, pass.uses.at(k++));
 }
 
-// What is wrong with a list, or nothing. `given`: the first items, which the device sets itself.
+// Returns the first error in a list, or an empty string. `given`: the leading items, which the
+// device supplies itself.
 inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram> programs, std::span<const SkyItem> items, std::uint32_t given) {
     if (given > items.size())
         return "missing external sky items";
@@ -193,7 +194,7 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                 continue;
             }
             if (pass.program >= programs.size())
-                return "a program that is not there";
+                return "a pass names an unknown program";
             const auto& program = programs[pass.program];
             std::string fault;
             std::array<SkyUse, SkyPass{}.uses.size()> written, seen;
@@ -207,7 +208,7 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                     return;
                 }
                 if (use.id >= items.size())
-                    fault = "an item that is not there";
+                    fault = "an unknown item";
                 else if (use.id >= given) {
                     const auto& item = items[use.id];
                     if (!item.wanted() || item.shape != bind.shape || (use.level != SkyUse::ALL && use.level >= item.levels) ||
@@ -216,7 +217,7 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                         (bind.kind == SkyBind::writes && item.levels > 1 && use.level == SkyUse::ALL))
                         fault = item.name;
                 } else if (bind.kind == SkyBind::writes)
-                    fault = "writes what it is given";
+                    fault = "writes to a read-only input";
                 if (bind.kind == SkyBind::writes)
                     written[writes++] = use;
                 else

@@ -302,19 +302,21 @@ void identify(ID3D12RootSignature& root, std::span<const std::byte> serialized) 
 
 Shader::Shader(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
-    const auto length = file.tellg();
-    if (!file || length < 4 || length > 16 * 1024 * 1024)
-        throw std::runtime_error("Missing or invalid DXIL file: " + path.filename().string());
+    const auto length = static_cast<std::streamoff>(file.tellg());
+    const auto name = "The shader file " + path.filename().string();
+    if (!file || length < 0)
+        throw std::runtime_error(name + " is missing. Stage the .dxil files of this build");
     content.resize(static_cast<size_t>(length));
     file.seekg(0);
-    // A DXIL container starts with a mark and states its own length. The device refuses a damaged one with a code alone.
+    // A DXIL container starts with a magic number and stores its length. The runtime reports a damaged one only with a
+    // generic error code.
     constexpr size_t LENGTH_AT = 24;
     std::uint32_t stated = 0;
     const bool read = bool(file.read(content.data(), length));
     if (read && content.size() >= LENGTH_AT + sizeof(stated))
         std::memcpy(&stated, content.data() + LENGTH_AT, sizeof(stated));
-    if (!std::string_view(content.data(), 4).starts_with("DXBC") || stated != content.size())
-        throw std::runtime_error("Damaged DXIL file: " + path.filename().string() + ". Stage the matching .dxil files.");
+    if (!std::string_view(content.data(), content.size()).starts_with("DXBC") || stated != content.size())
+        throw std::runtime_error(name + " has " + std::to_string(length) + " bytes and is damaged. Stage the .dxil files of this build again");
 }
 
 D3D12_ROOT_PARAMETER descriptor(D3D12_ROOT_PARAMETER_TYPE type, UINT slot) {
@@ -335,7 +337,7 @@ D3D12_STATIC_SAMPLER_DESC sampler(UINT slot, D3D12_FILTER filter, D3D12_TEXTURE_
     D3D12_STATIC_SAMPLER_DESC result{};
     result.Filter = filter;
     result.AddressU = result.AddressV = result.AddressW = address;
-    result.MaxAnisotropy = 8;
+    result.MaxAnisotropy = D3D12_REQ_MAXANISOTROPY; // Read by D3D12_FILTER_ANISOTROPIC only.
     result.ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
     result.MaxLOD = D3D12_FLOAT32_MAX;
     result.ShaderRegister = slot;

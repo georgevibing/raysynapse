@@ -66,9 +66,8 @@ class DiffusePass {
             }
         }
         UINT64 limit = UINT64(64) << 20;
-        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-        if (SUCCEEDED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
-            limit = std::min(limit, info.Budget - std::min(info.Budget, info.CurrentUsage));
+        if (const auto local = context.localMemory())
+            limit = std::min(limit, local->free());
         auto next = std::make_unique<Hierarchy>();
         if (!next->rays.tryCreate(context, geometry, rules, limit, next->peak, draws, indices))
             return {};
@@ -111,7 +110,7 @@ class DiffusePass {
         gap |= !covered(change.vertices, vertices, scene.vertices.size()) ||
                !covered(change.indices, indices, scene.indices.size());
         stale = bool(hierarchy);
-        bounce.releaseScene(); // The geometry keeps what submitted frames read.
+        bounce.releaseScene(); // Geometry retains the buffers that submitted frames read.
         declined = declinedCompact = false;
         resident = DiffuseTechnique::off;
     }
@@ -146,7 +145,7 @@ class DiffusePass {
                 hierarchy = createHierarchy(context, geometry, scene, firstDynamic, ranges);
             } catch (const DeviceLost&) {
                 throw;
-            } catch (const std::runtime_error&) { // The card refused memory that its budget still had.
+            } catch (const std::runtime_error&) { // Out of video memory within the reported budget.
             }
             if (!hierarchy) {
                 rejected = true;
@@ -158,8 +157,8 @@ class DiffusePass {
         return probes ? DiffuseTechnique::hardwareProbes : DiffuseTechnique::rayTraced;
     }
 
-    // Before passes::scene::bounce. Brings the hierarchy up to date for a technique that uses it, and `scene` takes what its
-    // rays read. False if the light of an earlier frame still holds, so that there is nothing to solve.
+    // Call before passes::scene::bounce. Updates the hierarchy for a technique that uses it, and returns its resources in
+    // `scene`. False if the light of an earlier frame is still valid, so that nothing needs to be solved.
     [[nodiscard]] bool update(List& list, DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
                               std::span<const render::Instance> instances, bool deformed, const Geometry& geometry,
                               std::array<EffectContext::Source, 3>& scene) {
@@ -176,15 +175,15 @@ class DiffusePass {
         return !reuse || technique != resident;
     }
 
-    // Before the light buffer goes away, with no work on the graphics card.
-    void unbind() { bounce.unbind(); } // The light buffer is another one now.
-    // A list with update() never ran.
+    // Call before the light buffer is released, with an idle GPU.
+    void unbind() { bounce.unbind(); } // The light buffer was replaced.
+    // The list with update() was discarded.
     void lost() noexcept {
         if (hierarchy)
             hierarchy->rays.lost(), hierarchy->refit = true;
     }
     void submitted(DiffuseTechnique technique, UINT64 serial, bool deformed) noexcept {
-        // A view without bounce light leaves what another view stored.
+        // A view without bounce light keeps the state of the other views.
         if (technique != DiffuseTechnique::off)
             resident = technique;
         if (!hierarchy)

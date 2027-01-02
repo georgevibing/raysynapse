@@ -4,13 +4,13 @@
 
 namespace engine::gpu::passes::fog {
 
-// Whether the view shows air at all. A light meter and Finish::layers look at the surfaces alone.
+// Whether the view shows air. Measurement::illuminance and Finish::layers show surfaces only.
 template <class Effects>
 [[nodiscard]] bool lit(const Effects& effects) {
     return effects.measurement != decltype(effects.measurement)::illuminance &&
            effects.finish.debug != decltype(effects.finish)::layers;
 }
-// Whether the volume of the view runs. Weather can bring mist of its own.
+// Whether the fog volume of the view is computed. Weather can add mist without fog settings.
 [[nodiscard]] inline bool active(const Fog& medium, bool lit, bool misty = false) {
     return lit && (medium.enabled() || misty);
 }
@@ -35,7 +35,7 @@ struct Inputs {
     std::uint32_t parts;
 };
 
-// What the plan of a view asks of its fog.
+// Requirements of a view for its fog.
 struct Wanted {
     const Fog& medium;
     const render::Perspective& camera;
@@ -43,8 +43,8 @@ struct Wanted {
     float gain;
     bool cut;
     glm::vec3 ambient;
-    std::uint32_t parts;             // That lie behind the froxels, AirTable::bits.
-    detail::WeatherAirFrame weather; // Joins the fog where its last value is above zero.
+    std::uint32_t parts;             // Parts stored after the froxels, AirTable::bits.
+    detail::WeatherAirFrame weather; // Added to the fog if its last value is above zero.
 };
 
 struct Plan {

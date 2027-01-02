@@ -130,7 +130,7 @@ struct ObjectState {
 struct StateSnapshot {
     bool hasCamera = false;
     engine::render::Perspective camera{};
-    std::string cameraWhy; // Which camera has the picture and why, or empty.
+    std::string cameraWhy; // Name of the active camera and why it was selected, or empty.
     engine::gpu::Lighting lighting{};
     engine::gpu::FrameStats::Totals stats{};
     std::uint32_t localLights = 0;
@@ -147,7 +147,7 @@ struct StateSnapshot {
     bool hasLevel = false;
     std::string levelName, levelCamera;
     std::uint32_t levelModels = 0, levelPlacements = 0, levelLights = 0, levelCameras = 0;
-    engine::stage::ImageState images; // Of models that leave the detail of their images in a file.
+    engine::stage::ImageState images; // State of image detail that models stream from a file.
 };
 
 inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
@@ -304,13 +304,13 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += reflection.movingMirror ? "true" : "false";
     out += ",\"glassFallback\":";
     out += reflection.glassFallback ? "true" : "false";
-    out += ",\"plainLobes\":"; // Skin, glass, cloth, hair and lacquer without what makes them special.
+    out += ",\"plainLobes\":"; // Specialised materials (skin, glass, cloth, hair, clear coat) drawn as plain surfaces.
     out += game.renderer().plainLobes() ? "true" : "false";
     using Scatter = engine::gpu::ScatterMode;
     const auto scatter = game.renderer().scatterMode();
-    out += ",\"scatterMode\":"; // How the last view drew skin, wax and marble.
+    out += ",\"scatterMode\":"; // Technique that drew subsurface scattering in the last view.
     appendJsonString(out, scatter == Scatter::blur ? "blur" : scatter == Scatter::edge ? "edge" : "none");
-    // Which filter drew what a lens leaves out of focus.
+    // Filter that drew defocus blur.
     constexpr const char* blurs[]{"none", "compact", "layered"};
     out += ",\"focusBlur\":";
     appendJsonString(out, blurs[unsigned(game.renderer().focusBlur())]);
@@ -320,12 +320,12 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     appendJsonString(out, bounces[std::size_t(game.renderer().diffuseLight())]);
     using Geometry = engine::gpu::GeometryTechnique;
     const auto geometry = game.renderer().virtualGeometry();
-    out += ",\"geometry\":"; // What Quality::virtualGeometry does, and what is in its way.
+    out += ",\"geometry\":"; // State of Quality::virtualGeometry and the reason when it is inactive.
     appendJsonString(out, geometry.technique == Geometry::clusters ? "clusters" : geometry.technique == Geometry::levels ? "levels" : "off");
     out += ",\"geometryReason\":";
     appendJsonString(out, geometry.reason.empty() ? geometry.error : geometry.reason);
     const auto culling = game.renderer().occlusionCulling();
-    out += ",\"culling\":"; // Whether objects behind others are left out, and what is in the way.
+    out += ",\"culling\":"; // State of occlusion culling and the reason when it is inactive.
     appendJsonString(out, culling.technique == engine::gpu::CullingTechnique::occlusion ? "occlusion" : "view");
     out += ",\"cullingReason\":";
     appendJsonString(out, culling.reason);
@@ -333,7 +333,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.fog ? "true" : "false";
     const auto& sky = game.renderer().openSkyState();
     constexpr const char* tiers[]{"off", "low", "medium", "high"};
-    out += ",\"openSky\":"; // The tier that drew the sky, and why it is not the one the game asked for.
+    out += ",\"openSky\":"; // Sky tier that was drawn and the reason when it differs from the requested one.
     appendJsonString(out, tiers[std::size_t(sky.tier)]);
     out += ",\"openSkyReason\":";
     appendJsonString(out, sky.reason);
@@ -375,7 +375,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += std::to_string(temporal.width);
     out += ",\"height\":";
     out += std::to_string(temporal.height);
-    out += "},\"imageBytes\":"; // Views, histories and shadow maps the renderer holds now.
+    out += "},\"imageBytes\":"; // Memory of the views, histories and shadow maps that the renderer holds now.
     out += std::to_string(game.renderer().rasterStorage().total());
     out += "},\"renderSize\":{\"width\":";
     out += std::to_string(width);
@@ -423,7 +423,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += "},\"lights\":{\"sky\":";
     appendJsonVec3(out, glm::vec3(snap.lighting.clear));
     out += ",\"sun\":{\"direction\":";
-    const bool shines = sky.tier != engine::render::SkyTier::off; // Then the sun comes from the open sky.
+    const bool shines = sky.tier != engine::render::SkyTier::off; // With an open sky the sun comes from the sky.
     appendJsonVec3(out, shines ? sky.light.direction : snap.lighting.direction);
     out += ",\"radiance\":";
     appendJsonVec3(out, shines ? sky.light.radiance : snap.lighting.radiance);

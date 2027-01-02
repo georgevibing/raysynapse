@@ -38,7 +38,7 @@ void ranges() {
     reject<std::invalid_argument>("Invalid bend target", [&] { Bend(job, 130, 131, 3 * VERTEX + 4, 140 * VERTEX); });
 }
 
-// Two views, then two ranges of one list, into the vertices of somebody else.
+// Two views, then two ranges of one list, into a vertex buffer that another object owns.
 void frames() {
     std::vector<render::Vertex> pose(300);
     pose[7].position.x = 7;

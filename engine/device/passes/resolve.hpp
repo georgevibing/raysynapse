@@ -10,27 +10,28 @@
 #include <string>
 #include <vector>
 
-// The last step of a camera without an upscaler: it blends the scene with the pictures before it, into the history of the
-// view and into what the view shows. mixed::resolve and output::resolve choose it.
+// The last step of a camera without an upscaler: blends the scene with the temporal history, into the next history and the
+// displayed image. mixed::resolve and output::resolve select it.
 namespace engine::gpu::passes::resolve {
 
-// All of it belongs to the view. The picture is the history of the frame before, or under a foreground that of this frame.
+// All of these belong to the view. `picture` is the history of the previous frame, or under a foreground that of this
+// frame.
 enum class Resource : unsigned { frame, scene, motion, picture, atmosphere, prior, next, exposure, count };
 enum class Program : unsigned { resolve, foreground };
-// Where the first colour goes: to the display, into the linear picture of the output pass, or nowhere. That pass can read the
-// history itself, and a browser then draws nothing else.
+// Target of the first colour: the display, the linear image of the output pass, or none. The output pass can read the
+// history directly, and WebGPU then writes only that.
 enum class Into : unsigned { display, linear, history, count };
 
-// What the views of a pipeline have in common.
+// Shared by the views of a pipeline.
 struct Look {
-    const char* light = "";  // How the files for this kind of light begin.
-    unsigned samples = 1;    // Of the scene.
-    bool openSky = false;    // Has files of its own, which hide the steps of 8 bits and spare the history of an even sky.
-    bool atmosphere = false; // Lays the sky behind the resolved scene.
-    bool temporal = false;   // Keeps finer detail beside the history.
+    const char* light = "";  // File name prefix for the lighting model.
+    unsigned samples = 1;    // Sample count of the scene.
+    bool openSky = false;    // Uses separate files, which dither 8-bit output and bypass the history on a uniform sky.
+    bool atmosphere = false; // Composites the sky behind the resolved scene.
+    bool temporal = false;   // Keeps a finer history too.
 };
 
-// When a program reads it.
+// Condition under which a program reads it.
 enum class When : unsigned { always, atmosphere, temporal, exposed };
 [[nodiscard]] constexpr bool holds(When when, const Look& look, Into into) {
     return when == When::atmosphere ? look.atmosphere : when == When::temporal ? look.temporal : when != When::exposed || into != Into::display;
@@ -60,7 +61,7 @@ struct Step {
     const char *entry, *label;
     std::span<const Read> reads;
 };
-// In the order of Program. The scene draws the foreground between the two, into the images that the first one has read.
+// In the order of Program. Between the two the scene draws the foreground into the images that the first one has read.
 inline constexpr std::array steps{
     Step{Program::resolve, "psResolve", "Temporal resolve", bindings::resolve},
     Step{Program::foreground, "psThin", "Depth-tested foreground", bindings::foreground},
@@ -87,8 +88,8 @@ inline constexpr std::array steps{
     return found;
 }
 
-// What the two steps take from the frame, in the order of Resource. Constants need no order. A view without finer detail or
-// without an output pass has nothing at those places.
+// What the two steps take from the frame, in the order of Resource. Constants need no barrier. Entries that a view does not
+// use, such as the finer history or the exposure, are empty.
 inline constexpr graph::State constants{graph::Stage::fragment, graph::Access::uniformRead, graph::Layout::general},
     numbers{graph::Stage::fragment, graph::Access::storageRead, graph::Layout::general},
     stored{graph::Stage::fragment, graph::Access::storageWrite, graph::Layout::general};
@@ -102,8 +103,8 @@ inline constexpr std::array outside{
     Outside{"Next detail", stored, stored, true},
     Outside{"Exposure state", numbers, numbers},
 };
-// Likewise for the colours: the history that the next frame reads, and the shown or linear picture. A foreground reads the
-// first one and draws over the second one.
+// The same for the colour targets: the history for the next frame, and the displayed or linear image. A foreground reads
+// the first and draws over the second.
 [[nodiscard]] constexpr std::array<Outside, 2> colours(bool foreground) {
     return {Outside{"Next picture", colour, foreground ? sampled(graph::Stage::fragment) : colour, true},
             Outside{"Shown or linear picture", colour, colour, true}};
@@ -114,25 +115,25 @@ class ResolvePass {
   public:
     using Source = typename Gpu::Source;
     using Lent = typename Gpu::Lent;
-    static constexpr unsigned histories = 2; // They take turns.
-    // What a view lends to one step. The last three only where Look and Into ask for them.
+    static constexpr unsigned histories = 2; // Used alternately.
+    // Inputs from a view for one step. The last three only if Look and Into need them.
     struct Inputs {
         Source frame, scene, motion, picture;
         Source atmosphere{}, prior{}, exposure{};
     };
 
-    // `linear` is for a pipeline with an output pass, and `alone` for one that lets it read the history. `thin` is for one
-    // that draws a foreground.
+    // `linear`: the pipeline has an output pass. `alone`: that pass may read the history directly. `thin`: the pipeline
+    // draws a foreground.
     void create(Gpu& gpu, unsigned count, const Look& settings, bool linear, bool thin, bool alone = false) {
         look = settings;
-        look.light = ""; // The caller owns that name, and only the files below need it.
+        look.light = ""; // The caller owns that string, and it is needed only for the file names below.
         for (const auto into : {Into::display, Into::linear, Into::history}) {
             if (into == Into::linear ? !linear : into == Into::history && !alone)
                 continue;
             const auto make = [&](const Step& step) {
                 const auto name = file(step.program, settings, into);
                 const auto held = slots(step, look, into);
-                const bool over = step.program == Program::foreground; // It blends by itself and leaves out what it does not cover.
+                const bool over = step.program == Program::foreground; // It is blended and discards what it does not cover.
                 kernels[index(step.program, into)] = gpu.screen(
                     {.vertex = "resolve-vs", .pixel = name.c_str(), .vertexEntry = "vsResolve", .pixelEntry = step.entry,
                      .label = step.label, .slots = held,
@@ -150,11 +151,12 @@ class ResolvePass {
         views = count;
     }
     [[nodiscard]] bool ready() const { return views != 0; }
-    // Lets go of what the view lent. No submitted work reads it, or its owner keeps it until that is over: every frame in
-    // flight has tables of its own.
+    // Forgets what the view lent. Either no submitted work reads it, or its owner keeps it alive. Every frame in flight has
+    // its own tables.
     void release(unsigned slot) { tables.release(slot); }
 
-    // `turn` is the history that this frame writes, which `target` draws into beside the picture. `next` takes its detail.
+    // `turn`: index of the history that this frame writes through `target`, with the image. `next` receives its finer
+    // history.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned slot, unsigned turn, Into into, const Inputs& in,
                 const Lent* next, const typename Gpu::Target& target, rhi::Extent size) {
         if (bool(next) != look.temporal)
@@ -168,7 +170,7 @@ class ResolvePass {
             recorder.give(loans);
         recorder.end();
     }
-    // Over the resolved picture, after the scene drew the foreground into the images of the camera with a depth of its own.
+    // Draws over the resolved image, after the scene drew the foreground into the camera images with a separate depth.
     void foreground(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned slot, unsigned turn, Into into, const Inputs& in,
                     const typename Gpu::Target& target, rhi::Extent size) {
         recorder.begin(steps[unsigned(Program::foreground)].label);
@@ -192,7 +194,7 @@ class ResolvePass {
         for (const auto& read : steps[unsigned(program)].reads)
             if (holds(read.when, look, into))
                 sources[count++] = *all[unsigned(read.of)];
-        // A view can stop to use the output pass from one frame to the next. Its programs then have other bindings.
+        // A view can stop using the output pass from one frame to the next. Its programs then have other bindings.
         const auto step = (into == Into::display ? 0u : unsigned(steps.size())) + unsigned(program);
         const auto table = tables.bind(gpu, slot, step * histories + turn, kernel, {}, std::span(sources).first(count));
         recorder.draw(kernel, tables.tables, table, target, {0, 0, size.width, size.height});

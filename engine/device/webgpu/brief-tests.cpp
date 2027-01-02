@@ -1,5 +1,5 @@
-// A browser may say why it refused a program in several hundred kilobytes. The message goes through the bridge that a
-// game uses, from a device made of plain JavaScript, so this needs no graphics card. Run it in Node.
+// A browser can report a rejected program with a message of several hundred kilobytes. This test passes such messages
+// through the Emscripten bindings from a device emulated in JavaScript. It needs no GPU and runs in Node.
 #include "brief.hpp"
 #include <cstdio>
 #include <cstring>
@@ -8,7 +8,7 @@
 #include <string_view>
 #include <webgpu/webgpu_cpp.h>
 
-// Letters of one, three and four bytes. The last message is short and must stay as it is.
+// Letters of one, three and four bytes. The last message is short and must stay unchanged.
 EM_JS(void, next_message, (int kind), {
   Module['said'] = kind === 3 ? 'BEGIN short END' : 'BEGIN' + ['x', '語', '😀'][kind].repeat(400000 / [1, 3, 4][kind]) + 'END';
 });
@@ -24,7 +24,7 @@ EM_JS(void, fake_device, (), {
 });
 
 namespace {
-// Lies below the stack, where a text that does not fit goes.
+// Located below the stack, where an overflowing message would be written.
 unsigned char behind[1 << 20];
 int kind = 0, answers = 0, faults = 0;
 
@@ -82,9 +82,9 @@ int main() {
     if (behind + sizeof behind > reinterpret_cast<unsigned char*>(emscripten_stack_get_end()))
         return std::puts("FAILED: this test needs its memory behind the stack"), 1;
     fake_device();
-#ifndef WITHOUT_BRIEF // To see it fail.
+#ifndef WITHOUT_BRIEF // Define it to see the test fail.
     engine_gpu_brief();
-    engine_gpu_brief(); // The second time does nothing.
+    engine_gpu_brief(); // The second call has no effect.
 #endif
     next();
     emscripten_exit_with_live_runtime();

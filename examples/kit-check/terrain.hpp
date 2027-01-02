@@ -332,8 +332,8 @@ struct Check {
                 "must select the terrain layer program");
         refuses("a terrain without weights", [&] { (void)pipeline->setTerrainLayers(yardMaterial, yardLayers, yardStock[0]); },
                 "Heights::weights");
-        refuses("a fifth material", [&] { (void)pipeline->setTerrainLayers(spareMaterial, yardLayers, yardGround); },
-                "at most 4 materials");
+        if (!pipeline->setTerrainLayers(spareMaterial, layers::plain(), blendGround))
+            throw std::runtime_error("A fifth terrain material sent nothing");
         auto mismatch = yardLayers; // The gravel's albedo at half size.
         mismatch.textures[3] = {"small gravel", 64, 64, 1, render::Format::srgb8, std::vector<std::uint8_t>(64 * 64 * 4, 90)};
         refuses("an albedo map with one level", [&] { (void)pipeline->setTerrainLayers(yardMaterial, mismatch, yardGround); },

@@ -15,7 +15,7 @@ import { commandSpec, createHost, findExecutable, parseCommandLine, planRun } fr
 const root = resolve(import.meta.dirname, '../..'), out = 'out/laptop', file = `${out}/times.txt`, player = 'out/kit-check-web/player';
 const PLAYWRIGHT = 'playwright-core@1.66.0'; // The version of .github/workflows/ci.yml.
 
-// A path can hold the name of a person. The file is made to be sent to somebody, so it keeps none.
+// Paths can contain the name of a user, and the report is meant to be shared. Shortens these folders to `.` and `~`.
 export const withoutPaths = (text, folders = [root, homedir()]) => folders.reduce((all, folder, i) =>
   [folder, folder.replaceAll('\\', '/')].reduce((t, f) => t.replaceAll(f, i ? '~' : '.'), all), text);
 
@@ -53,7 +53,7 @@ async function main(prepareOnly) {
   if (prepareOnly) return;
 
   const mac = process.platform === 'darwin', ask = (...command) => spawnSync(command[0], command.slice(1), { cwd: root, encoding: 'utf8' }).stdout?.trim() ?? '';
-  if (mac) spawn('caffeinate', ['-dims', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => {}); // No sleep until this ends.
+  if (mac) spawn('caffeinate', ['-dims', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => {}); // Keeps the computer awake until this process ends.
   const write = (text) => { process.stdout.write(text); appendFileSync(join(root, file), withoutPaths(text)); };
   writeFileSync(join(root, file), '');
   write(`RaySynapse ${ask('git', 'rev-parse', '--short=8', 'HEAD')}, ${new Date().toISOString().slice(0, 16)}Z\n` +
@@ -86,7 +86,7 @@ async function main(prepareOnly) {
   };
   const built = Date.now() - began, minutes = (ms) => (ms / 60000).toFixed(1);
   try {
-    // Whatever is broken shows now and not after the rest.
+    // Report a broken setup first, before the long runs.
     await time('A quick look at the lamps', [...lampTimes, '--quick'], false);
     await time('A quick look at virtual geometry', town('open', '--quick'), false);
     if (built > 60000) {

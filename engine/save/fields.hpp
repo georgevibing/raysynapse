@@ -1,5 +1,5 @@
 #pragma once
-// Say once what belongs to a type, and it can be saved and loaded:
+// Serialization of structs. One function lists the fields of a type and is used for both directions:
 //
 //     struct Player {
 //         glm::vec3 at{0};
@@ -8,17 +8,17 @@
 //     };
 //     void fields(engine::save::Fields& f, Player& p) {
 //         f("at", p.at);
-//         f("health", p.health).was("hp"); // The name in older saves.
-//         f("bag", p.bag);                 // Item has a function of its own like this one.
+//         f("health", p.health).was("hp"); // Name in older saves.
+//         f("bag", p.bag);                 // Item needs its own fields function.
 //     }
 //
 //     Bytes bytes = pack(player);
-//     if (!unpack(bytes, player, &problems)) ... // The player is as before.
+//     if (!unpack(bytes, player, &problems)) ... // `player` is unchanged.
 //
-// Every value is stored with its name and its type. New fields keep what the struct starts with, fields that you
-// took out are skipped, and their order does not matter. A type can also have a member `void fields(Fields& f)`.
+// Every value is stored with its name and type. Fields missing in the data keep their initial value, unknown fields are
+// skipped, and the order does not matter. Instead of a free function a type can have a member `void fields(Fields& f)`.
 //
-// Ready to use: bool, numbers, enums, texts, glm vectors, matrices and quaternions, std::vector, array, deque,
+// Supported types: bool, numbers, enums, strings, glm vectors, matrices and quaternions, std::vector, array, deque,
 // list, map, set, optional, pair, tuple, variant, unique_ptr, shared_ptr and Value.
 
 #include "value.hpp"
@@ -43,14 +43,15 @@
 
 #ifdef _MSC_VER
 #pragma warning(push)
-#pragma warning(disable : 4459) // A global of your game may have the name of a variable in here.
+#pragma warning(disable : 4459) // Local names in this header can hide global names of the application.
 #endif
 
 namespace engine::save {
 class Fields;
 template <class T> [[nodiscard]] Bytes pack(const T& value, Problems* problems = nullptr);
-// False when the bytes are damaged or are something else. `value` changes only when it returns true, except for
-// a type that cannot be made or moved. What did not fit any more keeps its start value and is in `problems`.
+// Returns false for damaged or unknown data. `value` changes only when it returns true, except for types that are not
+// default-constructible or not movable. Values that no longer fit keep their initial value and are listed in
+// `problems`.
 template <class T> [[nodiscard]] bool unpack(std::span<const std::byte> bytes, T& value, Problems* problems = nullptr);
 
 namespace detail {
@@ -62,7 +63,7 @@ template <Numeric T> constexpr Number numberOf() {
     else
         return Number((sizeof(T) == 1 ? 0 : sizeof(T) == 2 ? 2 : sizeof(T) == 4 ? 4 : 6) + (std::is_signed_v<T> ? 1 : 0));
 }
-// Numbers that lie side by side: one of them, a vector, a matrix.
+// Types stored as contiguous numbers: a number, a vector, a matrix.
 template <class T> struct Row {
     static constexpr std::size_t count = 0;
 };
@@ -84,7 +85,7 @@ template <glm::length_t C, glm::length_t R, Numeric T, glm::qualifier Q> struct 
 };
 template <Numeric T, glm::qualifier Q> struct Row<glm::qua<T, Q>> {
     using One = T;
-    static constexpr std::size_t count = 4; // In the order in which glm keeps them.
+    static constexpr std::size_t count = 4; // In the memory order of glm.
 };
 template <class T> concept Rowed = Row<T>::count > 0 && sizeof(T) == Row<T>::count * sizeof(typename Row<T>::One);
 
@@ -99,7 +100,7 @@ template <class T> concept Map = requires { typename T::mapped_type; typename T:
 template <class T> concept Set = !Map<T> && requires(T& all, typename T::key_type key) { all.insert(std::move(key)); };
 template <class T> concept Growing = requires(T& all) { all.emplace_back(); all.clear(); all.size(); };
 
-template <class T> inline const char mark = 0; // Its address stands for the type.
+template <class T> inline const char mark = 0; // Its address identifies the type.
 struct Scalar {
     enum Kind : std::uint8_t { integer, natural, real } kind = integer;
     std::int64_t i = 0;
@@ -112,7 +113,7 @@ template <Numeric N> bool fits(const Scalar& from, N& to) {
         to = from.kind == Scalar::real ? N(from.r) : from.kind == Scalar::natural ? N(from.n) : N(from.i);
         return from.kind != Scalar::real || std::isfinite(to) || !std::isfinite(from.r);
     } else {
-        // Characters are numbers here, and std::in_range refuses them.
+        // Character types are handled as numbers, which std::in_range does not accept.
         const auto small = [&](auto value) {
             using Wide = std::conditional_t<std::is_signed_v<N>, std::int64_t, std::uint64_t>;
             if (std::cmp_less(value, Wide(Limits::min())) || std::cmp_greater(value, Wide(Limits::max())))
@@ -131,7 +132,7 @@ template <Numeric N> bool fits(const Scalar& from, N& to) {
 }
 } // namespace detail
 
-// The types that a pointer to a base class can hold, by the name that saves give them:
+// Maps the names in a save to the types derived from a base class:
 //
 //     const Kinds<Enemy> enemies = Kinds<Enemy>().add<Goblin>("goblin").add<Troll>("troll").gone("ghost");
 //     f("enemies", world.enemies, enemies); // std::vector<std::unique_ptr<Enemy>>
@@ -145,13 +146,13 @@ template <class Base> class Kinds {
         bool (*load)(Fields&, Base&);
     };
     template <std::derived_from<Base> T> Kinds& add(std::string name);
-    Kinds& was(std::string name) { // An older name of the one that was added last.
+    Kinds& was(std::string name) { // An older name of the type added last.
         if (all.empty())
             throw std::logic_error("Call add before was");
         older.emplace_back(std::move(name), all.size() - 1);
         return *this;
     }
-    Kinds& gone(std::string name) { // The game no longer has it. Saves with it load without a word about that.
+    Kinds& gone(std::string name) { // A type that no longer exists. Objects of it are dropped without a problem being reported.
         dropped.push_back(std::move(name));
         return *this;
     }
@@ -173,16 +174,16 @@ template <class Base> class Kinds {
     std::vector<std::string> dropped;
 };
 
-// What f("name", value) returns, for more to say about that field.
+// Returned by f("name", value) for further options of the field.
 template <class T, class Read> class Field {
   public:
     Field(Fields& in, T& what, Read how, bool there) : f(in), value(what), read(how), found(there) {}
-    Field& was(const char* name); // Its name in older saves. Call it once for each.
-    // What is loaded is moved between the two. Something that is no number becomes `low`.
+    Field& was(const char* name); // A name of the field in older saves. Can be called several times.
+    // Clamps the loaded value. NaN becomes `low`.
     template <class N>
         requires detail::Numeric<T>
     Field& within(N low, N high);
-    explicit operator bool() const { return found; } // The save had it. Always true while saving.
+    explicit operator bool() const { return found; } // True when the field was present in the data. Always true while saving.
 
   private:
     Fields& f;
@@ -202,7 +203,8 @@ class Fields {
     template <class T> auto operator()(const char* name, T& value) {
         return field(name, value, [](Fields& f, const T& v) { f.write(v); }, [](Fields& f, T& v) { return f.read(v); });
     }
-    // An enum by the names of its values, from 0 on. Then their order can change, and people can read it.
+    // Stores an enum by name. `names` lists the values from 0. This keeps saves valid when the order of the enum
+    // changes.
     template <class E>
         requires std::is_enum_v<E>
     auto operator()(const char* name, E& value, std::initializer_list<const char*> names) {
@@ -212,30 +214,32 @@ class Fields {
                          return f.getChoice(out, names) && (v = E(out), true);
                      });
     }
-    // Objects behind a pointer to their base class: one std::unique_ptr, or a std::vector of them.
+    // Polymorphic objects: one std::unique_ptr, or a std::vector of them.
     template <class T, class Base> auto operator()(const char* name, T& value, const Kinds<Base>& kinds) {
         return field(name, value, [&kinds](Fields& f, const T& v) { f.writeKinds(v, kinds); },
                      [&kinds](Fields& f, T& v) { return f.readKinds(v, kinds); });
     }
 
-    // The version of this type, for changes that .was() cannot express. Call it first. It returns the version
-    // of what is loaded. An older one goes through `migrate` before anything is read from it:
+    // Version of the type, for changes that was() cannot express. Has to be the first call. Returns the version of the
+    // data. Data of an older version is passed to `migrate` before any field is read:
     //
     //     f.version(3, [](Value& old, unsigned from) {
     //         if (from < 2) old["speed"] = old["kmh"].get<float>() / 3.6f;
     //     });
     unsigned version(unsigned now, const std::function<void(Value& old, unsigned from)>& migrate = {});
 
-    // Pointers from one object to another. The one that is pointed at calls self, the other refer. Both have to be
-    // in the same pack. Between packs use ids of your own.
+    // Pointers between objects. The target calls self() and the pointers call refer(). Both have to be in the same
+    // pack. Use IDs for references between packs.
     template <class T> void self(T* me) { declare(me, &detail::mark<T>); }
     template <class T> void refer(const char* name, T*& target) {
         point(name, target, &target, &detail::mark<T>, [](void* slot, void* to) { *static_cast<T**>(slot) = static_cast<T*>(to); });
     }
 
-    // Keeps what this version of the game does not know, and writes it back with the next save. Call it last.
+    // Loads the fields that this version does not know into `unknown` and writes them back when saving. Has to be the
+    // last call.
     void rest(Value& unknown);
-    // The memory of simple structs as it is: fast and small, but after any change to the struct it is lost.
+    // Stores the memory of trivially copyable structs directly. Fast and compact, but not readable after any change to
+    // the struct.
     template <class T>
         requires std::is_trivially_copyable_v<T>
     void raw(const char* name, std::vector<T>& all) {
@@ -250,20 +254,20 @@ class Fields {
         }
         done();
     }
-    // Runs after everything is loaded and every pointer is set. `object` has its final place by then.
+    // Called after all data is loaded and all pointers are set. `object` is at its final address.
     template <class T, class F> void after(T& object, F call) {
         if (reading)
             later(&object, [call = std::move(call)](void* at) { call(*static_cast<T*>(at)); });
     }
-    void problem(std::string_view what); // Adds one, with the place where the loading is.
+    void problem(std::string_view what); // Adds a problem with the current path in the data.
 
   private:
     struct State;
     std::unique_ptr<State> state;
     bool reading = false;
 
-    Fields();                                          // To save.
-    explicit Fields(std::span<const std::byte> bytes); // To load.
+    Fields();                                          // For saving.
+    explicit Fields(std::span<const std::byte> bytes); // For loading.
     template <class T> friend Bytes pack(const T&, Problems*);
     template <class T> friend bool unpack(std::span<const std::byte>, T&, Problems*);
     template <class T> friend class Kinds;
@@ -281,23 +285,23 @@ class Fields {
     void putNumbers(Number type, const void* from, std::size_t count);
     void putChoice(std::int64_t value, std::initializer_list<const char*> names);
     void putValue(const Value& value);
-    std::size_t open(bool object, std::size_t count = 0); // Gives what close needs.
+    std::size_t open(bool object, std::size_t count = 0); // Returns the value to pass to close().
     void close(std::size_t mark);
     std::int64_t share(const void* object, const void* type, bool& fresh);
     Bytes finish(Problems* problems);
 
     // ---- Loading ----
     [[nodiscard]] bool good() const;
-    [[nodiscard]] bool intact(); // Looks at all of it, before anything is read in place.
-    bool seek(const char* name); // To the value of a field. Then read it, then call done.
+    [[nodiscard]] bool intact(); // Validates the complete data before it is read in place.
+    bool seek(const char* name); // Moves to the value of a field. Read it and then call done().
     void done();
-    bool nothing(); // Takes it when it is there.
+    bool nothing(); // Reads an empty value, if there is one.
     bool getBool(bool& value);
     bool getScalar(detail::Scalar& value);
     bool getText(std::string& text);
     bool getChoice(std::int64_t& value, std::initializer_list<const char*> names);
     bool getValue(Value& value);
-    // Numbers in a row, of any type. Gives how many there are, and then each.
+    // A row of numbers of any type. Returns the count, then each number.
     bool openNumbers(std::size_t& count, Number& type, const std::byte*& bytes);
     void closeNumbers();
     const std::byte* rawBytes(std::size_t& bytes, std::size_t each);
@@ -305,9 +309,9 @@ class Fields {
     void closeList();
     bool openObject();
     void closeObject();
-    void item(std::size_t index); // For the place in a problem.
-    bool room(std::size_t count, std::size_t each); // Damaged data must not ask for all of the memory.
-    bool wrong(const char* expected); // Skips the value and says what it is instead.
+    void item(std::size_t index); // Sets the list index for the path in problems.
+    bool room(std::size_t count, std::size_t each); // Limits allocations for damaged data.
+    bool wrong(const char* expected); // Skips the value and reports its actual type.
     bool misfit(const char* what);
     static void copy(void* to, const std::byte* from, std::size_t bytes);
     static void convert(Number type, const std::byte* from, std::size_t index, detail::Scalar& to);
@@ -378,7 +382,7 @@ class Fields {
         } else if constexpr (is<T, std::shared_ptr>) {
             if (!value)
                 return putNothing();
-            bool fresh = false; // Written once, however many point at it.
+            bool fresh = false; // Each object is written once.
             const auto id = share(value.get(), &detail::mark<typename T::element_type>, fresh);
             const auto mark = open(false, fresh ? 2 : 1);
             putInteger(id);
@@ -398,7 +402,7 @@ class Fields {
             putNothing();
         else if constexpr (Own<T> || Free<T>) {
             const auto mark = open(true);
-            // The same function saves and loads, so it cannot take a const object.
+            // The function is shared by saving and loading, so it takes a mutable reference.
             if constexpr (Own<T>)
                 const_cast<T&>(value).fields(*this);
             else
@@ -418,7 +422,7 @@ class Fields {
         close(mark);
     }
 
-    // Each of these takes the whole value, also when it does not fit. False when nothing was taken over.
+    // Each overload consumes the whole value, also on a type mismatch. Returns false when `value` was not changed.
     template <class T> bool read(T& value) {
         using namespace detail;
         if constexpr (std::is_same_v<T, Value>)
@@ -455,7 +459,7 @@ class Fields {
                     return false;
                 value.clear();
                 if (room(count, sizeof(One))) {
-                    value.resize(count); // At once, so that pointers into it stay right.
+                    value.resize(count); // Resized first so that pointers to the elements stay valid.
                     for (std::size_t i = 0; i < count; ++i)
                         item(i), read(value[i]);
                 }
@@ -592,7 +596,7 @@ class Fields {
             all &= detail::fits(value, to[i]);
         }
     }
-    // The same from a list, which a text file has. Gives how many were numbers, and names the others.
+    // The same from a list, as used by JSON. Returns the number of numeric entries and reports the others.
     template <class N> std::size_t listed(N* to, std::size_t count) {
         std::size_t right = 0;
         for (std::size_t i = 0; i < count && good(); ++i) {
@@ -603,7 +607,7 @@ class Fields {
         }
         return right;
     }
-    // Into a place of a fixed size. `exact` refuses any other count.
+    // Reads into a fixed size. `exact` rejects any other count.
     template <class N> bool numbers(N* to, std::size_t size, bool exact) {
         std::size_t count = 0;
         Number type{};
@@ -619,7 +623,7 @@ class Fields {
             all = listed(to, used) == used;
         closeNumbers();
         if (!right || (!all && from))
-            problem(right ? "some of these numbers do not fit" : "there should be another count of numbers");
+            problem(right ? "some of these numbers do not fit" : "the number of values does not match");
         else if (count > size)
             problem("there are more of them than this version of the game has");
         return all;
@@ -633,7 +637,7 @@ class Fields {
             return false;
         bool right = count % Row::count == 0, whole = true;
         if (!right)
-            problem("there should be another count of numbers");
+            problem("the number of values does not match");
         else if ((right = room(count, sizeof(typename Row::One)))) {
             T fresh(count / Row::count);
             auto* to = reinterpret_cast<typename Row::One*>(fresh.data());

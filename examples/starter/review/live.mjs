@@ -209,7 +209,7 @@ try {
     let outcome = 'as expected', time = null;
     try {
       // Whatever the session says first decides the step.
-      const said = await until(/On screen [\d.]+ s|Playing again [\d.]+ s|keeps (?:what it had|running as it was)|did not answer|did not come back|did not start/, mark, 120000);
+      const said = await until(/On screen [\d.]+ s|Playing again [\d.]+ s|keeps (?:what it had|running as it was)|did not answer|did not reconnect|did not start/, mark, 120000);
       await sleep(50);
       const match = text.slice(mark).match(expect);
       if (!match) outcome = `UNEXPECTED: ${said[0]}`;

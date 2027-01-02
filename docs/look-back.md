@@ -46,11 +46,11 @@ Shapes that stay the same are kept once. A game with some hundred moving lines n
 
 - **The game itself does not go back.** You see its shapes over the scene as it is now. To bring back bodies too, keep [physics saves](physics-saves.md), as Physics Yard does behind **Q**.
 - **It keeps 1,200 frames and 64 MB.** The two numbers in its constructor change that. When the memory is full, some older frames lose their shapes and show those of the frame before. The bar then says how much older they are. Values and notes stay.
-- **32 values, and 16 notes a frame.** `leftOut()` counts the rest.
+- **32 values, and 16 notes a frame.** `leftOut()` counts the rest. The bar shows as much of the notes as fits. `text()` and `csv()` have all of it.
 
 ## When it fails
 
 - **Nothing happens on comma.** `drive` comes too late or not at all, or the player writes in the console.
 - **It jumps back to now.** The time that you give to `show` goes on. Use `clock.seconds()`.
 - **The shapes are missing.** They were drawn after `show`, or their group is hidden.
-- **`This needs a number of frames`.** Write `back 60`.
+- **`back needs a whole number of frames from 1`.** Write `back 60`.

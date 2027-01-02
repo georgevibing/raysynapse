@@ -1,9 +1,9 @@
-// The devices of a web page. The script below listens to the page, keeps what happened as rows of numbers and
-// hands them over once a frame. Gamepads have no events, so it reads them at that moment.
+// Browser backend. The script below listens to DOM events and buffers them as rows of numbers, which are read once per
+// frame. Gamepads have no events and are polled at that time.
 //
-// A page can draw its own touch controls: an element with data-input="Touch.stick" is a stick, and one with
-// data-input="Touch.button1" is a button. The element gets the class "down" while a finger holds it, and a stick
-// the CSS variables --x and --y from -1 to 1.
+// A page can provide its own touch controls: an element with data-input="Touch.stick" is a stick, and one with
+// data-input="Touch.button1" is a button. While touched, the element has the class "down". A stick also gets the CSS
+// variables --x and --y from -1 to 1.
 #include "backend.hpp"
 
 #include <algorithm>
@@ -13,13 +13,13 @@
 #include <emscripten/em_js.h>
 
 // clang-format off
-// Names in quotes stay as they are under --closure 1.
+// Quoted names are not renamed by --closure 1.
 EM_JS_DEPS(engine_input, "$UTF8ToString,$stringToUTF8,$findEventTarget");
 EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
-  const canvas = findEventTarget(selector); // Also one that the page named in specialHTMLTargets.
+  const canvas = findEventTarget(selector); // Also resolves elements registered in specialHTMLTargets.
   if (!canvas) return -1;
-  const CONTROL = 0, FOCUS = 1, PAD = 2, LOST = 3, CAPTURED = 4, POINTER = 5, CONTACT = 6, LABEL = 7, TEXT = 8;
-  const KEY = 1 << 8, MOUSE = 2 << 8, PADS = 3 << 8, TOUCH = 4 << 8, JOYSTICK = 5 << 8; // Kind of controls.hpp.
+  const CONTROL = 0, FOCUS = 1, PAD = 2, LOST = 3, CAPTURED = 4, POINTER = 5, CONTACT = 6, LABEL = 7, TEXT = 8, LIFTED = 9;
+  const KEY = 1 << 8, MOUSE = 2 << 8, PADS = 3 << 8, TOUCH = 4 << 8, JOYSTICK = 5 << 8; // Kind in controls.hpp.
   const all = Module['engineInput'] ||= [], stop = new AbortController(), mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
   const s = { rows: [], keys: new Map(), used: new Set(), held: new Map(), buttons: 0, pads: [], stop, canvas };
   const put = (type, a, b, x, y, z, at) => { if (s.rows.length < 7 * 8192) s.rows.push(type, a, b, x, y, z, at ?? performance.now()); };
@@ -27,19 +27,20 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     const [code, number] = pair.split('=');
     s.keys.set(code, +number);
   }
-  // Firefox and older pages have other names for some keys.
+  // Alternative codes of Firefox and older browsers.
   for (const [other, code] of [['OSLeft', 'MetaLeft'], ['OSRight', 'MetaRight'], ['HangulMode', 'Lang1'], ['Hanja', 'Lang2']]) s.keys.set(other, s.keys.get(code));
 
   // ---- Keyboard ----
   const editing = (target) => target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName);
-  // With Ctrl, Alt or Cmd a key belongs to the browser, unless the game uses the one that is held.
+  // Shortcuts with Ctrl, Alt or Cmd are left to the browser, unless the game uses that modifier.
   const ours = (event) => {
     if (event.getModifierState('AltGraph')) return true;
     const free = (on, ...sides) => !on || sides.includes(event.code) || sides.some((side) => s.held.has(s.keys.get(side)) && s.used.has(KEY | s.keys.get(side)));
     return free(event.ctrlKey, 'ControlLeft', 'ControlRight') && free(event.altKey, 'AltLeft', 'AltRight') && free(event.metaKey, 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight');
   };
   const lift = (key, at) => { if (s.held.delete(key)) put(CONTROL, 0, KEY | key, 0, 0, 0, at); };
-  // An event tells the page only the web component that the canvas is in. The path knows more, unless it is closed.
+  // Events from a shadow root are retargeted to its host. composedPath() has the original target, unless the root is
+  // closed.
   const from = (event) => event.composedPath()[0] ?? event.target;
   const onCanvas = (event) => {
     const first = from(event), root = canvas.getRootNode();
@@ -60,7 +61,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key !== ' ' && !s.labels)
       put(LABEL, key, event.key.toUpperCase().codePointAt(0), 0, 0, 0);
     if (event.repeat || s.held.has(key)) return;
-    // Windows sends a left Ctrl of its own before AltGr.
+    // Windows sends a synthetic left Ctrl before AltGr.
     if (event.key === 'AltGraph' && event.timeStamp - s.held.get(s.keys.get('ControlLeft')) < 3) lift(s.keys.get('ControlLeft'), event.timeStamp);
     s.held.set(key, event.timeStamp);
     if (event.code === 'Escape') s.escaped = event.timeStamp;
@@ -70,10 +71,10 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     const key = s.keys.get(event.code);
     if (key === undefined) return;
     lift(key, event.timeStamp);
-    // While Cmd is held, a Mac does not tell when other keys come up.
+    // macOS does not send keyup for other keys while Cmd is held.
     if (mac && /^(Meta|OS)/.test(event.code)) for (const other of [...s.held.keys()]) if (other < 0xE0) lift(other, event.timeStamp);
   });
-  // The labels of the player's own keyboard, where the browser tells them. Others learn them from the keys pressed.
+  // Labels from the Keyboard API. Without it they are learned from the pressed keys.
   const readLabels = () => navigator['keyboard']?.['getLayoutMap']?.().then((map) => {
     s.labels = true;
     for (const [code, text] of map) if (s.keys.has(code) && text !== ' ') put(LABEL, s.keys.get(code), text.toUpperCase().codePointAt(0), 0, 0, 0);
@@ -97,7 +98,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     let wait;
     s.raw = true;
     try { wait = canvas.requestPointerLock({ 'unadjustedMovement': true }); } catch { return plain(); }
-    // Browsers without a promise ignore the wish for raw movement.
+    // Without a promise the browser ignores unadjustedMovement.
     if (!wait?.then) return s.raw = false, done();
     wait.then(done, (error) => error.name === 'NotSupportedError' ? plain() : done());
   };
@@ -109,7 +110,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     if (on) return;
     s.lockedOnce = false;
     letButtonsGo();
-    // Browsers keep the Escape that ended the lock. Games open their menu with it.
+    // Browsers do not send the Escape key that ended the pointer lock, so it is added here.
     if (s.want && document.hasFocus() && !(performance.now() - s.escaped < 200)) {
       const key = KEY | s.keys.get('Escape');
       put(CONTROL, 0, key, 1, 0, 0), put(CONTROL, 0, key, 0, 0, 0);
@@ -124,18 +125,18 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   const letButtonsGo = (at) => { for (let i = 0; i < 8; ++i) setButton(i, false, at); };
   const fromPen = (event) => event.timeStamp - s.pen < 1000;
   listen(canvas, 'mousedown', (event) => {
-    if (event.button === 1) event.preventDefault(); // Windows would start to scroll.
+    if (event.button === 1) event.preventDefault(); // Prevents automatic scrolling on Windows.
     if (fromPen(event)) return;
-    if (s.want && !locked()) return s.lock(); // This click only takes the mouse.
+    if (s.want && !locked()) return s.lock(); // This click only requests the pointer lock.
     setButton(event.button, true, event.timeStamp);
   });
   listen(window, 'mouseup', (event) => {
-    if (event.button > 2 && s.buttons >> event.button & 1) event.preventDefault(); // Back and forward.
+    if (event.button > 2 && s.buttons >> event.button & 1) event.preventDefault(); // Prevents navigation with the back and forward buttons.
     setButton(event.button, false, event.timeStamp);
   });
   listen(window, 'mousemove', (event) => {
     if (fromPen(event)) return;
-    // A button that came up outside the page.
+    // Buttons that were released outside of the page.
     for (const [number, bit] of [[0, 1], [1, 4], [2, 2], [3, 8], [4, 16]]) if (!(event.buttons & bit)) setButton(number, false, event.timeStamp);
     if (locked()) put(CONTROL, 1, MOUSE | 13, event.movementX, -event.movementY, 0, event.timeStamp);
     else {
@@ -147,16 +148,17 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   });
   listen(document, 'mouseleave', () => put(POINTER, 0, 0, 0, 0, 0));
   listen(canvas, 'wheel', (event) => {
-    const mode = event.deltaMode; // Read first, or Firefox gives other numbers.
+    const mode = event.deltaMode; // Firefox converts the deltas to pixels unless deltaMode is read first.
     event.preventDefault();
-    if (event['momentum']) return; // The fingers have left the trackpad.
+    if (event['momentum']) return; // Inertial scrolling after the gesture has ended.
     const notch = mode === 1 ? 3 : mode === 2 ? 1 : mac ? 40 : 100;
     put(CONTROL, 1, MOUSE | 15, event.deltaX / notch, -event.deltaY / notch, 0, event.timeStamp);
   });
   listen(canvas, 'contextmenu auxclick dragstart', (event) => event.preventDefault());
 
   // ---- Touch and pen ----
-  // A finger on the left half moves the stick, when the page has one. Any other turns the view.
+  // A touch on the left half of the canvas moves the virtual stick, when the page has one. Other touches rotate the
+  // view.
   const fingers = new Map(), CODES = { 'Touch.stick': 10, 'Touch.tap': 1 };
   for (let i = 1; i <= 8; ++i) CODES['Touch.button' + i] = i + 1;
   const moveStick = (finger, event) => {
@@ -172,7 +174,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     const code = element ? CODES[element.dataset['input']] : 0, box = element?.getBoundingClientRect();
     const finger = { element, code, x: event.clientX, y: event.clientY, at: event.timeStamp, far: 0 };
     if (code === 10) {
-      if (held(10)) return; // The first finger keeps the stick.
+      if (held(10)) return; // The stick follows the first finger only.
       Object.assign(finger, { cx: box.left + box.width / 2, cy: box.top + box.height / 2, radius: box.width / 2 || 1 });
     }
     else if (code && !held(code)) put(CONTROL, 2, TOUCH | code, 1, 0, 0, event.timeStamp);
@@ -184,7 +186,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   const contact = (event, up) => {
     if (event.pointerType === 'pen') s.pen = event.timeStamp;
     const [x, y] = place(event);
-    // Screens without a sensor always say one half.
+    // Devices without a pressure sensor always report 0.5.
     put(CONTACT, event.pointerId, (up ? 2 : 1) | (event.pointerType === 'pen' ? 4 : 0), x, y, event.pressure === .5 ? 0 : event.pressure, event.timeStamp);
   };
   listen(canvas, 'pointerdown', (event) => {
@@ -194,7 +196,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     contact(event, false);
     const drawn = '[data-input="Touch.stick"]', stick = document.querySelector(drawn) ?? canvas.getRootNode().querySelector?.(drawn);
     if (stick && !stick.closest('[hidden]') && event.clientX < innerWidth / 2 && !held(10)) {
-      // The stick comes to the finger.
+      // The stick is centred on the touch.
       const box = stick.getBoundingClientRect(), radius = box.width / 2 || 1;
       fingers.set(event.pointerId, { element: stick, code: 10, floats: true, cx: event.clientX, cy: event.clientY, radius, x: event.clientX, y: event.clientY, at: event.timeStamp, far: 0 });
       Object.assign(stick.style, { left: (event.clientX - radius) + 'px', top: (event.clientY - radius) + 'px', bottom: 'auto', right: 'auto' });
@@ -229,28 +231,27 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     if (touches(event) && onCanvas(event)) contact(event, true);
     if (!finger) return;
     fingers.delete(event.pointerId);
-    if (finger.code && held(finger.code)) return; // Another finger is still on this button.
+    if (finger.code && held(finger.code)) return; // Another finger still holds this button.
     rest(finger);
     if (finger.code === 10) put(CONTROL, 2, TOUCH | 10, 0, 0, 0, event.timeStamp);
     else if (finger.code) put(CONTROL, 2, TOUCH | finger.code, 0, 0, 0, event.timeStamp);
-    if ((!finger.code || finger.floats) && event.type === 'pointerup' && finger.far < 10 && event.timeStamp - finger.at < 300)
-      put(CONTROL, 2, TOUCH | 1, 1, 0, 0, event.timeStamp), put(CONTROL, 2, TOUCH | 1, 0, 0, 0, event.timeStamp);
+    if ((!finger.code || finger.floats) && event.type === 'pointerup') put(LIFTED, (event.timeStamp - finger.at) / 1000, finger.far, 0, 0, 0, event.timeStamp);
   };
   listen(document, 'pointerup pointercancel lostpointercapture', raise);
-  // iPhones zoom, select and go back in spite of the styles below. A passive listener could not stop them.
+  // Safari on iOS zooms, selects and navigates in spite of the styles below. Requires a listener that is not passive.
   listen(canvas, 'touchstart', (event) => event.preventDefault());
   Object.assign(canvas.style, { touchAction: 'none', userSelect: 'none', webkitUserSelect: 'none', webkitTouchCallout: 'none' });
 
   // ---- Gamepads ----
   const family = (id) => /054c|dualsense|dualshock|playstation|ps[345]/i.test(id) ? 2 : /057e|nintendo|joy-?con|switch|pro controller/i.test(id) ? 3
     : /28de|steam/i.test(id) ? 4 : /045e|xbox|xinput|x-box/i.test(id) ? 1 : 0;
-  // By the numbers of the standard layout. Triggers are 11 and 12 in controls.hpp.
+  // Indices of the standard gamepad mapping. Triggers are 11 and 12 in controls.hpp.
   const STANDARD = [1, 2, 3, 4, 9, 10, 11, 12, 16, 15, 13, 14, 5, 6, 7, 8, 17];
   const RAWSONY = [3, 1, 2, 4, 9, 10, 11, 12, 16, 15, 13, 14, 17, 19];
   s.readPads = () => {
     let list = [];
-    try { list = navigator.getGamepads?.() ?? []; } catch (error) { s.blocked = 'The page around this game does not let it use gamepads'; }
-    // A hidden page keeps the last values for ever. So does Safari in the background.
+    try { list = navigator.getGamepads?.() ?? []; } catch { /* A page that embeds this one can forbid gamepads. */ }
+    // Hidden pages, and Safari in the background, keep reporting the last values.
     const away = document.hidden || (s.focused && !document.hasFocus());
     for (let i = 0; i < 16; ++i) {
       const pad = away ? null : list[i];
@@ -271,7 +272,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
       known.wait = false;
       const say = (code, x, y) => {
         const old = known.values.get(code);
-        // What was held in another window starts nothing until it has been let go.
+        // Buttons that were pressed while the page had no focus are ignored until they are released.
         if (old?.[2]) { if (!(x > .3)) old[2] = false, old[0] = 0; return; }
         if (old ? old[0] === x && old[1] === y : !x && !y) return;
         const skip = waiting && !old && x > .3 && code !== (PADS | 32) && code !== (PADS | 33) && code < JOYSTICK + 128;
@@ -299,20 +300,20 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
       }
     }
   };
-  // Eight directions on one axis, clockwise from up. Up, down, left, right.
+  // A hat switch on one axis: eight directions clockwise from up. Reports up, down, left and right.
   const hat = (v, tell) => {
     const step = v > 1.01 || v < -1.01 ? -1 : Math.round((v + 1) * 3.5);
     tell(0, step === 7 || step === 0 || step === 1 ? 1 : 0), tell(1, step >= 3 && step <= 5 ? 1 : 0);
     tell(2, step >= 5 && step <= 7 ? 1 : 0), tell(3, step >= 1 && step <= 3 ? 1 : 0);
   };
 
-  // ---- Leaving ----
-  // No key or finger is seen to lift from now on.
+  // ---- Loss of focus ----
+  // Releases are not received without the focus.
   const leave = () => {
     s.held.clear(), s.buttons = 0, s.last = null;
     for (const finger of fingers.values()) rest(finger);
     fingers.clear();
-    for (const pad of s.pads) if (pad) pad.values.clear(), pad.wait = true; // The game forgets all, so tell it again.
+    for (const pad of s.pads) if (pad) pad.values.clear(), pad.wait = true; // The state was reset, so all values are reported again.
     put(FOCUS, 0, 0, 0, 0, 0);
   };
   listen(window, 'blur pagehide', leave);
@@ -328,7 +329,7 @@ EM_JS(void, engine_input_close, (int id), {
   for (const pad of s.pads) pad?.actuator?.['reset']?.()?.catch?.(() => {});
   Module['engineInput'][id] = null;
 });
-// Moves rows of seven numbers over and returns how many. `now` is the page's clock in milliseconds.
+// Copies rows of seven numbers and returns their count. `now` is performance.now() in milliseconds.
 EM_JS(int, engine_input_read, (int id, double* rows, int room, double* now), {
   const s = Module['engineInput'][id];
   s.readPads();
@@ -338,7 +339,7 @@ EM_JS(int, engine_input_read, (int id, double* rows, int room, double* now), {
   HEAPF64[now >> 3] = performance.now();
   return count;
 });
-// Bits: 1 rumble, 2 rumble in the triggers, 4 a gamepad with known buttons. The family is above them.
+// Bits: 1 rumble, 2 trigger rumble, 4 standard mapping. The family is stored above them.
 EM_JS(int, engine_input_pad, (int id, int index, char* name, int room), {
   const pad = Module['engineInput'][id].pads[index];
   if (!pad) return 0;
@@ -348,7 +349,7 @@ EM_JS(int, engine_input_pad, (int id, int index, char* name, int room), {
 EM_JS(void, engine_input_rumble, (int id, int index, float low, float high, float left, float right, float seconds), {
   const pad = Module['engineInput'][id].pads[index], actuator = pad?.actuator;
   if (!actuator) return;
-  const quiet = (wait) => wait?.catch?.(() => {}); // A pad that left, a page that hides: nothing to do.
+  const quiet = (wait) => wait?.catch?.(() => {}); // Rejections are expected when the gamepad is disconnected or the page is hidden.
   try {
     if (!seconds) return quiet(actuator['reset']?.());
     const triggers = (left || right) && pad.effects.includes('trigger-rumble');
@@ -367,7 +368,7 @@ EM_JS(void, engine_input_write, (int id, int on), { Module['engineInput'][id].wr
 
 namespace engine::input::detail {
 namespace {
-// The numbers in the script above.
+// Message types used in the script above.
 static_assert(int(Kind::key) == 1 && int(Kind::mouse) == 2 && int(Kind::pad) == 3 && int(Kind::touch) == 4 && int(Kind::joystick) == 5);
 static_assert(int(Mouse::left) == 1 && int(Mouse::middle) == 3 && int(Mouse::move) == 13 && int(Mouse::drag) == 14 && int(Mouse::wheel) == 15);
 static_assert(int(Pad::south) == 1 && int(Pad::up) == 5 && int(Pad::leftBumper) == 9 && int(Pad::leftTrigger) == 11 &&
@@ -381,7 +382,7 @@ std::string utf8(char32_t c) {
     appendUtf8(out, c);
     return out;
 }
-// "Vendor: 054c Product: 0ce6" in some browsers, "054c-0ce6-" in others and nothing in the rest.
+// "Vendor: 054c Product: 0ce6" in some browsers, "054c-0ce6-" in others, missing in the rest.
 std::uint16_t hex(std::string_view text) {
     unsigned out = 0;
     for (const char c : text.substr(0, 4)) {
@@ -453,6 +454,7 @@ class Page final : public Backend {
             case 6: touch(std::uint32_t(a), b, v, float(row[5])); break;
             case 7: label(Key(a), utf8(char32_t(b))); break;
             case 8: typed(char32_t(a)); break;
+            case 9: lifted(row[1], float(row[2]), std::clamp(here - (page - row[6]) / 1000, lastPoll(), here)); break;
             }
         }
     }
@@ -484,7 +486,7 @@ std::unique_ptr<Backend> openBackend(Devices& devices, const Window& window) {
         list += (list.empty() ? "" : ",") + std::string(key.code) + "=" + std::to_string(int(key.key));
     const int id = engine_input_open(window.canvas.c_str(), list.c_str());
     if (id < 0) {
-        std::fputs(("Input: the page has no element " + window.canvas + "\n").c_str(), stderr);
+        std::fputs(("Input: Window::canvas \"" + window.canvas + "\" matches no element of the page. No device is read\n").c_str(), stderr);
         return nullptr;
     }
     return std::make_unique<Page>(devices, id);

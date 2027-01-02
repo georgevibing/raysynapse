@@ -1,5 +1,5 @@
 #pragma once
-// What a small module draws to look inside it, handed over as lists. ../src/sheet.ts gives them to `renderer.debug`.
+// Debug drawing of an optional module as lists of records and labels. ../src/sheet.ts passes them to `renderer.debug`.
 
 #include "rows.hpp"
 
@@ -16,7 +16,8 @@ class Sheet {
     Row row;
 
   public:
-    // Where the records are, how many there are, and then each label: position, size, colour and depth.
+    // Returns a row with the address and number of the records and the number of labels, followed by the position,
+    // size, colour and depth of each label.
     template <class F> std::uintptr_t draw(F&& all) {
         draws.clear();
         all(draws);

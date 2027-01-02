@@ -423,7 +423,7 @@ HRESULT STDMETHODCALLTYPE present(IDXGISwapChain1* self, UINT interval, UINT fla
     add(Kind::present, 0, std::uint64_t(UINT(result)));
     return result;
 }
-// A chain that refuses keeps its images, as it does while somebody still holds one of them.
+// ResizeBuffers fails and keeps its buffers, as it does while a reference to one of them exists.
 HRESULT STDMETHODCALLTYPE resizeImages(IDXGISwapChain1* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) {
     if (const auto code = fails(Call::resize); FAILED(code)) return code;
     return NEXT(self, ResizeBuffers)(self, count, width, height, format, flags);

@@ -64,7 +64,7 @@ class Files {
   }
   async fetch(path) {
     if (this.layers.has(path)) return;
-    this.layers.set(path, null); // Files can name each other.
+    this.layers.set(path, null); // Layers can reference each other.
     const bytes = this.packed.get(path) ?? (await this.read(path));
     if (bytes) await this.open(path, bytes);
     else this.notes.add(`The file ${path.split('/').at(-1)} is missing. Put it where the scene names it.`);
@@ -146,7 +146,7 @@ class Prim {
   inherited(name) {
     for (let prim = this; prim; prim = prim.parent) if (prim.prop(name).targets?.length) return prim.prop(name).targets[0];
   }
-  /** The nearest material above a prim, unless one further up says that it is stronger. */
+  /** The nearest material above a prim, unless a stronger binding further up overrides it. */
   material() {
     let path;
     for (let prim = this; prim; prim = prim.parent) {
@@ -196,7 +196,7 @@ function placeAt(prim, time) {
   }
   return out;
 }
-/** The time codes at which a prim is keyed. A wide turn gets steps, because glTF takes the short way round. */
+/** The time codes at which a prim is keyed. A wide turn gets intermediate steps, because glTF interpolates along the shorter arc. */
 function keysOf(prim) {
   const out = new Set();
   for (const op of prim.value('xformOpOrder', [])) {
@@ -391,7 +391,7 @@ export async function readUsd(bytes, { name = 'scene.usdz', read = async () => n
       else if (glow.value?.length >= 3) out.glow = [...glow.value].slice(0, 3).map((v) => v * strength);
       // The clear parts of the colour picture itself need no map of their own.
       if (opacity.map) out.opacityMap = opacity.map.index;
-      else out.opacity = Math.max(grey(opacity.value, 1), 0.05); // Clear glass still shows a little.
+      else out.opacity = Math.max(grey(opacity.value, 1), 0.05); // Clear glass keeps a small opacity.
       out.cutoff = grey(shader.value('inputs:opacityThreshold'), 0);
       Object.assign(out, { coat: grey(get('coat').value, 0), coatRoughness: grey(get('coatRoughness').value, 0.01) });
     }
@@ -654,7 +654,7 @@ export async function readUsd(bytes, { name = 'scene.usdz', read = async () => n
   const built = new Map();
   for (const { prim, node, world, moving } of drawn) {
     const skinned = prim.names().has('primvars:skel:jointIndices'), size_ = determinant(world);
-    if (!skinned && Math.abs(size_) < 1e-18) continue; // Squeezed flat, so nobody sees it.
+    if (!skinned && Math.abs(size_) < 1e-18) continue; // Collapsed to zero size, so it is invisible.
     // glTF tools refuse mirrored nodes. A part that never moves is written where it stands instead.
     const bake = !skinned && size_ < 0 && !moving ? world : null, found = bake ? geometry(prim, bake) : entry(built, prim, () => geometry(prim, null));
     if (!found) continue;

@@ -116,7 +116,7 @@ function snapshot(folder, { files, contents, dynamic }) {
 export function abilities({ raw, strange }) {
   const text = bare(raw);
   return {
-    // Whether it may cut holes by itself. What cannot be read might.
+    // Whether the shader can discard pixels. Assume so when the text is not conclusive.
     discards: strange || has(text, 'discard|clip|import|__include|asm|spirv_asm'),
     behind: /(?<![A-Za-z0-9_])(?:behind|behindAlong)\s*\(/.test(text),
     vertex: defines(text, 'void', 'materialVertex'),
@@ -177,7 +177,7 @@ export function readRecipes(text) {
 }
 export const mixOf = (can) => ['discards', 'behind', 'vertex', 'lobes'].filter((name) => can[name]).join('+');
 
-/** What the compiler complains about, each once, with the place in the file of the game. */
+/** Compiler messages without duplicates, with the line in the file of the game. */
 export function complaints(said, files) {
   const mine = new Map(files.map((file) => [file.replaceAll('\\', '/'), file])), found = [];
   for (const piece of said.split(/^(?=(?:error|warning|note)(?:\[\w+\])?:)/m)) {
@@ -187,7 +187,7 @@ export function complaints(said, files) {
     const text = `${own ? `${shown(own)}:${line}:${column}` : path ? `${path}:${line}` : 'the compiler'}: ${(detail ?? title).replace(/\.$/, '')}`;
     if (!found.some((one) => one.text === text)) found.push({ text, own: Boolean(own) });
   }
-  // A mistake in the shader can confuse the engine's part behind it. The first one is what counts.
+  // An error in the shader can cause more errors in the engine code after it. Report only the first.
   const own = found.filter((one) => one.own);
   return (own.length ? own : found).map(({ text }) => text);
 }
@@ -198,7 +198,7 @@ const cacheFolder = () => (process.platform === 'win32' ? join(process.env.LOCAL
 let compiler;
 async function slangc(log) {
   const { fetchSlang, ToolError } = await import('./slang/toolchain.mjs');
-  // One download, however many programs wait for it.
+  // One download, shared by all programs that wait for it.
   compiler ??= fetchSlang(process.env, (line) => log(`${line}. This happens once and takes about 60 MB`), cacheFolder());
   try {
     return await compiler;
@@ -243,7 +243,7 @@ export async function compile(all, { log = () => {}, project = projectAround() }
         const kept = cache && !source.dynamic && join(cache, `${hash(key, job.source, job.entry, job.stage, ...job.options).slice(0, 40)}.json`);
         Object.assign(job, { folder, out: join(folder, `${n}.wgsl`), shader: i, kept });
       });
-      // The camera program first: it has all that somebody wrote, so a mistake shows before the others start.
+      // Compile the camera program first: it contains all of the surface code, so errors show before the others start.
       own.sort((a, b) => Number(b.entry === 'psScene') - Number(a.entry === 'psScene'));
       jobs.push(own);
       return { name, file, can, key, programs, source };

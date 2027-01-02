@@ -12,14 +12,14 @@
 
 namespace engine::gpu::passes::output {
 
-// All steps read one block. The numbers are those of shaders/outline.slang.
+// All steps read one block. Binding numbers as in shaders/outline.slang.
 inline constexpr rhi::Slot outlineBlock{.number = 0, .access = rhi::BindingAccess::uniform, .block = true};
 template<bool four>
 inline constexpr std::array<rhi::Slot, 4> outlineFind{{
     outlineBlock,
     {.number = 1, .access = rhi::BindingAccess::sample, .place = 0, .texel = rhi::Texel::exact, .multisampled = four},
     {.number = 2, .access = rhi::BindingAccess::sample, .place = 1, .texel = rhi::Texel::integer, .multisampled = four},
-    // The scene, with its distance in alpha.
+    // The scene, with depth in alpha.
     {.number = 3, .access = rhi::BindingAccess::sample, .place = 2, .texel = rhi::Texel::exact},
 }};
 inline constexpr std::array<rhi::Slot, 2> outlineSpread{{
@@ -32,8 +32,8 @@ inline constexpr std::array<rhi::Slot, 3> outlineShow{{
     {.number = 5, .access = rhi::BindingAccess::sample, .place = 4, .texel = rhi::Texel::exact},
 }};
 
-// Outlines of a pipeline with Quality::outlineSamples. The adapter draws the marked shapes with its own programs. Three
-// draws then find what is hidden, measure the distance to the shape and lay the colours over the finished picture. All
+// Quality::outlineSamples: outlines of marked objects. The backend draws the marked shapes with its own programs. Three
+// draws then find the occluded parts, compute the distance to the shape and blend the colours over the finished image. All
 // views share the images. See shaders/outline.slang and docs/outlines.md.
 template<rhi::EffectDevice Gpu>
 class OutlinePass {
@@ -49,18 +49,18 @@ class OutlinePass {
         views.resize(slots);
     }
     [[nodiscard]] bool ready() const { return !views.empty(); }
-    // Whether its programs can draw. That of an HDR window compiles in the frame that first shows one.
+    // State of the programs. The one for an HDR window is compiled in the first frame that needs it.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu) const {
         return std::max({gpu.state(find), gpu.state(spread), gpu.state(show)});
     }
     [[nodiscard]] std::uint64_t bytes() const { return detail::outlineBytes(size, samples, depthBytes); }
     void enableHdr(Gpu& gpu) {
         if (!high)
-            high = screen(gpu, "outline-show-ps", "psShow", outlineShow, rhi::Format::rgba16f, false); // For this frame.
+            high = screen(gpu, "outline-show-ps", "psShow", outlineShow, rhi::Format::rgba16f, false); // Needed by this frame.
     }
 
-    // Before the frame records anything. Larger images than the last ones wait for the graphics card where the API needs
-    // it. `largest` is the largest view, so that the images do not shrink and grow as the views take turns.
+    // Call before the frame records anything. Larger images block until the GPU is idle where the API needs it. `largest`
+    // is the size of the largest view, so that the images are not resized between views.
     void prepare(Gpu& gpu, unsigned view, const detail::OutlineWork& work, glm::uvec2 output, glm::uvec2 largest,
                  bool hdr) {
         if (hdr)
@@ -75,9 +75,9 @@ class OutlinePass {
         if (images) {
             gpu.idle();
             for (unsigned i = 0; i < views.size(); ++i)
-                tables.release(i); // They hold the old images.
+                tables.release(i); // They reference the old images.
         }
-        size = glm::uvec2(0); // A failed allocation starts again.
+        size = glm::uvec2(0); // If the allocation fails, the next call starts again.
         images.reset();
         const rhi::Extent extent{next.x, next.y};
         using enum rhi::Format;
@@ -91,13 +91,13 @@ class OutlinePass {
         tables.release(view);
         views.at(view).reset();
     }
-    // The owner of the scene that a view read gives it up and keeps it until submitted work is over. Every frame in flight
-    // has its own tables, so nothing waits.
+    // The owner of the scene image that a view read releases it, and keeps it alive for submitted work. Every frame in
+    // flight has its own tables, so nothing blocks.
     void forget(unsigned view) { tables.release(view); }
 
-    // `motion` is that of detail::PageFrame. `scene` is the resolved history of this frame. `white` is that of an HDR
-    // window, or zero. `bind` gets the open marks and the constants that the page programs read there, and `emit` then
-    // draws one list of shapes.
+    // `motion`: see detail::PageFrame. `scene`: the resolved history of this frame. `white`: diffuse white of an HDR
+    // window, or zero. `bind` gets the open marks and the constants for the page programs, and `emit` then draws one list
+    // of shapes.
     void record(Gpu& gpu, typename Gpu::Recorder& recorder, unsigned view, const detail::OutlineWork& work,
                 glm::vec2 motion, const typename Gpu::Source& scene, const typename Gpu::Target& shown, float white,
                 const auto& bind, const auto& emit) {
@@ -154,7 +154,7 @@ class OutlinePass {
     glm::uvec2 size{0};
     std::optional<Images> images;
     rhi::LiveTables<Gpu> tables;
-    std::vector<std::optional<Blocks>> views; // Made when a view first shows an outline.
+    std::vector<std::optional<Blocks>> views; // Created when a view first shows an outline.
 };
 
 } // namespace engine::gpu::passes::output

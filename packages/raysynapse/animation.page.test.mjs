@@ -41,6 +41,7 @@ for (const name of skip ? ['no browser'] : ['chromium']) describe(name, { skip }
       out.back = hero.state();
       let given = null;
       hero.apply({ pose: (joints, weights) => { given = [joints.length, weights ?? null]; } }), out.given = given;
+      out.long = [hero.update(20).events.length, hero.droppedEvents];
       return out;
     });
     assert.deepEqual([got.layers, got.half, got.far], [['body'], [0.5, 0.5], [0, 1]]);
@@ -48,6 +49,7 @@ for (const name of skip ? ['no browser'] : ['chromium']) describe(name, { skip }
     near(got.phase, 0.5, 0.05), assert.equal(got.size, 40), assert.equal(got.speed, 2);
     assert.deepEqual(got.steps.map(({ name, layer, state, clip }) => [name, layer, state, clip]), [['step', 'body', 'move', 'Walk']]);
     assert.deepEqual([got.jumps, got.back, got.given], [['jump', true], 'move', [40, null]]);
+    assert.ok(got.long[1] > 0 && got.long[0] + got.long[1] === 20, `20 loops in one update: ${got.long}`);
     assert.deepEqual(logs, []);
   });
   test('an arm reaches, and a new graph goes on where the old one was', async () => {

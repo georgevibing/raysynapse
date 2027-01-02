@@ -55,8 +55,8 @@ Add them under **Object Properties > Custom Properties**. They reach the game as
 | --- | --- |
 | Checkbox (boolean) | flag |
 | Integer or float | number |
-| String | text, up to 4096 bytes |
-| Array of 1 to 16 numbers | numbers |
+| String | text |
+| Array of numbers | numbers |
 | A group of properties | each value, named `group.name` |
 
 The engine gives them no meaning. The starter reads one: the object with `spawn` set to `player` is where the player starts and which way it faces. Use an empty for it. [Physics](physics.md#make-a-level-solid) reads `collider`, `mass` and a few more.

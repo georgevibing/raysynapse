@@ -17,6 +17,7 @@ In Blender, cut a copy of the model into pieces that fit together, with the Cell
 | `shatters` | `true` for glass: one such blow breaks all of it |
 | `carries` | Kilograms that may hang on one joint before it breaks by itself. Without it, any weight |
 | `life` | Seconds until loose pieces go |
+| `tap` | The part of `breaks` up to which a blow does nothing, from 0 to 1. Without it, 0.15 |
 | `rubble` | The [layer](physics.md#say-what-touches-what) of loose pieces |
 | `held` | On a piece: `true` fixes it to the world |
 
@@ -67,6 +68,10 @@ if (const auto hit = world.ray(from, way))
     things.hit(hit->body, glm::normalize(way) * 40.f, hit->at);
 things.blast(bomb, 6, 800); // Within 6 metres, 800 newton seconds on a square metre in the middle.
 ```
+
+The pieces get the whole impulse of a `hit`, less what breaks the joints.
+
+A blow below 15% of `strength` does no damage, so steps never wear out a floor. `BreakSettings::tap` changes that part. With 0 all blows add up.
 
 ### Hear and see it
 

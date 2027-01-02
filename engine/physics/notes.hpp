@@ -1,5 +1,5 @@
 #pragma once
-// For Ragdoll::save and Breakables::save: values one after the other, with a sum at the end that finds damage.
+// Serialization for Ragdoll::save and Breakables::save: consecutive values, followed by a checksum.
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace engine::physics::detail {
-// Writes, or reads the same values in the same order.
+// Writes values, or reads them in the same order.
 class Notes {
     std::vector<std::byte> bytes;
     std::size_t at = 0;
@@ -52,7 +52,8 @@ class Notes {
             fine = false;
         }
     }
-    // The length of a list whose entries take at least `each` bytes.
+    // Reads the length of a list. `each` is the minimum size of an entry in bytes, which limits the length to the
+    // remaining data.
     std::uint32_t count(std::size_t size, std::size_t each) {
         auto out = std::uint32_t(size);
         (*this)(out);

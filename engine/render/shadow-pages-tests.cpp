@@ -210,13 +210,13 @@ void invalidation() {
     changed();
     f.scene.materials[0].doubleSided = true;
     changed();
-    f.scene.materials[0].lobes.transmission = 1; // The shadow of clear glass goes, and comes back when it turns to metal.
+    f.scene.materials[0].lobes.transmission = 1; // A transmissive surface casts no shadow until it becomes metallic.
     changed();
     inst.surface.y = 1;
     changed();
     f.scene.draws[1].firstIndex += 3;
     changed();
-    // A host shader may cut its coverage from its light, and never from the layers and marks beside it.
+    // A host shader may derive its coverage from the emission, but not from the packed layers and flags next to it.
     f.scene.materials[0].shader = 0;
     changed();
     inst.emissive.x = 2;
@@ -800,7 +800,7 @@ void restingViews() {
             drawn[page.slot] = f.instances[1].world[3];
         for (unsigned frame = 0; frame < 60; ++frame) {
             const bool moves = frame % 3 == 1;
-            // It passes through places where nobody looks.
+            // It passes through positions that no view covers.
             for (unsigned step = 0; step < 3; ++step) {
                 const float was = f.instances[1].world[3].x;
                 f.instances[1].world[3].x += moves ? .11f : .5f;
@@ -1020,7 +1020,7 @@ void fittedReach() {
     (void)ends;
 }
 
-// Metres between the nearest and the farthest depth of a map.
+// Depth range of a map in metres.
 float span(const glm::mat4& face) {
     return 1 / glm::length(vec3(face[0][2], face[1][2], face[2][2]));
 }
@@ -1058,8 +1058,8 @@ Fitted landScene(float land, float elevation, uint32_t cells = 64) {
     return f;
 }
 
-// Land out to the horizon must not stretch the depth of a map: only the piece in its column casts and receives there.
-// The shader lets light through for 2e-6 of that depth, so the shadow of a post would start a metre behind its foot.
+// Terrain up to the horizon must not extend the depth range of a map: only the part inside its column is relevant. The
+// depth tolerance is 2e-6 of the range, so a larger range would detach the shadow from the base of the caster.
 void fittedLand() {
     for (const float height : {0.f, 30.f}) // A lens, then a parallel view.
         for (const float elevation : {60.f, 35.f, 10.f}) {
@@ -1075,7 +1075,7 @@ void fittedLand() {
                         ("Sun map " + std::to_string(i) + " is " + std::to_string(span(f.face(i))) + " m deep").c_str());
             }
         }
-    // What lies outside every map changes nothing.
+    // Geometry outside all maps has no effect.
     for (const float elevation : {35.f, 3.f}) {
         auto wide = landScene(400000, elevation), narrow = landScene(40000, elevation);
         wide.build(), narrow.build();
@@ -1116,8 +1116,8 @@ void fittedLand() {
     require(kept > 1000 && moved > 1000, ("This walk shows nothing: " + std::to_string(kept) + " kept, " + std::to_string(moved) + " moved").c_str());
 }
 
-// A map takes the piece in its column only from a draw whose triangles are known and none longer than LONGEST. Every
-// other draw counts with its whole box.
+// A map clips the bounding box to its column only for draws with known triangles that do not exceed LONGEST. All other
+// draws use the whole box.
 void fittedPieces() {
     const auto maps = [](Fitted& f) {
         f.build();
@@ -1162,7 +1162,7 @@ void fittedPieces() {
         const auto bent = maps(f); // The two wide maps hold only what rests.
         require(std::equal(whole.begin(), whole.begin() + 4, bent.begin()), "A deforming draw counts as small");
     }
-    // DrawStyle::firstIndex: what the draw shows counts, and not what else it has.
+    // DrawStyle::firstIndex: only the selected range is relevant.
     counts("The chosen triangles were not read", pieces, [](Fitted& f) {
         const auto first = uint32_t(f.scene.indices.size());
         f.scene.indices.insert(f.scene.indices.end(), {0, 64, 4224});
@@ -1172,7 +1172,8 @@ void fittedPieces() {
     // A box no longer than LONGEST needs no look at its triangles.
     auto small = landScene(6000, 20, 1), narrow = landScene(6000, 20);
     require(maps(small) == maps(narrow), "Land within the limit was read");
-    // Land that moves or turns keeps its answer. The wide triangle that comes in unannounced shows that nobody reads again.
+    // A transform change does not read the triangles again. The wide triangle, added without a new revision, verifies
+    // this.
     auto f = landScene(400000, 20);
     f.states[0].moves = true;
     maps(f);
@@ -1182,7 +1183,7 @@ void fittedPieces() {
         for (const auto& map : maps(f))
             require(span(map) < 20000, "Land that moves was read again");
     }
-    // Scale counts, and a new revision asks for another look.
+    // Scale is taken into account, and a new revision reads the triangles again.
     f.instances[0].world = glm::scale(glm::mat4(1), vec3(1.01f));
     require(span(maps(f)[0]) > 200000 * slope, "The scale of a draw does not count");
     f.instances[0].world = glm::mat4(1);
@@ -1191,7 +1192,7 @@ void fittedPieces() {
     require(span(maps(f)[0]) > 200000 * slope, "Another mesh kept the answer of the last");
 }
 
-// Far from the origin every map allows more, evenly, and near it exactly Options::bias.
+// The bias increases far from the origin in every map, and equals Options::bias near it.
 void farOffset() {
     const auto offset = [](Fixture& f, float away) {
         f.view.eyeTime = {.6f * away, 0, -.8f * away, 1};
@@ -1220,9 +1221,9 @@ void farOffset() {
     wide.build();
     require(std::abs(std::bit_cast<float>(wide.set.words()[2]) - .0610f) < .0001f, "The sun has another offset");
 }
-// No part of a caster or a receiver in the column of a map may lie outside its depth. Random boxes under random suns,
-// from a pebble to a mountain, some of them turned, and random lines along the sun through each map and its guard band:
-// both ends of the piece of a line that lies in a box have to be in the map.
+// The depth range of a map must contain all casters and receivers in its column. Random boxes of very different size,
+// some rotated, under random sun directions, tested with random lines along the sun through each map and its guard
+// band.
 void fittedColumn() {
     std::mt19937 random(7);
     const auto any = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(random); };
@@ -1536,7 +1537,7 @@ void fittedReaders() {
         for (int trial = 0; trial < 16; ++trial) {
             Fitted f;
             f.readers = readers;
-            f.set = Set(trial >= 8); // The second half keeps what stands still apart.
+            f.set = Set(trial >= 8); // The second half caches static depth separately.
             f.options.cascades = trial % 4 + 1;
             f.options.sunDistance = trial % 2 ? 60.f : 150.f;
             f.size = trial % 3 ? 1024 : 256;
@@ -1557,7 +1558,7 @@ void fittedReaders() {
                 f.states[id].castsShadow = i % 17 != 0;
                 if (i % 20 == 0) {
                     f.states[id].dynamic = i % 40 == 0;
-                    f.states[id].moves = i % 60 != 0; // Some move without saying so.
+                    f.states[id].moves = i % 60 != 0; // Some move without State::moves.
                     movers.push_back(id);
                 }
             }
@@ -1600,8 +1601,8 @@ void fittedReaders() {
                     vec3 p = f.camera.eye + f.camera.forward * depth + side * (at.x * lens.x * scale) + up * (at.y * lens.y * scale);
                     if (sample % 2 && p.y < 0 && !f.camera.orthographic())
                         p = f.camera.eye + (p - f.camera.eye) * (f.camera.eye.y / (f.camera.eye.y - p.y));
-                    // Not under the land. The slice of a view lies within the depth of its own cascade, and it leaves
-                    // that of a finer one only below every receiver in the column of that: where nobody can look.
+                    // Skip points below the terrain. Outside the depth range of a cascade there are only positions
+                    // below every receiver in its column, which no view can see.
                     if (p.y < -.1f)
                         continue;
                     const auto chosen = pick(f, p, faces);
@@ -1635,7 +1636,7 @@ void fittedReaders() {
     std::cout << shaded << " shadows of " << looked << " lookups kept, " << drawn << " casters drawn instead of " << whole << '\n';
 }
 
-// Each thing that the shadow of an object depends on has to draw it again when it alone changes.
+// A change of any single input of an object's shadow must invalidate its pages.
 void stamps() {
     const engine::render::MeshLevel levels[2]{};
     const auto changed = [&](auto change, int shader = 0) {
@@ -1647,7 +1648,7 @@ void stamps() {
         return !(before == after) && !(after == before);
     };
     detail::Stamp all{};
-    // Whoever adds a field adds its case below.
+    // Each field of Stamp needs a case below.
     auto& [world, alpha, cutoff, material, firstIndex, indexCount, albedo, doubleSided, clear, revision, shader, host, chosenIndex,
            chosenCount, chosenLevels, levelCount, levelShift, levelError] = all;
     auto& [parameters, base, emissive, surface, tint, normal, orm] = host;
@@ -1951,9 +1952,9 @@ struct Layers {
     }
 };
 
-// With what stands still kept apart each page holds the same casters, each in its latest pose, as a page
-// that is drawn new for this view alone. It never costs more draws than a Set that keeps nothing apart.
-// Each page draws the simplest version whose error stays below the limit in its own texels.
+// With cached static depth each page contains the same casters, in their latest pose, as a page drawn from scratch for
+// this view. The number of draws never exceeds that of a Set without the cache. Each page uses the simplest version
+// with an error below the limit in its own texels.
 void ownDetail() {
     static constexpr std::array<engine::render::MeshLevel, 3> levels{{{1000, 18, .004f}, {2000, 9, .03f}, {3000, 3, .2f}}};
     Fitted f;
@@ -2065,7 +2066,7 @@ void stillLayers() {
         Set live(true), plain;
         Layers layers;
         for (int frame = 0; frame < 160; ++frame) {
-            const bool calm = frame % 40 < 20; // Only what may move does.
+            const bool calm = frame % 40 < 20; // Only draws marked as moving change.
             for (auto i = first; i < first + 6; ++i)
                 if (frame % 7)
                     instances[i].world[3] += glm::vec4(vec3(any(-.1f, .1f), any(-.1f, .1f), 0) * room * .2f, 0);
@@ -2144,7 +2145,7 @@ void stillLayers() {
               << together << '\n';
 }
 
-// One body that moves costs the same in a small and in a large place.
+// The cost of one moving body is independent of the size of the scene.
 void stillCost() {
     std::array<uint32_t, 2> cost{};
     for (int large = 0; large < 2; ++large) {
@@ -2164,13 +2165,13 @@ void stillCost() {
             cost[size_t(large)] = f.set.stats().draws;
             require(frame ? f.set.stats().kept == f.set.stats().updates : !f.set.stats().kept, "A page did not keep what stands still");
         }
-        // It leaves. The pages go back to what stands still, without a draw.
+        // The body leaves. The pages return to the static depth without a draw.
         f.instances[body].world[3].x += 5000;
         f.build();
         require(f.set.stats().updates && !f.set.stats().draws, "A body that left still costs a draw");
         f.build();
         require(!f.set.stats().updates, "An empty layer is copied again");
-        // What stands still changes: one full draw, and then again only the body.
+        // A static caster changes: one full redraw, then only the body again.
         f.instances[body].world[3].x -= 5000;
         f.build();
         f.instances[2].world[3].y += .5f;
@@ -2232,7 +2233,8 @@ void wideReach() {
     // Turning on the spot keeps it. It holds every caster, also those the camera does not see.
     {
         auto f = wide();
-        // A valley away from the sun, in view only for a part of the turn. The map has to reach down there all the time.
+        // Low terrain away from the sun, visible during a part of the turn only. The map has to cover its depth at all
+        // times.
         const auto valley = f.add({-530, -391, -634}, {-510, -390, -614});
         f.states[valley].castsShadow = false;
         frame(f, look({0, 1.7f, 0}, 0));
@@ -2244,7 +2246,7 @@ void wideReach() {
             require(i < 2 || stats.updates > 0, "Turning did not move the cascades, so this shows nothing");
         }
     }
-    // Walking moves it in large steps, and a camera that sways on the edge of a step does not.
+    // The map moves in large steps. Small oscillations at the boundary of a step do not move it.
     {
         auto f = wide();
         int updates = 0;
@@ -2264,8 +2266,8 @@ void wideReach() {
             }
         }
     }
-    // Something that moves is left out, near or far, and never draws it again. One step of something
-    // that is not marked as moving does, once.
+    // Moving casters are excluded at any distance and never trigger a redraw. A single change of an unmarked caster
+    // triggers one.
     for (const float at : {-3.f, -300.f}) {
         auto f = wide();
         const auto body = f.add({-.2f, 0, at}, {.2f, 1.8f, at + .4f}), car = f.add({4, 0, at}, {6, 1.5f, at + 4});
@@ -2286,7 +2288,7 @@ void wideReach() {
         require(has(drawn(f), crate), "A caster that was put elsewhere kept its old shadow");
         frame(f, look({0, 1.7f, 0}, 0));
         require(!drawn(f), "The wide map did not come to rest");
-        // It starts to move: the map lets go of it. It comes to rest: the map takes it back.
+        // A caster that starts to move is removed from the map, and added again when it stops.
         f.states[crate].moves = true;
         frame(f, look({0, 1.7f, 0}, 0));
         require(drawn(f) && !has(drawn(f), crate), "The wide map kept something that moves now");

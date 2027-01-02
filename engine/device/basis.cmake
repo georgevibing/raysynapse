@@ -35,7 +35,8 @@ function(basis_file path checksum)
     if(DEFINED ENV{RAYSYNAPSE_OFFLINE} AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "" AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "0")
         message(FATAL_ERROR "Basis Universal ${path} is not in cache and RAYSYNAPSE_OFFLINE is set. Run `node engine/assets/basis.mjs --fetch` while online.")
     endif()
-    # A server is busy at times. The other one has the same file, and a moment later both may answer.
+    # Downloads can fail temporarily. The mirror has the same file, and each server is retried after
+    # a delay.
     foreach(wait 2 6 20 0)
         foreach(address
                 "https://raw.githubusercontent.com/BinomialLLC/basis_universal/${BASIS_COMMIT}"

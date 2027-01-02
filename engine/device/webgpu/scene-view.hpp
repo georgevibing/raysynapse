@@ -11,24 +11,25 @@
 
 namespace engine::webgpu {
 
-// The images of a place, and group 0 of its programs. A place without colour has depth alone.
+// Render targets of a place, and group 0 of its programs. A place without colour targets is depth
+// only.
 struct ScenePlace {
     struct Target {
         wgpu::TextureView view;
-        bool fresh = false; // For this place alone. It starts with zeros, whatever an opening keeps.
+        bool fresh = false; // Cleared to zero for this place, independent of the opening's load operation.
     };
-    std::array<Target, 4> colours{}; // Up to the first without a view.
+    std::array<Target, 4> colours{}; // Used up to the first one without a view.
     wgpu::TextureView depth;
     wgpu::BindGroup group;
-    float empty = 1;         // What a cleared depth holds.
-    gpu::rhi::Extent part{}; // What draws cover of images that are not used up.
-    unsigned top = 0;        // The first row of `part`, where a place lies below another one. See next().
+    float empty = 1;         // Depth clear value.
+    gpu::rhi::Extent part{}; // Viewport size when the images are larger than the view.
+    unsigned top = 0;        // First row of `part` when a place lies below another one. See next().
     wgpu::Color clear{0, 0, 0, 0};
 };
 
-// passes::scene::SceneView. `Places` gives the ScenePlace of an opening, once for each opening. `Looks` gives the programs of a
-// run of draws, once for each list. Without `sides` nothing draws. `Lends` is passes::scene::Lends, or nothing for a view
-// without effects.
+// passes::scene::SceneView. `Places` returns the ScenePlace of an opening, called once per opening.
+// `Looks` returns the programs of a run of draws, called once per list. Nothing is drawn when
+// `sides` is null. `Lends` is passes::scene::Lends, or empty for a view without effects.
 template<class Places, class Looks, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
@@ -50,7 +51,7 @@ class SceneView : public Lends {
         const ScenePlace place = places(opening);
         if (!on)
             start(place);
-        marks.SetBindGroup(0, place.group); // It can change inside a pass, and an effect leaves its own there.
+        marks.SetBindGroup(0, place.group); // It can change within a pass, and effects bind their own.
         sources.emplace(from.scene.sources());
         return drawing.emplace(marks, *sources);
     }
@@ -60,7 +61,7 @@ class SceneView : public Lends {
         drawing.reset();
         marks.End();
     }
-    // passes::scene::JoinsPlaces. The images of the open place hold those of this one too.
+    // passes::scene::JoinsPlaces. This place shares the images of the open one.
     Recorder& next(gpu::rhi::Place place) {
         now->place = place;
         const ScenePlace below = places(*now);
@@ -68,9 +69,9 @@ class SceneView : public Lends {
         marks.SetViewport(0, float(below.top), float(below.part.width), float(below.part.height), 0, 1);
         return drawing.emplace(marks, *sources);
     }
-    // Those of the next draws in this place.
+    // Index buffer for the following draws of this place.
     void triangles(const wgpu::Buffer& next) { sources->triangles = &next; }
-    // For what draws in the open pass without the recorder.
+    // For draws in the open pass that do not use the recorder.
     [[nodiscard]] const wgpu::RenderPassEncoder& pass() const { return marks; }
     Programs* programs(gpu::rhi::Look look, const gpu::passes::material::Program& shader, std::span<const unsigned> run) {
         chosen = looks(look, shader, run);

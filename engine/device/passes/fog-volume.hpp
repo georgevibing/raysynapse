@@ -11,14 +11,14 @@
 
 namespace engine::gpu::passes::fog {
 
-// The first six without shadow pages.
+// Only the first six without shadow pages.
 inline constexpr std::array<rhi::Slot, 10> injectSlots{{
-    {.number = 0, .access = rhi::BindingAccess::uniform, .block = true}, // The camera of the scene.
+    {.number = 0, .access = rhi::BindingAccess::uniform, .block = true}, // Camera constants of the scene.
     {.number = 3, .access = rhi::BindingAccess::sample, .place = 4, .texel = rhi::Texel::exact},
     {.number = 5, .access = rhi::BindingAccess::storageRead, .space = 1},
     {.number = 13, .access = rhi::BindingAccess::uniform, .place = 1, .block = true},
     {15, rhi::BindingAccess::storageWrite},
-    {19, rhi::BindingAccess::storageReadWrite, 2}, // For the shadow of clouds.
+    {19, rhi::BindingAccess::storageReadWrite, 2}, // Cloud shadow.
     {.number = 7, .access = rhi::BindingAccess::storageRead, .place = 2, .space = 1},
     {.number = 8, .access = rhi::BindingAccess::sample, .place = 3, .texel = rhi::Texel::depth, .shape = rhi::Shape::layers, .space = 1},
     {.number = 9, .access = rhi::BindingAccess::sampler, .place = 1, .compare = true},
@@ -36,9 +36,9 @@ inline constexpr std::array<rhi::Slot, 3> integrateSlots{{
     {19, rhi::BindingAccess::storageReadWrite, 2},
 }};
 
-// Volumetric fog with Quality::fogTile only. Each view keeps two froxel buffers, the lit medium of this frame and of the
-// last one, so a render target never reprojects the fog of the window. The integrated volume that the scene reads belongs
-// to the caller, is shared by all views and is written again for each. See shaders/fog-passes.slang and docs/fog.md.
+// Quality::fogTile: volumetric fog. Each view keeps two froxel buffers, the lit medium of this frame and of the previous
+// one, so render targets do not share the history of the window. The integrated volume that the scene reads belongs to the
+// caller and is written again for each view. See shaders/fog-passes.slang and docs/fog.md.
 template<rhi::EffectDevice Gpu>
 class VolumePass {
     using Source = typename Gpu::Source;
@@ -47,26 +47,26 @@ class VolumePass {
     using State = rhi::State;
 
   public:
-    // Lent by the view. The pages only when it has them.
+    // Borrowed from the view. Pages only if the view has them.
     struct Loans {
-        Source frame; // The constants of the camera.
+        Source frame; // Camera constants.
         Lent lights, normals;
         Source pageTable;
         Lent pageDepth;
-        Lent volume; // With room for froxelBytes() behind the header, then the other parts of the air.
-        // A place for the samples of this frame that only the integrated fog needs later. Otherwise the fog keeps its own.
+        Lent volume; // Has room for froxelBytes() after the header, then the other parts of the air.
+        // Scratch space for the samples of this frame until the integration. Otherwise the fog allocates its own.
         std::optional<Lent> samples;
-        std::optional<Lent> sky; // Gives the ambient light in 12 bytes, which only the graphics card knows.
+        std::optional<Lent> sky; // Ambient light in 12 bytes, if only the GPU knows it.
         unsigned skyAt = 0;
     };
-    // The steps of one frame, from prepare() to record().
+    // The work of one frame, from prepare() to record().
     struct Work {
         unsigned view, inject, temporal, integrate, write;
         glm::uvec3 grid;
         bool keeping;
     };
 
-    // `prefix` names the programs that know the clouds of the open sky and weather, or is empty.
+    // `prefix` selects the programs with clouds of the open sky and weather, or is empty.
     void create(Gpu& gpu, const typename Gpu::SceneLayout& scene, unsigned count, const std::string& prefix, bool pages,
                 unsigned pixels, unsigned depth) {
         tile = pixels, slices = depth, paged = pages;
@@ -86,21 +86,21 @@ class VolumePass {
     }
     [[nodiscard]] bool ready() const { return !views.empty(); }
 
-    // Of the froxels in the volume of a view, without the header.
+    // Bytes of the froxels in the volume of a view, without the header.
     [[nodiscard]] std::uint64_t froxelBytes(glm::uvec2 size) const {
         return detail::fogVolumeBytes(detail::fogGrid(size.x, size.y, tile, slices));
     }
 
-    // Refuses a view whose air does not fit one binding.
+    // Throws if the air of a view exceeds the size of one binding.
     void validate(glm::uvec2 size, std::uint64_t limit, const char* api) const {
         if (ready())
             detail::validateFogStorage(detail::fogGrid(size.x, size.y, tile, slices), limit, api);
     }
 
-    // A view without fog. What submitted work reads stays alive.
+    // For a view without fog. Resources that submitted work reads stay alive.
     void disable(unsigned view, Pending& pending) { pending.disable(views.at(view)); }
 
-    // Makes room and fills the tables of this frame.
+    // Allocates the buffers and writes the tables of this frame.
     [[nodiscard]] Work prepare(Gpu& gpu, unsigned index, const Wanted& in, const Loans& loans, Pending& pending) {
         auto& view = views.at(index);
         auto plan = fog::prepare(in.medium, in.camera, {view.memory, view.grid, view.frames, view.parity, view.paired, view.stored},
@@ -108,13 +108,13 @@ class VolumePass {
         const auto froxels = [&] { return gpu.buffer({plan.bytes, "Fog froxels"}); };
         if (plan.release) {
             gpu.idle();
-            unbind(); // The tables would hold on to it.
+            unbind(); // The tables would keep the old buffer alive.
             view.scatter = {};
             view.paired = view.stored = false;
-            view.grid = {}; // A refused allocation starts again.
+            view.grid = {}; // If the allocation fails, the next call starts again.
         }
-        // A view that is drawn once, or cut in every frame, never holds a history. On its first steady frame the samples of
-        // the frame before can become half of the pair.
+        // A view that is drawn once, or cut in every frame, never allocates a history. On its first steady frame the
+        // samples of the previous frame can become half of the pair.
         if (plan.reserve) {
             auto first = froxels();
             const bool reuse = loans.samples && rawBytes == plan.bytes;
@@ -145,7 +145,7 @@ class VolumePass {
         auto summed = samples;
         if (plan.keeping) {
             summed = gpu.source(view.scatter[plan.write]);
-            // Without a history the program reads none, so it gets something that a step before it wrote.
+            // Without a history the program does not read this binding, so a buffer written by an earlier step is bound.
             const std::array blended{constants, plan.history ? gpu.source(view.scatter[plan.previous]) : samples, samples, summed};
             out.temporal = temporalTables.bind(gpu, index, plan.write, temporal, {}, blended);
         }
@@ -155,7 +155,7 @@ class VolumePass {
         return out;
     }
 
-    // After the sun map and before the scene, with the same loans.
+    // Call after the sun map and before the scene, with the same loans.
     void record(typename Gpu::Recorder& recorder, const Work& work, const Loans& loans) {
         using Change = rhi::Change<Gpu>;
         auto& view = views.at(work.view);
@@ -185,7 +185,7 @@ class VolumePass {
             },
             [&](glm::uvec3 n) {
                 recorder.dispatch(temporal, temporalTables.tables, work.temporal, {n.x, n.y, n.z});
-                // Every read of the samples, also of the neighbours, is over before the integration.
+                // All reads of the samples, including neighbours, are complete before the integration.
                 const std::array blended{Change{.buffer = current, .from = State::write, .to = State::read}, samples(State::read, State::write)};
                 recorder.order(std::span(blended).first(lent ? 2 : 1));
             },
@@ -197,12 +197,13 @@ class VolumePass {
         recorder.give(lends);
     }
 
-    // The background has no surface to carry the fog in front of it. After the opaque draws, where the scene reads the volume.
+    // The fog in front of the background, which has no surface to apply it. Call after the opaque draws, where the scene reads
+    // the volume.
     void background(typename Gpu::Scene&& scene, bool reversed) const { scene.draw(behind, reversed); }
 
-    // The light buffer, or the volume of the air, is another one now.
+    // Call when the light buffer or the air volume is replaced.
     void unbind() { injectTables.unbind(), temporalTables.unbind(), integrateTables.unbind(); }
-    // Only while no submitted work can read the buffers of the view.
+    // No submitted work may be reading the buffers of the view.
     void release(unsigned index) {
         views.at(index) = {};
         injectTables.release(index), temporalTables.release(index), integrateTables.release(index);
@@ -212,14 +213,14 @@ class VolumePass {
     struct View : fog::State {
         std::array<Buffer, 2> scatter;
         std::optional<typename Gpu::Block> constants;
-        glm::uvec3 grid{0}; // Of the pair.
+        glm::uvec3 grid{0}; // Size of the two buffers.
         bool paired = false;
     };
     typename Gpu::Kernel inject, temporal, integrate;
     typename Gpu::Backdrop behind;
     rhi::LiveTables<Gpu> injectTables, temporalTables, integrateTables;
     std::vector<View> views;
-    Buffer raw; // The samples of a frame, shared by all views.
+    Buffer raw; // Samples of a frame, shared by all views.
     std::uint64_t rawBytes = 0;
     unsigned tile = 0, slices = 0;
     bool paged = false;

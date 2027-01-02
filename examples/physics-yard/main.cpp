@@ -33,7 +33,7 @@ using namespace yard;
 namespace {
 constexpr float walkSpeed = 1.6f, runSpeed = 4.6f, swimSpeed = 1.7f, dummyMass = 78;
 inline vec3 sunward() { return glm::normalize(vec3(.62f, .62f, .5f)); }
-constexpr float bold = 3; // Metres a second at which something knocks a dummy over.
+constexpr float bold = 3; // Speed in metres a second at which a hit knocks a dummy over.
 enum class Act { ground, air, swim, tread, sit };
 
 // The clips of dummy.mjs and when each one plays.
@@ -64,7 +64,7 @@ struct Dummy {
     float down = 0; // Seconds on the ground.
     std::array<float, 2> steps{}; // How much higher the ground is below each foot, in metres.
     std::array<int, 2> feet{}, knees{};
-    float hold = 0, sink = 0;     // How much the feet hold on to it, and how far the hips go down for the lower one.
+    float hold = 0, sink = 0;     // Weight of the foot placement, and how far the hips drop for the lower foot.
 
     Dummy(physics::World& world, stage::Stage& stage, stage::Model model, const std::vector<physics::RagdollPart>& parts, const animation::Graph& graph, const physics::Pose& at, const physics::RagdollSettings& settings)
         : object(stage.spawn(model, at.matrix())), doll(world, *stage.rig(model), parts, at.matrix(), settings), animator(graph) {
@@ -135,7 +135,7 @@ class PhysicsYard final : public host::Game {
     camera::Fly fly{.lens = {.frame = .6f}};
     bool flying = false, shapes = false;
     gpu::PictureLayer picture = gpu::PictureLayer::finished;
-    render::DebugDraw draws; // What is solid, and names. Key 4.
+    render::DebugDraw draws; // Collision shapes and names. Key 4.
     render::Profiler profiler; // Key 5.
     render::ProfilePanel panel;
     render::Log log;
@@ -143,10 +143,10 @@ class PhysicsYard final : public host::Game {
     render::ConsolePanel lines{console};
     render::TimeControl clock; // P stops it and N moves it by one frame.
     render::DebugHistory before; // Shapes and values of the last frames. Comma and period.
-    bool looking = false;      // Says what is in the middle of the picture. I.
+    bool looking = false;      // Describes the object at the centre of the picture. Key I.
     float pull = 9.81f, exposure = 1;
 
-    // What is solid. The world comes first, because all others use it.
+    // The simulation. The world is declared first, because all others use it.
     physics::World world{rules()};
     physics::Props props{world, stage};
     physics::Breakables things{world, 400};
@@ -158,15 +158,15 @@ class PhysicsYard final : public host::Game {
     physics::Body lift;
     std::optional<animation::Graph> graph;
     std::vector<Dummy> dummies; // The first one is the player.
-    std::vector<physics::Pose> posts; // Where the others stand.
-    std::vector<physics::Body> balls; // A pile, from the top. The oldest one is thrown again.
+    std::vector<physics::Pose> posts; // Places of the other dummies.
+    std::vector<physics::Body> balls; // A pile, from the top. The oldest one is reused for the next throw.
     unsigned nextBall = 0;
 
     enum class Mode : std::uint8_t { walk, drive, down } mode = Mode::walk;
     float heading = glm::pi<float>(), time = 0, flash = 0;
     vec3 flashAt{0};
     vec3 carSpeed{0};
-    // Back in time.
+    // Rewind.
     struct Moment {
         physics::Save world;
         std::vector<std::byte> things;
@@ -185,7 +185,7 @@ class PhysicsYard final : public host::Game {
         const float s = std::sin(follow.yaw), c = std::cos(follow.yaw);
         return {stick.x * c + stick.y * s, 0, stick.x * s - stick.y * c};
     }
-    // Plates that lie or stand, as one thing. The whole one is shown until it breaks.
+    // Plates that lie or stand, as one breakable thing. The whole mesh is shown until it breaks.
     void breakable(const Models& models, const physics::Pose& at, vec2 size, float deep, unsigned columns, unsigned rows, Look face, Look inside, const physics::BreakSettings& how, physics::BodySettings body, std::string name, float wild = .8f) {
         std::vector<stage::Object> pieces;
         for (const auto& cell : cut(size, columns, rows, 4711 + columns, wild))
@@ -261,7 +261,7 @@ class PhysicsYard final : public host::Game {
             dummies.emplace_back(world, stage, model, parts, *graph, posts.back(), physics::RagdollSettings{.mass = dummyMass, .layer = On::dummy});
         }
     }
-    // A slab on four pillars. When too many of them are gone, the rest cannot carry it.
+    // A slab on four pillars. It breaks when too few of them remain.
     void roof(const Models& models) {
         std::vector<stage::Object> pieces;
         const auto side = stage.load(models.block({.46f, pillar / 3, .46f}), "Pillar");
@@ -285,7 +285,7 @@ class PhysicsYard final : public host::Game {
         if (who.falling())
             return;
         const bool player = &who == &dummies.front();
-        if (player) { // Nobody stands there any more.
+        if (player) { // No character stands there any more.
             mode = Mode::down;
             layer(who, On::driver);
             hero.move({}), hero.fly(true), (void)world.layer(hero.body(), On::nobody);
@@ -294,7 +294,7 @@ class PhysicsYard final : public host::Game {
         who.doll.limp(.25f, 1.2f);
         for (std::size_t i = 0; i < who.doll.parts().size(); ++i)
             (void)world.velocity(who.doll.body(i), now);
-        // Nobody falls like a board: the knees give way.
+        // A small push in a varying direction, so that the body collapses instead of tipping over stiffly.
         who.doll.push(glm::angleAxis(who.down + float(frames % 7), vec3(0, 1, 0)) * vec3(12, 0, 0));
     }
     void getUp(Dummy& who, physics::Pose& post) {
@@ -306,7 +306,7 @@ class PhysicsYard final : public host::Game {
         hero.fly(false), (void)world.layer(hero.body(), On::hero);
         hero.place(post.at + vec3(0, .02f, 0)), heading = headingOf(post);
     }
-    // Falls when something heavy is about to run into it, so that the two meet as things with a weight.
+    // Falls shortly before something heavy hits it, so that both collide as rigid bodies.
     void brace(Dummy& who, vec3 feet) {
         if (who.doll.state() != physics::Ragdoll::State::playing)
             return;
@@ -325,12 +325,12 @@ class PhysicsYard final : public host::Game {
         (void)things.blast(at, 6, 620);
         flash = 1, flashAt = at + vec3(0, .6f, 0);
     }
-    [[nodiscard]] std::optional<vec3> aim() const { // What the middle of the picture shows.
+    [[nodiscard]] std::optional<vec3> aim() const { // The point at the centre of the picture.
         const auto view = cameras.shown();
         const auto hit = world.ray(view.eye + view.forward() * (follow.distance + .4f), view.forward() * 60.f, {.layers = {On::ground, On::house, On::dummy, On::thing, On::car, On::rubble}});
         return hit ? std::optional(hit->at) : std::nullopt;
     }
-    [[nodiscard]] std::optional<render::Ray> middle() const { // From just behind the driver or the walker on.
+    [[nodiscard]] std::optional<render::Ray> middle() const { // Starts just past the driver or the walker, as seen from the camera.
         const auto view = cameras.shown();
         return render::Ray{view.eye + view.forward() * (flying ? 0.f : follow.distance + .4f), view.forward(), 80};
     }
@@ -365,9 +365,9 @@ class PhysicsYard final : public host::Game {
             past.pop_back();
     }
 
-    // What the physics sees, with a name over each thing that has one.
+    // Collision shapes, with a name over each thing that has one.
     void showShapes(const render::Perspective& camera) {
-        // What the middle of the picture points at is described in words.
+        // The object at the centre of the picture is described in words.
         const auto aim = world.ray(camera.eye, camera.forward * 40.f, {.ignore = hero.body()});
         const physics::Picture view{.eye = camera.eye, .distance = 40, .chosen = aim && world.motion(aim->body) != physics::Motion::still ? aim->body : physics::Body{}};
         world.draw(draws, view);
@@ -442,7 +442,7 @@ class PhysicsYard final : public host::Game {
         raster::shadows(*pipeline);
     }
 
-    // What a line in the console can change. F1 opens it, and game.console('help') in the browser's own.
+    // Variables and commands of the console. F1 opens it, and in the browser also game.console('help').
     void commands() {
         render::addCommands(console, clock);
         render::addCommands(console, before, clock);
@@ -487,7 +487,7 @@ class PhysicsYard final : public host::Game {
         out.hasCamera = observed.hasCamera, out.camera = observed.camera, out.lighting = observed.lighting;
         out.stats = observed.stats, out.localLights = observed.localLights, out.cascades = observed.cascades;
     }
-    // Into the car, through the wall, back in time. The same every time, for a test.
+    // Drive through the wall, then rewind. Deterministic, for a test.
     host::Input script(unsigned frame) override {
         const auto bit = [](host::Key key) { return 1u << unsigned(key); };
         host::Input input;
@@ -506,12 +506,12 @@ class PhysicsYard final : public host::Game {
     }
 
     void update(const host::Input& asked, float seconds) override {
-        const auto input = input::drive(lines, *host::devices) ? host::Input{} : asked; // Who writes does not walk.
+        const auto input = input::drive(lines, *host::devices) ? host::Input{} : asked; // No movement while the console has the keyboard.
         input::drive(clock, *host::devices);
         input::drive(before, clock, *host::devices);
         for (const auto& event : host::devices->events())
             looking ^= !lines.open && event.type == input::Event::Type::control && event.control == input::Control(input::Key::i) && event.value.x == 1;
-        const float real = seconds; // For the camera, which moves also while the yard stands still.
+        const float real = seconds; // For the camera, which also moves while the simulation is paused.
         seconds = clock.advance(real);
         if (input.pressed(host::Key::backtick))
             flying = !flying, fly.begin(cameras.shown());
@@ -547,7 +547,7 @@ class PhysicsYard final : public host::Game {
         } else {
             for (auto& one : dummies)
                 (void)one.doll.show(stage, one.object);
-            me.animator.set("pose", int(mode == Mode::drive ? Act::sit : Act::ground)); // Ready for when time goes on.
+            me.animator.set("pose", int(mode == Mode::drive ? Act::sit : Act::ground)); // Ready for when the simulation continues.
             (void)me.animator.update(seconds);
         }
         props.show(), pictures.show();
@@ -556,7 +556,7 @@ class PhysicsYard final : public host::Game {
         const bool driving = mode == Mode::drive;
         const vec3 hips = me.doll.pose(0).at;
         vec3 look = driving ? world.where(car->body()).at + vec3(0, .9f, 0) : mode == Mode::down ? hips + vec3(0, .35f, 0) : hero.where() + vec3(0, 1.25f, 0);
-        if (mode == Mode::walk) // Goes up with who gets up, and stays above the water with who swims.
+        if (mode == Mode::walk) // The height follows a dummy that gets up, and stays above the water while swimming.
             look.y = pond.depth(hero.where()) > 0 ? std::max(look.y, pondHigh.y + .45f) : std::min(look.y, hips.y + .45f);
         subject.move(look);
         follow.distance += ((driving ? 7.2f : mode == Mode::down || me.rising() ? 7.2f : 4.2f) - follow.distance) * std::min(1.f, 4 * seconds);
@@ -637,7 +637,7 @@ class PhysicsYard final : public host::Game {
         });
         moving.end();
         things.update(seconds);
-        // Who stops much faster than brakes do leaves the car.
+        // A deceleration beyond that of the brakes throws the driver out of the car.
         if (mode == Mode::drive && glm::distance(carSpeed, world.velocity(car->body())) > 6.5f)
             drop(me, carSpeed * .85f + vec3(0, 3.4f, 0)), inCar = true;
         if (mode == Mode::down && inCar && world.overlap(physics::ball(.9f), {me.doll.pose(0).at}, {.layers = {On::car}}).empty())
@@ -655,7 +655,7 @@ class PhysicsYard final : public host::Game {
         light.clear = vec4(.42f, .58f, .82f, 1);
         light.direction = sunward();
         light.radiance = vec3(3.3f, 2.85f, 2.3f);
-        light.exposure *= 1.5f * exposure; // For Low. The other levels meter the picture.
+        light.exposure *= 1.5f * exposure; // For Low. The other levels use automatic exposure.
         const vec3 ahead = shot.camera.forward;
         auto effects = raster::frame(subject.position + vec3(ahead.x, 0, ahead.z) * 5.f, false, output, *pipeline);
         effects.extent = 13; // Metres that the one sun map of Low covers to each side.

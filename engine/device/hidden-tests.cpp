@@ -1,5 +1,5 @@
-// CPU checks for Quality::occlusionCulling: the sizes of the depth pyramid, and which draws take which copies in
-// each round. kit-check --culling checks the picture.
+// CPU checks for Quality::occlusionCulling: the sizes of the depth pyramid, and which draws use which copies in
+// each round. kit-check --culling checks the image.
 #include "hidden.hpp"
 #include <cstdio>
 #include <vector>
@@ -69,7 +69,7 @@ void firstFrame() {
 }
 
 void laterFrames() {
-    // 4, 5 and 33 showed. So did 2, which has no test, and 7, which the last frame had and this one does not.
+    // 4, 5 and 33 were visible. So were 2, which is not tested, and 7, which is not in this frame.
     const std::vector<unsigned> shown{1u << 2 | 1u << 4 | 1u << 5 | 1u << 7, 1u << 1};
     Test t(40, {4, 5, 6, 8, 33}, shown);
     expect(t.bits[0] == (1u << 4 | 1u << 5) && t.bits[1] == 1u << 1 && t.plan.looks(), "only what this frame tests counts as drawn");

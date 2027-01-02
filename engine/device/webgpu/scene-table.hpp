@@ -4,7 +4,7 @@
 #include "../passes/scene-table.hpp"
 #include "effects.hpp"
 
-// The first group of the programs that draw the scene, made from the list in passes/scene-table.hpp.
+// Bind group 0 of the scene programs, created from the list in passes/scene-table.hpp.
 namespace engine::webgpu {
 using gpu::passes::scene::Reads;
 using gpu::passes::scene::SceneTable;
@@ -15,7 +15,7 @@ using gpu::passes::scene::SceneTable;
     return made;
 }
 
-// Another kind of resource than the shaders read there does not compile.
+// A resource kind that differs from the shader declaration fails to compile.
 template<Reads what>
 [[nodiscard]] wgpu::BindGroupEntry bindTo(const wgpu::Buffer& buffer) {
     constexpr auto slot = gpu::passes::scene::row(what).slot;
@@ -33,7 +33,7 @@ template<Reads what>
     return bind(gpu::passes::scene::row(what).slot.number, sampler);
 }
 
-// Takes from `all` what the table has. The rest can be empty.
+// Selects the entries of the table from `all`. The others can be empty.
 [[nodiscard]] inline wgpu::BindGroup sceneGroup(const wgpu::Device& device, const wgpu::BindGroupLayout& layout, const SceneTable& table,
                                                 std::initializer_list<wgpu::BindGroupEntry> all) {
     std::vector<wgpu::BindGroupEntry> held;

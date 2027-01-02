@@ -18,7 +18,7 @@ struct Geometry {
     detail::SkinUpload skin;
     std::vector<render::Draw> draws;
     std::vector<render::MaterialMaps> maps;
-    render::FallbackMaps fallback; // Where the last edit found them.
+    render::FallbackMaps fallback; // Indices from the last edit.
     std::vector<uint8_t> twoSided;
     const render::Scene& source; // Pipeline material routing can change between draws.
     std::shared_ptr<Pictures> pictures;
@@ -83,6 +83,6 @@ struct SceneEditSummary {
     std::span<const unsigned> dirtyMaterials;
     std::span<const render::MaterialMaps> maps;
     const TextureSet* textures = nullptr;
-    size_t vertices = 0, indices = 0; // Of the scene before the edit.
+    size_t vertices = 0, indices = 0; // Counts before the edit.
 };
 } // namespace engine::gpu::vk

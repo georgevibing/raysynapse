@@ -24,9 +24,11 @@ const components = new Map([
 ]);
 const offset = (n) => Number.isSafeInteger(n) && n >= 0;
 const positive = (n) => offset(n) && n > 0;
-// SCENE001 permits up to 16M 64-byte vertices and 96M 4-byte indices.
-// Charge each decoded stream once. References to it incur no byte charge.
-const streamLimit = 16_000_000 * 64 + 96_000_000 * 4;
+// A pack counts vertices and indices in 32 bits.
+const COUNT_LIMIT = 0xffffffff;
+// The meshopt vertex codec stores at least two bits for each byte column of a block of 256 elements, so one byte holds
+// at most 1024 decoded ones. The other codecs and sparse accessors stay far below that.
+const EXPANSION = 1024;
 
 function checkNode(node) {
   function vector(v, n) {
@@ -197,6 +199,9 @@ export function checkSurfaceBounds({ json, resources }, replacingImages = false)
     );
     if (!placeholder) assert(resource(buffer)?.byteLength >= n, 'Truncated glTF buffer');
   }
+  // Charge each decoded stream once against the bytes that the buffers hold. References to it incur no byte charge.
+  const stored = new Set(buffers.map((_, i) => resource(i)).filter(Boolean));
+  const streamLimit = EXPANSION * [...stored].reduce((sum, data) => sum + data.byteLength, 0);
   let expanded = 0;
   for (const view of views) {
     const c = view.extensions?.[meshopt];
@@ -214,7 +219,7 @@ export function checkSurfaceBounds({ json, resources }, replacingImages = false)
       checkCompression(c, view);
       range(c);
       expanded += view.byteLength;
-      assert(expanded <= streamLimit, 'Surface meshopt expansion exceeds pack capacity');
+      assert(expanded <= streamLimit, 'Surface meshopt expansion exceeds the stored data');
     }
   }
 
@@ -242,9 +247,9 @@ export function checkSurfaceBounds({ json, resources }, replacingImages = false)
   for (const a of accessors) {
     const component = bytes.get(a.componentType);
     const size = components.get(a.type) * component;
-    assert(positive(a.count) && size && a.count <= 96_000_000, 'Invalid surface accessor size');
+    assert(positive(a.count) && size && a.count <= COUNT_LIMIT, 'Invalid surface accessor size');
     total += size * a.count;
-    assert(total <= streamLimit, 'Decoded surface accessors exceed pack capacity');
+    assert(total <= streamLimit, 'Decoded surface accessors exceed the stored data');
     if (a.bufferView !== undefined) span(a, a.count, size, component);
     else assert(a.byteOffset === undefined || a.byteOffset === 0, 'Invalid glTF accessor offset');
     if (a.sparse !== undefined) {

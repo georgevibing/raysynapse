@@ -63,7 +63,7 @@ VkCompareOp compare(const pr::State& state, rhi::Look look) {
     case pr::Test::same:
         return VK_COMPARE_OP_EQUAL;
     default:
-        // What draws a page leaves equal depths out. See the list.
+        // Shadow pages reject equal depths. See passes/scene-programs.hpp.
         return look == rhi::Look::page ? VK_COMPARE_OP_GREATER
                : state.reversed        ? VK_COMPARE_OP_GREATER_OR_EQUAL
                                        : VK_COMPARE_OP_LESS_OR_EQUAL;
@@ -73,12 +73,13 @@ VkCompareOp compare(const pr::State& state, rhi::Look look) {
 
 SceneState::SceneState(const pr::Program& entry, bool splitLamps, VkShaderModule vertex, VkShaderModule pixel) {
     const auto& state = entry.state;
-    // Both programs know the footprint of small blended emitters, and the one for pixels which parts of the camera it holds.
+    // Both stages take the footprint of small blended emitters. The fragment stage also takes the view features as a bit
+    // mask.
     static constexpr VkSpecializationMapEntry emits[]{{12, 0, sizeof(VkBool32)}, {14, sizeof(VkBool32), sizeof(std::uint32_t)}},
         layer{15, 0, sizeof(VkBool32)};
     values = {VK_TRUE, entry.parts};
     const bool coloured = entry.version.corners == Corners::clusterLayer;
-    const bool parted = entry.parts && entry.parts != unsigned(detail::PART_ALL); // All of them are the default of the file.
+    const bool parted = entry.parts && entry.parts != unsigned(detail::PART_ALL); // PART_ALL is the default value in the shader.
     forCorners = {1, coloured ? &layer : emits, sizeof(values[0]), values.data()};
     forPixels = {unsigned(state.emits) + unsigned(parted), emits + !state.emits, parted ? sizeof(values) : sizeof(values[0]), values.data()};
     stages = {stage(VK_SHADER_STAGE_VERTEX_BIT, vertex, coloured || state.emits ? &forCorners : nullptr),
@@ -97,14 +98,14 @@ SceneState::SceneState(const pr::Program& entry, bool splitLamps, VkShaderModule
         streams[buffers++] = meshStream;
         for (const auto& each : meshAttributes)
             attributes[inputs++] = each;
-        // The locations follow the order in which the programs declare their inputs. So the widths come before the baked
-        // light, and the buffers stay where they are.
+        // Locations follow the order of the inputs in the shader: widths precede baked light. The binding order is
+        // independent of that.
         if (state.numbers)
             input(5, stream(sizeof(std::uint32_t), VK_VERTEX_INPUT_RATE_INSTANCE), VK_FORMAT_R32_UINT, 0);
         if (state.baked) {
             using render::BakedLight;
             const std::uint32_t first = state.widths ? 8 : 6;
-            // The light of the lamps can change alone, and is a stream of its own then.
+            // The lamp light can be updated separately and then has its own stream.
             const auto still = stream(splitLamps ? 8 : sizeof(BakedLight)), lamps = splitLamps ? stream(0) : still;
             input(first, still, VK_FORMAT_R32_UINT, offsetof(BakedLight, bounce));
             input(first + 1, lamps, VK_FORMAT_R8G8B8A8_UNORM, splitLamps ? 0 : offsetof(BakedLight, lamps));
@@ -159,7 +160,7 @@ VkPipeline ScenePrograms::Form::get(bool both) const {
     state.parts.layout = place.layout;
     state.parts.setsDepth = place.setsDepth;
     state.parts.twoSided = both;
-    program = graphics(from.context, state.parts); // On failure the next draw tries again.
+    program = graphics(from.context, state.parts); // After a failure the next draw retries.
     if (made[!both])
         recipe.reset();
     return program;
@@ -167,7 +168,7 @@ VkPipeline ScenePrograms::Form::get(bool both) const {
 
 const ScenePrograms::Form& ScenePrograms::Forms::of(Version version) const {
     const auto* form = &all[at(version)];
-    // Depth and shadows have no colour for clusters, and an upscaler changes nothing about most of the others.
+    // Depth and shadow programs have no cluster debug variant, and most others have no upscaler variant.
     if (!*form && version.corners == Corners::clusterLayer)
         version.corners = Corners::clusters, form = &all[at(version)];
     if (!*form && version.scaled)
@@ -192,11 +193,12 @@ void ScenePrograms::add(std::span<const Entry> entries, const std::function<Plac
         form.place = where(entry);
         if (!form)
             continue;
-        // Only a draw tells which materials have clusters. Their programs and files wait for it.
+        // Cluster programs and their files are loaded at the first draw, because only a draw shows which materials use
+        // clusters.
         const bool clusters = entry.version.corners != Corners::list;
         const bool caster = entry.look == Look::sun || entry.look == Look::page || entry.look == Look::marks;
         form.maps = clusters || !entry.pixel.empty();
-        form.lobes = entry.surface.lobes != pr::Lobes::none && !caster; // The shadow of glass needs no maps.
+        form.lobes = entry.surface.lobes != pr::Lobes::none && !caster; // Shadows of transmissive surfaces read no maps.
         form.recipe = std::make_shared<const Form::Recipe>(context, folder, entry, clusters ? nullptr : load(entry.vertex),
                                                            clusters ? nullptr : load(entry.pixel));
         if (!clusters && !waits)
@@ -214,7 +216,7 @@ void ScenePrograms::add(std::span<const Entry> entries, const std::function<Plac
 const ScenePrograms::Form& ScenePrograms::find(Look look, const render::Material& material, bool lobes, bool packed, Version version) const {
     const Forms* found = nullptr;
     if (lobes && material.lobes.active()) {
-        // A shadow has one program for both kinds of maps, and a host shader can have none for lobes.
+        // Shadow programs are the same for both map layouts, and a host shader may have no lobe variant.
         if (packed)
             found = table.pick(look, {material.shader, pr::Lobes::packed}, version);
         if (!found)

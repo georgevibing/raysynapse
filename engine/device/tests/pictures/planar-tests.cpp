@@ -36,7 +36,7 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
         const auto scale = view.sampling == render::Sampling::temporal ? Scale::percent67 : Scale::off;
         if (state.technique != expected || state.plane != (expected == Technique::planar ? 0u : UINT32_MAX) ||
             state.draws != (expected == Technique::off ? 0u : 1u) || state.movingMirror != moving ||
-            state.glassFallback || state.probe || pipeline.temporalState().scale != scale)
+            state.glassFallback || state.probe || state.missingMirrorBytes || pipeline.temporalState().scale != scale)
             throw std::runtime_error(std::string("Unexpected planar reflection state in ") + name +
                                      " technique " + gpu::reflectionName(state.technique) + " moving " +
                                      std::to_string(state.movingMirror));

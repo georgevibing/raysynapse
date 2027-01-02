@@ -632,7 +632,7 @@ struct Row {
         readback = frame.capture(set.shots[output]);
         frame.submit();
     }
-    // The caller forgets its pictures. Only the submission still names them.
+    // The caller releases its pictures. Only the submission still references them.
     void drop() {
         for (const auto& shot : set.shots) set.lab.release(shot);
         set.shots.clear();

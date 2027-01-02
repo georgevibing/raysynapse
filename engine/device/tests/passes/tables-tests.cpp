@@ -86,7 +86,7 @@ void sky(bool many) {
         sky.highClouds.cirrus = .6f, sky.highClouds.ripples = .5f;
         play(300, {1920, 1080});
         for (std::size_t i = 0; i < sky.clouds.storms.size(); ++i)
-            sky.clouds.storms[i] = {.x = 6000.f * float(i + 1), .z = -9000, .radius = 5000, .flashes = 20};
+            sky.clouds.storms[i] = {.x = 6000.f * float(i + 1), .z = -9000, .radius = 5000, .flashes = 15};
         sky.clouds.cover = .9f;
         play(600, {3840, 2160});
         cut = true;

@@ -1,7 +1,8 @@
 #ifndef WEATHER_SHELTER
 #define WEATHER_SHELTER
-// What keeps rain and snow away: the height of the first thing that falling drops meet around the camera. The map looks
-// along their way, so with wind they blow in under a roof. It is part AIR_SHELTER of the fog volume. Its header, 8 elements:
+// Shelter from rain and snow: a height map of the first surface that falling drops meet around the camera. It is
+// projected along their path, so with wind they reach below a roof. It is part AIR_SHELTER of the fog volume. Its
+// header, 8 elements:
 //   0 middle of the map in metres, x and z, on the level below   1 that level's y, 1/width in 1/metres
 //   2 metres toward x and z that a drop moves for each metre of fall   3 texels along a side, lowest height
 //   4 metres between the lowest and the highest height, 0
@@ -40,7 +41,7 @@ float shelterHeight(Shelter s,int2 xy) {
 float2 shelterPlace(Shelter s,float3 p) {
     return ((p.xz+s.lean*(p.y-s.level)-s.middle)*s.scale+.5)*float(s.across);
 }
-// 1 where rain and snow reach a point and 0 under something, for a single drop.
+// 1 where rain and snow reach a point and 0 under a cover, for a single drop.
 float shelterDrop(Shelter s,float3 p) {
     float2 q=shelterPlace(s,p);
     if(any(q<0.) || any(q>=float(s.across))) return 1.;
@@ -68,8 +69,8 @@ float shelterMask(Shelter s,float2 q,float y) {
     float4 v;
     [unroll] for(uint k=0u;k<4u;++k) {
         uint2 c=uint2(clamp(int2(floor(q))+int2(k&1u,k>>1u),0,int(s.across)-1));
-        // The next square may hold its share for other ground: for a lower one, where this ground itself counts as a roof, or
-        // for the top of a roof above. Mixed in, either would draw a line along the border.
+        // The next square may hold its share for another height: for lower ground, where this ground itself counts as a
+        // roof, or for the top of a roof above. Blending either would draw a line along the border.
         [branch] if(any(c/SHELTER_SQUARE!=own)) {
             float higher=y-shelterMetres(s,shelterAround(s,c)&0xffffu);
             if(higher>=SHELTER_LEVEL+.05 || higher<-.1) c=clamp(c,own*SHELTER_SQUARE,own*SHELTER_SQUARE+SHELTER_SQUARE-1u);
@@ -80,30 +81,31 @@ float shelterMask(Shelter s,float2 q,float y) {
     }
     return lerp(lerp(v.x,v.y,f.x),lerp(v.z,v.w,f.x),f.y);
 }
-// 1 for a house or a roof, 0 for a box, a car or a bench. `above`: metres over SHELTER_LEVEL.
+// 1 for a house or a roof, 0 for low objects such as a box or a bench. `above`: metres over SHELTER_LEVEL.
 float shelterTall(float above) { return saturate(2.*above-2.5); }
-// How wet the ground is where a share of its surroundings within `reach` metres is open and what stands there is low. Rain
-// wets it right up to the foot of a box, and drops from the edge of a bench spread there. So the middle of the edge lies 9
-// centimetres below what shelters, or every box would stand in a pale line as if it floated.
+// Wetness of the ground where a share of its surroundings within `reach` metres is open and the cover is low. Rain wets
+// it up to the foot of a low object, and drops spread from its edge. So the middle of the transition lies 9 centimetres
+// inside the edge of the cover, which avoids a dry outline around every object.
 float shelterFoot(float open,float reach) { return smoothstep(.5-.114/reach,.5,open); }
-// The same for a surface. Wind stirs what falls, so the edge is wider the more it blows and the higher the roof above, up
-// to two metres. `lift` metres keep a surface from sheltering itself, and `face` is the way that it looks.
+// The same for a surface. The transition is wider with more wind and a higher roof, up to two metres. `lift` metres
+// avoid self-shelter, and `face` is the normal.
 float shelterOpen(Shelter s,float3 p,float lift,float3 face) {
     float2 q=shelterPlace(s,p)-.5;
     float n=float(s.across), border=saturate(.125*min(min(q.x,q.y),min(n-1.-q.x,n-1.-q.y)));
     if(border<=0.) return 1.;
-    // Most places have nothing above, or nothing but a roof.
+    // Most places have nothing above, or only a roof.
     uint both=shelterAround(s,uint2(q+.5));
     float above=shelterMetres(s,both>>16u)-p.y-lift;
     if(above<=0.) return 1.;
     float low=shelterMetres(s,both&0xffffu);
     if(low>p.y+lift) return 1.-border;
     if(face.y>.5 && p.y-low<SHELTER_LEVEL+.05) return lerp(1.,shelterMask(s,q,p.y),border);
-    // Down a wall the edge is a level line, and further out is higher up. It is wet from there on, over some centimetres.
+    // On a wall the edge is a level line, and the offset outward is an offset upward. It is wet from there on, over
+    // some centimetres.
     float reach=clamp(s.scale*n*(.2+.12*above)*(1.+2.*length(s.lean)),1.,7.), sum=0.;
     [branch] if(abs(face.y)<.5) sum=shelterTap(s,q+face.xz*(.4*reach),p.y+lift,4.);
     else {
-        // Browsers count the turns of a loop on Metal, which costs more than what is in this one.
+        // Unrolled, because browsers add a counter to every loop on Metal, which costs more than the body of this one.
         [unroll] for(uint k=0u;k<8u;++k) {
             float a=2.3999632*float(k)+.4;
             sum+=shelterTap(s,q+float2(cos(a),sin(a))*(reach*sqrt((float(k)+.5)*.125)),p.y+lift,1e4)*.125;
@@ -114,7 +116,8 @@ float shelterOpen(Shelter s,float3 p,float lift,float3 face) {
     return lerp(1.,all,border);
 }
 
-// How much of the channel of a bolt a place sees, from its upper end down. csShade fills the map in the frames of a flash.
+// Visible part of the channel of a bolt from a place, from its upper end down. csShade fills the map in the frames of a
+// flash.
 // Its header, 6 elements:
 //   0 the way toward the channel   1 middle of the map in metres   2 lowest height and metres between it and the highest
 //   3 the height of the eye        4 how steep a line from here rises to the upper end of the channel, and to a quarter of

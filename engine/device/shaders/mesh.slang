@@ -87,17 +87,16 @@ void coatSurface(inout Lobes l,inout float coat,float rough,float3 n,float3 t,fl
             l.coatN=unit(n*m.z+(m.x*t+m.y*b)*l.coatScale)*side;
         }
 #endif
-        // One reflection is traced for each pixel. A clearly glossier coat shows it best.
+        // One reflection is traced for each pixel. It follows a coat that is clearly glossier than the base.
         l.coatMirror=coat>0 && l.coatRough<.75*rough;
     }
 }
 #endif
 #ifdef LOBE_SHADOW
-// Shadow of a transmissive lobed surface (Quality::lobes): strength 1 - transmission x
-// (1 - metallic), from the factors, cast whole or not at all. Below 0.5 the caster leaves no
-// shadow; from 0.5 up it casts a full one. A partial (dithered) shadow showed a hatch on the
-// page and cascade filters. Mirrored by render::lobes::shadowStrength. The transmission factor
-// is the low half of normal.w.z.
+// Shadow of a transmissive lobed surface (Quality::lobes): strength 1 - transmission x (1 - metallic), from the
+// factors, cast whole or not at all. Below 0.5 the caster leaves no shadow; from 0.5 up it casts a full one. A dithered
+// partial shadow would show its pattern after the page and cascade filters. Mirrored by render::lobes::shadowStrength.
+// The transmission factor is the low half of normal.w.z.
 bool lobeShadowCut(Instance a) {
     float through=f16tof32(asuint(a.normal.w.z))*(1-saturate(a.surface.y));
     return through>.5;
@@ -108,16 +107,16 @@ bool lobeHair(Instance a) { return (asuint(a.normal.w.w)&0x8000u)!=0u && (asuint
 
 #ifndef WEB
 struct Draw {
-    uint id;      // Set by the forward renderer alone. Others read a vertex stream.
+    uint id;      // Object index, set only by the forward renderer. Other programs read a vertex stream.
     uint cutDone; // Not zero where a depth draw has cut the holes. See alphaCut.
-    uint points;  // Not zero where the light points stand for this surface. See fieldPoints.
+    uint points;  // Not zero where the light points represent this surface. See fieldPoints.
 };
 ConstantBuffer<Draw> command : register(b1);
 #endif
 // The alpha test. With 4x samples a colour can leave its range at the edge of a triangle. Terrain keeps
 // a layer weight in alpha, so a value just below zero must not cut a surface without a cutoff.
-// A host surface may cut along noise, which two programs round differently. After a depth draw the
-// second must not cut again, or its pixel stays empty.
+// A host surface may cut along noise, whose rounding can differ between two programs. After a depth draw the second
+// must not cut again, or its pixel stays empty.
 bool alphaCut(float alpha,Instance a) {
 #ifdef EARLY_DEPTH
     if(command.cutDone!=0) return false;
@@ -271,8 +270,8 @@ Varying vertexOf(Input v,uint object,Transform vp) {
 Varying vertex(Input v,uint instanceID,Transform vp) {
     return vertexOf(v,instanceID,vp);
 }
-// The number of the object, for a program that has no stream of numbers on Vulkan and in a browser. Direct3D 12 always has
-// the stream, because SV_InstanceID starts at zero in each draw there.
+// Semantic of the object index in programs that read no stream of object indices on Vulkan and WebGPU. Direct3D 12 always
+// reads the stream, because SV_InstanceID starts at zero in each draw there.
 #ifdef WEB
 #define OBJECT_NUMBER SV_InstanceID
 #else
@@ -290,6 +289,9 @@ struct Surface {
 #ifdef BAKED_LIGHT
     float3 baked; // Scale of the stored bounce. See MaterialSurface::baked.
 #endif
+#ifdef MATERIAL
+    float4 wetting; float height; // See MaterialSurface.
+#endif
 };
 // The normal of the matte part of a surface, for light that comes from all sides.
 #ifdef LOBES
@@ -297,11 +299,11 @@ float3 matteNormal(Surface s) {
     // The iris of an eye lies flat behind the cornea.
     [branch] if(s.lobe.iris>0)
         return unit(lerp(s.n,s.lobe.eyeX*s.lobe.relief.x+s.lobe.eyeY*s.lobe.relief.y+s.lobe.eyeZ*s.lobe.relief.z,s.lobe.iris));
-    // Light reaches hair from outside, also where the inner side of a lock shows past the outline of a head.
+    // Ambient light reaches hair from outside, also where the inner side of a lock shows past the outline of a head.
     return s.n*s.lobe.outer;
 }
 #else
-#define matteNormal(s) (s).n // A function would copy the surface, and stock programs keep their bytes.
+#define matteNormal(s) (s).n // A macro, because a function would copy the surface in the stock programs.
 #endif
 // The normal and roughness that a screen reflection of this surface follows.
 float3 mirrorNormal(Surface s) {
@@ -313,7 +315,7 @@ float3 mirrorNormal(Surface s) {
 float mirrorRough(Surface s) {
 #ifdef LOBES
     if(s.lobe.coatMirror) return max(.072,s.lobe.coatRough);
-    if(s.lobe.hair>0) return 1.; // No strand is a mirror.
+    if(s.lobe.hair>0) return 1.; // Strands have no mirror reflection.
 #endif
     return s.rough;
 }
@@ -391,6 +393,10 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
 #ifdef BAKED_LIGHT
     s.baked=1.;
 #endif
+#ifdef MATERIAL
+    s.wetting=wettingShares(wettingOf(a));
+    s.height=.5;
+#endif
     a.emissive.rgb*=maps.a;
 #ifdef LOBES
     s.lobe=readLobes(a.normal);
@@ -406,13 +412,13 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     return s;
 }
 #ifdef LOBES
-// What the pixel of an eye shows of the iris: the colour and relief of the point behind the cornea, seen
-// along the bent ray. Call it after readSurface. The eye's axes come from what survives skinning, the
-// normal and the tangent, and from the shape of the cornea. `dx` and `dy` are the change of position over a
-// pixel, taken like du and dv while derivatives are uniform.
+// Refraction in an eye: the colour and relief of the iris point behind the cornea, seen along the refracted ray. Call
+// it after readSurface. The eye's axes follow from the normal and the tangent, which skinning preserves, and from the
+// shape of the cornea. `dx` and `dy` are the change of position over a pixel, taken like du and dv while derivatives
+// are uniform.
 void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float2 dv,float3 dx,float3 dy,
                 float3 normal,float4 tangent,bool front,float3 view) {
-    // The back of a double-sided eye is painted.
+    // The back of a double-sided eye shows its texture without refraction.
     [branch] if(front && eyeStored(a.normal)) {
         float share=irisShare(a.normal,uv);
         [branch] if(share>0) {
@@ -423,10 +429,11 @@ void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float
             float4 cornea=float4(float(fourth&511u)*(2./511.),float(second&1023u)/1023.,
                                  float((second>>10)&1023u)/511.-1,float((second>>20)&1023u)/511.-1);
             float3 n=unit(normal), t=unit(tangent.xyz-n*dot(n,tangent.xyz));
-            // The side of the texture's v, from the triangle itself. Files disagree about the tangent's sign.
+            // Handedness of the texture axes, from the triangle itself. The sign of the tangent is not consistent
+            // between files.
             float handed=(dot(cross(dx,dy),n)<0)!=(du.x*dv.y-du.y*dv.x<0) ? -1. : 1.;
             float3 b=cross(n,t)*handed;
-            // The same three directions as the shape of the cornea has them.
+            // The same three directions in the parametrization of the cornea.
             float3 up=corneaNormal(cornea,p), side=unit(float3(up.z,0,-up.x)), other=cross(up,side);
             Lobes l=s.lobe;
             l.iris=share;
@@ -441,7 +448,7 @@ void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float
             l.irisSize=sqrt((dot(mx,mx)+dot(my,my))/max(dot(px,px)+dot(py,py),1e-12));
             float3 from=eyeAxes(l,view), way,unused;
             float2 at=throughCornea(cornea,l.ior,p,from,way,unused);
-            // The footprint of the pixel on the iris. Far away the eye is as small as the pixel.
+            // The footprint of the pixel on the iris. At a distance the eye is as small as the pixel.
             if(max(dot(px,px),dot(py,py))<.0625) {
                 px=throughCornea(cornea,l.ior,p+px,from,way,unused)-at;
                 py=throughCornea(cornea,l.ior,p+py,from,way,unused)-at;
@@ -455,10 +462,10 @@ void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float
                 r=1;
             }
             l.irisAt=at;
-            // A wider pupil pushes the iris together.
+            // A wider pupil compresses the iris.
             float pupil=float((first>>22)&255u)/255., painted=float((fourth>>9)&63u)/63., scale=1;
             if(pupil>0) {
-                // Across the radius the texture shrinks by the scale, along it by the slope of that push.
+                // Across the radius the texture shrinks by the scale, along it by the slope of the compression.
                 float slope=r<pupil ? painted/pupil : (1-painted)/(1-pupil);
                 scale=r<pupil ? slope : (painted+(r-pupil)*slope)/r;
                 float along=(slope-scale)/max(r*r,1e-12);
@@ -480,34 +487,34 @@ void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float
         }
     }
 }
-// Hair: the direction of the strands and how the head turns them. Call it after readSurface. It leaves the
-// share of even light in the base colour, so that every light from all sides works as on a matte surface.
-// The lamps need the depth of hair in front of the pixel, so litSurface leaves them out and hairLight has them.
+// Hair: the direction of the strands and the curvature of the surface. Call it after readSurface. It writes the
+// reflectance for uniform light into the base colour, so ambient light is evaluated as on a matte surface. The lamps
+// need the depth of hair in front of the pixel, so litSurface leaves them out and hairLight adds them.
 void hairSurface(inout Surface s,Instance a,float2 du,float2 dv,float3 dx,float3 dy,float3 bx,float3 by,
                  float3 normal,float4 tangent,inout bool front,float3 view) {
     [branch] if(s.lobe.hair>0) {
-        // Cards are often wound against their normals. The normal says which side is out, and
-        // the plane of the card says which side shows.
+        // The winding of cards often disagrees with their normals. The normal defines the outer side, and the plane of
+        // the card the visible side.
         float3 card=cross(dx,dy);
         bool shows=(dot(card,view)<0)==(dot(card,normal)<0);
         if(shows!=front) s.n=-s.n;
         front=shows;
         s.lobe.outer=front ? 1. : -1.;
         float3 n=unit(normal), t=unit(tangent.xyz-n*dot(n,tangent.xyz));
-        // The side of the texture's v, from the triangle itself, as for an eye.
+        // Handedness of the texture axes, from the triangle itself, as for an eye.
         float handed=(dot(cross(dx,dy),n)<0)!=(du.x*dv.y-du.y*dv.x<0) ? -1. : 1.;
         // The instance holds the way across the strands.
         float3 strand=cross(n,t)*(handed*a.detail.x)-t*a.detail.y;
         strand=unit(strand-s.n*dot(strand,s.n));
-        // How far the normal turns over a metre along the strand and beside it.
+        // Change of the normal over a metre along the strand and beside it.
         float3 beside=cross(s.n,strand);
         float xx=dot(dx,dx), xy=dot(dx,dy), yy=dot(dy,dy), reach=s.lobe.hair*s.lobe.outer/max(xx*yy-xy*xy,1e-20);
         float2 a1=float2(dot(strand,dx),dot(strand,dy)), a2=float2(dot(beside,dx),dot(beside,dy));
         float3 turned=(bx*(yy*a1.x-xy*a1.y)+by*(xx*a1.y-xy*a1.x))*reach;
         float3 rolled=(bx*(yy*a2.x-xy*a2.y)+by*(xx*a2.y-xy*a2.x))*reach;
         s.lobe.turn=clamp(dot(turned,strand),-.5,.5);
-        // In the direction of the view, as for the outer side, so that nothing changes at the outline.
-        // Seen from straight above there is none, and the mean stands in.
+        // In the direction of the view, as for the outer side, which keeps it continuous at the outline. Undefined from
+        // straight above, where the mean is used.
         float2 way=float2(dot(view,strand),dot(view,beside));
         s.lobe.bend=clamp(s.lobe.outer*(dot(turned*way.x+rolled*way.y,strand*way.x+beside*way.y)+.025*(dot(turned,strand)+dot(rolled,beside)))
                           /(dot(way,way)+.05),0.,.5);

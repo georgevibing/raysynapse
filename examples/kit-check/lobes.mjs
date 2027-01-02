@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Material lobe frames against the CPU references kit-check --lobes writes next to them.
-// Limits frozen in the S6 brief: mean error at most 3 SDR codes per sphere, no black (NaN)
+// Frozen limits: mean error at most 3 SDR codes per sphere, no black (NaN)
 // pixels, the furnace at most 1.02 times the background, slab edges within 2 px of Snell and
 // the slab tint within 5%. Each check also runs on a negative control that must fail.
-// Added in S6 fix round 1, before any run: each sphere also within 0.5 codes on average, so a
+// Added later, before any run: each sphere also within 0.5 codes on average, so a
 // small shader-only fault fails (the frozen 3 codes let a view-only sheen fault through at
-// 0.91); transmissive shadows within 0.1 of 1 - transmission x (1 - metallic) (in fix round 2:
-// binary, none below 0.5 and full from 0.5, within 0.1 of that); a moving host
+// 0.91); shadows of transmissive casters within 0.1 of binary: none where
+// 1 - transmission x (1 - metallic) is below 0.5 and a full one from 0.5; a moving host
 // shader on a lobed material draws the same bytes as without the lobes; and the glass pane
 // shows the moved silhouette within 1 px; the globe within 3 codes of the bounded offset.
 import assert from 'node:assert/strict';
@@ -26,7 +26,7 @@ const MAP_CONTROLS = { 'row-maps-swapped': ['thin', 'sheen', 'specular', 'all'],
 const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
 export const STEPS = [...ROWS, ...Object.keys(MAP_CONTROLS), 'furnace', 'slab', 'slab-4x', 'globe', 'globe-resized', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
   'host-flat'];
-// Lobes on a layered terrain (lobe-terrain.hpp), added in the S6 final merge round. Frozen
+// Lobes on a layered terrain (lobe-terrain.hpp). Limits set
 // before the first run: the four spheres within the row bounds above against the row
 // reference; the terrain away from every object and shadow within GROUND codes of the terrain
 // drawn alone with lobes off (the terrain check's own SAME); the clear pane within GROUND codes
@@ -46,9 +46,9 @@ export const GROUND_STEPS = [...VARIANTS.flatMap(({ name }) => [name, `${name}-b
   'ground-pane-tinted', 'ground-fog', 'ground-fog-bare', 'ground-fog-cascades', 'ground-fog-cascades-bare',
   'ground-fog-4x', 'ground-fog-4x-bare', 'ground-fog-pages', 'ground-fog-pages-bare', 'ground-density', 'ground-density-bare', 'ground-shadows', 'ground-shadows-alone', 'ground-ridge',
   'ground-ridge-flat'];
-// Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
-// Added in fix round 2: the sheen sphere within 0.2 codes, which the sheen terminator without
-// its softening misses (0.32 to 0.33 codes in every row but the blended one).
+// Mean codes per sphere: the frozen limit and a tighter one added later. The sheen sphere stays
+// within 0.2 codes, which the sheen terminator without its softening misses (0.32 to 0.33 codes
+// in every row but the blended one).
 const FROZEN = 3, TIGHT = 0.5, SHEEN = 0.2;
 const BALLS = ['stock', 'sheen', 'anisotropy', 'specular', 'thin', 'volume', 'all'];
 
@@ -185,7 +185,7 @@ function shadows(read, ref, references) {
     assert(worst(got, key) <= 0.1, `${step}: a shadow strength is ${worst(got, key).toFixed(3)} from ${key}`);
     if (key === 'lobes') {
       // Negative controls: glass as opaque (lobes off), every transmissive caster without a
-      // shadow (round 1) and the partial shadow 1 - t(1 - m) of the fix-round-1 dither.
+      // shadow and the partial shadow 1 - t(1 - m) of a dither.
       assert(worst(got, 'off') > 0.1, `${step}: negative control passed, shadows ignore transmission`);
       assert(worst(got, 'before') > 0.1, `${step}: negative control passed, transmissive casters cast nothing`);
       assert(worst(got, 'partial') > 0.1, `${step}: negative control passed, the shadow is partial, not binary`);
@@ -529,7 +529,7 @@ export function skin(read, ref) {
     return count;
   };
   const lobedJumps = jumps('skin-d-'), offJumps = jumps('skin-d-off-');
-  // Control (review G1): the lobed frames with a 3-code flicker on the lobed parts must fail.
+  // Control: the lobed frames with a 3-code flicker on the lobed parts must fail.
   const flickering = jumps('skin-d-', 3);
   lines.push(`skin-d: pixels of the lobed parts with a second difference over ${SKIN_JUMP} codes in 28 frames: lobed ` +
     `${lobedJumps}, lobes off ${offJumps} (negative control, a 3-code flicker on the lobed parts: ${flickering})`);
@@ -896,7 +896,7 @@ export function checkLobes(dir, references = dir, packed = dir !== references) {
     assert(plain.ratio.some((r) => Math.abs(r - 1) > 0.05), `${step}: negative control passed, tint ignores absorption`);
   }
   // The globe: the bounded screen offset against its CPU mirror, and the unbounded one. Globe
-  // resized draws it after the pipeline grows from two thirds of the view (fix round 2), so a
+  // resized draws it after the pipeline grows from two thirds of the view, so a
   // scene copy left at the old size or bound to the old image shows.
   // Lookups that land on the post in front keep the unrefracted pixel: pixels far from the
   // reference that shows the post instead.

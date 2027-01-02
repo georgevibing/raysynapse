@@ -6,49 +6,49 @@ Headers: `examples/starter/template/host/game.hpp`, `examples/starter/template/h
 Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStateJson`) remain in `host/world.hpp` and `host/state.hpp`.
 
 ## Free Functions, Enums and Constants
-- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical positions on a US keyboard. input.hpp gives most of them a button of a gamepad too.
-- `enum class host::Preset : unsigned { low, medium, high }` — How much the game asks of the computer.
+- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical key positions on a US keyboard. input.hpp maps most of them to gamepad buttons too.
+- `enum class host::Preset : unsigned { low, medium, high }` — Quality preset.
 - `inline Preset host::preset = Preset::high` — The quality in use.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
-- `inline bool host::quiet = false` — True in automated runs, which make no noise.
+- `inline bool host::quiet = false` — True in automated runs, which are silent.
 - `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
 - `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
-- `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
-- `engine::save::Settings& host::settings()` — What the player chose, from one start to the next: controls, volume, language.
-- `engine::save::Store::Options host::saveOptions()` — For the saved games of your game: engine::save::Store saves{host::saveOptions()};
-- `engine::save::Picture host::picture(unsigned width = 320, unsigned height = 180)` — What the player sees, small, for a list of saves.
-- `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
+- `enum class host::Saved { values, models, shaders, sounds }` — Kind of change that ./dev detected while the game runs.
+- `engine::save::Settings& host::settings()` — Player settings that persist between runs: controls, volume, language.
+- `engine::save::Store::Options host::saveOptions()` — Options for the saved games: engine::save::Store saves{host::saveOptions()};
+- `engine::save::Picture host::picture(unsigned width = 320, unsigned height = 180)` — Small copy of what the player sees, cropped to this size, for a list of saves.
+- `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after drawing a picture. Repeats that picture with a zero time step until the history is complete, for at most 16 frames.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
-- `inline std::shared_ptr<engine::render::clusters::Source> host::openPages(std::filesystem::path file, const PackStamp& stamp)` — The detail that GAME_STREAM_MODELS in CMakeLists.txt leaves in a file beside a model or a level. Null when it has none.
-- `inline engine::materials::Environment host::makeSky()` — A soft sky over a grey floor.
-- `inline engine::render::Scene host::makeGround()` — Square tiles in two tones, so movement is visible.
-- `template <class MakeQuality> void host::restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer starts again on the same stage.
+- `inline std::shared_ptr<engine::render::clusters::Source> host::openPages(std::filesystem::path file, const PackStamp& stamp)` — Opens the streamed detail that GAME_STREAM_MODELS in CMakeLists.txt stores beside a model or level. Null when it has none.
+- `inline engine::materials::Environment host::makeSky()` — Synthetic environment: a soft sky over a grey floor, for ambient light and reflections.
+- `inline engine::render::Scene host::makeGround()` — Checkerboard tiles that make movement visible.
+- `template <class MakeQuality> void host::restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer is recreated for the same stage. A window supports one renderer at a time, so the old one is destroyed first.
 - `inline const char* host::presetName(Preset value) noexcept`
 - `inline constexpr bool raster::switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
 - `inline constexpr engine::gpu::RasterProfile raster::performance{1, 512}`
 - `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
-- `inline constexpr bool raster::bounceLight = true` — Light that bounces off the scene, and less sky under cover, at Medium and High.
+- `inline constexpr bool raster::bounceLight = true` — Bounce light, and less sky light in covered places, at Medium and High.
 - `inline bool raster::bounces()`
 - `using raster::Scale = engine::gpu::TemporalScale`
 - `using raster::History = engine::gpu::TemporalHistory`
-- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}}` — Low, medium and high. The last values are contact shadows, the metres that sun shadows reach, and shadows from rays.
+- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .06f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320}, {2048, .06f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}}` — Low, medium and high. The last values are contact shadows, the metres that sun shadows reach, and shadows from rays.
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunPoolMiB()`
-- `inline unsigned raster::sunMap()` — The one sun map serves the levels without cascades.
+- `inline unsigned raster::sunMap()` — Resolution of the single sun map for levels without cascades.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
 - `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is one of them. switchQuality draws them as plain surfaces. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
-- `inline bool raster::wantsScatter(const engine::render::Scene& scene)` — True when light spreads below a surface of the scene, as in skin.
+- `inline bool raster::wantsScatter(const engine::render::Scene& scene)` — True when a material in the scene has subsurface scattering, such as skin.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)` — Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
-- `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material or the first skin. Removing them later keeps the scene copy until the next restart.
+- `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed or scattering material. Removing them later keeps the scene copy until the next restart.
 - `inline bool raster::wantsReflections(const engine::render::Scene& scene)` — True when a level asks for reflections and the scene has a surface glossy enough to show them. A roughness map can hold glossy texels under any factor, so a mapped material counts. switchQuality prepares four samples beside one, which reflections cannot share.
-- `inline bool raster::needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — Like needsLobes, for a material that a save has made glossy.
+- `inline bool raster::needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — Like needsLobes, for a material that a save made glossy.
 - `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false, bool scatter = false)` — Prepare the programs of every level once. select() then keeps only the chosen level's images, history and shadow pages in memory.
 - `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
 - `inline void raster::select(engine::gpu::Pipeline& pipeline)`
 - `inline engine::gpu::Effects raster::effects()`
-- `inline constexpr float raster::pyramidBloom = .06f` — Bloom of every frame. The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid).
+- `inline constexpr float raster::localBloom = 2.5f` — Bloom of every frame. The pyramid spreads part of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid). The local filter needs 2.5 times the strength for a similar glow.
 - `inline void raster::bloom(engine::gpu::Effects& effects, bool motionFilter)`
 - `inline engine::gpu::Lighting raster::lighting(const host::World& world)`
 - `inline engine::gpu::Effects raster::frame(glm::vec3 player, bool motionFilter, host::OutputSwitch& output, engine::gpu::Pipeline& pipeline)`
@@ -59,7 +59,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::uint32_t held = 0` — One bit for each Key.
 - `std::uint32_t edges = 0`
 - `glm::vec2 look{0}` — Radians turned since the last frame. Right and up are positive.
-- `glm::vec2 stick{0}` — The left stick of a gamepad, or the one on a touchscreen.
+- `glm::vec2 stick{0}` — Left stick of a gamepad or the touchscreen stick.
 - `bool down(Key key) const`
 - `bool pressed(Key key) const` — This frame only.
 - `glm::vec2 move() const` — WASD, arrows or the stick. x is right, y is forward, never longer than 1.
@@ -86,29 +86,29 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual engine::gpu::Pipeline& renderer() = 0`
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
 - `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
-- `virtual bool escape()` — Escape or the start button of a gamepad went down.
-- `virtual void leave()` — The player closes the game or turns to another tab, and may never come back.
+- `virtual bool escape()` — Escape or the start button of a gamepad was pressed.
+- `virtual void leave()` — The player closes the game or switches to another tab.
 - `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
-- `virtual std::vector<float> save() const` — What to keep when a C++ edit restarts the game, and how to take it back.
+- `virtual std::vector<float> save() const` — State that survives the restart after a C++ edit.
 - `virtual void restore(std::span<const float> saved)`
 - `virtual void observeState(bool enabled)` — On-demand state snapshot hooks for ./dev check, ./dev shot and window.game.snapshot().
 - `virtual void inspect(StateSnapshot& out) const`
 - `virtual void state(StateWriter& out) const` — Override to add game-specific fields (for example score or health). Default adds nothing.
-- `std::string problem` — Why the last save could not be used. Show it until ./dev clears it.
+- `std::string problem` — Reason why the last save was rejected. Display it until ./dev clears it.
 
 ### `host::Model`
 - `std::string name`
 - `PackStamp stamp`
 - `engine::stage::Model model` — The file. world.stage.spawn(model.model) adds another copy at any time. One model of game.json and the copy of it the game shows.
 - `engine::stage::Object object` — The copy game.json placed. Move, tint, hide or remove it through world.stage.
-- `float size = 1.6f` — Metres along its longest side.
+- `float size = 1.6f` — Size of the longest side in metres.
 - `float scale = 1` — Metres in the world for each unit in the file.
-- `glm::vec3 at{0}` — Where game.json puts scenery. The player moves itself.
+- `glm::vec3 at{0}` — Position of scenery from game.json. Unused for the player.
 - `float turn = 0` — Radians around the vertical.
 - `glm::vec3 foot{0}` — Resting foot origin in model units, used to recover world placement.
 - `glm::mat4 fit{1}` — From the file's units to metres, standing on the origin.
 - `bool animated = false`
-- `std::vector<std::pair<std::string, int>> actions` — The actions game.json gives the player, each with its clip number.
+- `std::vector<std::pair<std::string, int>> actions` — Actions that game.json gives the player, each with its clip index, validated by the build.
 - `std::vector<engine::render::Material> authored` — Materials as the file has them.
 - `int clipOf(std::string_view action) const`
 
@@ -119,7 +119,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `int when = 0` — 0 always, 1 only in a wide window, 2 only in a narrow one.
 - `bool shown(bool narrow) const`
 
-### `host::World` — Everything on screen.
+### `host::World` — The content of the scene.
 - `engine::stage::Stage stage`
 - `std::vector<Model> models` — The player first, then the scenery.
 - `glm::vec3 sky{.3f, .45f, .7f}` — From game.json. ./dev updates them while the game runs.
@@ -131,21 +131,21 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::size_t view = 0` — 0 follows the player. n shows the level's camera n. C cycles.
 - `explicit World(const std::filesystem::path& content)` — The build imports the models in models/ and levels/*.glb and describes the scene in content/models/scene.txt.
 - `void start(glm::vec3& position, float& heading) const` — Where the level starts the player: its node with the custom property spawn = "player".
-- `void light(engine::gpu::Pipeline& pipeline) const` — The level's point and spot lights.
+- `void light(engine::gpu::Pipeline& pipeline) const` — Sends the point and spot lights of the level.
 - `void nextView()` — C cycles from the player's camera through the cameras of the level and back.
-- `void update(const Input& input, engine::gpu::Pipeline& pipeline)` — Once a frame, after a reload or a new renderer: C picks the next camera, and the lamps go to the renderer.
+- `void update(const Input& input, engine::gpu::Pipeline& pipeline)` — Call once per frame and after a reload or a new renderer.
 - `void look(const Input& input)`
 - `auto sync(engine::gpu::Pipeline& pipeline)` — Sends what was loaded, spawned or removed since the last call, then the level's lamps.
 - `std::optional<engine::render::Perspective> levelView(float aspect) const`
 - `static glm::mat4 placed(const Model& model, glm::vec3 position, float heading)` — Where a copy of the model stands at a position, turned around the vertical.
 - `void place(const Model& model, glm::vec3 position, float heading)`
-- `void play(const Model& model, std::string_view action, float fadeSeconds = .2f)` — Loop the clip of an action and blend into it. Call every frame with the action you want.
+- `void play(const Model& model, std::string_view action, float fadeSeconds = .2f)` — Blends into the clip of an action and loops it. Call it every frame with the current action; only a change has an effect.
 - `void loop(const Model& model)` — Scenery loops the first clip of its file.
 - `engine::stage::UpdateReport animate(float seconds)` — Move every animated model forward.
 - `std::span<engine::render::Material> materials(const Model& model)` — Shared by every copy of the model.
-- `void reload(const std::filesystem::path& content, bool files)` — ./dev saved a model or game.json. New models are loaded beside the old ones first, so a file that cannot be used throws before anything changed and the game goes on with what it had.
+- `void reload(const std::filesystem::path& content, bool files)` — Applies a saved model or game.json. New models are loaded beside the old ones first, so an unusable file throws before anything changes.
 
-### `host::FreeFlight` — Backtick flies from the current view and back.
+### `host::FreeFlight` — Free flight.
 - `bool active() const`
 - `bool update(const Input& input, float seconds, const engine::render::Perspective& from)`
 - `engine::render::Perspective camera(float aspect) const`
@@ -154,12 +154,12 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `bool hdr = true`
 - `bool automatic = true` — Keys 5 and 6: HDR output where the display has it, and automatic exposure.
 - `float seconds = 0`
-- `float note = 0` — note: seconds left to show what changed.
+- `float note = 0` — note: remaining seconds of the status message.
 - `const engine::gpu::Pipeline* configured = nullptr` — The renderer with the current request.
 - `void update(const Input& input, float elapsed)`
 - `engine::gpu::Exposure exposure(bool allowed, float compensation) const`
-- `void apply(engine::gpu::Pipeline& pipeline)` — A new renderer after a shader save needs the request again.
-- `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
+- `void apply(engine::gpu::Pipeline& pipeline)` — Repeats the request on a renderer that was recreated after a shader save.
+- `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Status message, shown briefly after key 5 or 6.
 
 ### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
 - `engine::text::Fonts fonts` — Add fonts for more scripts and text::shaper() here.
@@ -170,7 +170,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `static constexpr float errorY = safeBottom + safeMaxSize + 8.f` — Animation error line (500).
 - `static constexpr float problemY = errorY + 60.f` — ./dev reload problem line (560).
 - `explicit Overlay(const std::filesystem::path& content)`
-- `void prompts(const engine::input::Actions& of)` — Lines of game.json can name these in braces.
+- `void prompts(const engine::input::Actions& of)` — The actions whose names game.json text can use in braces.
 - `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
 - `void rect(glm::vec4 box, glm::vec4 colour, engine::gpu::HudStyle style = {})` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
 - `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1), engine::gpu::HudStyle style = {})` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
@@ -186,22 +186,22 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void json(std::string_view name, std::string_view value)` — A part that writes its own JSON, for example engine::sound::Mixer::json().
 - `std::string finish() const`
 
-### `raster::Level` — What each host::Preset asks of the renderer: low, medium, high. The host also limits pixel count.
+### `raster::Level` — Renderer settings of each host::Preset: low, medium, high. The host also limits the pixel count.
 - `unsigned shadowMap` — Pixels along a side. Levels with cascades read their pages instead.
-- `float bloom` — Glow around bright things. Zero skips the pass.
-- `bool autoExposure` — Meter the view and adapt like an eye. Off uses Lighting::exposure.
-- `unsigned cascades = 0` — Compensation for new content: run once at 0, then use pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes, and a level without cascades keeps the pages at 128 to give the memory back.
+- `float bloom` — Strength of bloom from 0 to 1, as Finish::bloom of the pyramid filter. Zero skips the pass.
+- `bool autoExposure` — Metered exposure with temporal adaptation.
+- `unsigned cascades = 0` — Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes, and a level without cascades keeps the pages at 128 to give the memory back.
 - `unsigned pageSize = 512`
 - `float sunDistance = 0`
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
-- `bool reflections = false` — Reflections on glossy surfaces, such as the robot's shell. See docs/reflections.md for limits.
-- `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default to keep the frame short on small machines.
-- `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — How frames build up detail. native draws every pixel and keeps thin lines steady. percent67 and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve. The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where that fits.
+- `bool reflections = false` — Reflections on glossy surfaces. See docs/reflections.md for limits.
+- `engine::gpu::AmbientOcclusion occlusion{}` — Ambient occlusion of sky and bounce light. Off by default to limit the frame time on small machines.
+- `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — Temporal resolution. native renders every pixel and keeps thin lines stable. percent67 and percent50 render a smaller scene and reconstruct the full image. off is the plain resolve. The history per view takes 16 bytes a pixel for output, and 80 for automatic where that fits.
 - `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic`
-- `bool contactShadows = false` — Fine shadows of the sun where things touch: feet, stones, folds.
-- `float sunReach = 0` — Metres around the camera with sun shadows of what stands still, from two coarse maps beyond the cascades. Zero ends them at `sunDistance`.
-- `bool rayShadows = false` — Shadows from rays, with the exact shape of what throws them.
+- `bool contactShadows = false` — Screen-space contact shadows of the sun, for detail below the resolution of the shadow map.
+- `float sunReach = 0` — Static objects cast sun shadows up to this distance from the camera, in metres. Zero ends them at `sunDistance`.
+- `bool rayShadows = false` — Ray-traced shadows from the exact geometry.
 
 ### `raster::Controls`
 - `host::OutputSwitch output`

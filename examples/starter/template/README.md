@@ -99,7 +99,7 @@ The build prints the clips it found in each file. If `game.json` asks for a clip
 | `scene.sun.toward` | Direction from the ground to the sun. X is right, Y is up, Z is toward the camera. Y must be above 0 | `[0.5, 1, 0.45]` |
 | `scene.sun.light` | Brightness of the sun, red, green and blue from 0 to 1000 | `[3.4, 3.1, 2.7]` |
 | `scene.objects` | Scenery. Each entry places one model `at` a position in metres, turned by `turn` degrees around the vertical. The same file can appear many times | A model nobody places stands behind the player |
-| `materials` | For a file and a material name from Blender, any of `colour` (three or four numbers from 0 to 1), `roughness`, `metallic` (0 to 1) and `glow` (red, green and blue from 0 up) | The values in the file |
+| `materials` | For a file and a material name from Blender, any of `colour` (three or four numbers from 0 to 1), `roughness`, `metallic` (0 to 1), `glow` (red, green and blue from 0 up) and `wetting`, which says [how it takes water](https://raysynapse.com/docs/rain-and-snow/#say-how-a-material-takes-water) in a game with rain | The values in the file |
 | `text` | Lines on screen. `at` is right and down from the top left corner of a window 720 units tall. `when` is `"always"`, `"wide"` or `"narrow"` for landscape or portrait windows | No text |
 
 A misspelt setting or a value outside its range stops the build and names what belongs there. A material value replaces the number in the file. A texture on the model still multiplies the colour.

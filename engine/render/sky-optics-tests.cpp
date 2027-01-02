@@ -1,4 +1,4 @@
-// Angles, colours and amounts of the rings and bows of render::skyOptics, against what is seen in the sky.
+// Angles, colours and intensities of render::skyOptics against observed and published values.
 #include "sky-optics.hpp"
 #include <cstdio>
 #include <string>
@@ -57,7 +57,7 @@ void angles(const SkyOptics& o) {
 }
 
 void amounts() {
-    // All that a ball scatters adds up to what it takes.
+    // The scattered energy equals the extinction for a non-absorbing sphere.
     const optics::Ball ball(2 * optics::pi * 3, 1.333);
     double sum = 0;
     constexpr int parts = 20000;
@@ -76,7 +76,7 @@ void amounts() {
 }
 
 void colours() {
-    // The table follows the colours that the sky works in, and gives the same picture in all of them.
+    // The table adapts to the colour primaries of the sky and gives the same result for each of them.
     const glm::dmat3 toScene{{1.7, -.03, -.03}, {-.7, 1.03, -.04}, {.07, -.04, 1.03}};
     const auto plain = skyOptics(), other = skyOptics(toScene);
     const auto white = toScene * glm::dvec3(1);

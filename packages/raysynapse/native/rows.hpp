@@ -1,5 +1,5 @@
 #pragma once
-// How places, lists of numbers and results cross between a script and a small module.
+// Passes poses, lists of numbers and results between JavaScript and the optional WebAssembly modules.
 
 #include <emscripten/val.h>
 #include <glm/glm.hpp>
@@ -13,11 +13,11 @@
 namespace package {
 template <class T> std::span<const T> view(std::uintptr_t at, std::size_t count) { return {reinterpret_cast<const T*>(at), count}; }
 inline std::span<const std::byte> bytes(std::uintptr_t at, std::size_t size) { return view<std::byte>(at, size); }
-inline emscripten::val array(std::span<const std::byte> from) { // A copy, which outlives the memory here.
+inline emscripten::val array(std::span<const std::byte> from) { // Returns a copy in JavaScript memory.
     return emscripten::val::global("Uint8Array").new_(emscripten::typed_memory_view(from.size(), reinterpret_cast<const unsigned char*>(from.data())));
 }
 
-// Of numbers, until the next call that answers with one.
+// The numbers of a result. They stay valid until the row is filled again.
 class Row {
     std::vector<double> all;
 
@@ -46,7 +46,7 @@ struct Placed {
     }
 };
 
-// A handle as one double: slot + version * 2^32. 0 is none.
+// A handle as one double: slot + version * 2^32. 0 is the null handle.
 template <class Handle> double pack(const Handle& handle) { return handle.version ? double(handle.slot) + double(handle.version) * 4294967296. : 0; }
 template <class Handle> Handle unpack(double key) {
     Handle out;

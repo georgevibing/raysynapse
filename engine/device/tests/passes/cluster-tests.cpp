@@ -154,7 +154,7 @@ void residency() {
     all.frame();
     require(all.whole(), "A lost frame took pages with it");
 
-    // Without memory nothing changes, and nobody asks twice.
+    // Without memory nothing changes, and there is no second request.
     gpu.world->room = pool.pages.bytes();
     const auto bytes = pool.pages.bytes();
     set.meshes.push_back(mesh(2000000));
@@ -173,7 +173,7 @@ void residency() {
     require(!gpu.alive() && !pool.tree && !pool.pages, "Buffers that nobody needs stay");
 }
 
-// Pages that come when a view looks for them, so that the pool grows in the middle of a turn. Then the card is full.
+// Pages that arrive when a view requests them, so that the pool grows within a frame. Then memory is exhausted.
 void streaming() {
     Residency all(4 << 20);
     auto& [gpu, pool, store, set, memory, work] = all;
@@ -396,7 +396,7 @@ void turns() {
         all.frame(3);
     require(gpu.fills == fills && gpu.requests == requests && gpu.alive() == alive && !gpu.waits, "A steady view made something");
 
-    // What the card finds comes back with a later frame of the view. Turns that did not run found nothing.
+    // Readback returns with a later frame of the view. Rounds that did not run report zero.
     clusters::Counts counts{};
     for (unsigned t = 0; t < counts.size(); ++t)
         counts[t][clusters::TRIANGLES] = 100 + t;
@@ -468,7 +468,7 @@ void rounds() {
     }
 }
 
-// Lists that get longer in play, frames that never reach the card, and views that go away.
+// Lists that grow during rendering, frames that are never submitted, and views that are removed.
 void growth() {
     Picking all;
     auto& [gpu, picks, farthest, store, scene, instances, choices, lists, vp, work, objects, depth, looks, cut, blind] = all;
@@ -616,7 +616,7 @@ void together() {
     }
 }
 
-// A card with too little memory: views go on without clusters, rest, and ask again.
+// With too little memory, views continue without clusters, wait, and request again.
 void refusals() {
     Picking all;
     auto& [gpu, picks, farthest, store, scene, instances, choices, lists, vp, work, objects, depth, looks, cut, blind] = all;
@@ -671,7 +671,7 @@ void crowds() {
             gpu.next();
         all.frame(1);
         gpu.world->room = 1000; // Of a request.
-        std::vector<unsigned> asks; // The views in which somebody asked.
+        std::vector<unsigned> asks; // The views that requested memory.
         for (unsigned view = 0; view < 2 * pause; ++view) {
             const auto before = gpu.requests;
             require(all.reserve() == Fit::yes, "Views go on with the lists that they have");
@@ -713,7 +713,7 @@ void unsent() {
                 gpu.abandon();
                 require(lost && picks.isShort(), "A frame without its uploads went through");
                 unsigned views = 0;
-                while (all.reserve() != Fit::yes && ++views < 1000) { // Levels draw, and maybe pages come.
+                while (all.reserve() != Fit::yes && ++views < 1000) { // Levels are drawn, and new pages can arrive.
                     picks.feed(gpu, store, 0);
                     Recorded::Recorder recorder(gpu);
                     picks.record(gpu, recorder, store, objects);

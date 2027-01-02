@@ -9,17 +9,18 @@
 
 namespace engine::gpu::rhi {
 
-// Does its jobs in turns on one thread, which lives while there are any. A job must not throw.
+// Runs jobs in order on one thread, which exists only while there are jobs. A job must not throw.
 class Worker {
   public:
-    // The job that runs comes to its end, and the rest is left. The future waits for the thread.
+    // Finishes the running job and drops the rest. The destructor of the future joins the thread.
     ~Worker() {
         const std::lock_guard held(lock);
         jobs.clear();
     }
     void add(std::function<void()> job) {
         const std::lock_guard held(lock);
-        // The thread finds the job once the lock is open. When none can start, the job is not kept, and the next one tries again.
+        // The thread takes the job once the lock is released. If no thread can start, the job is dropped and the next call tries
+        // again.
         if (!busy)
             thread = std::async(std::launch::async, [this] {
                 while (const auto next = take())
@@ -42,7 +43,7 @@ class Worker {
     std::mutex lock;
     std::deque<std::function<void()>> jobs;
     bool busy = false;
-    std::future<void> thread; // Goes first, so the thread always finds the others.
+    std::future<void> thread; // Declared last: destroyed before the members that the thread uses.
 };
 
 } // namespace engine::gpu::rhi

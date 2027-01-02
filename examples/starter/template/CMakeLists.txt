@@ -27,26 +27,26 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raysynapse.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS raysynapse.json)
     file(READ raysynapse.json settings)
     string(JSON GAME_TITLE GET "${settings}" title)
-    # Optional. Settings and saves are found by it, so set it before you change a title that players have.
+    # Optional. Identifies settings and saves. Set it before changing the title of a released game.
     string(JSON GAME_ID ERROR_VARIABLE none GET "${settings}" id)
     if(none)
         set(GAME_ID "")
     endif()
-    # Optional. Where someone whose browser cannot run the game can get it instead.
+    # Optional. Address of a native download, shown when the browser cannot run the game.
     string(JSON GAME_DOWNLOAD ERROR_VARIABLE none GET "${settings}" download)
     if(none)
         set(GAME_DOWNLOAD "")
     endif()
 endif()
 
-# The graphics card picks what to draw of very detailed models. The import makes the clusters for it where a
-# model has enough triangles. OFF draws detail levels alone. See docs/virtual-geometry.md in the renderer.
+# GPU-driven level of detail for models with many triangles. The import builds clusters for models above its triangle
+# threshold. OFF draws discrete detail levels only. See docs/virtual-geometry.md in the renderer.
 set(GAME_VIRTUAL_GEOMETRY ON)
-# Models leave the detail of such geometry and of large images in a .pages file beside them, and the game reads what the
-# camera needs while it plays. It starts sooner and needs less memory.
+# ON stores the detail of cluster geometry and of large images in a .pages file beside each model. The game streams the
+# parts that the camera needs, which shortens the start and lowers memory use.
 set(GAME_STREAM_MODELS OFF)
-# Models without clips keep their skeleton, for faces, swinging parts and poses of your own. Avatars and models with
-# shape keys on a skeleton keep it anyway.
+# ON keeps the skeleton of models without clips, for facial animation, secondary motion and procedural poses. Avatars
+# and skinned models with shape keys always keep it.
 set(GAME_KEEP_SKELETONS OFF)
 
 # Optional upscaling menus. OFF keeps the existing renderer and shader payload unchanged.
@@ -116,9 +116,8 @@ else()
     target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)
 endif()
 set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
-# Windows takes a program called game.exe for a known game and starts its Game Bar, which
-# held up the first seconds of play on the test computer. ./dev package names the program
-# after your game.
+# Windows recognises game.exe as a known game and starts its Game Bar, which can stall the first seconds of play. ./dev
+# package names the program after the title.
 if(WIN32)
     set_target_properties(game PROPERTIES OUTPUT_NAME playtest)
 endif()
@@ -132,8 +131,8 @@ engine_stage_focus(game) # Quality::focusBlur, for a camera with a lens.stop.
 engine_stage_photometric(game)
 engine_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
 engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
-engine_stage_contact_shadows(game) # Fine shadows where things touch, at Medium and High. See raster.hpp.
-engine_stage_ray_shadows(game) # Shadows from rays at High, on Windows cards that can trace.
+engine_stage_contact_shadows(game) # Screen-space contact shadows at Medium and High. See raster.hpp.
+engine_stage_ray_shadows(game) # Ray-traced shadows at High, on Windows adapters with ray tracing.
 engine_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
 engine_stage_fog(game)
 engine_stage_hud(game)
@@ -155,13 +154,13 @@ set(model_options ${import_options})
 if(GAME_KEEP_SKELETONS)
     list(APPEND model_options --animated)
 endif()
-# Your surface shaders. List the same names in looks.hpp, used by raster.hpp.
+# Surface shaders. List the same names in looks.hpp, used by raster.hpp.
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
 # VERTEX also stages the vertex programs for a shader that defines materialVertex.
 engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)
-# Bounce light at Medium and High (bounceLight in raster.hpp). It has to see every surface shader, so it runs
-# at the end of this file, wherever you add yours.
+# Bounce light at Medium and High (bounceLight in raster.hpp). It needs every surface shader, so it runs at the end of
+# this file, after all engine_stage_material calls.
 cmake_language(DEFER CALL engine_stage_diffuse_grid game)
 if(GAME_UPSCALING)
     # Read the complete camera/material list after the deferred grid variants above.
@@ -174,7 +173,7 @@ endif()
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/game.json")
     message(FATAL_ERROR "game.json is missing. It names the player model and its actions. README.md shows an example.")
 endif()
-# Import every model and copy the fonts. New and removed files are noticed on each build.
+# Import every model and copy the fonts. Each build detects new and removed files.
 find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
 set(import_writers)
@@ -210,11 +209,11 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
 else()
     set(tool_revision_digest "none")
 endif()
-# Remove a kind that you keep in models/ only as a source. ./dev reads this line too.
+# Remove the kinds that models/ holds only as sources. ./dev reads this line too.
 set(MODEL_KINDS glb gltf vrm fbx obj stl ply usdz usd usda usdc)
 list(TRANSFORM MODEL_KINDS PREPEND "models/*." OUTPUT_VARIABLE model_files)
 file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" ${model_files})
-# The pictures, material files and USD layers that a model can name. A .glb holds its own.
+# Images, material files and USD layers that a model can reference. A .glb embeds its own.
 file(GLOB_RECURSE model_parts CONFIGURE_DEPENDS "models/*")
 list(FILTER model_parts EXCLUDE REGEX "\\.(glb|gltf|vrm|fbx|obj|stl|ply|usdz)$|/\\.[^/]*$")
 string(SHA256 model_part_names "${model_parts}")
@@ -298,10 +297,9 @@ endforeach()
 file(GENERATE OUTPUT "${stage}/levels.txt" CONTENT "${level_names}")
 list(APPEND files "${content}/models/levels.txt")
 set(publisher "${engine}/examples/starter/publish.mjs")
-# The actions main.cpp plays on the player. An animated player needs each of them under
-# player.actions in game.json, and the build says so before the game can stop on a missing one.
-# Change this list together with main.cpp. game.json can hold more actions than these, and a
-# player without clips needs none.
+# The actions that main.cpp plays on the player. An animated player needs each of them under player.actions in
+# game.json; the build fails on a missing one. Keep this list in step with main.cpp. game.json can hold further actions,
+# and a player without clips needs none.
 set(GAME_ACTIONS idle walk)
 list(JOIN GAME_ACTIONS "," actions)
 # Let the live editor run the same importer without reconfiguring the graphics toolchain.
@@ -339,7 +337,7 @@ if(EMSCRIPTEN)
         target_link_options(game PRIVATE "SHELL:--preload-file \"${file}@/${name}\"")
     endforeach()
     configure_file(host/web/index.html "${player}/index.html" @ONLY)
-    # .js, not .mjs. Some web hosts send .mjs with a type browsers refuse to run.
+    # .js instead of .mjs: some web hosts serve .mjs with a MIME type that browsers refuse.
     configure_file(host/web/host.js "${player}/host.js" COPYONLY)
     configure_file(host/web/support.js "${player}/support.js" COPYONLY)
 elseif(WIN32)
@@ -347,9 +345,9 @@ elseif(WIN32)
     target_compile_definitions(game PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     target_link_libraries(game PRIVATE user32)
     if(MSVC)
-        # /bigobj lets a debug build of a large main.cpp have more sections than an object file holds without it.
+        # /bigobj raises the section limit of an object file, which a debug build of a large main.cpp can exceed.
         target_compile_options(game PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc /bigobj)
-        # A double click opens the game without a console window.
+        # No console window when started from Explorer.
         target_link_options(game PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup)
     endif()
 else()

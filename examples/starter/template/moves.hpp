@@ -1,6 +1,6 @@
 #pragma once
-// How the player moves: an animation graph over the clips game.json names for its actions.
-// Change the states, transitions and limits below like the rest of your game. See
+// Player animation: a graph over the clips that game.json names for the actions of the player.
+// The states, transitions and limits below belong to the game: change them freely. See
 // docs/animation-graph.md in the RaySynapse repository.
 #include "host/world.hpp"
 

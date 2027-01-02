@@ -44,13 +44,10 @@ inline constexpr std::uint32_t knownMask = sharedTextures;
 namespace LevelExtensionFlag {
 inline constexpr std::uint32_t required = 1u << 0, knownMask = 1u << 0;
 }
-// What a level may hold. A larger value is refused as damage before anything is allocated.
+// What a level may hold. Only the length of the file limits its records: a count that does not fit in the rest of the
+// file is refused as damage before anything is allocated.
 struct LevelLimits {
-    static constexpr std::uint32_t name = 256, text = 4096, toolRevision = 128, models = 4096,
-                                   packBytes = 1u << 30, textures = 65536, textureBytes = 512u << 20,
-                                   modelTextures = 4096, lights = 65536, cameras = 4096, nodes = 1u << 20,
-                                   properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS,
-                                   extensions = 64, extensionBytes = 64u << 20, shots = 4096, shotKeys = 1u << 20;
+    static constexpr std::uint32_t localLights = render::lights::MAX_LIGHTS; // Point and spot lights, as many as the renderer stores.
 };
 
 // A custom property of a node. Blender writes them as glTF extras. A group is kept with dotted
@@ -62,7 +59,7 @@ struct LevelProperty {
     bool flag = false;
     double number = 0;
     std::string text;
-    std::vector<double> numbers; // One to sixteen.
+    std::vector<double> numbers; // At least one.
 };
 
 // A light as KHR_lights_punctual defines it. Directional intensity is lux. Point and spot
@@ -137,9 +134,9 @@ struct LevelFile {
     std::vector<LevelLight> lights;
     std::vector<LevelCamera> cameras;
     std::vector<LevelNode> nodes;
-    std::vector<LevelShot> shots; // In the order they begin on the timeline.
+    std::vector<LevelShot> shots; // In timeline order.
     LevelInfo info;
-    std::shared_ptr<render::clusters::Source> pages; // What readLevel was given, for models that stream.
+    std::shared_ptr<render::clusters::Source> pages; // As given to readLevel, for models that stream.
 
     // One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
     [[nodiscard]] render::Scene scene(std::size_t model) const {
@@ -191,19 +188,20 @@ class Reader {
         at += sizeof(T);
         return value;
     }
-    std::uint32_t count(std::uint32_t limit, const char* what) {
+    // The number of records that follow, each of at least `smallest` bytes.
+    std::uint32_t count(std::uint64_t smallest, const char* what) {
         const auto n = scalar<std::uint32_t>();
-        if (n > limit)
-            fail(std::string(what) + " count " + std::to_string(n) + " is over " + std::to_string(limit));
+        if (n * smallest > bytes.size() - at)
+            fail("the level file is truncated or its " + std::string(what) + " count " + std::to_string(n) + " is damaged");
         return n;
     }
-    std::string string(std::uint32_t limit, const char* what) {
-        const auto n = count(limit, what);
+    std::string string(const char* what) {
+        const auto n = scalar<std::uint32_t>();
         need(n);
         std::string text(reinterpret_cast<const char*>(bytes.data() + at), n);
         at += n;
         if (text.find('\0') != text.npos)
-            fail(std::string(what) + " holds a NUL");
+            fail(std::string(what) + " contains a NUL character");
         return text;
     }
     void read(void* to, std::uint32_t n) {
@@ -236,15 +234,13 @@ class Reader {
 
 // The film shots of a level, version 1. The chunk is optional, but a damaged one is refused.
 inline void readShots(Reader& in, LevelFile& out) {
-    const LevelLimits L;
-    out.shots.resize(in.count(L.shots, "film shot"));
+    out.shots.resize(in.count(24, "film shot"));
     for (auto& shot : out.shots) {
-        shot.name = in.string(L.name, "the name of a film shot");
+        shot.name = in.string("the name of a film shot");
         shot.node = in.scalar<std::uint32_t>();
         for (float* field : {&shot.seconds, &shot.handheld, &shot.frame})
             *field = in.scalar<float>();
-        const auto keys = in.count(L.shotKeys, "film key");
-        in.need(std::uint64_t(keys) * 40);
+        const auto keys = in.count(40, "film key");
         shot.keys.resize(keys);
         const auto camera = shot.node < out.nodes.size() ? out.nodes[shot.node].camera : -1;
         bool ok = keys && camera >= 0 && out.cameras[std::size_t(camera)].type == LevelCamera::Type::perspective &&
@@ -253,12 +249,12 @@ inline void readShots(Reader& in, LevelFile& out) {
         for (auto& key : shot.keys) {
             for (float* field : {&key.at, &key.eye.x, &key.eye.y, &key.eye.z, &key.target.x, &key.target.y, &key.target.z, &key.roll,
                                  &key.focal, &key.stop})
-                ok = std::abs(*field = in.scalar<float>()) <= 1e6f && ok; // Also false for a number that is none.
+                ok = std::abs(*field = in.scalar<float>()) <= 1e6f && ok; // Also false for NaN.
             ok = ok && key.focal >= .01f && key.stop >= 0 && glm::distance(key.eye, key.target) > 1e-6f && (&key == shot.keys.data() ? key.at == 0 : key.at > before);
             before = key.at;
         }
         if (!ok || !(shot.seconds > 0 || before > 0))
-            in.fail("the film shot " + shot.name + " has keys or a length a camera cannot follow");
+            in.fail("the film shot " + shot.name + " has an invalid length, key or camera");
     }
 }
 
@@ -282,7 +278,6 @@ inline bool affine(const glm::mat4& m) {
 inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {},
                            std::shared_ptr<render::clusters::Source> pages = {}) {
     using level_detail::Reader;
-    const LevelLimits L;
     Reader in(bytes, sourceName);
     LevelFile out;
     out.pages = std::move(pages);
@@ -316,53 +311,51 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
         std::snprintf(hex, sizeof(hex), "0x%08x", out.info.headerFlags);
         in.fail("level file v1 has unsupported headerFlags " + std::string(hex) + range);
     }
-    out.info.toolRevision = in.string(L.toolRevision, "the tool revision");
+    out.info.toolRevision = in.string("the tool revision");
     if (out.info.toolRevision.empty())
         in.fail("the tool revision is empty");
-    out.name = in.string(L.name, "the level name");
+    out.name = in.string("the level name");
 
-    const auto models = in.count(L.models, "model");
-    in.need(std::uint64_t(models) * 9);
+    const auto models = in.count(9, "model");
     out.models.resize(models);
     for (auto& model : out.models) {
-        model.name = in.string(L.name, "a model name");
-        const auto length = in.count(L.packBytes, "pack byte");
+        model.name = in.string("a model name");
+        const auto length = in.count(1, "pack byte");
         if (!length)
             in.fail("the model " + model.name + " is empty");
         model.pack = in.blob(length);
     }
     if (out.info.requiredFeatures & LevelFeature::sharedTextures) {
-        const auto textures = in.count(L.textures, "texture");
-        in.need(std::uint64_t(textures) * 24);
+        const auto textures = in.count(24, "texture");
         out.textures.resize(textures);
         for (auto& texture : out.textures) {
-            texture.name = in.string(L.text, "a texture name");
+            texture.name = in.string("a texture name");
             texture.width = in.scalar<std::uint32_t>();
             texture.height = in.scalar<std::uint32_t>();
             texture.levels = in.scalar<std::uint32_t>();
             texture.format = render::Format(in.scalar<std::uint32_t>());
-            const auto length = in.count(L.textureBytes, "texture byte");
-            in.need(length);
+            const auto length = in.count(1, "texture byte");
             texture.bytes.resize(length);
             in.read(texture.bytes.data(), length);
             try {
                 (void)render::map_detail::charge(texture); // Checks the size, the format and the mip bytes.
             } catch (const std::invalid_argument&) {
-                in.fail("the texture " + texture.name + " has a size, format or byte count a texture cannot have");
+                in.fail("the texture " + texture.name + " has an invalid size, format or byte count (" + std::to_string(texture.width) + "x" +
+                        std::to_string(texture.height) + ", " + std::to_string(texture.levels) + " levels, format " +
+                        std::to_string(std::uint32_t(texture.format)) + ", " + std::to_string(length) + " bytes)");
             }
         }
         for (auto& model : out.models) {
-            model.textures.resize(in.count(L.modelTextures, "model texture"));
+            model.textures.resize(in.count(4, "model texture"));
             for (auto& index : model.textures)
                 if ((index = in.scalar<std::uint32_t>()) >= textures)
-                    in.fail("the model " + model.name + " uses texture " + std::to_string(index) + ", which the level does not have");
+                    in.fail("the model " + model.name + " uses texture " + std::to_string(index) + ", but the level has " + std::to_string(textures) + ", numbered from 0");
         }
     }
-    const auto lights = in.count(L.lights, "light");
-    in.need(std::uint64_t(lights) * 36);
+    const auto lights = in.count(36, "light");
     out.lights.resize(lights);
     for (auto& light : out.lights) {
-        light.name = in.string(L.name, "a light name");
+        light.name = in.string("a light name");
         const auto type = in.scalar<std::uint32_t>();
         if (type > 2)
             in.fail("the light " + light.name + " has unknown type " + std::to_string(type));
@@ -379,13 +372,12 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
               (spot ? light.inner >= 0 && light.inner < light.outer && light.outer <= std::numbers::pi_v<float> / 2 &&
                           std::cos(light.inner) > std::cos(light.outer)
                     : light.inner == 0 && light.outer == 0)))
-            in.fail("the light " + light.name + " has a colour, intensity, range or cone a light cannot have");
+            in.fail("the light " + light.name + " has an invalid colour, intensity, range or cone");
     }
-    const auto cameras = in.count(L.cameras, "camera");
-    in.need(std::uint64_t(cameras) * 32);
+    const auto cameras = in.count(32, "camera");
     out.cameras.resize(cameras);
     for (auto& camera : out.cameras) {
-        camera.name = in.string(L.name, "a camera name");
+        camera.name = in.string("a camera name");
         const auto type = in.scalar<std::uint32_t>();
         if (type > 1)
             in.fail("the camera " + camera.name + " has unknown type " + std::to_string(type));
@@ -400,22 +392,21 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
                                   std::isfinite(camera.ymag) && camera.znear >= 0 && camera.zfar > camera.znear &&
                                   std::isfinite(camera.zfar);
         if (!ok)
-            in.fail("the camera " + camera.name + " has a lens or clip planes a camera cannot use");
+            in.fail("the camera " + camera.name + " has an invalid lens or clip planes");
     }
-    const auto nodes = in.count(L.nodes, "node");
-    in.need(std::uint64_t(nodes) * 152);
+    const auto nodes = in.count(152, "node");
     out.nodes.resize(nodes);
     std::uint32_t localLights = 0;
     for (std::size_t i = 0; i < out.nodes.size(); ++i) {
         auto& node = out.nodes[i];
-        node.name = in.string(L.name, "a node name");
+        node.name = in.string("a node name");
         node.parent = in.scalar<std::int32_t>();
-        if (node.parent < -1 || node.parent >= std::int32_t(i))
+        if (node.parent < -1 || node.parent >= std::int64_t(i))
             in.fail("the node " + node.name + " has a parent that does not come before it");
         node.local = in.matrix();
         node.world = in.matrix();
         if (!level_detail::affine(node.local) || !level_detail::affine(node.world))
-            in.fail("the node " + node.name + " has a transform that is not finite, not affine or squashes it flat");
+            in.fail("the node " + node.name + " has a transform that is not finite, is not affine or has zero scale on an axis");
         // Refuse a world transform that does not follow from the parent and the local one.
         const auto expected = node.parent < 0 ? node.local : out.nodes[std::size_t(node.parent)].world * node.local;
         float largest = 1, error = 0;
@@ -426,19 +417,19 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
             in.fail("the node " + node.name + " has a world transform that does not follow its parent");
         const auto ref = [&](std::size_t size, const char* what) {
             const auto v = in.scalar<std::int32_t>();
-            if (v < -1 || v >= std::int32_t(size))
-                in.fail("the node " + node.name + " uses " + what + " " + std::to_string(v) + ", which the level does not have");
+            if (v < -1 || v >= std::int64_t(size))
+                in.fail("the node " + node.name + " uses " + what + " " + std::to_string(v) + ", but the level has " + std::to_string(size) + ", numbered from 0");
             return v;
         };
         node.model = ref(out.models.size(), "model");
         node.light = ref(out.lights.size(), "light");
         node.camera = ref(out.cameras.size(), "camera");
         if (node.light >= 0 && out.lights[std::size_t(node.light)].type != LevelLight::Type::directional &&
-            ++localLights > L.localLights)
-            in.fail("the level has more than " + std::to_string(L.localLights) + " point and spot lights");
-        node.properties.resize(in.count(L.properties, "property"));
+            ++localLights > LevelLimits::localLights)
+            in.fail("the level has more than " + std::to_string(LevelLimits::localLights) + " point and spot lights");
+        node.properties.resize(in.count(12, "property"));
         for (auto& p : node.properties) {
-            p.key = in.string(L.name, "a property name");
+            p.key = in.string("a property name");
             if (p.key.empty())
                 in.fail("the node " + node.name + " has a property without a name");
             const auto type = in.scalar<std::uint32_t>();
@@ -459,12 +450,12 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
                     in.fail("the property " + p.key + " of " + node.name + " is not finite");
                 break;
             case LevelProperty::Type::text:
-                p.text = in.string(L.text, "a property text");
+                p.text = in.string("a property text");
                 break;
             case LevelProperty::Type::numbers: {
-                const auto n = in.count(L.numbers, "property number");
+                const auto n = in.count(8, "property number");
                 if (!n)
-                    in.fail("the property " + p.key + " of " + node.name + " holds no numbers");
+                    in.fail("the property " + p.key + " of " + node.name + " is an empty array");
                 p.numbers.resize(n);
                 for (auto& x : p.numbers)
                     if (!std::isfinite(x = in.scalar<double>()))
@@ -474,8 +465,7 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
             }
         }
     }
-    const auto extensions = in.count(L.extensions, "extension");
-    in.need(std::uint64_t(extensions) * 16);
+    const auto extensions = in.count(16, "extension");
     for (std::uint32_t i = 0; i < extensions; ++i) {
         std::string tag(4, ' ');
         for (auto& c : tag) {
@@ -484,7 +474,7 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
                 in.fail("an extension tag is invalid");
         }
         const auto chunkVersion = in.scalar<std::uint32_t>(), flags = in.scalar<std::uint32_t>();
-        const auto length = in.count(L.extensionBytes, "extension byte");
+        const auto length = in.count(1, "extension byte");
         if (chunkVersion == 0)
             in.fail("level file v1 extension '" + tag + "' has invalid chunk version 0");
         if (flags & ~LevelExtensionFlag::knownMask)
@@ -591,7 +581,7 @@ class Level {
             const auto& light = file_.lights[std::size_t(node.light)];
             if (light.type == LevelLight::Type::directional) {
                 if (!sun_)
-                    sun_ = levelSun(light, node.world); // The first sun lights the level.
+                    sun_ = levelSun(light, node.world); // The first sun is used.
                 continue;
             }
             lights_.push_back(localLight(light, node.world));

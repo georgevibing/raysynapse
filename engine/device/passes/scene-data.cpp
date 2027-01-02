@@ -6,7 +6,7 @@ namespace {
 bool covers(const render::Scene& scene, const stream::Edit& patch) {
     return std::ranges::any_of(patch.vertices, [&](auto r) { return !baked::allOpen(scene, r.first, r.count); });
 }
-// Whether the lamps have a row for each vertex already. One open value stands for all before.
+// Whether the lamps already have one row per vertex. Until then one open value stands for all of them.
 bool varies(const Held& held) { return held.bytes[Stream::lamps].used > sizeof(baked::Lamps); }
 
 Each<std::uint64_t> sizes(const render::Scene& scene, const stream::Edit& patch, const Held& held, bool varying) {
@@ -14,7 +14,7 @@ Each<std::uint64_t> sizes(const render::Scene& scene, const stream::Edit& patch,
     out[Stream::vertices] = patch.vertexBytes;
     out[Stream::indices] = patch.indexBytes;
     if (held.light) {
-        (void)scene.bakedCount(); // Refuses two kinds of baked light at once.
+        (void)scene.bakedCount(); // Throws if the scene has both kinds of baked light.
         out[Stream::light] = scene.vertices.size() * std::uint64_t(baked::stride(held.split));
         out[Stream::lamps] = !held.split ? 0 : varying ? scene.vertices.size() * sizeof(baked::Lamps) : sizeof(baked::Lamps);
     }
@@ -31,7 +31,7 @@ Update::Update(const render::Scene& source, const render::SceneEdit& change, con
              opens ? std::min(bytes[Stream::lamps], beside.open) : 0, beside.numbers),
       scene(source) {
     for (const auto s : streams) {
-        // Rows that open were never published one by one, so the larger buffer has nothing to carry.
+        // Rows that start open were never stored individually, so there is nothing to copy into the larger buffer.
         const auto used = s == Stream::lamps && opens ? 0 : held.bytes[s].used;
         plans[s] = stream::growth(used, bytes[s], held.bytes[s].room);
     }

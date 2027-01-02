@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 const root = resolve(import.meta.dirname, '..');
 const read = file => readFileSync(resolve(root, file), 'utf8').replaceAll('\r\n', '\n');
 export const exceptions = JSON.parse(read('tools/architecture-exceptions.json'));
-// What each native file is for, which shared code decides for it, its tests and when to look again.
+// For each native file: its purpose, the shared code that owns its decisions, its tests and its review trigger.
 export const groups = JSON.parse(read('tools/architecture-groups.json'));
 const scanned = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|inc|ipp|tpp|mm|def|ixx|cppm|[mc]?js|cmake)$|\/CMakeLists\.txt$/i;
 const passive = /\.(?:slang|md|txt|html|in|py)$/i;
@@ -139,8 +139,8 @@ const allowed = {
   passes: ['passes', 'graph', 'rhi', 'core', 'policy'],
   policy: ['core', 'policy', 'materials', 'passes', 'graph', 'rhi'],
 };
-// Existing callback fields permit native declarations only in LastPass::Frame.
-// A matching type in another struct, or a call in the same file, is an escape.
+// Only LastPass::Frame may declare native handles in shared code, for its callback.
+// The same types in another struct and native calls in the same file are reported.
 function withoutBorrowedHandles(code) {
   return code.replace(/^\s*struct\s+(?:ID3D12(?:Device|CommandQueue|GraphicsCommandList)|WGPU(?:Device|Queue|RenderPassEncoder)Impl);/gm, '')
     .replace(/struct\s+Frame\s*\{[^]*?\};/, frame => frame
@@ -148,7 +148,7 @@ function withoutBorrowedHandles(code) {
       .replace(/\b(?:ID3D12(?:Device|CommandQueue|GraphicsCommandList)|WGPU(?:Device|Queue|RenderPassEncoder)Impl)\*\s+\w+\s*=\s*nullptr;/g, ''));
 }
 
-// What Pipeline reports about the last picture. Only the common submission path may write it.
+// State that Pipeline reports about the last picture. Only the common submission path may write it.
 const published = new Set(read(device + 'pipeline.hpp').match(/\b(?:active[A-Z]\w*|cloudsShown)\b/g));
 const result = '\\b(?:' + [...published, 'surfaceBytes', 'history(?:\\.|->)frames'].join('|') + ')\\b';
 const publishes = new RegExp([
@@ -156,15 +156,16 @@ const publishes = new RegExp([
   String.raw`(?:\+\+|--)\s*(?:\w+\s*(?:\.|->)\s*)*` + result,
   String.raw`\b(?:exchange|swap)\s*\([^;]*` + result,
 ].join('|'));
-// Two prepared sets of images change places, each with its profile. That is no result of a view.
+// Swaps two prepared image sets with their profiles. This does not publish the result of a view.
 const profileSwap = 'std::swap(activeRaster, *spareRaster)';
 
 const native = /\b(?:Vk[A-Z]\w*|VK_\w+|D3D12\w*|ID3D12\w+|(?:I?DXGI|WGPU)\w+|wgpu|vk(?=\s*::)|(?:(?:MAIN_THREAD|MAIN_THREAD_ASYNC)_)?EM_(?:ASM(?:_\w+)?|(?:ASYNC_)?JS(?:_DEPS)?))\b|(?:\.|->)\s*(?:setBindGroup|dispatchWorkgroups|beginRenderPass|beginComputePass)\s*\(/;
-// The optional modules beside the device may use the page or the window, never the graphics card.
+// Optional modules outside the device may use the page or the window, but no graphics API.
 const graphics = /\b(?:Vk[A-Z]\w*|vk(?:Cmd|Create|Destroy|Allocate|Free|Queue|Get|Map|Bind|Begin|End|Update|Reset|Wait)\w*|I?D3D12\w*|I?DXGI\w+|WGPU\w+|wgpu[A-Z]\w*)\b|\bnavigator\s*\.\s*gpu\b/;
-// What a build targets. Shared layers get a capability or an argument instead, so that one source serves all three APIs.
+// Macros for the target of a build. Shared layers take a capability or an argument instead, so that one source serves all
+// three APIs.
 const platform = /\b(?:ENGINE_(?:EXPERIMENTAL_)?(?:VULKAN|D3D12|WEBGPU|WEB)(?:_\w+)?|__EMSCRIPTEN\w*__|_WIN(?:32|64)|__(?:ANDROID|linux|APPLE|unix)__)(?!\w)/;
-// Policy and processor code ask for it in these places only, each with the number of its switches.
+// The only places where policy and CPU code may test these macros, each with its number of tests.
 export const platformPlaces = [
   ['the ending of a program file', { 'device/transport.hpp': 2 }],
   ['what a browser cannot do, or finishes some frames later', { 'device/transport.cpp': 4, 'device/view.cpp': 3, 'device/diffuse.cpp': 1,
@@ -177,8 +178,8 @@ const platformSwitches = code => code.split('\n').filter(line => platform.test(l
 function platformLimit(file) {
   return platformPlaces.reduce((sum, [, files]) => sum + (files[file.replace(/^engine\//, '')] ?? 0), 0);
 }
-// The names that frame-order.hpp gives to the APIs, and to groups of them, for the order of the steps. Other shared code
-// takes a trait or a hook instead. Read when it is needed, because CI loads this file without the sources beside it.
+// The names of the APIs, and of groups of them, in frame-order.hpp, which defines the order of the steps. Other shared code
+// takes a trait or a hook instead. Read on demand, because CI loads this file without the engine sources.
 const order = device + 'passes/frame-order.hpp';
 let apis;
 function apiName(code) {
@@ -192,8 +193,8 @@ function apiName(code) {
   }
   return apis.exec(code)?.[0];
 }
-// A shared pass hands the names of its programs to the adapter. These are the ones, or the starts of them, that an adapter
-// still writes itself: the standalone device, cameras by their profile, an experiment, vendors and the loader of a browser.
+// Shared passes supply the names of their programs. An adapter may write only these names or prefixes itself: for the
+// standalone device, the cameras of each profile, an experiment, vendor upscalers and the shader loader of the browser.
 export const adapterPrograms = {
   'd3d12/adaptive-resolve.hpp': 'adaptive-ps adaptive-sampleTiles adaptive-scoreTiles adaptive-selectTiles adaptive-selectWave output-vs',
   'd3d12/device.cpp': 'forward-ps forward-vs',
@@ -211,7 +212,7 @@ export const adapterPrograms = {
   'webgpu/upscale-load.cpp': 'fsr31- upscale-bridge-vs upscale-cloud-mask upscale-cloud-picture upscale-compose upscale-composite ' +
     'upscale-finish-linear-ps upscale-finish-ps upscale-reactive upscale-reflection-mask upscale-reflection-snapshot upscale-snapshot',
 };
-// What the build calls its programs: whole names, and the first word of the others. Read when it is needed, as above.
+// Program names in the CMake files: whole names, and the first word of names with a hyphen. Read on demand, as above.
 let stock;
 function programsIn(code) {
   if (!stock) {
@@ -228,18 +229,18 @@ function programsIn(code) {
   }
   return found;
 }
-// Commands that every API has are written once.
+// Added to the report when shared code calls a native command.
 const sharedWay = ', or record it through engine/device/rhi/compute.hpp or rhi/effects.hpp';
-// Names of options, not of commands.
+// Files that may paste tokens. They form names of options, not of commands.
 const pasted = new Set([device + 'raster-options.hpp', device + 'raster-rules.hpp']);
 const sdk = /^(?:vulkan\/|webgpu\/|emscripten\/|d3d12|dxgi|windows\.h)/i;
 const stripComments = text => text.replace(/\\\r?\n/g, '').replace(
   /R"(\w*)\([^]*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<!\w)'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\\\x60])*\x60|\/\/[^\n]*|\/\*[^]*?\*\//g,
   token => token.startsWith('/') || token.startsWith('R"') ? ' ' : token);
 
-// Keep native references even when taken by address or assigned to an alias.
-// C++ adapter APIs use PascalCase members, unlike portable commands. Include
-// the browser API in modules, Emscripten functions and inline scripts.
+// Native references also count when their address is taken or an alias is assigned.
+// C++ adapter APIs use PascalCase members, unlike portable commands. The browser
+// API is also checked in modules, Emscripten functions and inline scripts.
 const inlineScript = /\b(?:(?:MAIN_THREAD|MAIN_THREAD_ASYNC)_)?EM_ASM(?:_INT|_DOUBLE|_PTR)?\s*\(/;
 const inlineBody = new RegExp(inlineScript.source + '\\s*$');
 const browser = new Set([
@@ -262,8 +263,8 @@ const tokens = new RegExp([
   /\b(\w+)\s*(?=\()/,
 ].map(re => re.source).join('|'), 'g');
 
-// Pointer slots loaded with vkGet*ProcAddr. A new PFN_vk declaration or
-// lookup is independently visible even before we know its local spelling.
+// Function pointers loaded with vkGet*ProcAddr, by their local names. A new PFN_vk
+// declaration or lookup is reported even if its name is not listed here.
 function vulkanSlot(file, before, name) {
   if (/^(bindVertices|setDepthWrite)$/.test(name)) return true;
   if (file.endsWith('/diagnostics.cpp') && /^(lookup|create|label|destroy)$/.test(name)) return true;
@@ -272,11 +273,11 @@ function vulkanSlot(file, before, name) {
   return /\b(?:api|driver)\s*$/.test(before) && /^(create|read|destroy)$/.test(name);
 }
 
-// Approximate named scopes instead of binding a review to line numbers or
-// body hashes. Loops, initializers and nested lambdas stay with their owner.
+// Finds approximate named scopes, so that the register does not depend on line numbers or
+// body hashes. Loops, initializers and nested lambdas belong to the enclosing function.
 function enclosing(head, parent) {
-  // Inline scripts borrow their C++ owner's name. Stop treating members
-  // as JS calls as soon as the macro's braced body closes.
+  // An inline script has the name of its C++ function. Members count as
+  // JavaScript calls up to the closing brace of the macro.
   if (inlineBody.test(head))
     return { ...parent, function: true, js: true };
   if (parent.function) return parent;
@@ -304,8 +305,8 @@ function nativeOperations(file, code) {
   let start = 0;
   for (const match of text.matchAll(tokens)) {
     const [token, member, call] = match;
-    // Both branches count. Restore the opening scope for an alternate
-    // signature so a conditional constructor cannot absorb later methods.
+    // Both branches of a condition count. The second one starts in the scope before the
+    // condition, so that a conditional constructor does not absorb later methods.
     if (token.startsWith('#')) {
       if (token.includes('endif')) branches.pop();
       else if (token.includes('el')) stack = [...(branches.at(-1) ?? stack)];
@@ -344,8 +345,8 @@ function nativeOperations(file, code) {
     [...ops].sort().map(([name, count]) => count === 1 ? name : name + '*' + count).join(' ')]));
 }
 
-// Which operations a change adds to the register. A reviewer has to see them: the change that adds a command also
-// writes its line, so the comparison with the source alone would let it approve itself.
+// Operations that a change adds to the register, for the reviewer. A change registers its own commands, so the comparison
+// with the source alone accepts them.
 export function nativeAdditions(base, current) {
   const count = text => new Map(String(text ?? '').split(' ').filter(Boolean).map(op => {
     const [name, times] = op.split('*');
@@ -361,7 +362,7 @@ export function nativeAdditions(base, current) {
   return added;
 }
 
-// Every native file has one stated reason, one shared owner, its tests and a moment to look again.
+// Every native file needs a stated reason, a shared owner, tests and a review trigger.
 function nativeGroups(files, records, inventory, report) {
   const found = new Map();
   for (const { name, native: reason, owner, tests: checks, review, files: members } of records) {
@@ -397,8 +398,8 @@ function compareNative(file, current, registered, report) {
   }
 }
 
-// Resolve relative includes through the whole source tree. An intermediate
-// helper outside the protected layer cannot smuggle an API dependency into it.
+// Resolves relative includes through the whole source tree, so that a helper
+// outside the protected layer cannot hide an API dependency.
 function include(file, path, files) {
   const name = path.replaceAll('\\', '/');
   const local = posix.join(posix.dirname(file), name);
@@ -490,8 +491,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
       const own = (adapterPrograms[file.slice(device.length)] ?? '').split(' ');
       for (const name of programsIn(code)) if (!own.includes(name))
         report('ARC-02', file, 'take the program ' + name + ' from the shared pass that records it');
-      // The programs of the vendors and the vertex program of a full screen stay with their adapter. The loader of a browser
-      // names what a download has to hold.
+      // Vendor programs and the full-screen vertex program stay in their adapter. The browser loader lists the contents of
+      // a download.
       if (/\bupscale-(?:compose|composite|snapshot|reactive|reflection|cloud|finish)\b/.test(code) && file !== device + 'webgpu/upscale-load.cpp')
         report('ARC-02', file, 'fill the pictures around an upscaler with the shared pass');
       continue;
@@ -511,7 +512,7 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
     const from = layer(start);
     const api = backends.includes(from);
     if (!api && !allowed[from]) {
-      // An optional module. Its installed headers never lead to a private one.
+      // An optional module. Its installed headers must not include a private one.
       const reached = new Set(installed(start) ? refs : []);
       for (const to of reached) {
         if (to.startsWith('engine/') && !installed(to)) report('ARC-01', start, 'installed header depends on excluded SDK file ' + to);
@@ -547,8 +548,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
   }
 }
 
-// Check literal library edges. Generator expressions, compiler depfiles and
-// actual exports need the configured builds for each target.
+// Checks literal library links. Generator expressions, compiler depfiles and
+// actual exports need a configured build of each target.
 function buildEdges(files, report) {
   let exclusions;
   const limits = {
@@ -580,11 +581,11 @@ function buildEdges(files, report) {
   if (files.has('engine/cmake/install.cmake') && !exclusions)
     report('ARC-01', 'engine/cmake/install.cmake', 'identify the SDK header installation and exclusions');
   // The SDK installs the directory tree with these literal exclusions. A
-  // backend may use a private pass in its source, never through an export.
+  // backend may use a private pass in its sources, but not in an installed header.
   return path => exclusions && /\.(?:hpp|inl|def)$/.test(path) && !exclusions.some(re => re.test(path));
 }
 
-// What the two lists above allow has to be there, so that an old place leaves no room for a new one.
+// Every entry of the two lists above has to be in use, so that a removed place does not permit a new one.
 function usedLists(files, report) {
   for (const file of new Set(platformPlaces.flatMap(([, places]) => Object.keys(places).map(name => 'engine/' + name)))) {
     const found = platformSwitches(stripComments(files.get(file) ?? '')).length;

@@ -314,7 +314,7 @@ void levels(const std::vector<std::byte>& pack) {
     wrong(node("Mud", 0, {}, {text("material", "mud")}), "Settings::materials");
     wrong(node("Sky", 0, {}, {text("layer", "sky")}), "Settings::layers");
     wrong(node("Heavy", 0, {}, {number("mass", -1)}), "mass");
-    wrong(node("Rock", 0, {}, {number("mass", 9), text("collider", "mesh")}), "hull or box");
+    wrong(node("Rock", 0, {}, {number("mass", 9), text("collider", "mesh")}), "hull, box or cylinder");
 }
 } // namespace
 

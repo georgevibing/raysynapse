@@ -1,23 +1,23 @@
 import assert from 'node:assert/strict';
 import { checksum } from './cluster-pack.mjs';
 
-// Images that stream. The file with the model keeps their last mip levels, at most TAIL texels wide, and draws with
-// those. The larger ones are in the .pages file beside it, each in one piece. The MIPS chunk of a SCENE002 pack or
-// a LEVEL001 file says where, version 1:
+// Streamed images. The file with the model keeps their last mip levels, at most TAIL texels wide. The larger ones are
+// in the .pages file beside it, each contiguous. The MIPS chunk of a SCENE002 pack or a LEVEL001 file holds their
+// positions, version 1:
 //   uint32 images, and for each of them
 //     uint32 image                    its number in the file, from low to high
 //     uint32 width, height, levels    of the whole image
 //     uint32 away                     how many of its first levels are in the other file
 //     uint32 kinds                    1, or 2 when the same levels follow once more as BC7 blocks
 //     kinds x away x (uint32[2], uint32, uint32), the word of that file where the level starts, its words and its checksum
-// Universal blocks (UASTC) fit every device but take 10 ms for each MiB until a desktop card can draw them, so images
-// with those have both. A player reads one of the two.
-// A reader that skipped it would draw a blurred model, so the chunk is a required one.
+// Universal blocks (UASTC) fit every device, but the conversion for a desktop GPU takes 10 ms for each MiB. Images with
+// those therefore also have BC7. A player reads one of the two.
+// The chunk is required, because a reader without it would draw only the last levels.
 // engine/render/mips.hpp reads it.
 export const MIPS_TAG = 'MIPS', MIPS_VERSION = 1, TAIL = 128, LEAST = 512;
 
-// How many levels of an image go into the other file. A small image stays whole. Every level that can become the
-// first of a texture on the graphics card needs sides of whole blocks.
+// Number of levels of an image that go to the .pages file. A small image stays whole. Every level that can become the
+// first of a GPU texture needs block-aligned sides.
 export function levelsAway({ width, height, mips }) {
   if (Math.max(width, height) < LEAST) return 0;
   let away = 0;
@@ -25,13 +25,13 @@ export function levelsAway({ width, height, mips }) {
     (width >> (away + 1)) % 4 === 0 && (height >> (away + 1)) % 4 === 0 && (height >> (away + 1)) > 0 && (width >> (away + 1)) > 0) ++away;
   return away;
 }
-// Move the first levels of an image into a PagesFile. Returns what stays and what the chunk says about it, or null
+// Moves the first levels of an image to a PagesFile. Returns the remaining image and its record for the chunk, or null
 // for an image that stays whole.
 export function streamImage(image, pages) {
   const away = levelsAway(image);
   if (!away) return null;
   const move = (mips) => mips.map((mip) => {
-    assert.equal(mip.byteLength % 4, 0, 'A mip level of whole words');
+    assert.equal(mip.byteLength % 4, 0, 'The size of a mip level must be a multiple of 4 bytes');
     const words = new Uint32Array(mip.byteLength / 4);
     new Uint8Array(words.buffer).set(new Uint8Array(mip.buffer, mip.byteOffset, mip.byteLength));
     const level = { at: pages.first, words: words.length, sum: checksum(words) };
@@ -39,7 +39,7 @@ export function streamImage(image, pages) {
     return level;
   });
   const { bc7, ...tail } = image;
-  assert(!bc7 || bc7.length === away, 'BC7 blocks for every level that goes');
+  assert(!bc7 || bc7.length === away, 'BC7 data must cover every mip level that moves to the .pages file');
   return {
     tail: { ...tail, width: image.width >> away, height: image.height >> away, mips: image.mips.slice(away) },
     record: { width: image.width, height: image.height, levels: image.mips.length, away, kinds: [move(image.mips.slice(0, away)), ...(bc7 ? [move(bc7)] : [])] },
