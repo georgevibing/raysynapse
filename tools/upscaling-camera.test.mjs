@@ -17,6 +17,8 @@ const lighting = 'e170db0d7a5a19511d62850a2fb3cb3b5b9a432c';
 // Later the coarse half of a position came from a function that all programs
 // share. The control takes that function and the one call, and nothing else.
 const halves = '1870641e1fb4ea672de267cacb7080d8a4fbfa7e';
+// In these commits the library is in a folder with another name.
+const then = 'engine', now = path => path.replace(`${then}/`, 'raysynapse/');
 const folder = join(root, 'out/upscaling-camera-contracts');
 const skip = lacks('Slang') || (!existsSync(join(root, '.git')) && 'The pinned base source is available only in a checkout');
 
@@ -37,11 +39,11 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
   const started = Date.now(), pinned = join(folder, 'base');
   rmSync(pinned, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  const paths = run('git', ['ls-tree', '-r', '--name-only', lighting, '--', 'raysynapse/device/shaders', 'raysynapse/materials', 'raysynapse/render'])
+  const paths = run('git', ['ls-tree', '-r', '--name-only', lighting, '--', `${then}/device/shaders`, `${then}/materials`, `${then}/render`])
     .stdout.trim().split('\n').filter(path => /\.(?:slang|inl)$/.test(path));
-  assert.ok(paths.includes('raysynapse/device/shaders/transport.slang'));
+  assert.ok(paths.includes(`${then}/device/shaders/transport.slang`));
   for (const path of paths) {
-    const file = join(pinned, path);
+    const file = join(pinned, now(path));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, run('git', ['show', `${lighting}:${path}`]).stdout);
   }
@@ -49,11 +51,11 @@ test('absent camera WGSL equals the base; optional cameras apply bias with the s
   // Never strip branches based on the code currently under test.
   const patch = join(folder, 'camera.patch');
   run('git', ['diff', '--no-ext-diff', `--output=${patch}`, base, introduced, '--',
-    ...['mesh', 'transport', 'sky'].map(name => `raysynapse/device/shaders/${name}.slang`)]);
+    ...['mesh', 'transport', 'sky'].map(name => `${then}/device/shaders/${name}.slang`)]);
   assert.match(readFileSync(patch, 'utf8'), /\+#ifdef UPSCALE_CAMERA/);
-  run('git', ['apply', '--no-index', '--reverse', '--directory=out/upscaling-camera-contracts/base', patch]);
+  run('git', ['apply', '--no-index', '--reverse', '-p2', '--directory=out/upscaling-camera-contracts/base/raysynapse', patch]);
   const types = join(pinned, 'raysynapse/device/shaders/types.slang');
-  const [half] = run('git', ['show', `${halves}:raysynapse/device/shaders/types.slang`]).stdout.match(/^float3 halfPart\(float3 value\) \{[^]*?^\}$/m);
+  const [half] = run('git', ['show', `${halves}:${then}/device/shaders/types.slang`]).stdout.match(/^float3 halfPart\(float3 value\) \{[^]*?^\}$/m);
   writeFileSync(types, `${readFileSync(types, 'utf8')}\n${half}\n`);
   const camera = join(pinned, 'raysynapse/device/shaders/transport.slang'), code = readFileSync(camera, 'utf8');
   const packed = 'float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));';
