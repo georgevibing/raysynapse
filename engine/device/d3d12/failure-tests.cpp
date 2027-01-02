@@ -13,6 +13,7 @@
 #include "timing.hpp"
 #include "visibility.hpp"
 #include "../../render/bindings.hpp"
+#include "../../render/profile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -50,6 +51,75 @@ void frame(Context& context, PassTimer& timer, ID3D12CommandAllocator& allocator
     timed.sent(serial);
     if (wait)
         context.wait(serial);
+}
+
+// A frame can submit several lists. The time of each counts, in any order of the timer slots.
+void countAll(bool software) {
+    Context context({.software = software, .follow = true});
+    constexpr UINT64 size = 16 << 20;
+    constexpr std::array names{"Before", "First", "Second"};
+    const auto from = context.buffer(size, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"From");
+    const auto to = context.buffer(size, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"To");
+    // Timestamps of the test itself, around each pass.
+    constexpr auto stamps = UINT(2 * names.size());
+    const auto around = context.buffer(stamps * sizeof(UINT64), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Around");
+    ComPtr<ID3D12QueryHeap> queries;
+    const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, stamps, 0};
+    check(context.gpu->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)), "Create query heap");
+    ComPtr<ID3D12Fence> gate;
+    check(context.gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate)), "Create fence");
+    std::array<ComPtr<ID3D12CommandAllocator>, names.size()> allocators;
+    std::array<ComPtr<List>, names.size()> lists;
+    std::array<UINT64, names.size()> serials{};
+    render::Profiler profiler;
+    profiler.start();
+    profiler.frame();
+    PassTimer timer;
+    // Each list waits until run() lets it go.
+    const auto send = [&](UINT i) {
+        allocators[i] = context.allocator(), lists[i] = context.commandList(*allocators[i].Get());
+        auto& list = *lists[i].Get();
+        PassTimer::Submission timed(timer, context);
+        list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * i);
+        {
+            const TimedPass pass(list, names[i]);
+            list.CopyBufferRegion(to.Get(), 0, from.Get(), 0, size);
+        }
+        list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * i + 1);
+        timed.close(list);
+        list.ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2 * i, 2, around.Get(), 2 * i * sizeof(UINT64));
+        check(context.queue->Wait(gate.Get(), i + 1), "Wait for the fence");
+        serials[i] = context.submit(list);
+        timed.sent(serials[i]);
+    };
+    const auto run = [&](UINT i) {
+        check(gate->Signal(i + 1), "Signal the fence");
+        context.wait(serials[i]);
+    };
+    send(0);
+    send(1); // In the second slot, because the one before still runs.
+    run(0);
+    send(2); // In the first slot, which is free again.
+    run(1), run(2);
+    profiler.frame();
+    const PassTimer::Submission reads(timer, context);
+    profiler.frame();
+    const auto rows = profiler.rows(render::ProfileTrack::graphics, 0);
+    const auto all = profiler.summary();
+    require(rows.size() == names.size() && all.gpu, "each pass has a time");
+    double whole = 0, sum = 0;
+    const Mapping mapped(*around.Get(), {0, stamps * sizeof(UINT64)});
+    const auto* const times = reinterpret_cast<const UINT64*>(mapped.data());
+    for (UINT i = 0; i < names.size(); ++i) {
+        const auto row = std::ranges::find(rows, names[i], &render::ProfileRow::name);
+        const double took = double(times[2 * i + 1] - times[2 * i]) * 1e3 / double(context.frequency);
+        require(row != rows.end(), "each pass has a name");
+        std::printf("%s: %.4f ms of %.4f\n", names[i], row->worst, took);
+        whole += took, sum += row->worst;
+    }
+    for (const auto& row : rows)
+        require(row.worst > 0, "no pass of a list that was sent earlier is cut");
+    require(sum > .9 * whole && sum < 1.01 * whole, "the passes add up to the time of all lists");
 }
 
 // Shader reads every staged program. A missing or damaged file is reported by name before any device work.
@@ -1356,12 +1426,14 @@ void ownCulling() {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--hardware") {
+            countAll(false);
             lose(false);
             ahead(false);
             std::puts("The queue checks pass on the graphics card");
             return 0;
         }
         missingPrograms();
+        countAll(true);
         lose(true);
         loseBusy();
         loseRead();

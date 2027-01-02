@@ -90,7 +90,7 @@ A zone takes about 0.06 microseconds in a native build and 0.1 in a browser, so 
 - **Where a browser does not measure the graphics card**, `gpu` says `not measured` and `limit` can only name the processor. Everything else works.
 - **A pass gets the time it adds.** Graphics cards run passes at the same time. A pass counts from the end of those that finished before it, so the lines add up to the busy time.
 - **A graphics card that has little to do slows down** to save power. Then a pass seems to take longer than it needs. Compare at the same load.
-- **Results come a few frames late**, because nothing waits for them.
+- **Results come a few frames late**, because nothing waits for them. Direct3D 12 and WebGPU keep at most eight command lists waiting. Each view sends at least one. With more on their way some are not timed, and their frames read too low.
 - **One profiler records at a time.** The forward `Device` has zones and no times of the graphics card.
 - **It does not look inside a pass or a function.** Its steps have the same names in PIX and RenderDoc on Windows and in the WebGPU Inspector extension.
 - **A few passes differ between the graphics APIs.** Vulkan shows all layers of the shadow maps as `Shadow pages`, and the others show a `Shadow page` for each. A browser can draw two passes in one, such as `Opaque and transparent`. Most names are the same everywhere, so you can compare them.

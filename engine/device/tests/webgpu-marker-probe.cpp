@@ -23,9 +23,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void setup() {
 extern "C" EMSCRIPTEN_KEEPALIVE void start_clock() { profiler.start(); }
 extern "C" EMSCRIPTEN_KEEPALIVE void drop() { timer.reset(); }
 
-// Mode 0 submits normally, 1 abandons the recording, 2 omits the pre-submit seal.
+// Mode 0 submits normally, 1 abandons the recording, 2 omits the pre-submit seal, 3 adds a submission to the same frame.
 extern "C" EMSCRIPTEN_KEEPALIVE unsigned emit(unsigned count, unsigned mode) {
-    profiler.frame();
+    if (mode != 3)
+        profiler.frame();
     Timer::Submission submission(*timer);
     wgpu::CommandEncoder encoder;
     unsigned issued = 0;

@@ -12,7 +12,7 @@ const { default: init } = await import(pathToFileURL(process.argv[2]));
 // of the two command buffers. A discarded list leaves all its old bytes intact.
 async function fresh(supported = true) {
   const maps = [], resolves = [], submits = [], writes = [], clears = [], sizes = [];
-  const control = { drop: '', duration: 100000n };
+  const control = { drop: '', duration: 100000n, now: 1000000n };
   const device = {
     features: new Set(supported ? ['timestamp-query'] : []),
     queue: {
@@ -31,7 +31,7 @@ async function fresh(supported = true) {
       },
     },
     createQuerySet({ count }) {
-      assert.equal(count, 2048);
+      assert.equal(count, 4096);
       return { times: new BigUint64Array(count) };
     },
     createBuffer({ size }) {
@@ -65,8 +65,8 @@ async function fresh(supported = true) {
           const { querySet, beginningOfPassWriteIndex: i, endOfPassWriteIndex: j } = w;
           assert.equal(j, i + 1);
           return { end: () => commands.push(() => {
-            querySet.times[i] = BigInt(i + 1) * 1000000n;
-            querySet.times[j] = querySet.times[i] + control.duration;
+            querySet.times[i] = control.now;
+            querySet.times[j] = control.now += control.duration;
           }) };
         },
         resolveQuerySet(query, first, count, buffer, offset) {
@@ -141,27 +141,48 @@ async function fresh(supported = true) {
   assert.equal(wasm._emit(257, 0), 0);
   assert.equal(sizes.length + writes.length + submits.length + maps.length, 0);
   wasm._start_clock();
-  for (const [count, issued] of [[255, 255], [256, 256], [257, 256], [1, 1], [3, 0]]) {
+  for (const [count, issued] of [[255, 255], [256, 256], [257, 256], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [3, 0]]) {
     assert.equal(wasm._emit(count, 0), issued);
   }
-  assert.deepEqual(sizes, [16384, 4104, 4104, 4104, 4104]);
-  assert.deepEqual(writes, [4080, 4096, 4096, 16]);
-  assert.deepEqual(maps.map((m) => m.length), [4088, 4104, 4104, 24]);
-  assert.deepEqual(resolves, [[0, 510], [512, 512], [1024, 512], [1536, 2]]);
-  assert.equal(wasm._measured(3), -1);
+  assert.deepEqual(sizes, [32768, ...Array(8).fill(4104)]);
+  assert.deepEqual(writes, [4080, 4096, 4096, ...Array(5).fill(16)]);
+  assert.deepEqual(maps.map((m) => m.length), [4088, 4104, 4104, ...Array(5).fill(24)]);
+  assert.deepEqual(resolves, [[0, 510], [512, 512], [1024, 512], ...[3, 4, 5, 6, 7].map((slot) => [512 * slot, 2])]);
+  assert.equal(wasm._measured(7), -1);
   maps[0].ok();
-  maps[3].fail();
+  maps[1].fail();
   await setImmediate();
   assert.equal(wasm._emit(3, 0), 3);
-  assert.equal(wasm._measured(4), 25500);
-  assert.equal(wasm._measured(1), -1);
+  assert.equal(wasm._measured(8), 25500);
+  assert.equal(wasm._measured(7), -1);
   assert.equal(wasm._emit(1, 0), 1);
-  assert.deepEqual(resolves.slice(4), [[0, 6], [1536, 2]]);
+  assert.deepEqual(resolves.slice(8), [[0, 6], [512, 2]]);
   wasm._drop();
-  maps[1].ok();
-  maps[2].fail();
-  maps[4].ok();
-  maps[5].fail();
+  maps.slice(2).forEach((map, i) => i % 2 ? map.fail() : map.ok());
   await setImmediate();
   console.log('Unsupported, disabled, abandoned, unsealed, 255/256/257 passes, ring exhaustion, delayed and failed maps, read failure, ticket retention, slot reuse and teardown passed');
+}
+
+// Two submissions in a frame. The second reuses a slot with a lower number, and its result arrives first.
+{
+  const { wasm, control, maps } = await fresh();
+  const arrive = async (map) => {
+    maps[map].ok();
+    await setImmediate();
+  };
+  wasm._start_clock();
+  wasm._emit(1, 0);
+  control.duration = 300000n;
+  wasm._emit(1, 0);
+  await arrive(0);
+  control.duration = 500000n;
+  wasm._emit(1, 3);
+  await arrive(2);
+  wasm._emit(0, 0);
+  const early = wasm._measured(0);
+  await arrive(1);
+  wasm._emit(0, 0);
+  console.log('Two submissions of 300 and 500 us in a frame, after the later one and after both (us, -1 absent)', [early, wasm._measured(1)]);
+  assert.deepEqual([early, wasm._measured(1)], [-1, 800]);
+  wasm._drop();
 }

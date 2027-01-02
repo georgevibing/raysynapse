@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Functional profiler checks only. No timing threshold or performance claims.
 #include "context.hpp"
+#include "graphics.hpp"
+#include "pass-timing.hpp"
+#include "resources.hpp"
 #include "../tests/pictures/test-scene.hpp"
 #include "../../render/profile.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -77,6 +81,67 @@ void check(const Clock& clock, std::string_view adapter, const auto& draw,
         profiler.stop(); // The second submission must not leak into the next recording.
     }
     draw(); // Turning profiling off keeps the same camera counts.
+}
+
+// A frame can submit several lists before the first one has run. The time of each counts.
+void countAll(const Clock& clock, const gpu::Config& config) {
+    if (!clock.supported)
+        return;
+    namespace vk = gpu::vk;
+    vk::Context context(config);
+    constexpr VkDeviceSize size = 64 << 20;
+    constexpr unsigned copies = 32; // Some milliseconds, much longer than the time between two submissions.
+    constexpr std::array<render::ProfileName, 2> names{"First", "Second"};
+    const vk::Buffer from(context, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vk::Buffer::Placement::local);
+    const vk::Buffer to(context, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, vk::Buffer::Placement::local);
+    // Timestamps of the test itself, around each pass.
+    VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = 2 * names.size();
+    const auto around = vk::Owner<VkQueryPool, vkDestroyQueryPool>::make(context.device, "Create timestamps", vkCreateQueryPool, &info);
+    vk::PassTimer timer(context);
+    render::Profiler profiler;
+    profiler.start();
+    profiler.frame();
+    for (unsigned i = 0; i < names.size(); ++i) {
+        const auto cmd = timer.beginSlot(i);
+        vkCmdResetQueryPool(cmd, around, 2 * i, 2);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, around, 2 * i);
+        timer.pass(names[i]);
+        for (unsigned copy = 0; copy < copies; ++copy) {
+            const VkMemoryBarrier written{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                          VK_ACCESS_TRANSFER_WRITE_BIT};
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &written, 0, nullptr, 0,
+                                 nullptr);
+            const VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(cmd, from.buffer, to.buffer, 1, &region);
+        }
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, around, 2 * i + 1);
+        timer.submit();
+    }
+    profiler.frame();
+    (void)timer.begin(); // Waits for both and reads them.
+    timer.submit();
+    context.wait();
+    std::array<uint64_t, 2 * names.size()> ticks{};
+    vk::check(vkGetQueryPoolResults(context.device, around, 0, info.queryCount, sizeof(ticks), ticks.data(), sizeof(uint64_t),
+                                    VK_QUERY_RESULT_64_BIT), "Read timestamps");
+    const auto between = [&](uint64_t begin, uint64_t end) {
+        return end > begin ? double(end - begin) * double(context.properties.limits.timestampPeriod) / 1e6 : 0;
+    };
+    // The second list can reach its first timestamp while the first list still runs.
+    const std::array took{between(ticks[0], ticks[1]), between(std::max(ticks[1], ticks[2]), ticks[3])};
+    const auto rows = profiler.rows(render::ProfileTrack::graphics, 0);
+    if (rows.size() != names.size())
+        throw std::runtime_error("A list has no time");
+    double whole = 0, sum = 0;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        std::printf("%s: %.4f ms of %.4f\n", names[i].c_str(), rows[i].worst, took[i]);
+        whole += took[i];
+        sum += rows[i].worst;
+    }
+    if (!(sum > .9 * whole && sum < 1.01 * whole))
+        throw std::runtime_error("The passes do not add up to the time of both lists");
 }
 
 // Active offscreen + main pair over consecutive frames with no intermediate waits,
@@ -172,6 +237,7 @@ void checkOverlapPair(const Clock& clock, gpu::Pipeline& pipeline, render::Scene
 int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     const auto clock = probe(config);
+    countAll(clock, config);
     const auto view = gpu::test::camera(config);
     auto scene = gpu::test::receiverAndBlocker();
     scene.materials[1].blend = true;

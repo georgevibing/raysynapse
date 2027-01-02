@@ -9,6 +9,27 @@
 #include <vector>
 
 namespace engine::gpu::vk {
+// Places the submissions of one queue on the CPU clock with a common offset, so that they keep their real distance.
+// Profiler::addPasses counts only time after the passes it already has. If each submission began at its own send time,
+// one that had to wait for an earlier one would lose the time of that wait. Vulkan 1.1 does not relate the two clocks.
+// Work starts after it was sent, so the offset is the smallest one seen.
+struct GpuClock {
+    double period{}; // Nanoseconds per device tick.
+    uint64_t mask{};
+    uint64_t ticks{}; // The newest start on both clocks.
+    int64_t time{};
+    bool known = false;
+
+    int64_t start(uint64_t first, int64_t sent) {
+        const double late = double(time - sent) + double((first - ticks) & mask) * period;
+        // A wrapped or reset counter gives a start before the submission or more than a second after it.
+        time = known && late >= 0 && late <= 1e9 ? sent + std::llround(late) : sent;
+        ticks = first;
+        known = true;
+        return time;
+    }
+};
+
 struct PassTimer::Queries {
     static constexpr uint32_t capacity = gpu::detail::BoundaryMarkers::capacity;
     struct Slot {
@@ -19,7 +40,9 @@ struct PassTimer::Queries {
         int64_t sent{};
         bool pending = false;
 
-        void collect(VkDevice device, double period, uint64_t mask, render::Profiler& profiler) {
+        void collect(VkDevice device, GpuClock& clock, render::Profiler& profiler) {
+            const auto period = clock.period;
+            const auto mask = clock.mask;
             // Context::beginSlot already waited for this slot's previous submission.
             // Never request a blocking read, and never publish a partial result.
             std::array<uint64_t, capacity> ticks;
@@ -29,33 +52,30 @@ struct PassTimer::Queries {
                 return;
             check(status, "Read Vulkan pass timestamps");
 
-            // Vulkan 1.1 does not guarantee a common origin across submissions.
-            // Anchor this submission to its CPU send time for the timeline. Only
-            // intervals between markers on the same queue are GPU measurements.
             const auto now = render::detail::profileNow();
             const double window = double(now) - double(sent);
             if (window <= 0 || window >= (double(mask) + 1) * period)
                 return; // Cannot distinguish more than one full counter period.
-            int64_t begin = sent;
+            const auto start = clock.start(ticks[0], sent);
+            int64_t begin = start;
             for (uint32_t i = 0; i < markers.count(); ++i) {
                 // Subtract before scaling to retain precision and handle a wrap.
                 const double elapsed = double((ticks[i + 1] - ticks[0]) & mask) * period;
-                if (elapsed > window + period || elapsed >= double(INT64_MAX) - double(sent))
+                if (elapsed > window + period || elapsed >= double(INT64_MAX) - double(start))
                     return;
-                const int64_t end = sent + std::llround(elapsed);
+                const int64_t end = start + std::llround(elapsed);
                 if (end < begin)
                     return;
                 spans[i].begin = begin;
                 spans[i].end = end;
                 begin = end;
             }
-            if (begin > sent)
+            if (begin > start)
                 profiler.addPasses(markers.ticket(), {spans.data(), markers.count()});
         }
     };
     std::array<Slot, Context::maxFlights> slots;
-    double period{}; // Nanoseconds per device tick.
-    uint64_t mask{};
+    GpuClock clock;
 };
 
 PassTimer::PassTimer(Context& owner) : context(owner) {}
@@ -73,8 +93,8 @@ void PassTimer::create() {
         return;
     }
     auto next = std::make_unique<Queries>();
-    next->period = period;
-    next->mask = UINT64_MAX >> (64 - bits);
+    next->clock.period = period;
+    next->clock.mask = UINT64_MAX >> (64 - bits);
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_TIMESTAMP;
     info.queryCount = Queries::capacity;
@@ -101,7 +121,7 @@ void PassTimer::start(VkCommandBuffer cmd, unsigned slot) {
                 continue;
             q.pending = false;
             if (profiler)
-                q.collect(context.device, queries->period, queries->mask, *profiler);
+                q.collect(context.device, queries->clock, *profiler);
         }
     }
     if (!profiler || !profiler->ticket() || !supported)

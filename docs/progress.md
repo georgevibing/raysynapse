@@ -47,7 +47,7 @@
 - **Strips for thin parts.** A scene with widths but without a draw that can use them gets no buffer and no programs for them on Direct3D 12 and in a browser, as on Vulkan.
 - **Compilers.** The tests of the core pass with the GCC 15.2 of conda-forge. Clang in the place of the Microsoft compiler accepts the Direct3D 12 sources, apart from five graph tests where it stops inside the library of Microsoft.
 
-**Pictures.** All 47 image profiles drew on Windows with an RTX 4090: Direct3D 12, Vulkan and WebGPU in Chromium. 4,057 of the pictures existed before the effects were shared. 3,913 of them have equal pixels. The other 144 already differed before this section, and the sections on the [shared effects](#write-each-effect-once) and on [what their pictures showed](#repair-what-the-pictures-of-the-shared-effects-showed) say why. None is new. Another 282 pictures have no earlier version, 96 of them from cases that came with this section. Between the three APIs the largest difference is 2 of 255. The validation layer of Vulkan ran with 16 profiles and that of Direct3D 12 with 14, without an error. Direct3D 12 remarks once that a clear colour differs from the hint of its image.
+**Pictures.** All 47 image profiles drew on Windows with an RTX 4090: Direct3D 12, Vulkan and WebGPU in Chromium. 4,070 of the pictures existed before the effects were shared. 3,875 of them have equal pixels. The other 195 already differed before this section, and the sections on the [shared effects](#write-each-effect-once) and on [what their pictures showed](#repair-what-the-pictures-of-the-shared-effects-showed) say why. None is new. Another 341 pictures have no earlier version, 96 of them from cases that came with this section. Between the three APIs the largest difference is 2 of 255. The validation layer of Vulkan ran with 16 profiles and that of Direct3D 12 with 14, without an error. Direct3D 12 remarks once that a clear colour differs from the hint of its image.
 
 **Speed.** One RTX 4090, driver 616.92, Windows: the state before against the one after, medians in milliseconds a frame. Each native line is ten processes in turn.
 
@@ -59,6 +59,8 @@
 | Game scene | Direct3D 12 | 8.173 to 7.859 | 4.776 to 4.836 |
 | Game scene | Vulkan | 7.227 to 7.218 | 4.880 to 4.941 |
 | Game scene | WebGPU | 5.473 to 5.511 | 3.421 to 3.424 |
+
+The times of the graphics card on Direct3D 12, and on Vulkan in the game scene, were measured with faulty timers. On Direct3D 12 a whole view could be missing, and on Vulkan the time that a view waited for an earlier one. They can be too low, and the right numbers are not known.
 
 In the game scene the processor needs 0.06 ms (1.2%) more on Direct3D 12 and on Vulkan. That is inside the spread between runs, 0.175 and 0.065 ms. Samples on Direct3D 12 put most of it into the test of rays against meshes, whose source is the same in both states. The graphics card in that scene spreads by 0.864 ms on Direct3D 12, so its lower number there is no gain.
 
@@ -233,7 +235,7 @@ Between the three APIs the largest difference in all 47 profiles is 2 of 255.
 | Game scene | Vulkan | 7.206 to 7.205 | 5.051 to 4.970 |
 | Game scene | WebGPU | 5.538 to 5.546 | 3.275 to 3.310 |
 
-These are medians. Two differences came back in each run and are larger than the spread: 0.003 ms on Direct3D 12 and 0.009 ms on Vulkan, both on the graphics card in the district. The processor time of the browser there is inside its spread of 0.215 ms.
+These are medians. The times of the graphics card on Direct3D 12, and on Vulkan in the game scene, were measured with faulty timers. On Direct3D 12 a whole view could be missing, and on Vulkan the time that a view waited for an earlier one. They can be too low, and the right numbers are not known. So the 0.003 ms more on Direct3D 12 in the district prove nothing. The 0.009 ms on Vulkan there came back in each run and are larger than the spread. The processor time of the browser there is inside its spread of 0.215 ms.
 
 **Recorder.** Direct3D 12 and Chromium 160 each recorded 6 sequences with 66 ticks, and the checks of both recordings pass.
 
@@ -328,7 +330,7 @@ The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) r
 
 - **Outlines in a browser.** An outline that a game showed before its programs were ready held the page while they compiled. The view now draws without outlines until they are ready.
 - **Outlines on Vulkan.** A frame with an outline no longer waits for the frame before it.
-- **Clustered objects on Vulkan.** They draw after the other objects of a list, as on the other two backends. Only surfaces at exactly the same depth could change places.
+- **Clustered objects on Vulkan.** They draw after all other objects of a list. Direct3D 12 and WebGPU split a list by shader first and draw the clustered objects last in each part, so the order differs in a scene with several shaders. It shows only where surfaces lie at exactly the same depth, for example along joints.
 - **A browser writes behind the graphics card.** Each view takes turns between two sets of constants, so writing the next frame does not wait for the last one.
 
 **Two pictures change on purpose.**
@@ -3302,9 +3304,9 @@ The test covers a moving box near a wall. It leaves large displacements and tria
 - **The size of a page changes the memory and not the time.** 256 and 512 texels a side at Low, and 512 and 1,024 at Medium, agree within 0.02 ms on Direct3D 12.
 - **The first lamp costs the most.** On Direct3D 12 one spot takes 0.12 ms at Low and three more only 0.05 together.
 - **Medium costs more than Low.** Up to four lamps get [contact shadows](contact-shadows.md) there as well.
-- **Night Shift.** On Direct3D 12 its lamp shadows add 0.4 ms to a whole frame of 3.9, and 0.8 in the view that costs most. In the browser they add 0.3 and 0.5 ms to 5.8 and 8.2.
+- **Night Shift.** On Direct3D 12 its lamp shadows add 0.4 ms to a whole frame of 3.9, and 0.8 in the view that costs most. In the browser they add 0.3 and 0.5 ms to 5.8 and 8.2. The Direct3D 12 numbers were measured with a faulty timer that left out whole views in some frames, so they can be too low. The right ones are not known.
 
-**Found on the way.** On Direct3D 12 Night Shift draws faster with a pool of shadow pages than without one: its scene pass takes 3.10 ms with a pool and no lamp shadow, 3.35 with the shadows, and 4.74 without a pool. Only the programs for pages draw the depth of solid things before their colour. This is [parked](roadmap.md#parked-issues) as the most promising next step.
+**Found on the way.** On Direct3D 12 Night Shift draws faster with a pool of shadow pages than without one: its scene pass takes 3.10 ms with a pool and no lamp shadow, 3.35 with the shadows, and 4.74 without a pool. The same faulty timer measured these three, so the gain has to be measured again. Only the programs for pages draw the depth of solid things before their colour. This is [parked](roadmap.md#parked-issues) as the most promising next step.
 
 ## Go on when the driver refuses a shader
 

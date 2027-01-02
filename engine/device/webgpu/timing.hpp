@@ -16,7 +16,8 @@ namespace engine::webgpu {
 // several frames later without blocking. Browsers quantize timestamps, Chrome to 0.1 ms.
 class PassTimer {
   public:
-    static constexpr unsigned SLOTS = 4, PASSES = gpu::detail::MarkerId::limit;
+    // Two submissions in each of four frames whose results have not arrived.
+    static constexpr unsigned SLOTS = 8, PASSES = gpu::detail::MarkerId::limit;
 
     explicit PassTimer(const Device& device) : gpu(device), able(device.HasFeature(wgpu::FeatureName::TimestampQuery)) {}
     PassTimer(const PassTimer&) = delete;
@@ -87,9 +88,11 @@ class PassTimer {
         std::shared_ptr<std::atomic<State>> state = std::make_shared<std::atomic<State>>(State::free);
         gpu::detail::PairedMarkers markers;
         unsigned first = 0;
+        std::uint64_t serial = 0; // Order of submission.
         std::int64_t sent = 0;
     };
     static constexpr unsigned QUERIES = gpu::detail::PairedMarkers::capacity;
+    static_assert(SLOTS * QUERIES <= 4096); // The largest query set that WebGPU allows.
     static constexpr std::uint64_t BYTES = QUERIES * sizeof(std::uint64_t);
     static inline PassTimer* current = nullptr;
     static inline std::vector<const char*> passes;
@@ -101,8 +104,16 @@ class PassTimer {
             return;
         if (!queries && !create())
             return;
-        for (auto& ready : slots)
-            collect(ready, *profiler);
+        // In submission order, and none before an earlier one has arrived. Profiler::addPasses counts only time after the
+        // passes it already has, so a later list of a frame that came first would cut an earlier one.
+        std::array<Slot*, SLOTS> submitted{};
+        std::ranges::transform(slots, submitted.begin(), [](Slot& one) { return &one; });
+        std::ranges::sort(submitted, {}, &Slot::serial);
+        for (auto* const ready : submitted) {
+            if (ready->state->load() == State::pending)
+                break;
+            collect(*ready, *profiler);
+        }
         if (!profiler->ticket())
             return;
         // When all slots wait for results, this frame is not timed.
@@ -135,6 +146,7 @@ class PassTimer {
         if (!slot)
             return;
         auto& own = *std::exchange(slot, nullptr);
+        own.serial = ++serial;
         own.sent = render::detail::profileNow();
         const auto count = own.markers.queries();
         const auto bytes = count * sizeof(std::uint64_t);
@@ -189,6 +201,7 @@ class PassTimer {
     Device gpu;
     bool able = false, known = false;
     std::int64_t offset = 0;
+    std::uint64_t serial = 0;
     wgpu::QuerySet queries;
     wgpu::Buffer resolved;
     std::array<Slot, SLOTS> slots;

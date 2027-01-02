@@ -105,6 +105,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- The [profiler](docs/profiler.md) left out parts of some frames that draw more than one view, for example a screen in the scene. On Direct3D 12 and Vulkan the time of the graphics card was too low there, and in a browser it was too low or missing. It adds up the views now, so your numbers can rise although nothing got slower. [The limits](docs/profiler.md#limits) say when a view still has no time.
 - `Picker::raycast`, `Picker::linear` and `render::raycast` could report a hit on a flat wall beside the ray when the ray lay exactly in the plane of the wall.
 - In a browser `Pipeline::outlineState()` counted [outlines](docs/outlines.md) that were not in the picture yet because their programs still compiled. It reports none until they draw.
 - On Vulkan `VolumeState::layerScale` keeps the last value that was drawn when there is no memory for the [smoke](docs/volumes.md), as on Direct3D 12 and in a browser.

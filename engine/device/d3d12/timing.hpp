@@ -87,9 +87,14 @@ class PassTimer {
             for (UINT i = 0; i < SLOTS; ++i)
                 slots[i].first = i * QUERIES;
         }
-        for (auto& ready : slots)
-            if (ready.serial && context.finished(ready.serial))
-                collect(context, ready, *profiler);
+        // In submission order. Profiler::addPasses counts only time after the passes it already has, so a later list of
+        // a frame that came first would cut an earlier one.
+        std::array<Slot*, SLOTS> sent{};
+        std::ranges::transform(slots, sent.begin(), [](Slot& one) { return &one; });
+        std::ranges::sort(sent, {}, &Slot::serial);
+        for (auto* const ready : sent)
+            if (ready->serial && context.finished(ready->serial))
+                collect(context, *ready, *profiler);
         if (!profiler->ticket())
             return;
         // If all slots have pending results, this frame is not timed.
