@@ -85,14 +85,14 @@ class HiddenObjects {
     // After a refusal: whether the readback buffers failed, or else the lists.
     [[nodiscard]] bool withoutResults() const { return unread; }
     // Call when more memory may be available.
-    void retry() {
+    void retry(rhi::Retry why = rhi::Retry::change) {
         for (auto* each : {&bits, &starts, &objects, &args})
-            each->retry();
+            each->retry(why);
         for (auto& eye : eyes) {
             for (auto* each : eye.lists())
-                each->retry();
+                each->retry(why);
             for (auto& back : eye.results)
-                back.counts.retry();
+                back.counts.retry(why);
         }
     }
     [[nodiscard]] std::uint64_t bytes() const {

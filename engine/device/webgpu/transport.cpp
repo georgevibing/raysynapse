@@ -137,7 +137,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto& view = uncovered[slot];
         const bool again = hideWaits.of(slot).again(view.refused);
         if (again)
-            farthest.retry(), hiding.retry();
+            farthest.retry(rhi::Retry::pause), hiding.retry(rhi::Retry::pause);
         if (view.why && (again || !view.refused)) // Another view may have retried in the meantime.
             (void)covers(slot, view.pixels, view.tested, view.words);
         return view.why;

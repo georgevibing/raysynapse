@@ -13,6 +13,8 @@ namespace engine::gpu::rhi {
 
 // Result of a memory request. The result of several requests is the largest of theirs.
 enum class Fit : std::uint8_t { yes, later, no };
+// Why memory is requested again after a refusal: something changed, such as a scene edit, or a waiting time has ended.
+enum class Retry : std::uint8_t { change, pause };
 
 struct BufferDesc {
     std::uint64_t bytes;
@@ -50,8 +52,14 @@ class Asked {
     [[nodiscard]] const typename Gpu::Buffer& buffer() const { return held; }
     [[nodiscard]] std::uint64_t bytes() const { return size; }
     explicit operator bool() const { return size; }
-    // After a refusal, only sizes up to 3/4 of the refused one are requested. Call this when more memory may be free.
-    void retry() { refused = 0; }
+    // After a refusal, only sizes up to 3/4 of the refused one are requested. Call this when more memory may be free. After a
+    // pause a refusal that `fits` has not read is out of date and is discarded. After a change it stays: a game can edit its
+    // scene in every frame, and `fits` has to read the refusal before it asks for less or reports it.
+    void retry(Retry why = Retry::change) {
+        refused = 0;
+        if (why == Retry::pause && next && next->state() == Fit::no)
+            next.reset();
+    }
 
     // The smaller buffer that this one replaced and its size, as a source for the first piece of a `load`. Kept until
     // settled().

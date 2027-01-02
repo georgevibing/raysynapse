@@ -124,7 +124,7 @@ class ClusterPass {
     [[nodiscard]] rhi::Fit reserve(Gpu& gpu, visibility::DepthPyramid<Gpu>& farthest, unsigned view, const clusters::Store& store, glm::uvec2 pixels,
                                    std::uint64_t detail, std::size_t seeds, bool early = false) {
         if (wait.again(isShort()))
-            retry(farthest);
+            retry(farthest, rhi::Retry::pause);
         const bool knew = isShort();
         early &= !store.askBytes();
         const auto depth = early ? rhi::Fit::yes : farthest.reserve(gpu, view, pixels);
@@ -139,13 +139,13 @@ class ClusterPass {
         return fit;
     }
     // Call when more memory may be available or less is needed.
-    void retry(visibility::DepthPyramid<Gpu>& farthest) {
-        farthest.retry(), pool.retry(), wait.retry();
+    void retry(visibility::DepthPyramid<Gpu>& farthest, rhi::Retry why = rhi::Retry::change) {
+        farthest.retry(why), pool.retry(why), wait.retry();
         for (auto* each : all())
-            each->retry();
+            each->retry(why);
         for (auto& eye : eyes) {
             for (auto& back : eye.results)
-                back.counts.retry();
+                back.counts.retry(why);
             eye.flat = false;
         }
         denied = Short::none;

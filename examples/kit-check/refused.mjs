@@ -32,6 +32,10 @@ import { PNG } from 'pngjs';
 // codes off, so none may be.
 const NOISE = { 'still-on': 2, 'crowd-on': 4, 'near-on': 0, 'more-on': 4 };
 const REASON = 'too little free memory';
+// A walk can end in one of the few frames in which the browser owes an answer: after a refusal the lists are only as long as
+// needed, so every further object takes a new request. The shot that goes on from there has to cull again.
+const WAITS = 'The browser has not allocated the memory for occlusion culling yet'; // engine/device/webgpu/transport.cpp
+const NEXT = { 'plain-walk': 'plain-further', 'clusters-walk': 'clusters-further', 'drag-further': 'drag-turn' };
 const PAUSE = 300; // MemoryWait::pause in engine/device/passes/visibility.hpp
 const ANSWER = 8; // Frames that a browser may take to say no. What it asks for within them belongs to one attempt.
 const BUFFERS = { createBuffer: ['Virtual geometry', 'Depth bounds', 'Occlusion culling', 'Occlusion culling list', 'Readback'] };
@@ -528,7 +532,8 @@ export async function check(serve, players, out, only) {
       await rests(open, browser, kind, failures);
       if (only === 'rests') continue;
       for (const [names, simple, further, every] of cases) {
-        let page, shots, settled, reference, levels, frames = 0; // Frames without clusters or without culling so far.
+        const next = NEXT[names.at(-1)];
+        let page, shots, settled, beyond, reference, levels, frames = 0; // Frames without clusters or without culling so far.
         const visit = async () => { // After an error the page is of no more use.
           await page?.close();
           page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
@@ -541,6 +546,7 @@ export async function check(serve, players, out, only) {
           frames = 0;
           const run = await draw(names, 0, 0, ['simple'], 'whole');
           settled = further && (await draw([further], 0, 0, [])).picture;
+          beyond = next && (await draw([next], 0, 0, [])).picture;
           return run;
         };
         const draw = async (of, from, to, like, keep) => {
@@ -569,8 +575,18 @@ export async function check(serve, players, out, only) {
           const run = await draw(names, nth, all ? Infinity : nth, ['simple', 'whole']), first = run.asks.find((one) => one.refused);
           if (!first) break; // The shot asks for no more.
           const name = `${title}, ${first.label} of ${first.size} bytes in frame ${first.frame}${all ? ' and all after it' : ''}`, wrong = [];
-          const reason = [run.state.reason, run.state.clusters, run.state.culling].filter(Boolean).join('. '), times = count(run.asks.filter((one) => one.refused));
-          let last = run.picture, same = last.equals(whole.picture) && 'the same picture';
+          const times = count(run.asks.filter((one) => one.refused));
+          let { state, picture: last } = run, same = last.equals(whole.picture) && 'the same picture';
+          const waits = next && state.reason === WAITS && !run.errors.length && !run.threw;
+          const on = waits && await draw([next], 0, 0, []); // The first shot that uses the new lists.
+          if (on) {
+            state = on.state, last = on.picture;
+            same &&= last.equals(beyond) && `the same picture, also in ${next} after the answer`;
+            if (on.threw || on.errors.length) wrong.push(`errors in ${next}: ${on.threw || on.errors[0]}`);
+          }
+          // After such an answer culling may lack memory only if the answer itself was a refusal. The last requests were open.
+          const full = !waits || run.asks.some((one) => one.refused && one.frame === run.asks.at(-1).frame);
+          const reason = [state.reason, state.clusters, state.culling].filter(Boolean).join('. ');
           if (!same && !reason && further && !run.errors.length && !run.threw) {
             last = (await draw([further], 0, 0, [])).picture;
             const [pixels, codes] = apart(last, settled);
@@ -581,16 +597,16 @@ export async function check(serve, players, out, only) {
           if (run.count !== whole.count) wrong.push(`${run.count} of ${whole.count} frames`);
           if (run.worst.share > .1) wrong.push(`frame ${run.worst.frame} strays in ${run.worst.share.toFixed(1)}% of its blocks`);
           if (every && !near(last)) wrong.push(`strays from every triangle: ${line(blocks(last, reference))}`);
-          if (['levels', 'off'].includes(run.state.technique) && run.held) wrong.push(`${run.held} bytes of virtual geometry are left`);
-          if (!reason.includes(REASON) && !(run.state.technique === technique && same)) wrong.push(`no reason: ${JSON.stringify(run.state)}`);
+          if (['levels', 'off'].includes(state.technique) && run.held) wrong.push(`${run.held} bytes of virtual geometry are left`);
+          if (!(full && reason.includes(REASON)) && !(state.technique === technique && same)) wrong.push(`no reason: ${JSON.stringify(state)}`);
           const often = Object.entries(times).filter(([what, n]) => n > 2 * Math.max(1, usual[what] ?? 0));
           if (often.length) wrong.push(`asks again and again: ${JSON.stringify(often)}`);
-          console.log(`  ${wrong.length ? 'WRONG ' : ''}${name}: ${run.state.technique}, ${reason || same || 'no reason'}, ${run.without} frames without, up to ${run.worst.share.toFixed(2)}% stray, ${run.asks.length} asked`);
+          console.log(`  ${wrong.length ? 'WRONG ' : ''}${name}: ${state.technique}, ${reason || same || 'no reason'}, ${run.without} frames without, up to ${run.worst.share.toFixed(2)}% stray, ${run.asks.length} asked`);
           if (wrong.length) {
             failures.push(`${name}: ${wrong.join('. ')}`);
             writeFileSync(join(out, `${names[0]}-${nth}${all ? '-all' : ''}.png`), last);
           }
-          if (run.threw || run.errors.length) await visit();
+          if ([run, on].some((one) => one && (one.threw || one.errors.length))) await visit();
         }
         const again = await draw(names, 0, 0, ['simple', 'whole']);
         console.log(`  ${title}, with enough memory again: ${again.state.technique}, ${again.state.reason || 'no reason'}, ${again.without} frames without, ${again.asks.length} asked`);

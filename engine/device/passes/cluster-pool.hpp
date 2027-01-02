@@ -34,8 +34,8 @@ class ClusterPool {
     }
     // Whether an allocation was refused. retry() clears this when more memory may be available.
     [[nodiscard]] bool isShort() const { return refused; }
-    void retry() {
-        tree.retry(), pages.retry();
+    void retry(rhi::Retry why = rhi::Retry::change) {
+        tree.retry(why), pages.retry(why);
         refused = false;
     }
 

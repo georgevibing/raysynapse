@@ -84,9 +84,9 @@ class DepthPyramid {
         return fit;
     }
     // Call when more memory may be available.
-    void retry() {
+    void retry(rhi::Retry why = rhi::Retry::change) {
         for (auto& eye : eyes)
-            eye.texels.retry();
+            eye.texels.retry(why);
     }
     // Whether a view has a pyramid, possibly of an earlier size. Without one there is no occlusion test.
     [[nodiscard]] bool has(unsigned view) const { return bool(eyes.at(view).texels); }

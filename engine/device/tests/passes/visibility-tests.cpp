@@ -643,6 +643,20 @@ void hiddenObjects() {
     full.gpu.world->slow = false;
     full.frame(scene = Scene());
 
+    // A browser refuses the readback and the lists together. The next attempt has to ask for all of them again, because the
+    // earlier answers say nothing about the memory that is free now.
+    Hiding again;
+    again.gpu.world->slow = true, again.gpu.world->room = 0;
+    require(again.reserve(scene) == Fit::later, "The browser has not answered yet");
+    const auto first = again.gpu.requests;
+    again.gpu.next();
+    require(again.reserve(scene) == Fit::no && again.gpu.requests == first, "A refused readback has to refuse the test");
+    again.gpu.world->room = UINT64_MAX;
+    again.objects.retry(rhi::Retry::pause);
+    require(again.reserve(scene) == Fit::later && again.gpu.requests == 2 * first, "An earlier refusal answered the next attempt");
+    again.gpu.next();
+    require(again.reserve(scene) == Fit::yes, "The next attempt did not get the memory");
+
     // The pyramid of a view can go. Its lists stay.
     gpu.idle();
     objects.release(0);
@@ -752,6 +766,32 @@ void asked() {
     slowly.next();
     require(wait(1200) == Fit::no && wait(1300) == Fit::no && late.bytes() == 950 && slowly.requests == 7,
             "A refusal must keep the old lists and ask no more");
+
+    // A game can edit its scene in every frame. Each refusal still has to be read: first the one of the spare room, so that
+    // only the needed size is requested, and on a full card the one that the view reports.
+    const auto edited = [&](std::uint64_t bytes, std::uint64_t more) {
+        late.retry();
+        const auto fit = wait(bytes, more);
+        slowly.next();
+        return fit;
+    };
+    browser.room = 1300;
+    require(edited(1200, 1800) == Fit::later && edited(1200, 1800) == Fit::later && edited(1200, 1800) == Fit::yes && late.bytes() == 1200,
+            "Edits kept the needed size away");
+    browser.room = 1000;
+    require(edited(1250, 0) == Fit::later && edited(1250, 0) == Fit::no && late.bytes() == 1200, "Edits hid that the card is full");
+    // After a pause nobody waits for the unread answer to an earlier request. One without an answer stays.
+    late.retry();
+    const auto before = slowly.requests;
+    require(wait(1250) == Fit::later && slowly.requests == before + 1, "A retry has to ask");
+    late.retry(rhi::Retry::pause);
+    require(wait(1250) == Fit::later && slowly.requests == before + 1, "A pause gave up a request that is on its way");
+    slowly.next();
+    browser.room = UINT64_MAX;
+    late.retry(rhi::Retry::pause);
+    require(wait(1250) == Fit::later && slowly.requests == before + 2, "A refusal from before the pause counted after it");
+    slowly.next();
+    require(wait(1250) == Fit::yes && late.bytes() == 1250, "The answer was lost");
 
     // Of buffers that belong together none grows alone.
     Recorded full;
